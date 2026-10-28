@@ -26,8 +26,7 @@ function noopLogger(): SolLogger {
   };
 }
 
-async function* emptyStream(): SolStream {
-}
+async function* emptyStream(): SolStream {}
 
 function makeDeps(overrides: Partial<SOLServiceDeps> = {}): SOLServiceDeps {
   return {
@@ -108,6 +107,34 @@ describe('SOLService.scanStream', () => {
     });
     expect(String(result['error'])).toContain('stream died');
   });
+
+  it('stops scanning once the caller aborts so the sol session is released before its own timeout', async () => {
+    const controller = new AbortController();
+    const markers: string[] = [];
+    let yielded = 0;
+    let yieldedAfterAbort = 0;
+    async function* idle(): SolStream {
+      while (yielded < 50) {
+        yielded += 1;
+        if (controller.signal.aborted) yieldedAfterAbort += 1;
+        yield Buffer.alloc(0);
+        if (yielded === 2) controller.abort();
+      }
+      markers.push('ran-past-abort');
+    }
+    const service = new SOLService('job-1', makeDeps());
+
+    const result = await service.scanStream({
+      tokens: ['##TOK##'],
+      stream: idle(),
+      timeout: 600,
+      signal: controller.signal,
+    });
+
+    expect(result['matches']).toEqual([]);
+    expect(yieldedAfterAbort).toBeLessThanOrEqual(1);
+    expect(markers).toEqual([]);
+  });
 });
 
 describe('SOLService.probeForTokens', () => {
@@ -150,6 +177,42 @@ describe('SOLService.probeForTokens', () => {
 
     expect(result['matches']).toEqual([]);
     expect(result['error']).toBe('cipher probe failed');
+  });
+
+  it('closes the stream and deactivates the sol session when the caller aborts mid-probe', async () => {
+    const controller = new AbortController();
+    const order: string[] = [];
+    const solDeactivateFn = vi.fn(async () => {
+      order.push('deactivate');
+      return okResult();
+    });
+    async function* idle(): SolStream {
+      try {
+        for (let chunk = 1; chunk <= 50; chunk += 1) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          yield Buffer.alloc(0);
+          if (chunk === 2) controller.abort();
+        }
+        order.push('ran-past-abort');
+      } finally {
+        order.push('stream-closed');
+      }
+    }
+    const streamFactory = vi.fn((_device: IPMIDevice): SolStream => idle());
+    const service = new SOLService('job-1', makeDeps({ solDeactivateFn, streamFactory }));
+
+    const result = await service.probeForTokens({
+      ipAddress: '10.0.0.9',
+      username: 'admin',
+      password: 'secret',
+      tokens: ['##TOK##'],
+      timeout: 600,
+      signal: controller.signal,
+    });
+
+    expect(result['matches']).toEqual([]);
+    expect(order).not.toContain('ran-past-abort');
+    expect(order.slice(-2)).toEqual(['stream-closed', 'deactivate']);
   });
 });
 

@@ -37,7 +37,7 @@ import { Checkbox } from './checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from './dropdown-menu';
 import { Input } from './input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table';
+import { isFromRowControl, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table';
 import { cn } from './utils';
 
 interface SearchableColumn {
@@ -84,6 +84,8 @@ interface DataTableProps<TData, TValue> {
   onSortingChange?: (sorting: SortingState) => void;
   columnVisibility?: VisibilityState;
   onRowClick?: (row: TData) => void;
+  /** Row whose side panel is open; rendered highlighted. */
+  activeRowId?: string;
 }
 
 const LONG_ID_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9]{24,})$/i;
@@ -94,6 +96,12 @@ type IconNodeDef = [string, Record<string, string>][];
 // mirrored into the Commerce repo), so it cannot import @repo/utils' isRecord.
 function extractRowId(row: unknown): string | undefined {
   return row != null && typeof row === 'object' && 'id' in row && row.id != null ? String(row.id) : undefined;
+}
+
+function rowState(selected: boolean, activeRowId: string | undefined, rowId: string | undefined) {
+  if (selected) return 'selected';
+  if (activeRowId !== undefined && rowId === activeRowId) return 'active';
+  return undefined;
 }
 
 const CLIPBOARD_ICON: IconNodeDef = [
@@ -430,6 +438,7 @@ export function DataTable<TData, TValue>({
   onSortingChange: controlledOnSortingChange,
   columnVisibility: controlledColumnVisibility,
   onRowClick,
+  activeRowId,
 }: DataTableProps<TData, TValue>) {
   const isManualSorting = controlledSorting !== undefined;
   const [internalSorting, setInternalSorting] = useState<SortingState>([]);
@@ -603,100 +612,104 @@ export function DataTable<TData, TValue>({
     return <>{emptyState}</>;
   }
 
+  const hasToolbar = Boolean(searchableColumns) || enableColumnVisbility || Boolean(filters?.length);
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex flex-1 items-center space-x-2">
-          {searchableColumns && (
-            <div className="relative">
-              <Search className="text-muted-foreground absolute top-1/2 left-3 z-10 h-4 w-4 -translate-y-1/2" />
-              <Input
-                placeholder="Search columns..."
-                value={globalFilter ?? ''}
-                onChange={(event) => handleSearch(event.target.value)}
-                className="h-10 w-[150px] pl-9 lg:w-[250px]"
-              />
-            </div>
-          )}
+      {hasToolbar && (
+        <div className="flex items-center justify-between">
+          <div className="flex flex-1 items-center space-x-2">
+            {searchableColumns && (
+              <div className="relative">
+                <Search className="text-muted-foreground absolute top-1/2 left-3 z-10 h-4 w-4 -translate-y-1/2" />
+                <Input
+                  placeholder="Search columns..."
+                  value={globalFilter ?? ''}
+                  onChange={(event) => handleSearch(event.target.value)}
+                  className="h-10 w-[150px] pl-9 lg:w-[250px]"
+                />
+              </div>
+            )}
 
-          {(columnFilters.length > 0 || globalFilter) && (
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                table.resetColumnFilters();
-                setGlobalFilter('');
-              }}
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
+            {(columnFilters.length > 0 || globalFilter) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  table.resetColumnFilters();
+                  setGlobalFilter('');
+                }}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
 
-        <div className="flex flex-shrink-0 items-center gap-2">
-          {enableColumnVisbility && (
-            <DropdownMenu open={columnDropdownOpen} onOpenChange={setColumnDropdownOpen}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="ml-auto hidden h-8 lg:flex">
-                  <SlidersHorizontal className="h-4 w-4" />
-                  View
-                  {table.getAllColumns().filter((col) => col.getCanHide() && col.getIsVisible()).length > 0 && (
-                    <span className="bg-primary text-primary-foreground rounded-lg px-1.5 py-0.5 text-xs">
-                      {table.getAllColumns().filter((col) => col.getCanHide() && col.getIsVisible()).length}
-                    </span>
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-[200px] pt-0">
-                <div className="bg-popover sticky top-0 z-10 flex justify-between gap-2 border-b p-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full text-xs"
-                    onClick={() => {
-                      table
-                        .getAllColumns()
-                        .filter((col) => col.getCanHide())
-                        .forEach((col) => col.toggleVisibility(true));
-                    }}
-                  >
-                    All
+          <div className="flex flex-shrink-0 items-center gap-2">
+            {enableColumnVisbility && (
+              <DropdownMenu open={columnDropdownOpen} onOpenChange={setColumnDropdownOpen}>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="ml-auto hidden h-8 lg:flex">
+                    <SlidersHorizontal className="h-4 w-4" />
+                    View
+                    {table.getAllColumns().filter((col) => col.getCanHide() && col.getIsVisible()).length > 0 && (
+                      <span className="bg-primary text-primary-foreground rounded-lg px-1.5 py-0.5 text-xs">
+                        {table.getAllColumns().filter((col) => col.getCanHide() && col.getIsVisible()).length}
+                      </span>
+                    )}
                   </Button>
-                </div>
-                {table
-                  .getAllColumns()
-                  .filter((col) => col.getCanHide())
-                  .map((col) => (
-                    <div
-                      key={col.id}
-                      className="hover:bg-accent/10 flex cursor-pointer items-center px-2 py-1.5 text-sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        col.toggleVisibility(!col.getIsVisible());
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-[200px] pt-0">
+                  <div className="bg-popover sticky top-0 z-10 flex justify-between gap-2 border-b p-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full text-xs"
+                      onClick={() => {
+                        table
+                          .getAllColumns()
+                          .filter((col) => col.getCanHide())
+                          .forEach((col) => col.toggleVisibility(true));
                       }}
                     >
-                      <Checkbox
-                        checked={col.getIsVisible()}
-                        className="mr-2"
-                        onCheckedChange={(checked) => col.toggleVisibility(!!checked)}
-                      />
-                      <span>{getColumnLabel(col)}</span>
-                    </div>
-                  ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+                      All
+                    </Button>
+                  </div>
+                  {table
+                    .getAllColumns()
+                    .filter((col) => col.getCanHide())
+                    .map((col) => (
+                      <div
+                        key={col.id}
+                        className="hover:bg-accent/10 flex cursor-pointer items-center px-2 py-1.5 text-sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          col.toggleVisibility(!col.getIsVisible());
+                        }}
+                      >
+                        <Checkbox
+                          checked={col.getIsVisible()}
+                          className="mr-2"
+                          onCheckedChange={(checked) => col.toggleVisibility(!!checked)}
+                        />
+                        <span>{getColumnLabel(col)}</span>
+                      </div>
+                    ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
 
-          {filters && filters.length > 0 && !forceFiltersBelow && (
-            <FilterDropdowns
-              filters={filters}
-              table={table}
-              filterSearchValues={filterSearchValues}
-              setFilterSearchValues={setFilterSearchValues}
-            />
-          )}
+            {filters && filters.length > 0 && !forceFiltersBelow && (
+              <FilterDropdowns
+                filters={filters}
+                table={table}
+                filterSearchValues={filterSearchValues}
+                setFilterSearchValues={setFilterSearchValues}
+              />
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {filters && forceFiltersBelow && (
         <div className="flex flex-wrap gap-2">
@@ -735,14 +748,13 @@ export function DataTable<TData, TValue>({
               table.getRowModel().rows.map((row) => (
                 <TableRow
                   key={row.id}
-                  data-state={row.getIsSelected() && 'selected'}
+                  data-state={rowState(row.getIsSelected(), activeRowId, extractRowId(row.original))}
                   className={onRowClick ? 'cursor-pointer' : undefined}
                   onClick={(e) => {
                     if (!onRowClick || e.defaultPrevented) return;
                     const selection = window.getSelection();
                     if (selection && selection.toString().length > 0) return;
-                    const target = e.target as HTMLElement;
-                    if (target.closest('a, button, input, [role="checkbox"]')) return;
+                    if (isFromRowControl(e.target)) return;
                     onRowClick(row.original);
                   }}
                 >

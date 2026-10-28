@@ -9,10 +9,10 @@ const fixture = (name: string) =>
 describe('KernelParamsHandler', () => {
   const handler = new KernelParamsHandler();
 
-  it('writes current_cmdline onto Server.kernelCmdline', async () => {
+  it('returns no server update and no warnings for a clean cmdline', async () => {
     const parsed = handler.schema.parse(fixture('happy'));
     const mutation = await handler.handle(parsed);
-    expect(mutation.serverUpdate?.kernelCmdline).toBe(parsed.current_cmdline);
+    expect(mutation.serverUpdate).toBeUndefined();
     expect(mutation.warnings).toBeUndefined();
   });
 

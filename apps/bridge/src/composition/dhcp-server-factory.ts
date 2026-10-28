@@ -1,10 +1,11 @@
 import type { DhcpServerDeps } from '../startup/startup-services.js';
 
 import { getPeerClientFacingIpv4, getPeerServerIds } from '../bridge-network/bridge-registry-reader.js';
+import { BOOT_MARKER_TTL_S, type LiveKernelIpMarker } from '../common/redis/boot-markers.schema.js';
 import { createIoredisDriverFactory } from '../common/redis/redis-client/ioredis-driver.js';
 import { RedisClient } from '../common/redis/redis-client/redis.client.js';
 import { loadRedisConfig } from '../common/redis/redis-client/redis.config.js';
-import { dhcpPxeDecision } from '../common/redis/redis-keys.js';
+import { dhcpClientLease, dhcpPxeDecision, liveKernelIp } from '../common/redis/redis-keys.js';
 import { RedisService } from '../common/redis/redis.service.js';
 import type { DhcpAtomValue } from '../dhcp/dhcp-atom-value.schema.js';
 import { DhcpConfigReaderService } from '../dhcp/dhcp-config-reader.service.js';
@@ -120,12 +121,22 @@ export function buildDhcpServerDeps(env: NodeJS.ProcessEnv = process.env): DhcpS
         readZoneOps: (jobId) => configReader.readZoneOps(jobId),
         publishAtomServedIps: setAtomServedIps,
         onStop: () => redisClient.close(),
-        recordPxeDecision: async (mac, decision, atMs) => {
+        recordPxeDecision: async (mac, decision, mode, atMs) => {
           await redisClient.hset(
             dhcpPxeDecision(mac),
-            { outcome: decision, at: String(atMs) },
+            { outcome: decision, at: String(atMs), mode },
             PXE_DECISION_TTL_SECONDS,
           );
+        },
+        recordClientLease: async (mac, outcome, mode, ip, atMs) => {
+          await redisClient.set(
+            dhcpClientLease(mac),
+            JSON.stringify({ at: atMs, outcome, mode, ip }),
+            BOOT_MARKER_TTL_S,
+          );
+          // a dhcp kernel has no rendered address, so the lease is what lets its health check count as contact
+          const index: LiveKernelIpMarker = { atMs, mac };
+          await redisClient.set(liveKernelIp(ip), JSON.stringify(index), BOOT_MARKER_TTL_S);
         },
       });
       setDhcpServerIdGetter(() => service?.getServerId() ?? '');

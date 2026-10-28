@@ -1,6 +1,9 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { createActiveRecord } from '@repo/active-record';
+import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
+import { paginateQuery } from '@repo/database/pagination';
 import { z } from 'zod';
+import { rackRolePaginationConfig } from './rack-role.pagination';
 
 const RackRoleP = z.object({
   id: z.string(),
@@ -29,19 +32,13 @@ export interface UpdateRackRoleInput {
 export class RackRoleRecord extends createActiveRecord(RackRoleP, 'dcimRackRole', {
   actions: { read: 'dcim:read' },
 }) {
-  static async list(search?: string): Promise<RackRoleRecord[]> {
+  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<RackRoleRecord>> {
     this.requireAction('read');
-    return this.findMany({
-      where: search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { slug: { contains: search, mode: 'insensitive' } },
-            ],
-          }
-        : undefined,
-      orderBy: { name: 'asc' },
-    });
+    const result = await paginateQuery<z.infer<typeof RackRoleP>>(this._delegate(), query, rackRolePaginationConfig);
+    return {
+      ...result,
+      data: result.data.map((row) => this.fromRow(row)),
+    };
   }
 
   static async findByIdOrThrow(id: string): Promise<RackRoleRecord> {

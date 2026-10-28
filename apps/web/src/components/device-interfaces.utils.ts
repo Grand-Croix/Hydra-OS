@@ -1,6 +1,6 @@
 import {
   type BulkUpdateDcimInterface,
-  type DeviceInterfaceWithIps,
+  type DcimInterface,
   DcimInterfaceTypeSchema,
   INTERFACE_NAME_MESSAGE,
   INTERFACE_NAME_REGEX,
@@ -49,7 +49,7 @@ export function blankNewRow(): NewRow {
   };
 }
 
-export function toDraft(i: DeviceInterfaceWithIps): Draft {
+export function toDraft(i: DcimInterface): Draft {
   return {
     name: i.name,
     type: i.type ?? NONE,
@@ -113,8 +113,8 @@ export function fieldErrors(
 }
 
 export function validateEdits(args: {
-  interfaces: DeviceInterfaceWithIps[];
-  allInterfaces: DeviceInterfaceWithIps[];
+  interfaces: DcimInterface[];
+  allInterfaces: DcimInterface[];
   drafts: Record<string, Draft>;
   newRows: NewRow[];
   markedDelete: Set<string>;
@@ -159,7 +159,7 @@ export function validateEdits(args: {
 }
 
 // build an update body containing only the fields that differ from the persisted row
-export function buildPatch(orig: DeviceInterfaceWithIps, d: Draft): Omit<BulkUpdateDcimInterface, 'id'> {
+export function buildPatch(orig: DcimInterface, d: Draft): Omit<BulkUpdateDcimInterface, 'id'> {
   const body: Omit<BulkUpdateDcimInterface, 'id'> = {};
   // Trim to match the create path (buildCreateBody) and fieldErrors, which both validate the trimmed
   // name — otherwise a trailing/leading-space name passes client validation then 400s on the server regex.

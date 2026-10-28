@@ -1,63 +1,96 @@
-import { Badge } from '@repo/ui/components/badge';
-import { Button } from '@repo/ui/components/button';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { PREFIX_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
+import { withTabCounts } from '@repo/domain-ui/hooks/server-tabs';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { getIpamStatusBadgeVariant } from '@repo/utils';
-import { Link, Outlet, createFileRoute, useMatch } from '@tanstack/react-router';
+import { prefixBreadcrumb } from '@repo/utils';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { MapPin, Pencil, Trash2 } from 'lucide-react';
+import { AllocatePrefixDialog } from '~/components/prefixes/allocate-prefix-dialog';
+import { usePrefix } from '~/components/prefixes/use-prefix';
+import { SummaryChip } from '~/components/summary-chips';
+import { TagsEditor } from '~/components/tags-editor';
+import { IpamStatusBadge } from '~/components/vlans/vlan-cells';
 import { tsr } from '~/lib/api';
+import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
 export const Route = createFileRoute('/_app/ipam/prefixes/$prefixId')({
-  staticData: { breadcrumb: 'Prefix Detail' },
+  staticData: {
+    breadcrumb: prefixBreadcrumb,
+  },
+  loader: async ({ context: { queryClient }, params }) => {
+    const response = await queryClient.fetchQuery({
+      queryKey: ['prefix', params.prefixId],
+      queryFn: () => tsr.getPrefix.query({ params: { id: params.prefixId } }),
+    });
+    return response.status === 200 ? response.body : null;
+  },
   component: PrefixLayout,
+  pendingComponent: IpamDetailLayoutSkeleton,
 });
 
 function PrefixLayout() {
   const { prefixId } = Route.useParams();
-  const isEditing = !!useMatch({ from: '/_app/ipam/prefixes/$prefixId/edit', shouldThrow: false });
 
-  const { data, isPending } = tsr.getPrefix.useQuery({
-    queryKey: ['prefix', prefixId],
-    queryData: { params: { id: prefixId } },
-  });
+  const { item: prefix, isPending } = usePrefix(prefixId);
 
-  useDocumentTitle(data?.status === 200 ? data.body.prefix : 'Prefix Detail');
+  useDocumentTitle(prefix?.prefix ?? 'Prefix Detail');
 
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
+  if (isPending) return <IpamDetailLayoutSkeleton />;
+
+  if (!prefix) {
+    return <p className="text-text-muted py-8 text-center">Prefix not found.</p>;
   }
-
-  if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">Prefix not found.</p>;
-  }
-
-  const prefix = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-lg font-medium">{prefix.prefix}</span>
-          <Badge variant={getIpamStatusBadgeVariant(prefix.status)}>{prefix.status}</Badge>
-          {prefix.isPool && <Badge variant="outline">Pool</Badge>}
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to={isEditing ? '/ipam/prefixes/$prefixId' : '/ipam/prefixes/$prefixId/edit'} params={{ prefixId }}>
-              {isEditing ? 'Cancel' : 'Edit'}
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/ipam/prefixes/$prefixId/delete" params={{ prefixId }}>
+      <PageHeader
+        title={<TypewriterText text={prefix.prefix} />}
+        description={prefix.description ?? undefined}
+        meta={
+          <>
+            <ClickToCopyString value={prefix.id} />
+            <IpamStatusBadge status={prefix.status} />
+            <SummaryChip kind="vrf" summary={prefix.vrf} empty={null} />
+            <SummaryChip kind="zone" summary={prefix.zone} empty={null} />
+          </>
+        }
+        tags={<TagsEditor key={prefixId} objectType="PREFIX" objectId={prefixId} />}
+        actions={
+          <>
+            <AllocatePrefixDialog prefixId={prefixId} prefix={prefix.prefix} />
+            <ButtonLink
+              variant="outline"
+              size="sm"
+              to="/ipam/ip-addresses/create"
+              search={{ vrfId: prefix.vrfId ?? undefined, prefixId }}
+            >
+              <MapPin className="mr-2 h-4 w-4" />
+              Add IP
+            </ButtonLink>
+            <ButtonLink variant="outline" size="sm" to="/ipam/prefixes/$prefixId/edit" params={{ prefixId }}>
+              <Pencil className="mr-2 h-4 w-4" />
+              Edit
+            </ButtonLink>
+            <ButtonLink variant="destructive" size="sm" to="/ipam/prefixes/$prefixId/delete" params={{ prefixId }}>
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs
+          basePath={`/ipam/prefixes/${prefixId}`}
+          tabs={withTabCounts(PREFIX_TABS, {
+            'child-prefixes': prefix.childCount,
+            'ip-ranges': prefix.ipRangeCount,
+            'ip-addresses': prefix.utilization.used,
+          })}
+        />
+      </PageHeader>
       <Outlet />
     </div>
   );

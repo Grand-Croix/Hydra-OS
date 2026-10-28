@@ -8,7 +8,9 @@ import { ConfigModule } from '@nestjs/config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { AuthModule } from './auth/auth.module';
 import { BmcModule } from './bmc/bmc.module';
+import { PluginPhoneHomeModule } from './bmc/plugin-phone-home.module';
 import { BrokkrBridgeModule } from './brokkr-bridge/brokkr-bridge.module';
+import { PluginBridgeSagasHostModule } from './brokkr-bridge/plugin-sagas/plugin-bridge-sagas-host.module';
 import { CommonModule } from './common/common.module';
 import { ContextModule } from './common/context/context.module';
 import { DeploymentsModule } from './deployments/deployments.module';
@@ -43,7 +45,9 @@ import { createRedisConnectionConfig } from './common/redis/redis.config';
 import { DcimBridgesModule } from './dcim-bridges/dcim-bridges.module';
 import { CduModule } from './dcim/cdu/cdu.module';
 import { DcimModule } from './dcim/dcim.module';
+import { PatchPanelModule } from './dcim/patch-panel/patch-panel.module';
 import { PduModule } from './dcim/pdu/pdu.module';
+import { RackBrushModule } from './dcim/rack-brush/rack-brush.module';
 import { RouterModule } from './dcim/router/router.module';
 import { SwitchModule } from './dcim/switch/switch.module';
 import { DeviceModelModule } from './device-models/device-model.module';
@@ -57,10 +61,12 @@ import { EmailModule } from './email/email.module';
 import { PluginEmailModule } from './email/plugin-email.module';
 import { PluginNotificationsModule } from './email/plugin-notifications.module';
 import { EventsModule } from './events/events.module';
+import { FacilitiesModule } from './facilities/facilities.module';
 import { HeartbeatMonitorModule } from './heartbeat-monitor/heartbeat-monitor.module';
 import { PluginIpamProvisioningModule } from './ipam/plugin-ipam-provisioning.module';
 import { LifecycleModule } from './lifecycle/lifecycle.module';
 import { PluginLifecycleControlModule } from './lifecycle/plugin-lifecycle-control.module';
+import { ManufacturersModule } from './manufacturers/manufacturers.module';
 import { OrganizationsModule } from './organizations/organizations.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import {
@@ -123,15 +129,19 @@ const enabledPluginManifests = enabledPluginEntries.map((entry) => entry.plugin)
     CduModule,
     SwitchModule,
     RouterModule,
+    PatchPanelModule,
+    RackBrushModule,
     DcimBridgesModule,
     DeploymentsModule,
     DeviceModelModule,
+    ManufacturersModule,
     DeviceTokensModule,
     DeviceStatusEffectsModule,
     DeviceTestRunsModule,
     DevicesModule,
     EmailModule,
     EventsModule,
+    FacilitiesModule,
     HeartbeatMonitorModule,
     InventoryModule,
     IpamModule,
@@ -143,6 +153,7 @@ const enabledPluginManifests = enabledPluginEntries.map((entry) => entry.plugin)
     LifecycleModule,
     PluginLifecycleControlModule,
     NotificationsModule,
+    PluginPhoneHomeModule,
     PluginEmailModule,
     PluginNotificationsModule,
     ProvisionModule,
@@ -206,7 +217,11 @@ export class AppModule {
   private static scopedPluginModule(moduleClass: Type<unknown>, pluginId: string): DynamicModule {
     return {
       module: moduleClass,
-      imports: [AppModule.scopedGateBusModule(pluginId), AppModule.scopedRedisModule(pluginId)],
+      imports: [
+        AppModule.scopedGateBusModule(pluginId),
+        AppModule.scopedRedisModule(pluginId),
+        PluginBridgeSagasHostModule.scopedFor(pluginId),
+      ],
     };
   }
 

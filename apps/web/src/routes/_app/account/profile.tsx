@@ -4,6 +4,7 @@ import { useEffect, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { UpdateUserRequestSchema } from '@repo/api-client';
 import { useSession } from '@repo/auth/client';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Label } from '@repo/ui/components/label';
@@ -13,10 +14,7 @@ import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { tsr } from '~/lib/api';
 
-const profileFormSchema = z.object({
-  firstName: z.string().min(1, 'First name is required'),
-  lastName: z.string().min(1, 'Last name is required'),
-});
+const profileFormSchema = UpdateUserRequestSchema.pick({ firstName: true, lastName: true }).required();
 
 type ProfileFormData = z.infer<typeof profileFormSchema>;
 

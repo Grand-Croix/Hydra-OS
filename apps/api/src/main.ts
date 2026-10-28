@@ -6,6 +6,7 @@ import './telemetry/init';
 
 import { formatCspSources, mergePluginCsp } from '@hydrahost/plugin-sdk';
 import pluginsConfig from '@hydrahost/plugins-config';
+import { assertSandboxEnvSafe, describeSandbox } from '@repo/utils';
 // Root import on purpose: apps/api's classic `node` module resolution ignores the package `exports` submap, so the `./server` subpath won't resolve.
 import {
   isWebvmTerminalPath,
@@ -24,6 +25,7 @@ import { bodyParserErrorHandler } from './common/body-parser-error-handler.middl
 import { bootstrapInstanceOperator } from './common/bootstrap/operator-bootstrap';
 import { seedBypassUser } from './common/bootstrap/seed-bypass-user';
 import { seedRbac } from './common/bootstrap/seed-rbac';
+import { seedSandbox } from './common/bootstrap/seed-sandbox';
 import { registerApiDocs } from './common/docs-setup';
 import { GateUnavailableErrorFilter } from './common/errors/gate-unavailable-error.filter';
 import { HttpExceptionFilter } from './common/errors/http-exception.filter';
@@ -32,6 +34,7 @@ import { PrismaKnownRequestExceptionFilter } from './common/errors/prisma-known-
 import { RecordNotFoundExceptionFilter } from './common/errors/record-not-found-exception.filter';
 import { TenantContextRequiredExceptionFilter } from './common/errors/tenant-context-required-exception.filter';
 import { assertAuthBypassEnvSafe, describeAuthBypass, resolveAuthBypassPolicy } from './common/local-simulation';
+import { useExtendedQueryParser } from './common/query-parser';
 import { createRedisTransportConnectionConfig } from './common/redis/redis.config';
 import { resolveTrustProxyConfig } from './common/trust-proxy.config';
 import { getLogLevels } from './logger/log-levels';
@@ -40,6 +43,8 @@ async function bootstrap() {
   try {
     assertAuthBypassEnvSafe();
     describeAuthBypass(resolveAuthBypassPolicy()).forEach((line) => console.warn(line));
+    assertSandboxEnvSafe(process.env);
+    describeSandbox(process.env).forEach((line) => console.warn(line));
     const app = await NestFactory.create<NestExpressApplication>(await AppModule.withPluginBackends(), {
       logger: getLogLevels(),
       bodyParser: false,
@@ -47,6 +52,7 @@ async function bootstrap() {
 
     // Off unless TRUST_PROXY is set — trusting x-forwarded-for by default would let a client spoof `req.ip`, which feeds the rate limiter.
     app.set('trust proxy', resolveTrustProxyConfig().setting);
+    useExtendedQueryParser(app);
 
     // Helmet must be first so even 405/413 error responses carry security headers; CSP is handled separately below (Redoc/Swagger need a relaxed policy).
     app.use(
@@ -164,6 +170,7 @@ async function bootstrap() {
 
     await seedRbac(app);
     await bootstrapInstanceOperator(app);
+    await seedSandbox(app);
     await seedBypassUser(app, { authClientToken: 'AUTH_CLIENT', rehashCredential: true });
 
     const port = Number(process.env.HUB_PORT) || 3000;

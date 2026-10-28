@@ -14,9 +14,6 @@ export class KernelParamsHandler implements CollectorHandler<KernelParamsInput> 
       else if (issue && typeof issue === 'object') warnings.push(`kernel_params issue: ${JSON.stringify(issue)}`);
     }
 
-    return {
-      serverUpdate: { kernelCmdline: input.current_cmdline },
-      warnings: warnings.length ? warnings : undefined,
-    };
+    return { warnings: warnings.length ? warnings : undefined };
   }
 }

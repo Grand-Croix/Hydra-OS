@@ -112,14 +112,10 @@ describe('IpxeModule wiring IPXE_INVENTORY_TRIGGER seals bridge-local jobs', () 
     });
 
     const trigger = moduleRef.get<InventoryTrigger>(IPXE_INVENTORY_TRIGGER);
-    await trigger('device-1', 'job-1');
+    const planId = await trigger('device-1', 'job-1');
 
-    expect(persistInitialPlan).toHaveBeenCalledWith(
-      expect.any(String),
-      'inventory_collection',
-      'device-1',
-      expect.any(String),
-    );
+    expect(planId).toEqual(expect.any(String));
+    expect(persistInitialPlan).toHaveBeenCalledWith(planId, 'inventory_collection', 'device-1', expect.any(String));
     expect(queue.added).toHaveLength(1);
     const { data, opts } = queue.added[0];
     expect(data.__bridge_local).toBe(true);

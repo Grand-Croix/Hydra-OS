@@ -1,14 +1,34 @@
+import type { IpAddress } from '@repo/api-client';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { IP_ADDRESS_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
-import { Button } from '@repo/ui/components/button';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { getIpamStatusBadgeVariant } from '@repo/utils';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
 import { tsr } from '~/lib/api';
+import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
 export const Route = createFileRoute('/_app/ipam/ip-addresses/$ipAddressId')({
-  staticData: { breadcrumb: 'IP Address Detail' },
+  staticData: {
+    breadcrumb: (data) => {
+      const ipAddress = data as IpAddress | null;
+      return ipAddress ? ipAddress.address : 'IP Address';
+    },
+  },
+  loader: async ({ context: { queryClient }, params }) => {
+    const response = await queryClient.fetchQuery({
+      queryKey: ['ip-address', params.ipAddressId],
+      queryFn: () => tsr.getIpAddress.query({ params: { id: params.ipAddressId } }),
+    });
+    return response.status === 200 ? response.body : null;
+  },
   component: IpAddressLayout,
+  pendingComponent: IpamDetailLayoutSkeleton,
 });
 
 function IpAddressLayout() {
@@ -21,14 +41,7 @@ function IpAddressLayout() {
 
   useDocumentTitle(data?.status === 200 ? data.body.address : 'IP Address Detail');
 
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
+  if (isPending) return <IpamDetailLayoutSkeleton />;
 
   if (!data || data.status !== 200) {
     return <p className="text-muted-foreground py-8 text-center">IP address not found.</p>;
@@ -38,24 +51,34 @@ function IpAddressLayout() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-lg font-medium">{ipAddress.address}</span>
-          <Badge variant={getIpamStatusBadgeVariant(ipAddress.status)}>{ipAddress.status}</Badge>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/ipam/ip-addresses/$ipAddressId/edit" params={{ ipAddressId }}>
+      <PageHeader
+        title={<TypewriterText text={ipAddress.address} />}
+        meta={
+          <>
+            <ClickToCopyString value={ipAddress.id} />
+            <Badge variant={getIpamStatusBadgeVariant(ipAddress.status)}>{ipAddress.status}</Badge>
+          </>
+        }
+        actions={
+          <>
+            <ButtonLink variant="outline" size="sm" to="/ipam/ip-addresses/$ipAddressId/edit" params={{ ipAddressId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/ipam/ip-addresses/$ipAddressId/delete" params={{ ipAddressId }}>
+            </ButtonLink>
+            <ButtonLink
+              variant="destructive"
+              size="sm"
+              to="/ipam/ip-addresses/$ipAddressId/delete"
+              params={{ ipAddressId }}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs basePath={`/ipam/ip-addresses/${ipAddressId}`} tabs={IP_ADDRESS_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

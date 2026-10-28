@@ -5,9 +5,11 @@ import { NetplanModule } from 'src/brokkr-bridge/netplan/netplan.module';
 import { VrrpReconcilerService } from 'src/brokkr-bridge/vrrp/vrrp-reconciler.service';
 import { VrrpModule } from 'src/brokkr-bridge/vrrp/vrrp.module';
 import { PrismaModule } from 'src/prisma';
+import { TagModule } from 'src/tags/tag.module';
 import { IpamChangelogController } from './changelog/changelog.controller';
 import { IpamChangelogRepository } from './changelog/changelog.repository';
 import { IpamChangelogService } from './changelog/changelog.service';
+import { IpamChangelogWriter } from './changelog/changelog.writer';
 import { GatewayController } from './gateway/gateway.controller';
 import { GatewayRepository } from './gateway/gateway.repository';
 import { GatewayService } from './gateway/gateway.service';
@@ -35,7 +37,7 @@ import { VrfRepository } from './vrf/vrf.repository';
 import { VrfService } from './vrf/vrf.service';
 
 @Module({
-  imports: [PrismaModule, VrrpModule, DhcpConfigModule, DnsConfigModule, NetplanModule],
+  imports: [PrismaModule, VrrpModule, DhcpConfigModule, DnsConfigModule, NetplanModule, TagModule],
   controllers: [
     VrfController,
     PrefixController,
@@ -63,6 +65,7 @@ import { VrfService } from './vrf/vrf.service';
     IpRangeRepository,
     IpamChangelogService,
     IpamChangelogRepository,
+    IpamChangelogWriter,
     IpamRoleService,
     IpamRoleRepository,
     GatewayService,

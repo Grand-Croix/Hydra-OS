@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { BOOT_CODES } from '../boot-codes';
-import { PREFIX_FINDING_CODES, TRAIL_BOOT_CODES, trailFindings, type BootTrailInput } from '../boot-trail-findings';
+import {
+  isPxeOutcome,
+  PREFIX_FINDING_CODES,
+  PXE_OUTCOMES,
+  TRAIL_BOOT_CODES,
+  TRAIL_PXE_OUTCOMES,
+  trailFindings,
+  type BootTrailInput,
+  type TrailPxeOutcome,
+} from '../boot-trail-findings';
 
 const NOW = Date.UTC(2026, 8, 16, 12, 0, 0);
 const trail = (over: Partial<BootTrailInput> = {}): BootTrailInput => ({
@@ -13,6 +22,8 @@ const trail = (over: Partial<BootTrailInput> = {}): BootTrailInput => ({
 const expected = { bootExpectedSinceMs: NOW - 10 * 60_000, graceMs: 3 * 60_000, nowMs: NOW };
 const notExpected = { bootExpectedSinceMs: null, graceMs: 3 * 60_000, nowMs: NOW };
 const labRule = { bootExpectedSinceMs: 0, graceMs: 0, nowMs: NOW };
+const codesFor = (outcome: TrailPxeOutcome): string[] =>
+  trailFindings(trail({ pxe: { outcome, atMs: NOW - 60_000 } }), 'cpu-1', expected).map((f) => f.code);
 
 describe('trailFindings', () => {
   it('reports PXE-107 when the trail could not be read', () => {
@@ -64,17 +75,28 @@ describe('trailFindings', () => {
   });
 
   it('maps refused-allowlist to PXE-110 and no-subnet to PXE-102', () => {
-    const at = NOW - 60_000;
-    expect(
-      trailFindings(trail({ pxe: { outcome: 'refused-allowlist', atMs: at } }), 'cpu-1', expected).map((f) => f.code),
-    ).toEqual(['PXE-110']);
-    expect(
-      trailFindings(trail({ pxe: { outcome: 'no-subnet', atMs: at } }), 'cpu-1', expected).map((f) => f.code),
-    ).toEqual(['PXE-102']);
+    expect(codesFor('refused-allowlist')).toEqual(['PXE-110']);
+    expect(codesFor('no-subnet')).toEqual(['PXE-102']);
   });
 
-  it('reports nothing for an offered request inside the window', () => {
-    expect(trailFindings(trail({ pxe: { outcome: 'offered', atMs: NOW - 60_000 } }), 'cpu-1', expected)).toEqual([]);
+  it('maps leased-no-boot to PXE-103, no-address to PXE-114 and nak to PXE-115', () => {
+    expect(codesFor('leased-no-boot')).toEqual(['PXE-103']);
+    expect(codesFor('no-address')).toEqual(['PXE-114']);
+    expect(codesFor('nak')).toEqual(['PXE-115']);
+  });
+
+  it('reports nothing for an offered, leased or unrecognized outcome inside the window', () => {
+    expect(codesFor('offered')).toEqual([]);
+    expect(codesFor('leased')).toEqual([]);
+    expect(codesFor('unrecognized')).toEqual([]);
+  });
+
+  it('decides every outcome with at most one registry finding', () => {
+    for (const outcome of TRAIL_PXE_OUTCOMES) {
+      const findings = trailFindings(trail({ pxe: { outcome, atMs: NOW - 60_000 } }), 'cpu-1', expected);
+      expect(findings.length).toBeLessThanOrEqual(1);
+      for (const f of findings) expect(BOOT_CODES[f.code].code).toBe(f.code);
+    }
   });
 
   it('keeps the lab rule when bootExpectedSinceMs is zero', () => {
@@ -86,8 +108,7 @@ describe('trailFindings', () => {
     const cases: BootTrailInput[] = [
       trail({ readError: 'x', chainReached: null }),
       trail(),
-      trail({ pxe: { outcome: 'refused-allowlist', atMs: at } }),
-      trail({ pxe: { outcome: 'no-subnet', atMs: at } }),
+      ...TRAIL_PXE_OUTCOMES.map((outcome) => trail({ pxe: { outcome, atMs: at } })),
     ];
     for (const c of cases) {
       for (const f of trailFindings(c, 'cpu-1', expected)) expect(f.severity).toBe(BOOT_CODES[f.code].severity);
@@ -97,5 +118,26 @@ describe('trailFindings', () => {
 
   it('pins the prefix-scoped codes', () => {
     expect(PREFIX_FINDING_CODES).toEqual(['PXE-102', 'PXE-103', 'PXE-104', 'PXE-112', 'PXE-04']);
+  });
+});
+
+describe('PXE_OUTCOMES', () => {
+  it('names the seven bridge decisions and adds unrecognized only on the trail side', () => {
+    expect(PXE_OUTCOMES).toEqual([
+      'offered',
+      'refused-allowlist',
+      'no-subnet',
+      'leased',
+      'leased-no-boot',
+      'no-address',
+      'nak',
+    ]);
+    expect(TRAIL_PXE_OUTCOMES).toEqual([...PXE_OUTCOMES, 'unrecognized']);
+  });
+
+  it('recognizes the bridge outcomes and nothing else', () => {
+    for (const outcome of PXE_OUTCOMES) expect(isPxeOutcome(outcome)).toBe(true);
+    expect(isPxeOutcome('unrecognized')).toBe(false);
+    expect(isPxeOutcome('bogus')).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import * as dgram from 'node:dgram';
 import * as net from 'node:net';
 
-import { ipInCidr } from '@repo/utils';
+import { ipInCidr, ipv4ToInt } from '@repo/utils';
 
 import { getErrorMessage } from '../common/error-utils.js';
 import { logDebug, logError, logInfo, logWarning } from '../logger/logger.service.js';
@@ -59,13 +59,8 @@ const PRIVATE_IPV4_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x7f000000, 0x7fffffff],
 ];
 
-function ipv4ToUint32(address: string): number | null {
-  if (net.isIP(address) !== 4) return null;
-  return address.split('.').reduce((acc, octet) => acc * 256 + Number.parseInt(octet, 10), 0) >>> 0;
-}
-
 export function isPrivateIpv4(address: string): boolean {
-  const value = ipv4ToUint32(address);
+  const value = ipv4ToInt(address);
   if (value === null) return false;
   return PRIVATE_IPV4_RANGES.some(([lo, hi]) => value >= lo && value <= hi);
 }

@@ -82,7 +82,7 @@ const HOSTNAME_RE = /^[a-zA-Z0-9.-]+$/;
 
 const PACKET_RE = /(\d+) packets transmitted, (\d+) (?:packets )?received(?:, \+(\d+) errors)?, ([\d.]+)% packet loss/m;
 
-const RTT_RE = /(?:rtt|round-trip) min\/avg\/max\/(?:mdev|stddev) = ([\d.]+)\/([\d.]+)\/([\d.]+)\/([\d.]+) ms/m;
+const RTT_RE = /(?:rtt|round-trip) min\/avg\/max\/(?:mdev|stddev|std-dev) = ([\d.]+)\/([\d.]+)\/([\d.]+)\/([\d.]+) ms/m;
 
 const PER_PACKET_RTT_RE = /time=([\d.]+) ms/;
 

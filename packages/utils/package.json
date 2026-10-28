@@ -17,6 +17,13 @@
       "import": "./src/*.ts"
     }
   },
+  "typesVersions": {
+    "*": {
+      "feed-side": [
+        "./src/feed-side.ts"
+      ]
+    }
+  },
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",

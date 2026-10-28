@@ -1,12 +1,16 @@
 import { Injectable } from '@nestjs/common';
+import type { BgpPeerGroupListQuery, BgpPeerGroupListResponse } from '@repo/api-client';
 import { BgpPeerGroupPresenter } from './bgp-peer-group.presenter';
 import { BgpPeerGroupRecord, CreateBgpPeerGroupInput, UpdateBgpPeerGroupInput } from './bgp-peer-group.record';
 
 @Injectable()
 export class BgpPeerGroupService {
-  async list(search?: string) {
-    const records = await BgpPeerGroupRecord.list(search);
-    return records.map((r) => BgpPeerGroupPresenter.toResponse(r));
+  async list(query: BgpPeerGroupListQuery): Promise<BgpPeerGroupListResponse> {
+    const result = await BgpPeerGroupRecord.listPaginated(query);
+    return {
+      ...result,
+      data: result.data.map((r) => BgpPeerGroupPresenter.toResponse(r)),
+    };
   }
 
   async findById(id: string) {

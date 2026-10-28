@@ -1,7 +1,10 @@
+import { isPluginSagaName, type PluginSagaName } from '@hydrahost/plugin-sdk';
+import { LifecycleJobEventWarningSchema } from '@repo/api-client';
 import { z } from 'zod';
 
 export const sagaNames = [
   'benchmarks',
+  'inference_benchmarks',
   'provision',
   'deprovision',
   'commission',
@@ -21,6 +24,15 @@ export const sagaNames = [
 ] as const;
 
 export type SagaName = (typeof sagaNames)[number];
+
+export type BridgeSagaName = SagaName | PluginSagaName;
+
+export const sagaNameSchema = z.enum(sagaNames);
+
+export const pluginSagaNameSchema = z.custom<PluginSagaName>(
+  (value) => typeof value === 'string' && isPluginSagaName(value),
+  { message: 'Expected a plugin saga name matching plugin:<plugin id>:<saga name>' },
+);
 
 export const JOB_NAME = {
   SAGA_RUN: 'saga.run',
@@ -54,7 +66,7 @@ export function bridgeTimestampToDate(seconds: number): Date {
 
 export const sagaJobDataSchema = z.object({
   plan_id: z.string(),
-  saga_name: z.enum(sagaNames),
+  saga_name: z.union([sagaNameSchema, pluginSagaNameSchema]),
   payload: z.record(z.unknown()),
   device_id: z.string(),
 });
@@ -77,6 +89,23 @@ export const jobResultDataSchema = z.object({
   result: z.record(z.unknown()).nullable().optional(),
   error: z.object({ message: z.string() }).nullable().optional(),
   attempt: z.number().default(0),
+  deadline_at_ms: z
+    .number()
+    .int()
+    .nullable()
+    .optional()
+    .describe('Epoch milliseconds by which a running wait step must finish; absent from bridges that predate it'),
+  budget_ms: z
+    .number()
+    .int()
+    .nullable()
+    .optional()
+    .describe(
+      'Milliseconds the bridge budgeted for the step when it published deadline_at_ms; absent from bridges that predate it',
+    ),
+  warning: LifecycleJobEventWarningSchema.nullable()
+    .optional()
+    .describe('Non-fatal finding the bridge attached to the step; absent from bridges that predate it'),
   metadata: z.record(z.unknown()).nullable().optional(),
   timestamp: z.number().describe(BRIDGE_TIMESTAMP_UNIT),
 });

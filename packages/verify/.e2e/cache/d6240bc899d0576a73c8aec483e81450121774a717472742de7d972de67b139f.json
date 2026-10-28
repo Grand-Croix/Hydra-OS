@@ -1,0 +1,109 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-26T21:55:50.174Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "type",
+        "summary": "type \"{{param:/name}}\" into textbox \"Organization Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "Organization Name",
+          "placeholder": "Give a name to your organization"
+        },
+        "value": "{{param:/name}}"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Create Organization\"",
+        "target": {
+          "role": "button",
+          "name": "Create Organization"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/create-organization.e2e.ts::creating%20an%20organization%20makes%20the%20user%20its%20owner%20with%20a%20default%20project",
+      "targetId": "web",
+      "instructionDigest": "f72c77a2cec166c780a488c00151a731389c218a156dd8ca9ae383a7955ad1f6",
+      "paramsDigest": "fe0ec8977efb238a3e5162352b4795a58c1c48aba3db662213434916bb6b17cc",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=1.000, confidence 1.000).",
+    "startPath": "/onboarding/organization",
+    "endPath": "/deployments",
+    "endAnchors": [
+      {
+        "role": "link",
+        "name": "Dashboard"
+      },
+      {
+        "text": "Favorites"
+      },
+      {
+        "text": "Rentals"
+      },
+      {
+        "text": "Deployments"
+      },
+      {
+        "role": "button",
+        "name": "Pin Deployments"
+      },
+      {
+        "text": "Servers Available"
+      },
+      {
+        "role": "button",
+        "name": "Pin Servers Available"
+      },
+      {
+        "text": "Clusters Available"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "text": "Create Your Organization"
+      },
+      {
+        "text": "Start your own organization to begin using BoSS"
+      },
+      {
+        "text": "Organization Name"
+      },
+      {
+        "role": "textbox",
+        "name": "Organization Name",
+        "placeholder": "Give a name to your organization"
+      },
+      {
+        "role": "button",
+        "name": "Create Organization"
+      },
+      {
+        "role": "document",
+        "name": "BoSS"
+      }
+    ],
+    "endWaitMs": 11713,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "06121e2cd3beb839ecb92944cb196236ff7d9e37ba6afbee1dcc23b8015ebca5",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

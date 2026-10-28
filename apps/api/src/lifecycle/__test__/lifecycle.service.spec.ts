@@ -9,7 +9,6 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { BillingFrequency, JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
-import { ContractType, reservedRollingOnlyRejectionMessage } from '@repo/utils';
 import { TRANSITIONAL_SERVER_POWER_STATUSES } from '@repo/device-domain';
 import {
   LIFECYCLE_SCHEDULED_QUEUE,
@@ -18,6 +17,7 @@ import {
   POWER_WATCHDOG_JOB,
   START_LINKED_PROVISION_JOB,
 } from '@repo/lifecycle';
+import { ContractType, reservedRollingOnlyRejectionMessage } from '@repo/utils';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { GateUnavailableError, HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
 import { ReservationsService } from 'src/reservations/reservations.service';
@@ -113,7 +113,7 @@ describe('LifecycleService', () => {
   const reservationsService = { endReservation: vi.fn().mockResolvedValue(undefined) };
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
   const clusterNetwork = {
-    attach: vi.fn().mockResolvedValue(undefined),
+    attach: vi.fn().mockResolvedValue({ pendingReason: null }),
     detach: vi.fn().mockResolvedValue(undefined),
   };
   const scheduledQueue = { add: vi.fn().mockResolvedValue({ id: 'bull-1' }) };
@@ -797,7 +797,7 @@ describe('LifecycleService', () => {
     it('fails before dispatch when prepare does not return a deployment id', async () => {
       provisionOperation.createDeployment.mockResolvedValueOnce(undefined);
 
-      await expect(service.requestProvision(input)).rejects.toThrow('Missing deployment id for provision dispatch');
+      await expect(service.requestProvision(input)).rejects.toThrow('Missing deployment id for provision hold');
 
       expect(clusterNetwork.attach).not.toHaveBeenCalled();
       expect(provisionOperation.publish).not.toHaveBeenCalled();
@@ -859,10 +859,99 @@ describe('LifecycleService', () => {
           jobType: JobType.Provision,
           deploymentId: 'dep-1',
           reason: 'pending operator approval',
+          cause: 'gate',
         }),
       );
       expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
       expect(eventBus.emit).not.toHaveBeenCalledWith('provision.failed', expect.anything());
+      expect(clusterNetwork.attach).not.toHaveBeenCalled();
+    });
+
+    it('parks a provision in DEFERRED while the fabric apply is pending — the bridge never hears of it', async () => {
+      clusterNetwork.attach.mockResolvedValueOnce({
+        pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
+      });
+
+      const job = await service.requestProvision(provisionInput);
+
+      expect(job.data.phase).toBe(LifecycleJobPhase.DEFERRED);
+      expect(clusterNetwork.attach).toHaveBeenCalledWith('dep-1', 'device-1');
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.deferred',
+        expect.objectContaining({
+          jobId: 'job-1',
+          deploymentId: 'dep-1',
+          reason: 'waiting for the InfiniBand partition 0x1000 apply',
+          cause: 'fabric',
+        }),
+      );
+      expect(eventBus.emit).not.toHaveBeenCalledWith('provision.started', expect.anything());
+      expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
+    });
+
+    it('aborts the provision and compensates when the fabric refuses the host', async () => {
+      clusterNetwork.attach.mockRejectedValueOnce(new Error('host gpu-0001 has no InfiniBand GUIDs recorded'));
+
+      await expect(service.requestProvision(provisionInput)).rejects.toThrow('no InfiniBand GUIDs');
+
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'provision.failed',
+        expect.objectContaining({ jobId: 'job-1', deploymentId: 'dep-1', error: expect.stringContaining('GUIDs') }),
+      );
+      expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
+    });
+
+    it('resumeDeferred parks the job again while the fabric apply is still pending', async () => {
+      const job = deferredProvisionJob();
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      clusterNetwork.attach.mockResolvedValueOnce({
+        pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
+      });
+
+      await expect(service.resumeDeferred('job-1')).resolves.toBe(false);
+
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(job.data.phase).toBe(LifecycleJobPhase.DEFERRED);
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.deferred',
+        expect.objectContaining({ jobId: 'job-1', deploymentId: 'dep-1', cause: 'fabric' }),
+      );
+      expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
+    });
+
+    it('resumeDeferred releases the fabric when the hold loses its claim to a concurrent abort', async () => {
+      const job = deferredProvisionJob();
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      vi.spyOn(LifecycleJobRecord, 'claimTransition').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      clusterNetwork.attach.mockResolvedValueOnce({
+        pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
+      });
+
+      await expect(service.resumeDeferred('job-1')).resolves.toBe(false);
+
+      expect(clusterNetwork.detach).toHaveBeenCalledWith('dep-1', 'device-1');
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+    });
+
+    it('resumeDeferred aborts the job and compensates when the fabric refuses the host', async () => {
+      const job = deferredProvisionJob();
+      const deployment = { data: { reservationId: 'res-1', endDate: null, isLocked: false } };
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      vi.spyOn(DeploymentRecord, 'findOneUnscoped').mockResolvedValue(deployment);
+      clusterNetwork.attach.mockRejectedValueOnce(new Error('partition manager moved to netris'));
+
+      await expect(service.resumeDeferred('job-1')).rejects.toThrow('partition manager moved to netris');
+
+      expect(job.data.phase).toBe(LifecycleJobPhase.ABORTED);
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'provision.failed',
+        expect.objectContaining({ jobId: 'job-1', error: 'partition manager moved to netris' }),
+      );
     });
 
     it('resumeDeferred replays dispatch (gate NOT re-run) and emits lifecycle.dispatched', async () => {
@@ -1487,6 +1576,76 @@ describe('LifecycleService', () => {
       expect(eventBus.emit).toHaveBeenCalledWith(
         'lifecycle.dispatched',
         expect.objectContaining({ jobType: JobType.Provision, deploymentId: 'dep-1' }),
+      );
+    });
+
+    it('parks a linked provision in DEFERRED while the fabric apply is pending and keeps its claim', async () => {
+      const job = parkedJob(LifecycleJobPhase.REQUESTED);
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      clusterNetwork.attach.mockResolvedValueOnce({
+        pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
+      });
+
+      await service.startLinkedProvision('incoming-1');
+
+      expect(provisionOperation.createDeployment).toHaveBeenCalled();
+      expect(clusterNetwork.attach).toHaveBeenCalledWith('dep-1', request.deviceId);
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(job.data.phase).toBe(LifecycleJobPhase.DEFERRED);
+      expect(client.interruptibleClaim.update).not.toHaveBeenCalled();
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.deferred',
+        expect.objectContaining({
+          jobId: 'incoming-1',
+          deploymentId: 'dep-1',
+          reason: 'waiting for the InfiniBand partition 0x1000 apply',
+          cause: 'fabric',
+        }),
+      );
+      expect(eventBus.emit).not.toHaveBeenCalledWith('provision.started', expect.anything());
+    });
+
+    it('releases the fabric when the hold loses its claim to a concurrent abort', async () => {
+      const job = parkedJob(LifecycleJobPhase.REQUESTED);
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      vi.spyOn(LifecycleJobRecord, 'claimTransition').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      clusterNetwork.attach.mockResolvedValueOnce({
+        pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
+      });
+
+      await service.startLinkedProvision('incoming-1');
+
+      expect(clusterNetwork.detach).toHaveBeenCalledWith('dep-1', request.deviceId);
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.deferred', expect.anything());
+    });
+
+    it('rethrows (no abort) on a transient fabric attach failure, keeping the claim', async () => {
+      const job = parkedJob(LifecycleJobPhase.REQUESTED);
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      clusterNetwork.attach.mockRejectedValueOnce(new Error('plugin db unreachable'));
+
+      await expect(service.startLinkedProvision('incoming-1')).rejects.toThrow('plugin db unreachable');
+
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(client.interruptibleClaim.delete).not.toHaveBeenCalled();
+      expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
+    });
+
+    it('aborts the job and releases the claim when the fabric refuses the host for good', async () => {
+      const job = parkedJob(LifecycleJobPhase.REQUESTED);
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      clusterNetwork.attach.mockRejectedValueOnce(new NotFoundException('No deployment dep-1 found'));
+
+      await expect(service.startLinkedProvision('incoming-1')).resolves.toBeUndefined();
+
+      expect(job.data.phase).toBe(LifecycleJobPhase.ABORTED);
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(client.interruptibleClaim.delete).toHaveBeenCalledWith({ where: { id: 'claim-1' } });
+      expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'provision.failed',
+        expect.objectContaining({ jobId: 'incoming-1', deploymentId: 'dep-1' }),
       );
     });
 

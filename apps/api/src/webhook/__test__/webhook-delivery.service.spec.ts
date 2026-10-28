@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DeliveryStatus, WebhookEventType } from '@repo/database';
 import { AxiosResponse } from 'axios';
+import { createHmac } from 'node:crypto';
 import { of, throwError } from 'rxjs';
 import { createLoggerProvidersForTest } from 'src/common/logger-test-utils';
 import { Mock, vi } from 'vitest';
@@ -175,6 +176,68 @@ describe('WebhookDeliveryService', () => {
       );
       expect(mockDeliveryRepo.updateToSuccess).toHaveBeenCalledWith('delivery-123', successResponse);
       expect(mockWebhookService.resetFailureCount).toHaveBeenCalledWith(mockWebhook.id);
+    });
+
+    it('signs the payload the way the create dialog tells customers to verify it', async () => {
+      const successResponse: AxiosResponse = {
+        data: { success: true },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config: {} as any,
+      };
+      mockDeliveryRepo.findById.mockResolvedValue({
+        ...mockPendingWebhookDelivery,
+        webhook: mockWebhook,
+      });
+      mockDeliveryRepo.incrementAttempts.mockResolvedValue(1);
+      mockHttpService.post.mockReturnValue(of(successResponse));
+
+      await service.attemptDelivery('delivery-123');
+
+      const [, , options] = mockHttpService.post.mock.calls[0];
+      const expected = createHmac('sha256', mockWebhook.secret)
+        .update(JSON.stringify(mockPendingWebhookDelivery.payload), 'utf8')
+        .digest('hex');
+      expect(options?.headers).toMatchObject({ 'X-Webhook-Signature': `sha256=${expected}` });
+    });
+
+    it('records the delivery without a request in sandbox mode', async () => {
+      vi.stubEnv('BROKKR_SANDBOX', 'true');
+      mockDeliveryRepo.findById.mockResolvedValue({
+        ...mockPendingWebhookDelivery,
+        webhook: mockWebhook,
+      });
+      mockDeliveryRepo.incrementAttempts.mockResolvedValue(1);
+
+      await service.attemptDelivery('delivery-123');
+
+      vi.unstubAllEnvs();
+      expect(mockHttpService.post).not.toHaveBeenCalled();
+      expect(mockDeliveryRepo.updateToSuccess).toHaveBeenCalledWith(
+        'delivery-123',
+        expect.objectContaining({ status: 202 }),
+      );
+      expect(mockWebhookService.resetFailureCount).toHaveBeenCalledWith(mockWebhook.id);
+    });
+
+    it('records the delivery in sandbox mode even when the endpoint fails the SSRF guard', async () => {
+      vi.stubEnv('BROKKR_SANDBOX', 'true');
+      vi.mocked(assertSafeDeliveryUrl).mockRejectedValue(new BadRequestException('private address'));
+      mockDeliveryRepo.findById.mockResolvedValue({
+        ...mockPendingWebhookDelivery,
+        webhook: mockWebhook,
+      });
+      mockDeliveryRepo.incrementAttempts.mockResolvedValue(1);
+
+      await service.attemptDelivery('delivery-123');
+
+      vi.unstubAllEnvs();
+      expect(mockHttpService.post).not.toHaveBeenCalled();
+      expect(mockDeliveryRepo.updateToSuccess).toHaveBeenCalledWith(
+        'delivery-123',
+        expect.objectContaining({ status: 202 }),
+      );
     });
 
     it('should handle HTTP error response', async () => {
@@ -466,16 +529,16 @@ describe('WebhookDeliveryService', () => {
 
       mockDeliveryRepo.getDeliveryDetails.mockResolvedValue(deliveryWithWebhook);
 
-      const result = await service.getDeliveryDetails('delivery-123');
+      const result = await service.getDeliveryDetails('delivery-123', 'org-1');
 
       expect(result).toEqual(deliveryWithWebhook);
-      expect(mockDeliveryRepo.getDeliveryDetails).toHaveBeenCalledWith('delivery-123');
+      expect(mockDeliveryRepo.getDeliveryDetails).toHaveBeenCalledWith('delivery-123', 'org-1');
     });
 
     it('should throw NotFoundException when delivery not found', async () => {
       mockDeliveryRepo.getDeliveryDetails.mockResolvedValue(null);
 
-      await expect(service.getDeliveryDetails('delivery-123')).rejects.toThrow(NotFoundException);
+      await expect(service.getDeliveryDetails('delivery-123', 'org-1')).rejects.toThrow(NotFoundException);
     });
   });
 

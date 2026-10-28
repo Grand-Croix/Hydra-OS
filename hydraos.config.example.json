@@ -1,0 +1,9 @@
+{
+  "plugins": [
+    {
+      "package": "@example/brokkr-plugin-foo",
+      "enabled": true,
+      "settings": {}
+    }
+  ]
+}

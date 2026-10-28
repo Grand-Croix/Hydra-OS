@@ -1,4 +1,4 @@
-import { UserProfileSchema } from '../users';
+import { UpdateUserRequestSchema, UserProfileSchema } from '../users';
 
 describe('UserProfileSchema', () => {
   const INTERNAL_FIELDS = [
@@ -52,5 +52,27 @@ describe('UserProfileSchema', () => {
     };
     expect(UserProfileSchema.safeParse({ ...base, email: 'a@b.com' }).success).toBe(true);
     expect(UserProfileSchema.safeParse({ ...base, email: 'not-an-email' }).success).toBe(false);
+  });
+});
+
+describe('UpdateUserRequestSchema', () => {
+  it('trims the names it accepts', () => {
+    expect(UpdateUserRequestSchema.parse({ firstName: '  Ada ', lastName: ' Lovelace' })).toEqual({
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    });
+  });
+
+  it.each(['', '   '])('rejects a first or last name of %j', (blank) => {
+    expect(UpdateUserRequestSchema.safeParse({ firstName: blank }).error?.issues[0]?.message).toBe(
+      'First name is required',
+    );
+    expect(UpdateUserRequestSchema.safeParse({ lastName: blank }).error?.issues[0]?.message).toBe(
+      'Last name is required',
+    );
+  });
+
+  it('leaves out a name that is not sent', () => {
+    expect(UpdateUserRequestSchema.parse({ lastName: 'Lovelace' })).toEqual({ lastName: 'Lovelace' });
   });
 });

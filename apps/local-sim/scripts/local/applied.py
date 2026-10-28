@@ -19,7 +19,7 @@ from local.config import get_settings
 from local.derived import effective_bmc_ip, effective_node_ip
 from local.host_os import HostOS
 from local.logger import log
-from local.schema import BareMetalNodeResolved, Fleet, Node
+from local.schema import BareMetalNodeResolved, Fleet, Node, is_seeded_in_hub
 
 SCHEMA_VERSION = 1
 APPLY_HINT_CLI = "run `task sim:fleet:apply`"
@@ -58,6 +58,10 @@ class AppliedNode(_Envelope):
 
     @classmethod
     def from_record(cls, rec: dict[str, Any]) -> Self:
+        # a manifest written before `seed` existed carries only the alias; derive the mode from it so
+        # the field's arrival does not read as drift on every node
+        if "seed" not in rec:
+            rec = {**rec, "seed": "server" if rec.get("seed_as_server", True) else "commissioning"}
         return cls(
             name=rec["name"],
             zone=rec.get("zone", ""),
@@ -70,6 +74,12 @@ class AppliedNode(_Envelope):
     def model_dump_node(self) -> dict[str, Any]:
         """On-wire node = the snake payload itself (round-trips via from_record)."""
         return self.fields
+
+    @property
+    def seeded_in_hub(self) -> bool:
+        """The applied-side twin of ``Node.seeded_in_hub``: a ``seed: none`` node is defined powered off
+        and left for the hub to discover, so ``shut off`` is its healthy state."""
+        return is_seeded_in_hub(self.fields.get("seed", "server"))
 
 
 class AppliedBmNode(_Envelope):

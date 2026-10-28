@@ -1,7 +1,7 @@
 import type { Queue } from 'bullmq';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { ConnectionRegistry } from '../../../agent/connection-registry/connection-registry.service';
+import { ConnectionRegistry } from '@repo/agent-channel-server';
 import { BrokkrLiveReadinessService } from '../../../brokkr-live/brokkr-live-readiness.service';
 import { BullmqSupervisorService, type SupervisedWorker } from '../../../bullmq/bullmq-supervisor.service';
 import { getShutdownSignal, setShutdownSignal, ShutdownRequested } from '../shutdown-signal';

@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormSelect } from '@repo/ui/form/form-select';
+import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { Plus, Trash2 } from 'lucide-react';
@@ -12,11 +13,11 @@ import { useEffect } from 'react';
 import { useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import { PrefixRoleCombobox, VrfCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
+import { PrefixRoleCombobox, VlanCombobox, VrfCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
 import { PrefixDhcpConfigCard } from '~/components/prefix-dhcp-config-card';
 import { PrefixDnsConfigCard } from '~/components/prefix-dns-config-card';
 import { tsr } from '~/lib/api';
-import { VRRP_QUERY_KEY } from '~/routes/_app/dcim/zones/$zoneId/index';
+import { VRRP_QUERY_KEY } from '~/routes/_app/dcim/zones/$zoneId/network';
 
 const statusOptions = [
   { label: 'Active', value: 'ACTIVE' },
@@ -37,13 +38,14 @@ const roleOptions = [
 
 const editPrefixSchema = z.object({
   status: PrefixStatusSchema,
-  isPool: z.boolean(),
   role: IpamRoleSchema.or(z.literal('')),
   zoneId: z.string(),
   vrfId: z.string(),
   prefixRoleId: z.string(),
   gatewayIpId: z.string(),
+  vlanId: z.string(),
   enableVlanTag: z.boolean(),
+  description: z.string(),
 });
 
 type EditPrefixFormData = z.infer<typeof editPrefixSchema>;
@@ -92,24 +94,20 @@ function EditPrefixPage() {
 
   const prefix = data?.status === 200 ? data.body : null;
 
-  const { data: zoneData } = tsr.getZoneById.useQuery({
-    queryKey: ['zone', prefix?.zoneId],
-    queryData: { params: { zoneId: prefix?.zoneId ?? '' } },
-    enabled: !!prefix?.zoneId,
-  });
-  const zoneSeed = zoneData?.status === 200 ? { value: zoneData.body.id, label: zoneData.body.name } : undefined;
+  const zoneSeed = prefix?.zone ? { value: prefix.zone.id, label: prefix.zone.name } : undefined;
 
   const { control, handleSubmit, reset } = useForm<EditPrefixFormData>({
     resolver: zodResolver(editPrefixSchema),
     defaultValues: {
       status: 'ACTIVE',
-      isPool: false,
       role: '',
       zoneId: '',
       vrfId: '',
       prefixRoleId: '',
       gatewayIpId: '',
+      vlanId: '',
       enableVlanTag: false,
+      description: '',
     },
   });
 
@@ -117,13 +115,14 @@ function EditPrefixPage() {
     if (prefix) {
       reset({
         status: prefix.status,
-        isPool: prefix.isPool,
         role: prefix.role ?? '',
         zoneId: prefix.zoneId ?? '',
         vrfId: prefix.vrfId ?? '',
         prefixRoleId: prefix.prefixRoleId ?? '',
         gatewayIpId: prefix.gatewayIpId ?? '',
+        vlanId: prefix.vlanId ?? '',
         enableVlanTag: prefix.enableVlanTag,
+        description: prefix.description ?? '',
       });
     }
   }, [prefix, reset]);
@@ -159,13 +158,14 @@ function EditPrefixPage() {
       params: { id: prefixId },
       body: {
         status: formData.status,
-        isPool: formData.isPool,
         role: formData.role === '' ? null : formData.role,
         zoneId: newZoneId,
         vrfId: formData.vrfId === '' ? null : formData.vrfId,
         prefixRoleId: formData.prefixRoleId === '' ? null : formData.prefixRoleId,
         gatewayIpId: gateway.gatewayIpId,
+        vlanId: formData.vlanId === '' ? null : formData.vlanId,
         enableVlanTag: formData.enableVlanTag,
+        description: formData.description || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['prefixes'] });
@@ -206,8 +206,23 @@ function EditPrefixPage() {
               seedOption={zoneSeed}
               description="Assigning a zone lets this subnet advertise a VRRP floating IP to that zone's bridges."
             />
-            <VrfCombobox control={control} name="vrfId" />
-            <PrefixRoleCombobox control={control} name="prefixRoleId" />
+            <VrfCombobox
+              control={control}
+              name="vrfId"
+              seedOption={prefix.vrf ? { value: prefix.vrf.id, label: prefix.vrf.name } : undefined}
+            />
+            <PrefixRoleCombobox
+              control={control}
+              name="prefixRoleId"
+              seedOption={
+                prefix.prefixRole ? { value: prefix.prefixRole.id, label: prefix.prefixRole.name } : undefined
+              }
+            />
+            <VlanCombobox
+              control={control}
+              name="vlanId"
+              seedOption={prefix.vlan ? { value: prefix.vlan.id, label: prefix.vlan.name } : undefined}
+            />
             <FormSelect
               control={control}
               name="gatewayIpId"
@@ -222,12 +237,7 @@ function EditPrefixPage() {
               label="Always VLAN-tag"
               description="VLAN-tag IPs in this prefix in rendered netplan regardless of device role"
             />
-            <FormCheckbox
-              control={control}
-              name="isPool"
-              label="Is Pool"
-              description="Mark this prefix as an IP pool for automatic allocation"
-            />
+            <FormTextarea control={control} name="description" label="Description" />
             <div className="flex gap-2 pt-2">
               <Button type="submit" disabled={updateMutation.isPending || validateGatewayMutation.isPending}>
                 {updateMutation.isPending || validateGatewayMutation.isPending ? 'Saving...' : 'Save Changes'}

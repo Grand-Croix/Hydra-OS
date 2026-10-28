@@ -1,14 +1,18 @@
 import { PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Deployment, DeploymentLifecycleActionType } from '@repo/database';
+import { Deployment, DeploymentLifecycleActionType, JobType } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { EmailService } from 'src/email/email.service';
 import { LoggerService } from 'src/logger/logger.service';
+import type { TransitionCause } from '../device-status-effects/transition-cause';
 import { StatusTransitionType } from '../device-status-effects/transitions';
 import { DeviceNotificationsRepository } from './device-notifications.repository';
 import { DeviceWithSupplierAndDeployment, SupplierWithMembersAndUsers } from './device-notifications.types';
+
+/** What the status-effects queue captured when the transition was written. */
+type TransitionContext = { cause: TransitionCause | null; occurredAt: Date | null };
 
 @Injectable()
 export class DeviceNotificationsService {
@@ -27,7 +31,11 @@ export class DeviceNotificationsService {
     this.hydraHostEnv = this.configService.get<string>('HH_ENV') ?? 'local';
   }
 
-  async handleStatusTransitionNotification(statusTransition: StatusTransitionType, deviceId: string) {
+  async handleStatusTransitionNotification(
+    statusTransition: StatusTransitionType,
+    deviceId: string,
+    context: TransitionContext = { cause: null, occurredAt: null },
+  ) {
     if (this.hydraHostEnv !== 'prod') {
       return;
     }
@@ -38,7 +46,7 @@ export class DeviceNotificationsService {
       case StatusTransitionType.ProvisionSuccess:
         return this.sendDeviceProvisionSuccessEmail(deviceId);
       case StatusTransitionType.FailedStatus:
-        return this.handleDeviceFailure(deviceId);
+        return this.handleDeviceFailure(deviceId, context);
       default:
         return;
     }
@@ -93,7 +101,10 @@ export class DeviceNotificationsService {
     });
   }
 
-  async handleDeviceFailure(deviceId: string) {
+  async handleDeviceFailure(
+    deviceId: string,
+    { cause, occurredAt }: TransitionContext = { cause: null, occurredAt: null },
+  ) {
     try {
       const deviceAndSupplier = await this.deviceNotificationsRepo.getDeviceWithSupplierAndDeployment(deviceId);
 
@@ -105,10 +116,25 @@ export class DeviceNotificationsService {
       const activeDeployment = deviceAndSupplier.device.deployments[0] ?? null;
       const primaryIp = this.getPrimaryIp(deviceAndSupplier);
 
+      // Attribution comes only from the cause stamped at write time; without one (or if the lookup fails) the event
+      // still goes out as status_failed rather than guessing from mutable device state.
+      const failureJob = cause
+        ? await this.deviceNotificationsRepo.getFailureJob(cause.jobId).catch((error: unknown) => {
+            this.logger.warn(
+              `Could not resolve failure job ${cause.jobId} for device ${deviceId}; emitting status_failed: ${getErrorMessage(error)}`,
+            );
+            return null;
+          })
+        : null;
+
       this.eventBus.emit('device.failed', {
         deviceId,
         deviceName: deviceAndSupplier.device.name,
         primaryIp: primaryIp === 'N/A' ? null : primaryIp,
+        failureClass: failureJob ? this.mapJobTypeToFailureClass(failureJob.jobType) : 'status_failed',
+        lifecycleJobId: failureJob?.isLifecycle && cause ? cause.jobId : null,
+        errorSummary: failureJob?.error ? failureJob.error.slice(0, 300) : null,
+        occurredAt: occurredAt ?? new Date(),
         deployment: activeDeployment
           ? {
               id: activeDeployment.id,
@@ -126,6 +152,35 @@ export class DeviceNotificationsService {
       this.logger.log(`Emitted device.failed for device: ${deviceId}`);
     } catch (error) {
       this.logger.error(`Failed to handle device failure for device ${deviceId}`, getErrorMessage(error));
+    }
+  }
+
+  private mapJobTypeToFailureClass(
+    jobType: JobType,
+  ): 'provision_failed' | 'deprovision_failed' | 'commission_failed' | 'status_failed' {
+    switch (jobType) {
+      case JobType.Provision:
+      case JobType.Reprovision:
+        return 'provision_failed';
+      case JobType.Deprovision:
+        return 'deprovision_failed';
+      case JobType.Commission:
+        return 'commission_failed';
+      case JobType.Reboot:
+      case JobType.PowerOn:
+      case JobType.PowerOff:
+      case JobType.Interrupted:
+      case JobType.Decommission:
+      case JobType.InventoryCollection:
+      case JobType.Benchmarks:
+      case JobType.InferenceBenchmarks:
+      case JobType.Enrichment:
+        return 'status_failed';
+      default: {
+        // Compile error here means a new JobType needs a failure class.
+        const unhandled: never = jobType;
+        return unhandled;
+      }
     }
   }
 

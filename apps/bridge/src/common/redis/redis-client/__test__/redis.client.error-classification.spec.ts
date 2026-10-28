@@ -19,6 +19,7 @@ const CONFIG: RedisConfig = {
   socketConnectTimeout: 5,
   retryOnError: true,
   maxConnections: 50,
+  scanCount: 100,
   encryptionKey: 'wmjZhYLXlEQTYtwCVFNg1Q4k+5yQEQHLa87eDmf0Tmo=',
   ttls: {
     deviceNetplan: 120,

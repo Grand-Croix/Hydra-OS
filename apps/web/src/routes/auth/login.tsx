@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { signIn, useSession } from '@repo/auth/client';
+import { emailOtp, signIn, useSession } from '@repo/auth/client';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
@@ -32,7 +32,7 @@ export const Route = createFileRoute('/auth/login')({
   validateSearch: searchSchema,
 });
 
-function LoginPage() {
+export function LoginPage() {
   const navigate = useNavigate();
   const { data: session } = useSession();
   const { redirect } = useSearch({ from: '/auth/login' });
@@ -52,18 +52,34 @@ function LoginPage() {
       });
 
       if (response.error) {
+        // Recover an account that signed up but never verified: resend the code and route to
+        // verification instead of dead-ending on a login error. The resend page can re-send if this fails.
+        if (response.error.code === 'EMAIL_NOT_VERIFIED') {
+          await emailOtp.sendVerificationOtp({ email: data.email, type: 'email-verification' }).catch(() => undefined);
+          return { needsVerification: true as const, email: data.email };
+        }
         throw new Error(response.error.message || 'Invalid email or password');
       }
 
-      return response.data;
+      return { needsVerification: false as const };
     },
   });
 
   useEffect(() => {
-    if (loginMutation.isSuccess && session) {
+    const result = loginMutation.data;
+    if (!result) return;
+    if (result.needsVerification) {
+      navigate({
+        to: '/auth/verify-email',
+        search: safeRedirect ? { redirect: safeRedirect } : {},
+        state: (prev) => ({ ...prev, email: result.email }),
+      });
+      return;
+    }
+    if (session) {
       navigate({ to: redirectTo });
     }
-  }, [loginMutation.isSuccess, session, navigate, redirectTo]);
+  }, [loginMutation.data, session, navigate, redirectTo, safeRedirect]);
 
   if (!loginMutation.isSuccess && session) {
     return <Navigate to={redirectTo} />;

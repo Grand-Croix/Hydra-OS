@@ -7,6 +7,8 @@ export const deviceRecordSchema = z.object({
   role: z.string().nullish(),
   installed_os: z.string().nullish(),
   rescue_os: z.string().nullish(),
+  live_os: z.string().nullish(),
+  live_os_source: z.string().nullish(),
   platform_tags: z.array(z.string()).default([]),
   device_type: z.string().nullish(),
   netplan: z.string().nullish(),

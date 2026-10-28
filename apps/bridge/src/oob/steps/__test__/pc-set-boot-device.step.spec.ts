@@ -36,6 +36,7 @@ function makeStep() {
       setBootDevice,
       verifyBootDevice: vi.fn(),
       powerOn: vi.fn(),
+      powerStatus: vi.fn(),
       verifyPowerOn: vi.fn(),
       verifyBmcRecovery: vi.fn(),
     }),

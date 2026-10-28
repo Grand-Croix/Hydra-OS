@@ -1,19 +1,20 @@
 import { Module, type DynamicModule, type Provider } from '@nestjs/common';
 
 import { ContextLogger, type LoggerLike } from '../../logger/logger.service';
+import type { TelegrafManagerPublisherConfig } from '../monitoring.config';
 
-import type { TelegrafConfigWriterConfig } from './telegraf-config-writer.service';
-import { TelegrafConfigWriterService } from './telegraf-config-writer.service';
+import { OwnedDevicesResolverService } from './owned-devices-resolver.service';
 import type {
   ActiveDevicesPort,
   BmcCredentialsLookupPort,
   BridgePartitionerPort,
   InfraTargetsPort,
   PduVendorClassifierPort,
+  SensorDemotionPort,
   TelegrafConfigWriterLogger,
 } from './telegraf-config-writer.types';
+import { TelegrafManagerPublisherService } from './telegraf-manager-publisher.service';
 import {
-  TELEGRAF_CONFIG_WRITER,
   TELEGRAF_CREDS_LOOKUP,
   TELEGRAF_PARTITIONER,
   TELEGRAF_PARTITIONER_INSTALLER,
@@ -22,7 +23,6 @@ import {
   TELEGRAF_RUNTIME_LOGGER,
   TelegrafRuntimeService,
   type TelegrafBmcCredentialsLookupLike,
-  type TelegrafConfigWriterLike,
   type TelegrafPartitionerInstaller,
   type TelegrafPartitionerLike,
   type TelegrafRuntimeConfig,
@@ -33,9 +33,9 @@ export const TELEGRAF_BMC_CREDENTIALS_LOOKUP = Symbol('TELEGRAF_BMC_CREDENTIALS_
 export const TELEGRAF_ACTIVE_DEVICES = Symbol('TELEGRAF_ACTIVE_DEVICES');
 export const TELEGRAF_INFRA_TARGETS = Symbol('TELEGRAF_INFRA_TARGETS');
 export const TELEGRAF_PDU_CLASSIFIER = Symbol('TELEGRAF_PDU_CLASSIFIER');
-export const TELEGRAF_WRITER_CONFIG = Symbol('TELEGRAF_WRITER_CONFIG');
 export const TELEGRAF_WRITER_LOGGER = Symbol('TELEGRAF_WRITER_LOGGER');
 export const TELEGRAF_WRITER_JOB_ID = Symbol('TELEGRAF_WRITER_JOB_ID');
+export const TELEGRAF_SENSOR_DEMOTION = Symbol('TELEGRAF_SENSOR_DEMOTION');
 
 export interface TelegrafModuleOptions {
   partitioner: BridgePartitionerPort & TelegrafPartitionerLike;
@@ -43,8 +43,9 @@ export interface TelegrafModuleOptions {
   activeDevices: ActiveDevicesPort;
   infraTargets: InfraTargetsPort;
   pduClassifier: PduVendorClassifierPort;
-  writerConfig: TelegrafConfigWriterConfig;
+  sensorDemotion?: SensorDemotionPort;
   runtimeConfig: TelegrafRuntimeConfig;
+  publisherConfig: TelegrafManagerPublisherConfig;
   writerLogger?: TelegrafConfigWriterLogger;
   runtimeLogger?: LoggerLike;
   jobId?: string;
@@ -60,7 +61,7 @@ export class TelegrafModule {
       { provide: TELEGRAF_ACTIVE_DEVICES, useValue: options.activeDevices },
       { provide: TELEGRAF_INFRA_TARGETS, useValue: options.infraTargets },
       { provide: TELEGRAF_PDU_CLASSIFIER, useValue: options.pduClassifier },
-      { provide: TELEGRAF_WRITER_CONFIG, useValue: options.writerConfig },
+      { provide: TELEGRAF_SENSOR_DEMOTION, useValue: options.sensorDemotion ?? null },
       {
         provide: TELEGRAF_WRITER_LOGGER,
         useFactory: (defaultLogger: ContextLogger) => options.writerLogger ?? defaultLogger,
@@ -77,26 +78,26 @@ export class TelegrafModule {
         useValue: options.installPartitioner ?? null,
       },
       {
-        provide: TelegrafConfigWriterService,
+        provide: OwnedDevicesResolverService,
         useFactory: (
           partitioner: BridgePartitionerPort,
           credsLookup: BmcCredentialsLookupPort,
           activeDevices: ActiveDevicesPort,
           infraTargets: InfraTargetsPort,
           pduClassifier: PduVendorClassifierPort,
-          config: TelegrafConfigWriterConfig,
           logger: TelegrafConfigWriterLogger,
           jobId: string,
-        ): TelegrafConfigWriterService =>
-          new TelegrafConfigWriterService(
+          sensorDemotion: SensorDemotionPort | null,
+        ): OwnedDevicesResolverService =>
+          new OwnedDevicesResolverService(
             partitioner,
             credsLookup,
             activeDevices,
             infraTargets,
             pduClassifier,
-            config,
             logger,
             jobId,
+            sensorDemotion ?? undefined,
           ),
         inject: [
           TELEGRAF_BRIDGE_PARTITIONER,
@@ -104,14 +105,20 @@ export class TelegrafModule {
           TELEGRAF_ACTIVE_DEVICES,
           TELEGRAF_INFRA_TARGETS,
           TELEGRAF_PDU_CLASSIFIER,
-          TELEGRAF_WRITER_CONFIG,
           TELEGRAF_WRITER_LOGGER,
           TELEGRAF_WRITER_JOB_ID,
+          TELEGRAF_SENSOR_DEMOTION,
         ],
       },
       {
-        provide: TELEGRAF_CONFIG_WRITER,
-        useExisting: TelegrafConfigWriterService,
+        provide: TelegrafManagerPublisherService,
+        useFactory: (
+          resolver: OwnedDevicesResolverService,
+          logger: TelegrafConfigWriterLogger,
+          jobId: string,
+        ): TelegrafManagerPublisherService =>
+          new TelegrafManagerPublisherService(resolver, options.publisherConfig, logger, jobId),
+        inject: [OwnedDevicesResolverService, TELEGRAF_WRITER_LOGGER, TELEGRAF_WRITER_JOB_ID],
       },
       TelegrafRuntimeService,
     ];
@@ -119,7 +126,7 @@ export class TelegrafModule {
     return {
       module: TelegrafModule,
       providers,
-      exports: [TelegrafConfigWriterService, TelegrafRuntimeService, TELEGRAF_CONFIG_WRITER],
+      exports: [TelegrafRuntimeService, OwnedDevicesResolverService],
     };
   }
 }
@@ -131,8 +138,6 @@ export type {
   InfraTargetsPort,
   PduVendorClassifierPort,
   TelegrafBmcCredentialsLookupLike,
-  TelegrafConfigWriterConfig,
-  TelegrafConfigWriterLike,
   TelegrafConfigWriterLogger,
   TelegrafPartitionerInstaller,
   TelegrafPartitionerLike,
@@ -140,7 +145,6 @@ export type {
 };
 
 export {
-  TELEGRAF_CONFIG_WRITER,
   TELEGRAF_CREDS_LOOKUP,
   TELEGRAF_PARTITIONER,
   TELEGRAF_PARTITIONER_INSTALLER,

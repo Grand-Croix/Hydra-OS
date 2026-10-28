@@ -1,0 +1,18 @@
+{
+  "extends": "@repo/typescript-config/nestjs.json",
+  "compilerOptions": {
+    "outDir": "./dist/cjs",
+    "rootDir": ".",
+    "composite": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "tsBuildInfoFile": "./tsconfig.backend.tsbuildinfo",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    // Re-enable over nestjs.json's relaxation: zod inference collapses every
+    // object property to optional without it, which breaks the contract types
+    // consumed by required-prop component APIs (e.g. FormSelect options).
+    "strictNullChecks": true
+  },
+  "include": ["plugin.ts", "contract.ts", "schemas.ts", "backend/**/*.ts"],
+  "exclude": ["node_modules", "dist", "database"]
+}

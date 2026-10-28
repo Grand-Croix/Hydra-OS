@@ -56,6 +56,8 @@ let
   # (dotenv stores HUB_REPO_PATH verbatim). No `set -e`: the report runs every check.
   checkScript = ''
     set -u
+    export REAP_LSOF="${lsofBin}"
+    . "${config.devenv.root}/devenv/lib/reap-stale.sh"
     expand() { local v="$1"; v="''${v/#\~/$HOME}"; v="''${v/#\$HOME/$HOME}"; printf '%s' "$v"; }
     gate="''${BROKK_PREFLIGHT_GATE:-}"
     fail=0; warned=0; stale=0
@@ -77,45 +79,34 @@ let
     }
     check_repo hub HUB_REPO_PATH "''${HUB_REPO_PATH:-}"
 
-    # SIGTERM is caught + hung by a wedged NestJS prod build's shutdown hook, so a plain
-    # `kill` can report success while the process lives on — escalate to SIGKILL + verify.
-    reap_process() {
-      local pid="$1" desc="$2"
-      kill "$pid" 2>/dev/null
-      for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
-      kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
-      if kill -0 "$pid" 2>/dev/null; then
-        echo "⚠ $desc survived SIGKILL — still alive"
-        warned=$((warned+1))
-      else
-        echo "✓ reaped $desc"
-      fi
-    }
-
     # orphaned `pnpm start:prod` / dist/main processes survive `task down` (reparented to PID 1)
     # and squat the app ports — the devenv hub then dies on EADDRINUSE and the spoke 404s every
     # initrd fetch. Catch the squatter here with the offending PID, not 8 min later at fleet:init.
     # Port list comes from ports.nix via the squatterPortSpecs splice — no literals here.
     check_port_squatters() {
-      local label port pid ppid cmd started
+      local label port pid pgid cmd started
       for spec in ${lib.concatStringsSep " " squatterPortSpecs}; do
         label="''${spec%%:*}"; port="''${spec##*:}"
         pid="$(${lsofBin} -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -1)"
         [ -z "$pid" ] && continue
-        ppid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+        pgid="$(proc_pgid "$pid")"
         cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
         started="$(ps -o lstart= -p "$pid" 2>/dev/null)"
-        # the exact orphan signature: a detached (PPID 1) prod build of the hub/spoke
-        if [ "$ppid" = "1" ] && printf '%s' "$cmd" | grep -qE 'apps/(api|bridge)/dist/main'; then
+        # the orphan signature: a hub/spoke prod build no process-compose supervises. A --watch
+        # orphan's listener has the watch parent as its parent, so PPID 1 never marks it.
+        if ! pc_ancestored "$pid" && printf '%s' "$cmd" | grep -qE 'apps/(api|bridge)/dist/main'; then
           # unambiguously brokkr-owned — auto-reap by default so a leftover from a prior session
           # never blocks `task up`. BROKK_NO_REAP=1 opts out (report + block, to inspect it first).
           if [ "''${BROKK_NO_REAP:-}" = "1" ]; then
             echo "✗ port $port held by orphaned $label (PID $pid, started $started)"
             echo "    $cmd"
-            echo "    reap it:  pkill -f 'apps/api/dist/main'   (or unset BROKK_NO_REAP to auto-reap)"
+            echo "    reap it:  kill -TERM -- -$pgid   (or unset BROKK_NO_REAP to auto-reap)"
             fail=$((fail+1))
+          elif kill_group "$pid" && [ -z "$(${lsofBin} -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null)" ]; then
+            echo "✓ reaped orphaned $label (PID $pid, group $pgid) on :$port"
           else
-            reap_process "$pid" "orphaned $label (PID $pid) on :$port"
+            echo "⚠ orphaned $label (PID $pid, group $pgid) on :$port survived a group kill — the port is still held"
+            warned=$((warned+1))
           fi
         else
           # a foreign listener we won't auto-kill — advise, don't block as a stale orphan
@@ -128,21 +119,23 @@ let
 
     # a bridge that completed its drain but never exited holds no listening socket, so the port
     # scan above cannot see it — yet it still holds Redis connections in the zone (leader-key
-    # contention, stale BullMQ consumption). Match on parentage + command instead of a port.
+    # contention, stale BullMQ consumption). Match on supervision + command instead of a port.
     # Unlike the port pass (whose port list is already slot-scoped), nothing here confines the
     # match to this stack, so scope it by checkout: the spoke execs a RELATIVE
     # `apps/bridge/dist/main.js` after cd'ing to $HUB_REPO_PATH, so cwd — not the command line —
     # is what tells this checkout's orphan apart from a sibling's. No checkout, no reaping.
     check_portless_orphans() {
-      local pid ppid cmd started cwd repo
+      local pid pgid cmd started cwd repo
       repo="$(expand "''${HUB_REPO_PATH:-}")"
       [ -n "$repo" ] || return 0
       repo="$(cd "$repo" 2>/dev/null && pwd -P)"
       [ -n "$repo" ] || return 0
       # process substitution, not a pipe: the loop must run in this shell to keep fail/warned.
-      while read -r pid ppid cmd; do
+      while read -r pid cmd; do
         [ -z "$pid" ] && continue
-        [ "$ppid" = "1" ] || continue
+        pc_ancestored "$pid" && continue
+        # an editor or shell whose argv names the build is unsupervised too, but it is not a bridge
+        case "$(proc_binary "$pid")" in node | MainThread) ;; *) continue ;; esac
         # already reported (and possibly reaped) by the port pass
         ${lsofBin} -nP -p "$pid" -a -iTCP -sTCP:LISTEN -t >/dev/null 2>&1 && continue
         # macOS has no /proc — lsof's cwd fd is the portable read
@@ -151,15 +144,19 @@ let
           continue
         fi
         started="$(ps -o lstart= -p "$pid" 2>/dev/null)"
+        pgid="$(proc_pgid "$pid")"
         if [ "''${BROKK_NO_REAP:-}" = "1" ]; then
           echo "✗ orphaned spoke with no listening port (PID $pid, started $started)"
           echo "    $cmd"
-          echo "    reap it:  kill -9 $pid   (or unset BROKK_NO_REAP to auto-reap)"
+          echo "    reap it:  kill -TERM -- -$pgid   (or unset BROKK_NO_REAP to auto-reap)"
           fail=$((fail+1))
+        elif kill_group "$pid"; then
+          echo "✓ reaped orphaned spoke (PID $pid, group $pgid, no listening port)"
         else
-          reap_process "$pid" "orphaned spoke (PID $pid, no listening port)"
+          echo "⚠ orphaned spoke (PID $pid, group $pgid, no listening port) survived a group kill — still alive"
+          warned=$((warned+1))
         fi
-      done < <(ps -A -o pid=,ppid=,command= 2>/dev/null | grep -E 'apps/bridge/dist/main' | grep -v grep)
+      done < <(ps -A -o pid=,command= 2>/dev/null | grep -E 'apps/bridge/dist/main' | grep -v grep)
     }
 
     # multi-stack: each registered slot's data plane is 192.168.(200+S).0/24 — warn when the

@@ -3,7 +3,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException, forwardRef 
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DeliveryStatus, Webhook, WebhookDelivery } from '@repo/database';
-import { truncateString } from '@repo/utils';
+import { hostOf, isSandbox, truncateString } from '@repo/utils';
 import { AxiosError } from 'axios';
 import * as crypto from 'crypto';
 import { firstValueFrom } from 'rxjs';
@@ -91,6 +91,15 @@ export class WebhookDeliveryService {
         [WebhookHeaders.TIMESTAMP]: new Date().toISOString(),
         [WebhookHeaders.USER_AGENT]: WebhookConfig.USER_AGENT,
       };
+
+      if (isSandbox(process.env)) {
+        await this.repo.updateToSuccess(deliveryId, { status: 202, data: { sandbox: 'outbound call blocked' } });
+        await this.webhookService.resetFailureCount(targetWebhook.id);
+        this.logger.warn(
+          `sandbox: webhook delivery ${delivery.id} recorded without a request to ${hostOf(targetWebhook.endpoint)}`,
+        );
+        return;
+      }
 
       // DNS-rebinding guard: pin the pre-validated IP into the agent so there is no TOCTOU window between check and connect
       const { address } = await assertSafeDeliveryUrl(targetWebhook.endpoint);
@@ -181,8 +190,8 @@ export class WebhookDeliveryService {
     }
   }
 
-  async getDeliveryDetails(deliveryId: string): Promise<WebhookDelivery> {
-    const delivery = await this.repo.getDeliveryDetails(deliveryId);
+  async getDeliveryDetails(deliveryId: string, organizationId: string): Promise<WebhookDelivery> {
+    const delivery = await this.repo.getDeliveryDetails(deliveryId, organizationId);
 
     if (!delivery) {
       throw new NotFoundException('Delivery not found');

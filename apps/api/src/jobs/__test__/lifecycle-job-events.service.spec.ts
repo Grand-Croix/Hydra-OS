@@ -18,6 +18,8 @@ const row = (over: Partial<LifecycleJobEvent> = {}): LifecycleJobEvent => ({
   result: { password: 'x', ok: 1 },
   error: 'BMC did not answer',
   attempt: 1,
+  deadlineAt: null,
+  warning: null,
   occurredAt: new Date('2026-09-16T12:00:00.000Z'),
   recordedAt: new Date('2026-09-16T12:00:06.200Z'),
   ...over,
@@ -72,5 +74,18 @@ describe('LifecycleJobEventsService.list', () => {
     const { service } = setup([row({ eventType: 'phone_home' }), row({ id: 'e-2', eventType: 'job_completed' })]);
     const out = await service.list(JOB);
     expect(out.data.map((e) => e.origin)).toEqual(['hub', 'bridge']);
+  });
+});
+
+describe('LifecycleJobEventsService.read', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('reads the same page without the operator gate or the job lookup', async () => {
+    const { service, calls, list } = setup([row()], false);
+    const out = await service.read(JOB);
+    expect(calls).toEqual([]);
+    expect(list).toHaveBeenCalledWith(JOB, 501);
+    expect(out.data).toHaveLength(1);
+    expect(out.meta).toEqual({ truncated: false, cap: 500 });
   });
 });

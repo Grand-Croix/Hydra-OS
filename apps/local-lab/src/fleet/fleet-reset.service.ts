@@ -20,7 +20,7 @@ import type { RunState } from '../runner/runner.service';
 import { RunnerService } from '../runner/runner.service';
 import { type FleetOpLease, FleetOpRegistry } from './fleet-op-registry';
 import { FleetPowerService } from './fleet-power.service';
-import type { RosterNode } from './fleet-roster';
+import { type RosterNode, seededDeviceId } from './fleet-roster';
 
 const HubServerStorageSchema = z
   .object({
@@ -54,7 +54,7 @@ export class FleetResetService {
 
   discoverNative(node: RosterNode, lease?: FleetOpLease): string {
     const nodeName = node.name;
-    const deviceId = node.deviceId;
+    const deviceId = seededDeviceId(node, 'reset or discover');
     const hubBase = URLS.hubBase;
 
     const run = this.runner.create({ section: 'fleet', opId: 'discover', label: `discover ${nodeName}` });
@@ -157,6 +157,7 @@ export class FleetResetService {
 
   discover(name: string): string {
     const node = this.rosterNode(name);
+    seededDeviceId(node, 'reset or discover');
     // acquire before runner.create so a 409 never leaves an orphan run behind.
     const lease = this.opRegistry.acquire({ kind: 'node', name }, `discover ${name}`);
     try {
@@ -170,6 +171,7 @@ export class FleetResetService {
   /** Ordering: discover affected devices → power-cycle them (clears stale brokkr-live) → reset Postgres → reset Redis → commit Postgres only after Redis succeeds. */
   reset(name: string): string {
     const node = this.rosterNode(name);
+    seededDeviceId(node, 'reset or discover');
     // acquire before runner.create so a 409 never leaves an orphan run behind.
     const lease = this.opRegistry.acquire({ kind: 'fleet' }, `reset ${name}`);
     let run: RunState;
@@ -205,7 +207,7 @@ export class FleetResetService {
     saga_jobs_deleted: number;
   }> {
     const nodeName = node.name;
-    const deviceId = node.deviceId;
+    const deviceId = seededDeviceId(node, 'reset or discover');
 
     this.runner.emit(run, `\r\n[reset] ${nodeName} (${deviceId.slice(-4)}) -> clean INVENTORY\r\n`);
 

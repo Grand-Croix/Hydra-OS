@@ -1,7 +1,9 @@
+import type { BgpSession } from '@repo/api-client';
+import { asnSummary, deviceRoleSummary, ipAddressSummary, nameSummary } from 'src/common/summary-select';
 import type { BgpSessionRecord } from './bgp-session.record';
 
 export class BgpSessionPresenter {
-  static toResponse(record: BgpSessionRecord) {
+  static toResponse(record: BgpSessionRecord): BgpSession {
     const data = record.data;
     return {
       id: data.id,
@@ -17,6 +19,15 @@ export class BgpSessionPresenter {
       prefixListInId: data.prefixListInId,
       prefixListOutId: data.prefixListOutId,
       organizationId: data.organizationId,
+      device: deviceRoleSummary(data.device),
+      localAsn: asnSummary(data.localAsn),
+      remoteAsn: asnSummary(data.remoteAsn),
+      localAddress: ipAddressSummary(data.localAddress),
+      remoteAddress: ipAddressSummary(data.remoteAddress),
+      peerGroup: nameSummary(data.peerGroup),
+      prefixListIn: nameSummary(data.prefixListIn),
+      prefixListOut: nameSummary(data.prefixListOut),
+      organization: nameSummary(data.organization),
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
     };

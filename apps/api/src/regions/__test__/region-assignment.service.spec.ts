@@ -26,14 +26,15 @@ const REGION_ROW = {
 const DALLAS_ADDRESS = { latitude: 32.78, longitude: -96.8 };
 
 function makeService(zoneRows: unknown[], zoneById: unknown = null) {
-  const prisma = {
+  const prisma: Record<string, unknown> & { zone: Record<string, ReturnType<typeof vi.fn>> } = {
     region: { findMany: vi.fn().mockResolvedValue([REGION_ROW]) },
     zone: {
       findMany: vi.fn().mockResolvedValue(zoneRows),
       findUnique: vi.fn().mockResolvedValue(zoneById),
       update: vi.fn().mockResolvedValue({}),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
-    $transaction: vi.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
+    $transaction: vi.fn((run: (tx: unknown) => Promise<unknown>) => run(prisma)),
   };
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
   return { service: new RegionAssignmentService(prisma as never, logger as never), prisma };
@@ -59,7 +60,31 @@ describe('RegionAssignmentService', () => {
 
     await expect(service.recomputeAllZones()).resolves.toEqual({ total: 3, assigned: 2, unassigned: 1 });
 
-    expect(prisma.zone.update).toHaveBeenCalledTimes(1);
+    expect(prisma.zone.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.zone.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['changed'] } },
+      data: { regionId: 'region-1' },
+    });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('joins the caller transaction instead of opening its own during a recompute', async () => {
+    const { service, prisma } = makeService([]);
+    const tx = {
+      region: { findMany: vi.fn().mockResolvedValue([REGION_ROW]) },
+      zone: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'changed', regionId: null, addresses: [DALLAS_ADDRESS] }]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+
+    await expect(service.recomputeAllZones(tx as never)).resolves.toEqual({ total: 1, assigned: 1, unassigned: 0 });
+
+    expect(tx.zone.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['changed'] } },
+      data: { regionId: 'region-1' },
+    });
+    expect(prisma.zone.findMany).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

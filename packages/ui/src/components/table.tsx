@@ -54,6 +54,7 @@ const TableRow = React.forwardRef<HTMLTableRowElement, React.HTMLAttributes<HTML
         'transition-colors',
         '[tbody_&]:hover:bg-hover-bg/70',
         'data-[state=selected]:bg-hover-bg',
+        'data-[state=active]:bg-hover-bg',
         className,
       )}
       {...props}
@@ -101,4 +102,9 @@ const TableCaption = React.forwardRef<HTMLTableCaptionElement, React.HTMLAttribu
 );
 TableCaption.displayName = 'TableCaption';
 
-export { Table, TableBody, TableCaption, TableCell, TableFooter, TableHead, TableHeader, TableRow };
+/** Whether a row event came from a control inside the row, which acts on its own and must not also trigger the row. */
+function isFromRowControl(target: EventTarget) {
+  return target instanceof Element && target.closest('a, button, input, [role="checkbox"]') !== null;
+}
+
+export { isFromRowControl, Table, TableBody, TableCaption, TableCell, TableFooter, TableHead, TableHeader, TableRow };

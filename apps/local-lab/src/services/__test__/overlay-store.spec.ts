@@ -7,6 +7,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -305,7 +306,6 @@ describe('OverlayStoreService — telemetry + rebind latch', () => {
     await overlay.setStackConfig({ entries: { 'lan.mode': 'direct' } });
     expect(overlay.isRebindPending()).toBe(true);
   });
-
 });
 
 describe('OverlayStoreService — the LAN and datastore-credential write round trip', () => {
@@ -322,12 +322,7 @@ describe('OverlayStoreService — the LAN and datastore-credential write round t
     });
 
     expect(res.rejected).toEqual([]);
-    expect(res.applied.sort()).toEqual([
-      'lan.bindAddress',
-      'lan.datastoreAuth',
-      'lan.mode',
-      'lan.publicHost',
-    ]);
+    expect(res.applied.sort()).toEqual(['lan.bindAddress', 'lan.datastoreAuth', 'lan.mode', 'lan.publicHost']);
     const written = readFileSync(join(dir, 'stack.local.nix'), 'utf8');
     expect(written).toContain('lan.mode = "fronted";');
     expect(written).toContain('lan.bindAddress = "10.0.0.4";');
@@ -855,7 +850,10 @@ describe('OverlayStoreService.configTree', () => {
     expect((await setupWithRoot()).overlay.planes()).toEqual({ vm: true, baremetal: true });
 
     seedEval.stdout = evalSeedJson({
-      fleet: { zones: { 'sim-zone': { ...zones['sim-zone'], nodes: { 'gpu-1': { index: 0, enable: false } } } }, baremetal },
+      fleet: {
+        zones: { 'sim-zone': { ...zones['sim-zone'], nodes: { 'gpu-1': { index: 0, enable: false } } } },
+        baremetal,
+      },
     });
     expect((await setupWithRoot()).overlay.planes()).toEqual({ vm: false, baremetal: true });
 
@@ -869,7 +867,10 @@ describe('OverlayStoreService.configTree', () => {
   it('ignores a tombstoned bare-metal node when deriving the plane', async () => {
     const zones = { 'sim-zone': { index: 0, bridges: 1, nodes: { 'gpu-1': { index: 0 } } } };
     seedEval.stdout = evalSeedJson({
-      fleet: { zones, baremetal: { iface: 'enp35s0', arch: 'amd64', nodes: { 'metal-1': { index: 0, enable: false } } } },
+      fleet: {
+        zones,
+        baremetal: { iface: 'enp35s0', arch: 'amd64', nodes: { 'metal-1': { index: 0, enable: false } } },
+      },
     });
 
     expect((await setupWithRoot()).overlay.planes()).toEqual({ vm: true, baremetal: false });
@@ -925,7 +926,10 @@ describe('OverlayStoreService.baremetalNodesByZone', () => {
   it('groups saved bare-metal machines by their zone with the first zone as the default', async () => {
     seedEval.stdout = evalSeedJson({
       fleet: {
-        zones: { 'zone-b': { index: 1, bridges: 1 }, 'zone-a': { index: 0, bridges: 1, nodes: { 'gpu-1': { index: 0 } } } },
+        zones: {
+          'zone-b': { index: 1, bridges: 1 },
+          'zone-a': { index: 0, bridges: 1, nodes: { 'gpu-1': { index: 0 } } },
+        },
         baremetal: {
           iface: 'enp35s0',
           arch: 'amd64',
@@ -1819,12 +1823,14 @@ describe('OverlayStoreService — a revert still costs what the change cost', ()
     overlay.clearSatisfiedBy('reload-hub');
 
     writeFileSync(overlayFile, '{ }\n');
-    const future = new Date(Date.now() + 60_000);
+    const future = new Date(Math.ceil(Date.now() / 1000) * 1000 + 60_000);
     utimesSync(overlayFile, future, future);
 
     const pending = overlay.stackPending(idle);
     expect(pending.savedNotApplied.paths).toEqual([]);
-    expect(pending.unknownSince).toBe(future.toISOString());
+    const recorded = new Date(statSync(overlayFile).mtimeMs).toISOString();
+    expect(pending.unknownSince).toBe(recorded);
+    expect(Math.abs(Date.parse(recorded) - future.getTime())).toBeLessThan(5);
   });
 
   it('records a saved zone set as outstanding, so a refresh cannot lose the plan', async () => {

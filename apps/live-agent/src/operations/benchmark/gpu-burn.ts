@@ -2,6 +2,7 @@ import { access } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { getErrorMessage } from '../../errors';
 import { run } from '../../exec';
+import { detectGpus } from './gpu-probe';
 
 export interface ParsedGpuStats {
   gpu_id: number;
@@ -142,16 +143,6 @@ async function fileExists(p: string): Promise<boolean> {
   }
 }
 
-async function detectGpuCount(): Promise<{ count: number; exit_code: number }> {
-  try {
-    const { stdout, exit_code } = await run('nvidia-smi', ['-L'], { timeout_ms: 30_000 });
-    const count = stdout.split('\n').filter((l) => l.startsWith('GPU ')).length;
-    return { count, exit_code };
-  } catch {
-    return { count: 0, exit_code: 6 };
-  }
-}
-
 async function detectComputeCap(): Promise<string | null> {
   const { stdout, exit_code } = await run('nvidia-smi', ['--query-gpu=compute_cap', '--format=csv,noheader'], {
     timeout_ms: 30_000,
@@ -212,7 +203,7 @@ export interface GpuBurnResult {
 export async function runGpuBurn(duration: string): Promise<GpuBurnResult> {
   const durationSeconds = parseDurationSeconds(duration);
 
-  const gpuInfo = await detectGpuCount();
+  const gpuInfo = await detectGpus();
   if (gpuInfo.exit_code !== 0 && gpuInfo.count === 0) {
     if (gpuInfo.exit_code === 6) {
       return { test_passed: true, skipped: true, reason: 'No GPUs detected' };

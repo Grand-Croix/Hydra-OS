@@ -320,7 +320,7 @@ main() {
   step "workspace install + build workspace packages (@repo/* dist for the sim scripts) + live-agent"
   denv "pnpm install --frozen-lockfile \
     && pnpm --filter @repo/database db:generate \
-    && pnpm turbo run build --filter='./packages/*' --filter=bridge-agent" || return 1
+    && pnpm turbo run build --filter='./packages/*' --filter=live-agent" || return 1
 
   if [ -n "${SIM_PULL_IMAGES:-}" ]; then
     # Post-merge mode: this pipeline's release builds already pushed the per-commit

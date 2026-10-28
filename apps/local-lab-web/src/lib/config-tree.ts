@@ -13,8 +13,6 @@ const basename = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
  *  "cannot be told apart" and must not count as overridden. */
 export const isOverridden = (entry: ConfigTreeEntry): boolean => entry.overridden === true;
 
-export const overriddenState = (entry: ConfigTreeEntry): boolean | null => entry.overridden;
-
 /** `definedIn` is ordered weakest-first by the module system, so the last overlay file listed is the
  *  one whose definition won. */
 export function configSource(entry: ConfigTreeEntry): ConfigSource {

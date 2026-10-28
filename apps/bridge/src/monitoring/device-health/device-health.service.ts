@@ -210,7 +210,7 @@ export class DeviceHealthService {
 
   static healthChanged(previous: Record<string, unknown> | null, current: Record<string, unknown>): boolean {
     if (previous === null) return true;
-    return HEALTH_FIELDS.some((f) => previous[f] !== current[f]);
+    return HEALTH_FIELDS.some((f) => (previous[f] ?? null) !== (current[f] ?? null));
   }
 
   private async persistAndNotify(deviceId: string, result: HealthCheckResult): Promise<void> {

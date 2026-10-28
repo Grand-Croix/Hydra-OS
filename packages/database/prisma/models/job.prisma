@@ -23,6 +23,8 @@ enum JobType {
   Decommission
   InventoryCollection
   Benchmarks
+  InferenceBenchmarks
+  Enrichment
 }
 
 enum JobStatus {

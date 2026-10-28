@@ -7,7 +7,7 @@ import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormNumberInput } from '@repo/ui/form/form-number-input';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { Globe } from 'lucide-react';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
@@ -163,7 +163,7 @@ function ZoneDnsConfigPage() {
 
   if (isPending) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-4">
         <Skeleton className="h-64" />
       </div>
     );
@@ -197,15 +197,7 @@ function ZoneDnsConfigPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2 text-sm">
-        <Link to="/dcim/zones/$zoneId" params={{ zoneId }} className="text-muted-foreground hover:text-foreground">
-          Zone
-        </Link>
-        <span className="text-muted-foreground">/</span>
-        <span>DNS Configuration</span>
-      </div>
-
+    <div className="space-y-4">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

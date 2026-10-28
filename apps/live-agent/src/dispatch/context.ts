@@ -1,10 +1,2 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-
-export interface DispatchContext {
-  signal: AbortSignal;
-  job_id?: string | undefined;
-  work_id?: string | undefined;
-  operation?: string | undefined;
-}
-
-export const dispatchContext = new AsyncLocalStorage<DispatchContext>();
+// Moved to the shared agent-channel client package; re-exported for app consumers.
+export { dispatchContext, type DispatchContext } from '@repo/agent-channel-client';

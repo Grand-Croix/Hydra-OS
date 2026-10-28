@@ -1,11 +1,14 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
+import { PrefixListRuleActionSchema } from '@repo/api-client';
 import { Prisma } from '@repo/database';
+import { prefixListRuleViolation } from '@repo/utils';
 import { z } from 'zod';
 
 export const PrefixListRulePersistenceSchema = z.object({
   id: z.string(),
-  action: z.string(),
+  // The column is free text; legacy rows may carry uppercase, anything else is bad data caught at the read.
+  action: z.string().toLowerCase().pipe(PrefixListRuleActionSchema),
   prefix: z.string().nullable(),
   ge: z.number().nullable(),
   le: z.number().nullable(),
@@ -33,36 +36,13 @@ export interface UpdatePrefixListRuleInput {
   prefixListId?: string;
 }
 
-export interface PrefixListRuleListQuery {
-  prefixListId?: string;
-  search?: string;
-}
-
 export class PrefixListRuleRecord extends createActiveRecord(PrefixListRulePersistenceSchema, 'prefixListRule', {
   tenantField: 'prefixList.organizationId',
   actions: { read: 'network:read', create: 'network:create', update: 'network:update', delete: 'network:delete' },
 }) {
-  static async list(query: PrefixListRuleListQuery): Promise<PrefixListRuleRecord[]> {
+  static async findByIdOrThrow(id: string, tx?: Prisma.TransactionClient): Promise<PrefixListRuleRecord> {
     this.requireAction('read');
-    return this.findMany({
-      where: {
-        ...(query.prefixListId ? { prefixListId: query.prefixListId } : {}),
-        ...(query.search
-          ? {
-              OR: [
-                { prefix: { contains: query.search, mode: 'insensitive' } },
-                { action: { contains: query.search, mode: 'insensitive' } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: { sequence: 'asc' },
-    });
-  }
-
-  static async findByIdOrThrow(id: string): Promise<PrefixListRuleRecord> {
-    this.requireAction('read');
-    const record = await this.findOne({ where: { id } });
+    const record = await this.findOne({ where: { id } }, { tx });
     if (!record) {
       throw new NotFoundException('Prefix list rule not found');
     }
@@ -75,25 +55,29 @@ export class PrefixListRuleRecord extends createActiveRecord(PrefixListRulePersi
     if (!ctx) {
       throw new BadRequestException('No active organization in request context');
     }
-    await assertParentPrefixListReachable(input.prefixListId, ctx.organizationId);
-    await this.ensureSequenceUnique(input.prefixListId, input.sequence);
+    return ActiveRecordRegistry.transaction(async (tx) => {
+      await lockPrefixListRules(tx, input.prefixListId);
+      const parent = await findParentPrefixListOrThrow(tx, input.prefixListId, ctx.organizationId);
+      const violation = prefixListRuleViolation(input, parent.family);
+      if (violation) throw new BadRequestException(violation.message);
+      await this.ensureSequenceUnique(tx, input.prefixListId, input.sequence);
 
-    const delegate = this._unscopedDelegate();
-    try {
-      const created = await delegate.create({
-        data: {
-          action: input.action,
-          prefix: input.prefix ?? undefined,
-          ge: input.ge ?? undefined,
-          le: input.le ?? undefined,
-          sequence: input.sequence,
-          prefixListId: input.prefixListId,
-        },
-      });
-      return new this(created, 'persisted');
-    } catch (error) {
-      this.rethrowSequenceConflict(error);
-    }
+      try {
+        const created = await this._unscopedDelegate(tx).create({
+          data: {
+            action: input.action,
+            prefix: input.prefix ?? undefined,
+            ge: input.ge ?? undefined,
+            le: input.le ?? undefined,
+            sequence: input.sequence,
+            prefixListId: input.prefixListId,
+          },
+        });
+        return new this(created, 'persisted');
+      } catch (error) {
+        this.rethrowSequenceConflict(error);
+      }
+    });
   }
 
   static async updateById(id: string, input: UpdatePrefixListRuleInput): Promise<PrefixListRuleRecord> {
@@ -102,30 +86,32 @@ export class PrefixListRuleRecord extends createActiveRecord(PrefixListRulePersi
     if (!ctx) {
       throw new BadRequestException('No active organization in request context');
     }
-    const existing = await this.findByIdOrThrow(id);
+    return ActiveRecordRegistry.transaction(async (tx) => {
+      const existing = await this.findByIdOrThrow(id, tx);
+      const targetListId = input.prefixListId ?? existing.data.prefixListId;
+      await lockPrefixListRules(tx, targetListId);
+      const parent = await findParentPrefixListOrThrow(tx, targetListId, ctx.organizationId);
+      const violation = prefixListRuleViolation({ ...existing.data, ...input }, parent.family);
+      if (violation) throw new BadRequestException(violation.message);
 
-    if (input.prefixListId !== undefined && input.prefixListId !== existing.data.prefixListId) {
-      await assertParentPrefixListReachable(input.prefixListId, ctx.organizationId);
-    }
+      if (input.sequence !== undefined && input.sequence !== existing.data.sequence) {
+        await this.ensureSequenceUnique(tx, targetListId, input.sequence, id);
+      }
 
-    if (input.sequence !== undefined && input.sequence !== existing.data.sequence) {
-      await this.ensureSequenceUnique(input.prefixListId ?? existing.data.prefixListId, input.sequence, id);
-    }
-
-    const { prefixListId, ...rest } = input;
-    const delegate = this._unscopedDelegate();
-    try {
-      const updated = await delegate.update({
-        where: { id },
-        data: {
-          ...rest,
-          ...(prefixListId !== undefined ? { prefixListId } : {}),
-        },
-      });
-      return new this(updated, 'persisted');
-    } catch (error) {
-      this.rethrowSequenceConflict(error);
-    }
+      const { prefixListId, ...rest } = input;
+      try {
+        const updated = await this._unscopedDelegate(tx).update({
+          where: { id },
+          data: {
+            ...rest,
+            ...(prefixListId !== undefined ? { prefixListId } : {}),
+          },
+        });
+        return new this(updated, 'persisted');
+      } catch (error) {
+        this.rethrowSequenceConflict(error);
+      }
+    });
   }
 
   static async deleteById(id: string): Promise<void> {
@@ -135,8 +121,13 @@ export class PrefixListRuleRecord extends createActiveRecord(PrefixListRulePersi
     await delegate.delete({ where: { id } });
   }
 
-  private static async ensureSequenceUnique(prefixListId: string, sequence: number, excludeId?: string): Promise<void> {
-    const existing = await this._unscopedDelegate().findFirst({
+  private static async ensureSequenceUnique(
+    tx: Prisma.TransactionClient,
+    prefixListId: string,
+    sequence: number,
+    excludeId?: string,
+  ): Promise<void> {
+    const existing = await this._unscopedDelegate(tx).findFirst({
       where: {
         prefixListId,
         sequence,
@@ -157,13 +148,22 @@ export class PrefixListRuleRecord extends createActiveRecord(PrefixListRulePersi
   }
 }
 
-async function assertParentPrefixListReachable(prefixListId: string, callerOrgId: string): Promise<void> {
-  const client = ActiveRecordRegistry.client;
-  const parent = await client.prefixList.findUnique({
+// Serializes rule writes against the parent's family change so neither validates against a stale view of the other.
+export async function lockPrefixListRules(tx: Prisma.TransactionClient, prefixListId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`prefix-list-rules:${prefixListId}`}))`;
+}
+
+async function findParentPrefixListOrThrow(
+  tx: Prisma.TransactionClient,
+  prefixListId: string,
+  callerOrgId: string,
+): Promise<{ family: string | null }> {
+  const parent = await tx.prefixList.findUnique({
     where: { id: prefixListId, organizationId: callerOrgId },
-    select: { id: true },
+    select: { family: true },
   });
   if (!parent) {
     throw new NotFoundException('Prefix list not found');
   }
+  return parent;
 }

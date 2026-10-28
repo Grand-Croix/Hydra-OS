@@ -1,7 +1,14 @@
 // Pure, dependency-free fleet bring-up classification — the fleet analogue of proc-health.ts.
 // Composes process-compose state + fleet-progress.json + machine counts into one FleetStatus. No I/O.
 import type { FleetProgress } from '../common/pc-schemas';
-import type { BringupPhase, BringupStep, FleetHealth, FleetPlanes, FleetStatus } from '../contract';
+import {
+  dormantSuffix,
+  type BringupPhase,
+  type BringupStep,
+  type FleetHealth,
+  type FleetPlanes,
+  type FleetStatus,
+} from '../contract';
 import { isErrorExit, type PcProcess } from './proc-health';
 
 // Taxonomy is contract-owned (Bringup{Phase,Step}/FleetHealth/FleetStatus schemas, Python-parity with
@@ -24,9 +31,11 @@ export function deriveFleetStatus(
   nowMs: number,
   lastError?: string,
   spokesDown: readonly string[] = [],
-  opts: { planes?: FleetPlanes | null; unreachable?: number } = {},
+  opts: { planes?: FleetPlanes | null; unreachable?: number; dormant?: number; dormantOn?: number } = {},
 ): FleetStatus {
   const elapsedSec = prog?.startedAt != null ? Math.max(0, Math.round(nowMs / 1000 - prog.startedAt)) : null;
+  const dormant = opts.dormant ?? 0;
+  const dormantOn = opts.dormantOn ?? 0;
   const base = {
     phase: prog?.phase ?? null,
     step: prog?.step ?? null,
@@ -39,6 +48,8 @@ export function deriveFleetStatus(
     elapsedSec,
     machinesExpected,
     machinesRunning,
+    machinesDormant: dormant,
+    machinesDormantOn: dormantOn,
     accel: prog?.accel ?? null,
     accelForced: prog?.accelForced ?? null,
   };
@@ -52,7 +63,8 @@ export function deriveFleetStatus(
     // an unreachable bmc reads as 'unknown', not 'off', so naming it keeps the running count honest
     const counted =
       `${machinesRunning}/${machinesExpected} ${noun} running` +
-      (unreachable > 0 ? ` · ${unreachable} unreachable` : '');
+      (unreachable > 0 ? ` · ${unreachable} unreachable` : '') +
+      dormantSuffix(base);
     if (spokesDown.length > 0)
       return {
         ...base,

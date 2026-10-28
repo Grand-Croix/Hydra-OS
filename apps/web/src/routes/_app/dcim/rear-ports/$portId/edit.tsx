@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { DcimPortTypeSchema } from '@repo/api-client';
+import { PORT_TYPE_OPTIONS } from '@repo/domain-ui/components/port-types';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -12,7 +13,6 @@ import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 const editSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -91,7 +91,7 @@ function EditRearPortPage() {
             control={control}
             name="type"
             label="Type"
-            options={enumOptions(DcimPortTypeSchema)}
+            options={PORT_TYPE_OPTIONS}
             placeholder="Select type"
           />
           <FormInput control={control} name="positions" label="Positions" />

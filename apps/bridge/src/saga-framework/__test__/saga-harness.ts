@@ -1,10 +1,12 @@
 import { vi } from 'vitest';
 
-import { NotificationsService } from '../notifications.service';
+import { NotificationsService, type SagaLoggerLike } from '../notifications.service';
 import { PlanManagerService, rewindStepsFrom, transitionPlanStep } from '../plan-manager.service';
 import type { LifecyclePlan, LifecyclePlanStep } from '../plan.types';
-import type { SagaContext } from '../saga.types';
+import type { SagaContext, StepDeadline, StepWarning } from '../saga.types';
 import { JobStatus } from '../state.types';
+
+export const silentLogger: SagaLoggerLike = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 export interface ScriptedOutcome {
   step: string;
@@ -20,6 +22,8 @@ export interface NotificationEvent {
   error?: string | null;
   result?: unknown;
   attempt?: number;
+  deadline?: StepDeadline | null;
+  warning?: StepWarning | null;
 }
 
 export interface HarnessObservation {
@@ -134,6 +138,8 @@ export function makeNotificationRecorder(notifications: NotificationEvent[]): No
         error: event.error ?? null,
         result: event.result ?? null,
         attempt: event.attempt ?? 0,
+        deadline: event.deadline ?? null,
+        warning: event.warning ?? null,
       });
     }),
   } as unknown as NotificationsService;

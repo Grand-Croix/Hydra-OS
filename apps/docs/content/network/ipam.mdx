@@ -35,7 +35,7 @@ Prefixes are stored as native `cidr`, so containment and overlap checks run on P
 | `RESERVED`   | Earmarked for future use.                                          |
 | `DEPRECATED` | Being phased out.                                                  |
 
-A child prefix must be strictly contained within its parent and share the parent's VRF. Mark a prefix `isPool` to let allocation hand out its network and broadcast addresses too.
+A child prefix must be strictly contained within its parent and share the parent's VRF.
 
 ### Overlap detection
 
@@ -60,14 +60,14 @@ Allocation runs inside a database transaction holding a per-prefix advisory lock
 curl -X POST https://<hub>/api/v1/ipam/prefixes/<parentId>/allocate-prefix \
   -H "x-api-key: $BROKKR_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"targetMask": 26, "isPool": true}'
+  -d '{"targetMask": 26}'
 ```
 
 The new child inherits the parent's VRF, links into the tree automatically, and defaults to `ACTIVE`. When no free block of that size remains, the request fails with `409` instead of allocating an overlapping block.
 
 <Note>Automatic prefix allocation currently supports IPv4 prefixes only.</Note>
 
-**Next IP** allocation picks the first free address in a prefix. The allocator skips the network and broadcast addresses unless the prefix is a pool, and `CONTAINER` prefixes refuse individual allocation. The same allocator backs plugin-driven provisioning, so plugin-managed fabrics draw device addresses from the same prefix tree.
+**Next IP** allocation picks the first free address in a prefix. For IPv4 the allocator always skips the network and broadcast addresses, and `CONTAINER` prefixes refuse individual allocation. The same allocator backs plugin-driven provisioning, so plugin-managed fabrics draw device addresses from the same prefix tree.
 
 **Utilization** is computed on demand and never stored. `GET /api/v1/ipam/prefixes/<id>/utilization` returns assigned, available, and capacity counts plus the percentage used.
 
@@ -100,9 +100,12 @@ When you edit the prefix, the Bridges converge on the new configuration. When yo
 
 Every create, update, and delete made through the IPAM API on a VRF, prefix, IP address, VLAN, or IP range appends a changelog entry: table, record, before and after snapshots, and a computed diff. VRF, VLAN, IP address, and prefix entries snapshot the full record on both sides. Prefix DHCP and DNS setting changes snapshot only those fields. IP range updates and deletes currently record only the after state, so a range's prior bounds live in its previous entry. Full before snapshots for IP ranges are in development.
 
-Query the log as a timeline at `GET /api/v1/ipam/changelog`, filtered by table or record.
+Query the log as a timeline at `GET /api/v1/ipam/changelog`, filtered by `tableName` or `pk`. The endpoint is page-numbered: pass `page` and `pageSize` and read the entries from `data`, with totals in `meta`. Each entry carries its `action` (create, update, or delete, where an archive counts as a delete), the acting user as `actor`, the caller kind as `actorType`, the changed fields as `changes` with each field's value before and after, and the `before` and `after` snapshots. Every IPAM detail page shows the same log on its Changelog tab.
 
 <Note>
-  Actor attribution is recorded on each entry but not yet returned by the API. Returning it is in development.
-  Plugin-driven allocation and rollback write to the database directly and do not appear in the changelog.
+  The endpoint used to return a bare array capped by a `limit` parameter, with the diff in a `diff` field. Clients
+  written against that shape must move from `limit` to `page` and `pageSize`, unwrap `data`, and read `changes` instead
+  of `diff`.
 </Note>
+
+<Note>Plugin-driven allocation and rollback write to the database directly and do not appear in the changelog.</Note>

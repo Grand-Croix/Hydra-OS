@@ -2,6 +2,9 @@ import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { API_PREFIX } from '@repo/api-client';
 import {
+  DeviceSecretActorType,
+  DeviceSecretKind,
+  DeviceSecretPurpose,
   DeviceTokenAuditEventType,
   DeviceTokenContext,
   DeviceTokenRevocationReason,
@@ -14,9 +17,10 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { ConfigAtomWriter, REDIS_CLIENT, serverToken } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
+import { DeviceSecretAtomSchema } from 'src/device-secret/device-secret-atom.schema';
+import { DeviceSecretService } from 'src/device-secret/device-secret.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import { z } from 'zod';
 import { displayIdFromHash, generateDeviceTokenPlaintext, hashDeviceToken } from './device-token.crypto';
 import { DeviceTokenRecord } from './device-token.record';
 import type {
@@ -25,17 +29,11 @@ import type {
   DeviceIdentityContext,
   IssuedDeviceToken,
 } from './device-tokens.types';
+import { ServerTokenSchema } from './server-token-atom.schema';
 
 const DEFAULT_BROKKR_LIVE_TTL_SECONDS = 24 * 60 * 60;
 const SERVER_TOKEN_ATOM_TTL_SECONDS = 24 * 60 * 60;
 const LAST_USED_THROTTLE_SECONDS = 60;
-const BrokkrLiveServerTokenSchema = z
-  .object({
-    brokkr_live_token: z.string().min(1),
-    endpoint: z.string().min(1),
-    exp: z.number().int(),
-  })
-  .strict();
 
 const verifiedTokenInclude = {
   device: {
@@ -81,6 +79,7 @@ export class DeviceTokensService {
     private readonly contextService: ContextService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly atomWriter: ConfigAtomWriter,
+    private readonly deviceSecretService: DeviceSecretService,
     @Logger(DeviceTokensService.name) private readonly logger: LoggerService,
   ) {
     // Dedicated pepper only — no BETTER_AUTH_SECRET fallback; fail closed at init if unset/blank.
@@ -163,11 +162,21 @@ export class DeviceTokensService {
       return;
     }
 
+    // Sealed to the zone key like a device secret; throws (writes nothing) when the zone is not enrolled or the hub key is dormant.
+    const { exp, ...rest } = ServerTokenSchema.parse(args.material);
+    const envelope = await this.deviceSecretService.sealEphemeral(
+      device.zoneId,
+      args.deviceId,
+      DeviceSecretPurpose.BROKKR_LIVE,
+      DeviceSecretKind.TOKEN,
+      { ...rest, exp: String(exp) },
+      { type: DeviceSecretActorType.SYSTEM, id: null },
+    );
     await this.atomWriter.writeAtomJson(
       device.zoneId,
       serverToken(args.deviceId),
-      args.material,
-      BrokkrLiveServerTokenSchema,
+      envelope,
+      DeviceSecretAtomSchema,
       SERVER_TOKEN_ATOM_TTL_SECONDS,
       { request_id: args.requestId ?? null },
     );

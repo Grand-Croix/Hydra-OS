@@ -14,6 +14,11 @@ export class LifecycleJobEventsService {
     const job = await LifecycleJobRecord.findByIdUnscoped(jobId);
     if (!job) throw new NotFoundException('Job not found');
 
+    return this.read(jobId);
+  }
+
+  /** The events page with no gate of its own; the caller has already decided who may read this job. */
+  async read(jobId: string): Promise<LifecycleJobEventsResponse> {
     const { events, truncated } = await readJobEvents(jobId, LIFECYCLE_JOB_EVENT_CAP);
     return { data: events, meta: { truncated, cap: LIFECYCLE_JOB_EVENT_CAP } };
   }

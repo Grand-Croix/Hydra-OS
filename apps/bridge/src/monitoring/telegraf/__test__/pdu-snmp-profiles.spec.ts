@@ -55,7 +55,7 @@ describe('Vertiv-Geist profile', () => {
     const tableNames = new Set(PDU_PROFILES['vertiv-geist'].tables.map((t) => t.name));
     for (const expected of [
       'pdu_phase',
-      'pdu_breaker',
+      'pdu_branch',
       'pdu_line',
       'pdu_outlet',
       'pdu_outlet_switch',
@@ -67,57 +67,92 @@ describe('Vertiv-Geist profile', () => {
   });
 
   it('phase voltage OID has divide-by-10 scaling', () => {
-    const voltage = field('vertiv-geist', 'pdu_phase', 'voltage');
+    const voltage = field('vertiv-geist', 'pdu_phase', 'voltage_volts');
     expect(voltage.oid).toBe('1.3.6.1.4.1.21239.5.2.3.2.1.4');
     expect(voltage.conversion).toBe('float(1)');
     expect(voltage.is_tag).toBeFalsy();
   });
 
-  it('every table has a name tag whose oid ends in .2', () => {
+  it('every table tags its row by the exporter dimension, not a generic name', () => {
+    const dimensionByTable: Record<string, string> = {
+      pdu_phase: 'phase',
+      pdu_branch: 'branch',
+      pdu_line: 'line',
+      pdu_outlet: 'outlet',
+      pdu_outlet_switch: 'outlet',
+      pdu_temp: 'sensor',
+      pdu_thd: 'sensor',
+    };
     for (const table of PDU_PROFILES['vertiv-geist'].tables) {
       const tagFields = table.fields.filter((f) => f.is_tag);
       expect(tagFields.length).toBe(1);
-      expect(tagFields[0].name).toBe('name');
+      expect(tagFields[0].name).toBe(dimensionByTable[table.name]);
       expect(tagFields[0].oid.endsWith('.2')).toBe(true);
     }
   });
 
+  it('emits the manufacturer as the vendor label, not the profile key', () => {
+    expect(PDU_PROFILES['vertiv-geist'].vendor).toBe('vertiv');
+  });
+
   it('phase current uses float(2)', () => {
-    expect(field('vertiv-geist', 'pdu_phase', 'current').conversion).toBe('float(2)');
+    expect(field('vertiv-geist', 'pdu_phase', 'current_amps').conversion).toBe('float(2)');
+  });
+});
+
+describe('eaton classification', () => {
+  it('classifies eaton to its own profile, not enconnex', () => {
+    expect(classifyPduVendor({ device_type: { manufacturer: { name: 'Eaton' } } })).toBe('eaton');
+  });
+
+  it('walks the eaton enterprise tree', () => {
+    expect(PDU_PROFILES['eaton'].sysobjectid_prefix.startsWith('1.3.6.1.4.1.534')).toBe(true);
+  });
+
+  it('divides milli-units by 1000', () => {
+    expect(field('eaton', 'pdu_phase', 'current_amps').conversion).toBe('float(3)');
+    expect(field('eaton', 'pdu_phase', 'voltage_volts').conversion).toBe('float(3)');
+  });
+
+  it('reads row names from descriptor columns, never the index', () => {
+    for (const table of PDU_PROFILES['eaton'].tables) {
+      expect(table.row_label).toBeUndefined();
+      expect(table.fields.filter((f) => f.is_tag).length).toBe(1);
+    }
   });
 });
 
 describe('APC profile', () => {
   it('registered with expected tables', () => {
     const names = new Set(PDU_PROFILES['apc'].tables.map((t) => t.name));
-    for (const expected of ['pdu_inlet', 'pdu_phase', 'pdu_outlet', 'pdu_bank', 'pdu_temp']) {
+    for (const expected of ['pdu_inlet', 'pdu_phase', 'pdu_outlet', 'pdu_branch', 'pdu_sensor']) {
       expect(names.has(expected)).toBe(true);
     }
   });
 
   it('phase current divides by 10', () => {
-    expect(field('apc', 'pdu_phase', 'current').conversion).toBe('float(1)');
+    expect(field('apc', 'pdu_phase', 'current_amps').conversion).toBe('float(1)');
   });
 
   it('power fields multiply by 10 via float(-1)', () => {
-    expect(field('apc', 'pdu_phase', 'real_power').conversion).toBe('float(-1)');
-    expect(field('apc', 'pdu_phase', 'apparent_power').conversion).toBe('float(-1)');
-    expect(field('apc', 'pdu_inlet', 'real_power').conversion).toBe('float(-1)');
-    expect(field('apc', 'pdu_inlet', 'apparent_power').conversion).toBe('float(-1)');
+    expect(field('apc', 'pdu_phase', 'power_watts').conversion).toBe('float(-1)');
+    expect(field('apc', 'pdu_phase', 'power_va').conversion).toBe('float(-1)');
+    expect(field('apc', 'pdu_inlet', 'power_watts').conversion).toBe('float(-1)');
+    expect(field('apc', 'pdu_inlet', 'power_va').conversion).toBe('float(-1)');
   });
 });
 
 describe('Enconnex profile', () => {
   it('registered with expected tables', () => {
     const names = new Set(PDU_PROFILES['enconnex'].tables.map((t) => t.name));
-    for (const expected of ['pdu_inlet', 'pdu_breaker', 'pdu_outlet']) {
+    for (const expected of ['pdu_inlet', 'pdu_phase', 'pdu_outlet']) {
       expect(names.has(expected)).toBe(true);
     }
   });
 
-  it('breaker scaling', () => {
-    expect(field('enconnex', 'pdu_breaker', 'voltage').conversion).toBe('float(1)');
-    expect(field('enconnex', 'pdu_breaker', 'current').conversion).toBe('float(2)');
+  it('phase scaling', () => {
+    expect(field('enconnex', 'pdu_phase', 'voltage_volts').conversion).toBe('float(1)');
+    expect(field('enconnex', 'pdu_phase', 'current_amps').conversion).toBe('float(2)');
   });
 
   it('only division/none conversions — no multiply', () => {
@@ -136,6 +171,7 @@ describe('profile consistency', () => {
       { device_type: { slug: 'vertiv-geist-imd' } },
       { device_type: { manufacturer: { slug: 'apc' } } },
       { device_type: { slug: 'enconnex-pdu' } },
+      { device_type: { manufacturer: { name: 'Eaton' } } },
     ]) {
       const key = classifyPduVendor(data);
       expect(key).not.toBeNull();

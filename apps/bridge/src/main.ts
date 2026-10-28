@@ -11,6 +11,10 @@ applyEnvPreboot();
 import { configureTelegrafForBridge } from './composition/telegraf-wiring';
 configureTelegrafForBridge();
 
+// Route @repo/agent-channel-server logs (gRPC server/transport/config) into the bridge logger.
+import { wireAgentChannelLogger } from './composition/agent-channel-logging';
+wireAgentChannelLogger();
+
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -31,8 +35,15 @@ import { runStartup } from './startup/run-startup';
 import { startServer, type SyncLogger } from './startup/start-server';
 import { VrrpReconcilerService } from './vrrp/vrrp-reconciler.service';
 
-import { resolveListenHost, resolveListenPort } from './startup/listen-target';
-export { DEFAULT_HOST, DEFAULT_PORT, resolveListenHost, resolveListenPort } from './startup/listen-target';
+import { resolveListenHost, resolveListenPort, resolveTrustProxy } from './startup/listen-target';
+export {
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  DEFAULT_TRUSTED_PROXIES,
+  resolveListenHost,
+  resolveListenPort,
+  resolveTrustProxy,
+} from './startup/listen-target';
 
 export type OrchestratorGateDecision = 'enabled' | 'degraded' | 'unset';
 
@@ -100,11 +111,14 @@ export async function startProductionServer(
     (async (): Promise<INestApplication> => {
       const { AppModule } = await import('./app.module');
       const rootModule = await AppModule.withPluginBackends();
-      // trustProxy so req.ip is the client's real IP from nginx's X-Forwarded-For, not the loopback
-      // peer — bridge-IP resolution keys off it, and the REST surface only listens behind nginx.
-      return NestFactory.create<NestFastifyApplication>(rootModule, new FastifyAdapter({ trustProxy: true }), {
-        bufferLogs: false,
-      });
+      // trustProxy so req.ip is the client's real IP from nginx's X-Forwarded-For, not the loopback peer
+      // — bridge-IP resolution and the initrd/chain ownership checks key off it. Scoped to the co-located
+      // proxy (H17): trusting every peer let a direct caller forge req.ip with its own X-Forwarded-For.
+      return NestFactory.create<NestFastifyApplication>(
+        rootModule,
+        new FastifyAdapter({ trustProxy: resolveTrustProxy(env) }),
+        { bufferLogs: false },
+      );
     });
   const app = await createApp();
   // Do NOT call app.enableShutdownHooks() — see file-level comment.

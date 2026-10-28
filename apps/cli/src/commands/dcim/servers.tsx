@@ -11,7 +11,7 @@ import {
   deviceNetworkingFields,
   deviceStorageFields,
 } from '../../core/dcim/columns.js';
-import { getServer, listServers } from '../../core/dcim/servers.js';
+import { getServer, listServers, type DeviceRole } from '../../core/dcim/servers.js';
 import { DetailContent } from '../../tui/components/detail-view.js';
 import { SectionFields } from '../../tui/components/section-fields.js';
 import { StaticTable } from '../../tui/components/static-table.js';
@@ -30,7 +30,7 @@ import {
 } from '../../ui/table.js';
 
 const SERVERS_HELP_FIELDS = `Filterable fields (--filters "field:op:value|..."):
-  role          enum     eq, neq       Values: Baremetal, DiscoveredHost, OffMarketplaceHost, Decommissioned
+  role          enum     eq, neq       Values: Server
   status        string   eq, neq, contains
   gpuModel      string   eq, neq, contains
   gpuCount      number   eq, neq, gt, gte, lt, lte
@@ -52,7 +52,7 @@ Legacy convenience flag:
 
 function registerServerListCommand(
   parent: Command,
-  config: { name: string; role: string; description: string; helpExamples: string },
+  config: { name: string; role?: DeviceRole; decommissioned?: boolean; description: string; helpExamples: string },
 ): void {
   filtersOption(
     searchOption(
@@ -73,7 +73,7 @@ function registerServerListCommand(
       if (id) {
         await showServer(id, flags.json);
       } else {
-        await listServersAction(flags, config.role, `brokkr dcim ${config.name}`);
+        await listServersAction(flags, config.role, config.decommissioned ?? false, `brokkr dcim ${config.name}`);
       }
     });
 }
@@ -81,7 +81,7 @@ function registerServerListCommand(
 export function registerServersCommand(parent: Command): void {
   registerServerListCommand(parent, {
     name: 'servers',
-    role: 'Baremetal',
+    role: 'Server',
     description: 'List active baremetal servers, or show one by ID',
     helpExamples: `
 ${SERVERS_HELP_FIELDS}
@@ -103,10 +103,10 @@ Price fields (pricePerHourCents) are in cents. Divide by 100 for dollars.`,
 export function registerDecommissionedServersCommand(parent: Command): void {
   registerServerListCommand(parent, {
     name: 'decommissioned-servers',
-    role: 'Decommissioned',
+    decommissioned: true,
     description: 'List decommissioned servers, or show one by ID',
     helpExamples: `
-(Shares the servers pagination config; role is pinned to "Decommissioned".)
+(Shares the servers pagination config; lists soft-deleted (decommissioned) hosts.)
 
 ${SERVERS_HELP_FIELDS}
 ${FILTER_GRAMMAR_HELP}
@@ -121,16 +121,22 @@ Examples:
 
 async function listServersAction(
   flags: PaginationFlags & { status?: string },
-  role: string,
+  role: DeviceRole | undefined,
+  isDecommissioned: boolean,
   cmd: string,
 ): Promise<void> {
-  const isDecommissioned = role === 'Decommissioned';
   const result = await withSpinner(
     `Fetching ${isDecommissioned ? 'decommissioned servers' : 'servers'}...`,
     async () => {
       const client = getAuthenticatedClient();
       return fetchPage(
-        (query) => listServers(client, { ...query, role, ...(flags.status ? { status: flags.status } : {}) }),
+        (query) =>
+          listServers(client, {
+            ...query,
+            ...(role ? { role } : {}),
+            ...(isDecommissioned ? { decommissioned: true } : {}),
+            ...(flags.status ? { status: flags.status } : {}),
+          }),
         flags,
       );
     },

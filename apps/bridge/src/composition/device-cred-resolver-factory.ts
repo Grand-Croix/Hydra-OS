@@ -43,11 +43,17 @@ export function buildDeviceCredentialResolverFactory(
     throw new BmcCredentialsCacheUnwiredError();
   }
 
+  const ttlSeconds = Number(env.MONITORING_CRED_CACHE_TTL_SECONDS);
+  const ttlMs = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds * 1000 : undefined;
+
   return (): DeviceCredentialResolver => {
+    const cache = cacheFactory?.();
     const primary: BmcCredentialsLookup =
-      cacheFactory !== undefined
-        ? new AtomBmcCredentialsLookup(secretSourceFactory, cacheFactory(), jobId)
+      cache !== undefined
+        ? new AtomBmcCredentialsLookup(secretSourceFactory, cache, jobId)
         : new StaticBmcCredentialsLookup({});
-    return new DeviceCredentialResolver(primary);
+    // The same cache backs private/public address resolution, which reads the device
+    // blob rather than the credential chain.
+    return new DeviceCredentialResolver(primary, cache ?? null, { ttlMs });
   };
 }

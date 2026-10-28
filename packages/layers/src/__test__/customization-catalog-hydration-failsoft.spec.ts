@@ -212,6 +212,7 @@ describe('hydrateCustomizationCatalogs', () => {
     vi.spyOn(PlatformSettingsRecord, 'get').mockResolvedValue({
       id: 'singleton',
       defaultLayerBuildId: null,
+      defaultLiveLayerId: null,
       updatedById: null,
       updatedAt: new Date(),
     });
@@ -238,6 +239,7 @@ describe('hydrateCustomizationCatalogs', () => {
     vi.spyOn(PlatformSettingsRecord, 'get').mockResolvedValue({
       id: 'singleton',
       defaultLayerBuildId: null,
+      defaultLiveLayerId: null,
       updatedById: null,
       updatedAt: new Date(),
     });
@@ -274,6 +276,7 @@ describe('hydrateCustomizationCatalogs', () => {
     vi.spyOn(PlatformSettingsRecord, 'get').mockResolvedValue({
       id: 'singleton',
       defaultLayerBuildId: null,
+      defaultLiveLayerId: null,
       updatedById: null,
       updatedAt: new Date(),
     });

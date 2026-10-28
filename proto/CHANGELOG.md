@@ -6,8 +6,37 @@ in lockstep with entries here. All changes below are additive unless marked
 **breaking**; `protocol_version` only bumps on breaking changes.
 
 Keep the Zod envelopes in `packages/bridge-agent-protocol` in sync — the
-`proto-zod-drift` test enforces parity for operation payloads, but envelope
-fields (e.g. `WorkRequest`) are mirrored by hand.
+`proto-zod-drift` test enforces message-name parity for every operation and
+field-set parity for the hand-listed messages (storage/deploy disk options and
+the `setup.*` inputs); other fields and envelope messages (e.g. `WorkRequest`)
+are mirrored by hand.
+
+## 2026-09-12 — agent bootstrap mode (protocol_version 1, additive)
+
+- New `setup.bootstrapHost` operation (`SetupBootstrapHostInput`/
+  `SetupBootstrapHostOutput` in `operations/setup.proto`) plus the
+  `SetupHostVolume`, `SetupCaCertificate`, and `SetupBootstrapStepStatus`
+  sub-messages: the agent takes a bare Ubuntu host to a configured Nomad
+  client (pinned package installs, host prep, full nomad.hcl render when
+  no config exists). Dispatched first in the setup bundle; idempotent
+  with per-step changed/unchanged/deferred reporting.
+- Zod counterpart registered in `@repo/bridge-agent-protocol`
+  (`setup.bootstrapHost`), including the strict bare
+  `bridge-{zone-uuid last 5}-{device-uuid last 5}` hostname gate at parse
+  time (2026-10 naming decision; the env-suffixed FQDN form is retired).
+
+## 2026-08-11 — bridge-bootstrap setup jobs (protocol_version 1, additive)
+
+- New message-only file `operations/setup.proto` with the `setup.*`
+  operation payloads for the DEB replacement: `SetupDeliverZoneFacts`,
+  `SetupDeliverStaticSecrets`, `SetupDeliverNetbirdSetupKey`,
+  `SetupDeliverVaultCredentials`, `SetupRotateSecret` (each with
+  `Input`/`Output` pairs) plus the `SetupSecretKind` enum.
+- Payloads ride as JSON-encoded `bytes` in the existing `WorkRequest`
+  envelope like every other operation; no `AgentService` change.
+- Zod counterparts registered in `@repo/bridge-agent-protocol`
+  (`setup.deliverZoneFacts`, …); agent handlers are Phase-4 stubs that
+  fail closed with `OPERATION_FAILED`.
 
 ## 2026-07-17 — agent tracing (protocol_version 1, additive)
 

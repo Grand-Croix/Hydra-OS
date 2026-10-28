@@ -3,8 +3,8 @@ import type { CollectionResult, WorkProgress, WorkRequest, WorkResponse } from '
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { dispatch } from '../../dispatch/dispatcher';
-import { clearOperationsForTests, getHandler } from '../../dispatch/registry';
+import { dispatch } from '@repo/agent-runtime';
+import { clearOperationsForTests, deviceOperations, getHandler } from '../../dispatch/registry';
 import { registerAgentPlugins } from '../register-plugins';
 
 type OutMsg = WorkResponse | WorkProgress | CollectionResult;
@@ -37,9 +37,13 @@ describe('registerAgentPlugins', () => {
     expect(getHandler('ping')).toBeUndefined();
 
     const sent: OutMsg[] = [];
-    await dispatch(makeReq('demo.ping', { message: 'hi' }), async (msg) => {
-      sent.push(msg);
-    });
+    await dispatch(
+      makeReq('demo.ping', { message: 'hi' }),
+      async (msg) => {
+        sent.push(msg);
+      },
+      { registry: deviceOperations },
+    );
 
     expect(sent).toEqual([{ type: 'work.response', work_id: 'w-plugin', status: 'success', output: { echo: 'hi' } }]);
   });
@@ -63,9 +67,13 @@ describe('registerAgentPlugins', () => {
     ]);
 
     const sent: OutMsg[] = [];
-    await dispatch(makeReq('demo.len', { value: 'hello' }), async (msg) => {
-      sent.push(msg);
-    });
+    await dispatch(
+      makeReq('demo.len', { value: 'hello' }),
+      async (msg) => {
+        sent.push(msg);
+      },
+      { registry: deviceOperations },
+    );
 
     expect(sent).toEqual([{ type: 'work.response', work_id: 'w-plugin', status: 'success', output: { length: 5 } }]);
   });
@@ -210,9 +218,13 @@ describe('registerAgentPlugins', () => {
     ]);
 
     const sent: OutMsg[] = [];
-    await dispatch(makeReq('demo.ping', { message: 42 }), async (msg) => {
-      sent.push(msg);
-    });
+    await dispatch(
+      makeReq('demo.ping', { message: 42 }),
+      async (msg) => {
+        sent.push(msg);
+      },
+      { registry: deviceOperations },
+    );
 
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ type: 'work.response', status: 'failure', error: { code: 'INVALID_INPUT' } });

@@ -56,6 +56,7 @@ export class NetplanService {
         phase,
         onFallback: (reason) => this.logger.warn(reason),
         onPin: (reason) => this.logger.warn(reason),
+        onDrop: (reason) => this.logger.warn(reason),
       });
     } catch (error) {
       throw new UnprocessableEntityException(`Unable to render ${phase} netplan for device ${deviceId}`, {

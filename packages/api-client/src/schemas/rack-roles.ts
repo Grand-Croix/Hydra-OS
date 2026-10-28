@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 
 export const DcimRackRoleSchema = z.object({
   id: z.string().uuid().describe('Rack role UUID'),
@@ -27,7 +28,7 @@ export const UpdateDcimRackRoleRequestSchema = z.object({
 });
 export type UpdateDcimRackRoleRequest = z.infer<typeof UpdateDcimRackRoleRequestSchema>;
 
-export const DcimRackRoleListQuerySchema = z.object({
-  search: z.string().trim().optional().describe('Search by rack role name'),
-});
+export const DcimRackRoleListQuerySchema = PaginationQuerySchema;
 export type DcimRackRoleListQuery = z.infer<typeof DcimRackRoleListQuerySchema>;
+export const DcimRackRoleListResponseSchema = createPaginatedResponseSchema(DcimRackRoleSchema);
+export type DcimRackRoleListResponse = z.infer<typeof DcimRackRoleListResponseSchema>;

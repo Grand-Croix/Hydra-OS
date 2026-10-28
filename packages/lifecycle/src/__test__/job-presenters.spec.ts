@@ -47,6 +47,8 @@ const eventRow = (overrides: Partial<LifecycleJobEvent> = {}): LifecycleJobEvent
   result: { password: 'x', ok: 1 },
   error: 'BMC did not answer',
   attempt: 1,
+  deadlineAt: null,
+  warning: null,
   occurredAt: new Date('2026-09-16T12:00:00.000Z'),
   recordedAt: new Date('2026-09-16T12:00:06.200Z'),
   ...overrides,
@@ -90,10 +92,29 @@ describe('toLifecycleJobEvent', () => {
       result: { password: '***', ok: 1 },
       error: 'BMC did not answer',
       attempt: 1,
+      deadlineAtMs: null,
+      warning: null,
       occurredAt: '2026-09-16T12:00:00.000Z',
       recordedAt: '2026-09-16T12:00:06.200Z',
       origin: 'bridge',
     });
+  });
+
+  it('presents the step deadline in epoch milliseconds and the warning as recorded', () => {
+    const event = toLifecycleJobEvent(
+      eventRow({
+        deadlineAt: new Date('2026-09-16T12:03:00.000Z'),
+        warning: { code: 'PXE-117', message: 'The kernel fell back to DHCP' },
+      }),
+    );
+
+    expect(event.deadlineAtMs).toBe(Date.parse('2026-09-16T12:03:00.000Z'));
+    expect(event.warning).toEqual({ code: 'PXE-117', message: 'The kernel fell back to DHCP' });
+  });
+
+  it('presents a warning that is not a coded finding as none', () => {
+    expect(toLifecycleJobEvent(eventRow({ warning: 'not-a-finding' })).warning).toBeNull();
+    expect(toLifecycleJobEvent(eventRow({ warning: { code: 'PXE-117' } })).warning).toBeNull();
   });
 
   it('marks the hub-stamped event types as hub origin', () => {
@@ -126,9 +147,15 @@ describe('toCustomerJobSummary', () => {
 });
 
 describe('toCustomerJobEvent', () => {
-  it('nulls the step result and the bridge error and keeps the attempt, origin and both clocks', () => {
+  it('nulls the step result, the bridge error and the warning and keeps the attempt, deadline, origin and both clocks', () => {
     const event = toLifecycleJobEvent(
-      eventRow({ result: { wwn: '0x5000' }, error: 'IPMI ping failed - IP 10.40.0.17', attempt: 2 }),
+      eventRow({
+        result: { wwn: '0x5000' },
+        error: 'IPMI ping failed - IP 10.40.0.17',
+        attempt: 2,
+        deadlineAt: new Date('2026-09-16T12:03:00.000Z'),
+        warning: { code: 'PXE-117', message: 'The kernel fell back to DHCP on 10.40.0.0/24' },
+      }),
     );
 
     expect(toCustomerJobEvent(event)).toEqual({
@@ -141,10 +168,37 @@ describe('toCustomerJobEvent', () => {
       result: null,
       error: null,
       attempt: 2,
+      deadlineAtMs: Date.parse('2026-09-16T12:03:00.000Z'),
+      warning: null,
       occurredAt: '2026-09-16T12:00:00.000Z',
       recordedAt: '2026-09-16T12:00:06.200Z',
       origin: 'bridge',
     });
+  });
+});
+
+describe('toCustomerJobEvent for the plan manifest row', () => {
+  const manifest = { steps: [{ step_name: 'power_off', operation: 'Power off server', group: 'power_cycle' }] };
+  const planEvent = (result: LifecycleJobEvent['result'], status = 'running') =>
+    toLifecycleJobEvent(
+      eventRow({
+        stepName: '__plan__',
+        operation: null,
+        eventType: 'stage_changed',
+        status,
+        result,
+        error: null,
+        attempt: 0,
+      }),
+    );
+
+  it('keeps the parsed manifest and drops keys it does not declare', () => {
+    expect(toCustomerJobEvent(planEvent({ ...manifest, bmc_ip: '10.40.0.17' })).result).toEqual(manifest);
+  });
+
+  it('nulls a plan row result that is not a manifest, and the failed plan row result', () => {
+    expect(toCustomerJobEvent(planEvent({ wwn: '0x5000' })).result).toBeNull();
+    expect(toCustomerJobEvent(planEvent(manifest, 'failed')).result).toBeNull();
   });
 });
 

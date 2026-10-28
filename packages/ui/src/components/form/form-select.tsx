@@ -1,4 +1,5 @@
 import { XCircle } from 'lucide-react';
+import { useId } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../select';
@@ -39,6 +40,7 @@ function FormSelect<T extends FieldValues>({
   triggerClassName,
   onValueChange,
 }: FormSelectProps<T>) {
+  const id = useId();
   return (
     <Controller
       name={name}
@@ -47,11 +49,11 @@ function FormSelect<T extends FieldValues>({
         <Field data-invalid={fieldState.invalid} className={className}>
           {labelRight ? (
             <div className="flex items-center">
-              <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+              <FieldLabel htmlFor={id}>{label}</FieldLabel>
               <div className="ml-auto">{labelRight}</div>
             </div>
           ) : (
-            <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
           )}
           <Select
             value={field.value}
@@ -62,7 +64,7 @@ function FormSelect<T extends FieldValues>({
             disabled={disabled}
           >
             <SelectTrigger
-              id={field.name}
+              id={id}
               ref={field.ref}
               onBlur={field.onBlur}
               error={fieldState.invalid ? 'true' : undefined}

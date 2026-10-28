@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { defer, from } from 'rxjs';
 import { AuthType, type IdentityContext } from 'src/auth/identity-context';
+import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
 import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
@@ -74,6 +75,7 @@ describe('device read capture', () => {
         { provide: DeviceSecretService, useValue: {} },
         { provide: DeviceTokensService, useValue: {} },
         { provide: DhcpConfigPublisherService, useValue: {} },
+        { provide: LiveOsRepublisher, useValue: {} },
         { provide: 'LoggerServiceBaremetalService', useValue: logger },
       ],
     }).compile();

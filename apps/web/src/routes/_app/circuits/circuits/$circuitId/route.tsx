@@ -1,10 +1,22 @@
 import type { Circuit } from '@repo/api-client';
-import { Badge } from '@repo/ui/components/badge';
+import { CircuitStatusBadge, CircuitTypeBadge } from '@repo/domain-ui/components/circuit-badges';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { CIRCUIT_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Button } from '@repo/ui/components/button';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { Card, CardContent } from '@repo/ui/components/card';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { ArrowDownUp, Pencil, Trash2 } from 'lucide-react';
+import { EntityChip } from '~/components/entity-chip';
+import { TagsEditor } from '~/components/tags-editor';
+import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
+import { useCircuit, useRefreshCircuits } from '../-use-circuit';
 
 export const Route = createFileRoute('/_app/circuits/circuits/$circuitId')({
   staticData: { breadcrumb: (data) => (data as Circuit)?.cid ?? 'Circuit' },
@@ -19,51 +31,87 @@ export const Route = createFileRoute('/_app/circuits/circuits/$circuitId')({
   component: CircuitLayout,
 });
 
+function SwapButton({ circuit }: { circuit: Circuit }) {
+  const refresh = useRefreshCircuits();
+  const swap = tsr.swapCircuitTerminations.useMutation({
+    meta: { successMessage: 'Terminations swapped' },
+    onSuccess: refresh,
+  });
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={circuit.terminations.length === 0 || swap.isPending}
+      onClick={() => swap.mutate({ params: { circuitId: circuit.id }, body: {} })}
+    >
+      <ArrowDownUp className="mr-2 h-4 w-4" />
+      Swap A/Z
+    </Button>
+  );
+}
+
 function CircuitLayout() {
   const { circuitId } = Route.useParams();
-
-  const { data, isPending } = tsr.getCircuit.useQuery({
-    queryKey: ['circuit', circuitId],
-    queryData: { params: { id: circuitId } },
-  });
-
-  useDocumentTitle(data?.status === 200 ? data.body.cid : 'Circuit Detail');
+  const { item: circuit, isPending } = useCircuit(circuitId);
+  const { can } = usePermissions();
+  useDocumentTitle(circuit?.cid ?? 'Circuit');
 
   if (isPending) {
     return (
       <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
+        <div className="space-y-3">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-4 w-96" />
+        </div>
         <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
-  if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">Circuit not found.</p>;
+  if (!circuit) {
+    return (
+      <Card>
+        <CardContent className="py-8 text-center">
+          <p className="text-text-muted">Circuit not found.</p>
+        </CardContent>
+      </Card>
+    );
   }
-
-  const circuit = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-lg font-medium">{circuit.cid}</span>
-          <Badge variant="outline">{circuit.status}</Badge>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/circuits/circuits/$circuitId/edit" params={{ circuitId }}>
+      <PageHeader
+        title={<TypewriterText text={circuit.cid} />}
+        meta={
+          <>
+            <ClickToCopyString value={circuit.id} />
+            <CircuitStatusBadge status={circuit.status} />
+            <CircuitTypeBadge name={circuit.circuitType.name} color={circuit.circuitType.color} />
+            <EntityChip kind="provider" id={circuit.provider.id} label={circuit.provider.name} />
+          </>
+        }
+        tags={<TagsEditor key={circuit.id} objectType="CIRCUIT" objectId={circuit.id} />}
+        actions={
+          <>
+            {can('network', 'update') ? <SwapButton circuit={circuit} /> : null}
+            <ButtonLink variant="outline" size="sm" to="/circuits/circuits/$circuitId/edit" params={{ circuitId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/circuits/circuits/$circuitId/delete" params={{ circuitId }}>
+            </ButtonLink>
+            <ButtonLink
+              variant="destructive"
+              size="sm"
+              to="/circuits/circuits/$circuitId/delete"
+              params={{ circuitId }}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs basePath={`/circuits/circuits/${circuitId}`} tabs={CIRCUIT_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

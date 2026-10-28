@@ -257,6 +257,7 @@ These knobs refuse a pin, and the bring-up fails loudly rather than ignoring one
 - `ports.otlpHttp` — it is a read-only knob.
 - `ports.spoke.base` — it is a read-only knob.
 - `ports.spokeGrpc.base` — it is a read-only knob.
+- `ports.telegrafManager.base` — it is a read-only knob.
 - `ports.tempoGrpc` — it is a read-only knob.
 - `ports.tempoHttp` — it is a read-only knob.
 - `ports.tempoOtlpGrpc` — it is a read-only knob.
@@ -348,6 +349,7 @@ Every knob the catalog carries, with the committed default it resolves to at sta
 | `ports.redis`                                       | `port`                                 | `6379`                                               | `rebind-recreate` | `BROKKR_PIN_REDIS_PORT`                                          | Redis listener — the hub's BullMQ queues, config atoms and pub/sub, and every bridge, dial it. Like ports.postgres, repointing it is the remedy for a foreign listener on the port.                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `ports.spoke.base`                                  | `port`                                 | `8000`                                               | `rebind-recreate` | refuses a pin — it is a read-only knob                           | Base of the bridge HTTP band. Bridge ordinal n binds base plus step times n, and zones take contiguous ordinal blocks in index order.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `ports.spokeGrpc.base`                              | `port`                                 | `9082`                                               | `rebind-recreate` | refuses a pin — it is a read-only knob                           | Base of the bridge gRPC band, stepped by the same ordinal as the bridge HTTP port.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `ports.telegrafManager.base`                        | `port`                                 | `18090`                                              | `rebind-recreate` | refuses a pin — it is a read-only knob                           | Base of the telegraf-manager sidecar band (one per bridge), stepped by the same ordinal as the bridge HTTP port.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `ports.tempoGrpc`                                   | `port`                                 | `4329`                                               | `rebind-recreate` | refuses a pin — it is a read-only knob                           | Tempo internal server gRPC.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `ports.tempoHttp`                                   | `port`                                 | `3200`                                               | `rebind-recreate` | refuses a pin — it is a read-only knob                           | Tempo query API, which Grafana reads as a datasource.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `ports.tempoOtlpGrpc`                               | `port`                                 | `4327`                                               | `rebind-recreate` | refuses a pin — it is a read-only knob                           | OTLP gRPC ingest the collector forwards traces to.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -403,26 +405,27 @@ Raw node entry as written in fleet.yml — partial fields allowed.
 
 Two MACs: `ipmi_mac` (BMC NIC, immutable — seeds Redfish UUID + SCSI serial/WWN) and `data_mac` (customer-facing, reported on virtio-net, matched by bootpd).
 
-| Field            | Type             | Default      |
-| ---------------- | ---------------- | ------------ |
-| `name`           | `string`         | **required** |
-| `ipmi_mac`       | `string`         | **required** |
-| `data_mac`       | `string`         | **required** |
-| `cpus`           | `integer`        | —            |
-| `memory_mb`      | `integer`        | —            |
-| `disk_gb`        | `integer`        | —            |
-| `arch`           | `string`         | —            |
-| `bmc`            | `BmcConfig`      | —            |
-| `disks`          | `DiskSpec[]`     | —            |
-| `passthrough`    | `string[]`       | —            |
-| `nics`           | `NicSpec[]`      | —            |
-| `data_mtu`       | `integer`        | —            |
-| `ip`             | `string`         | —            |
-| `bmc_ip`         | `string`         | —            |
-| `console_port`   | `integer`        | —            |
-| `zone`           | `string`         | —            |
-| `seed_as_server` | `boolean`        | `true`       |
-| `network_type`   | `nat` / `public` | —            |
+| Field            | Type                                | Default      |
+| ---------------- | ----------------------------------- | ------------ |
+| `name`           | `string`                            | **required** |
+| `ipmi_mac`       | `string`                            | **required** |
+| `data_mac`       | `string`                            | **required** |
+| `cpus`           | `integer`                           | —            |
+| `memory_mb`      | `integer`                           | —            |
+| `disk_gb`        | `integer`                           | —            |
+| `arch`           | `string`                            | —            |
+| `bmc`            | `BmcConfig`                         | —            |
+| `disks`          | `DiskSpec[]`                        | —            |
+| `passthrough`    | `string[]`                          | —            |
+| `nics`           | `NicSpec[]`                         | —            |
+| `data_mtu`       | `integer`                           | —            |
+| `ip`             | `string`                            | —            |
+| `bmc_ip`         | `string`                            | —            |
+| `console_port`   | `integer`                           | —            |
+| `zone`           | `string`                            | —            |
+| `seed`           | `server` / `commissioning` / `none` | `server`     |
+| `seed_as_server` | `boolean`                           | —            |
+| `network_type`   | `nat` / `public`                    | —            |
 
 #### `BmcConfig`
 
@@ -523,7 +526,7 @@ A fleet has two planes, and each follows its roster: the **VM plane** (libvirt/q
 
 - **LAN assumptions.** The uplink NIC you pick must be on the same L2 as the machines. **Your router stays the DHCP server** — the spoke only answers PXE boot requests (DHCP proxy mode), it never leases. The spoke binds that proxy to the **hub prefix that contains the uplink NIC's IP** — not the simulator's `PRIMARY` prefix, which is a different segment — and that prefix must be **assigned to the zone**, in DHCP mode **PROXY**, with the **external authoritative DHCP server** box ticked. The Fleet page checklist's **`Configure uplink prefix in hub`** op does all of that: when no hub prefix contains the address it creates the NIC's network in the first zone, then assigns the zone and sets the mode, the `SNPONLY` iPXE target and the peer flag; the readiness check names the same prefix with `PXE-102`/`PXE-107`/`PXE-112`/`PXE-04` findings until it converges. Give this host a **static IP or a DHCP reservation** on your router: the iPXE binaries and the phone-home/OS-layer URLs embed that address (`BRIDGE_URL`/`OS_LAYER_URL`/`PHONE_HOME_BASE_URL` rebase to the iface IP in bm mode).
 - **Known-MAC-only boot offer.** Only known **PXE MACs** get a boot offer — the gate is the hub's per-prefix DHCP atom (`proxyAllowedMacs`) of the **prefix containing the uplink IP**, derived from that prefix's reservation MACs unioned with the operator-managed `Prefix.dhcpProxyAllowedMacs`. `Configure uplink prefix in hub` adds every saved machine's PXE MAC to that list; the hub UI's prefix DHCP config card edits it too. It is **fail-closed**: a PROXY prefix with an empty allowlist denies every client, and non-PROXY modes publish an empty list. Unlisted clients on the LAN get **no** DHCP response, so the toggle can't hijack other machines' netboot. The atom hot-swaps on change, so adding a MAC needs no re-Apply or spoke restart.
-- **Discovery image per plane.** A real machine boots the **full** `brokkr-live` image; the simulated VMs, tagged `discovery-light` by the seed, boot the **light** one; the spoke syncs both once the bare-metal plane is on and the chain picks the flavor from the device's tag.
+- **Discovery image per plane.** A real machine boots the **full** `brokkr-live` image; the seed sets each simulated VM's live OS to `brokkr-live-light`, which a VM can boot; the spoke syncs both once the bare-metal plane is on and the chain picks the flavor from the device record's `live_os`.
 - **Live power.** The roster's On/Off/Reset/Power-cycle buttons talk **Redfish straight to each BMC** (self-signed TLS accepted per-call). Power-cycle falls back to ForceOff→poll→On (30s) when the BMC lacks `PowerCycle`. The Fleet page probes each BMC with a **15 s** budget per read — the same budget `verify` gives it — so a routed BMC is not called unreachable by a short timeout.
 - **Ports** on the uplink NIC: **67/69** (DHCP proxy + TFTP, privileged — bound via an ambient-cap `setpriv` wrapper the flip provisions: a file-capped `setpriv` copy raises `cap_net_bind_service` ambiently and execs the real PATH `node`, so node keeps `AT_SECURE=0` — its TLS cert env stays intact — while still binding the privileged ports), **4011** (PXE), **8000** (spoke: iPXE chain + HTTP), **3000** (hub phone-home), **8888** (OS-layer blobs).
 - **Active-saga guard.** A flip is refused (409) while lifecycle/collection jobs are in flight in any zone; the UI offers a **force** override.

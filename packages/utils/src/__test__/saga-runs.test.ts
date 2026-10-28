@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventSkewMs, foldSagaSteps, groupSagaRuns, sagaRunOutcome, type SagaStepEvent } from '../saga-runs';
+import { eventSkewMs, groupSagaRuns, sagaRunOutcome, type SagaStepEvent } from '../saga-runs';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 8, 16, 12, 0, seconds)).toISOString();
 
@@ -68,14 +68,49 @@ describe('groupSagaRuns', () => {
     expect(runs.map((r) => [r.sagaName, r.events.length])).toEqual([['provision', 3]]);
   });
 
-  it('opens a new run when a finished attempt runs again later', () => {
+  it('opens a new run when a finished attempt runs again after the saga outcome', () => {
     const runs = groupSagaRuns([
       event({ stepName: 'a', status: 'running' }),
       event({ stepName: 'a', status: 'complete', occurredAt: at(1) }),
+      event({ stepName: '(saga)', eventType: 'job_completed', status: 'complete', occurredAt: at(1) }),
       event({ stepName: 'a', status: 'running', occurredAt: at(2) }),
       event({ stepName: 'a', status: 'complete', occurredAt: at(3) }),
     ]);
-    expect(runs.map((r) => r.events.length)).toEqual([2, 2]);
+    expect(runs.map((r) => r.events.length)).toEqual([3, 2]);
+  });
+
+  it('keeps a rewind in its run', () => {
+    const runs = groupSagaRuns([
+      event({ stepName: 'power_off', status: 'running' }),
+      event({ stepName: 'power_off', status: 'complete', occurredAt: at(1) }),
+      event({ stepName: 'verify_power_off', status: 'running', occurredAt: at(2) }),
+      event({ stepName: 'verify_power_off', status: 'failed', occurredAt: at(3) }),
+      event({ stepName: 'power_off', status: 'running', occurredAt: at(4) }),
+      event({ stepName: 'power_off', status: 'complete', occurredAt: at(5) }),
+      event({ stepName: 'verify_power_off', status: 'running', attempt: 1, occurredAt: at(6) }),
+    ]);
+    expect(runs.map((r) => r.events.length)).toEqual([7]);
+  });
+
+  it('keeps a resent plan row in its run until the saga outcome', () => {
+    const runs = groupSagaRuns([
+      event({ stepName: '__plan__', status: 'running' }),
+      event({ stepName: 'a', status: 'running', occurredAt: at(1) }),
+      event({ stepName: '__plan__', status: 'running', occurredAt: at(2) }),
+      event({ stepName: 'a', status: 'running', occurredAt: at(3) }),
+    ]);
+    expect(runs.map((r) => r.events.length)).toEqual([4]);
+  });
+
+  it('opens a new run at a plan row after the saga outcome', () => {
+    const runs = groupSagaRuns([
+      event({ stepName: '__plan__', status: 'running' }),
+      ...stepPair('a', 1),
+      event({ stepName: '(saga)', eventType: 'job_completed', status: 'failed', occurredAt: at(3) }),
+      event({ stepName: '__plan__', status: 'running', occurredAt: at(4) }),
+      event({ stepName: 'a', status: 'running', occurredAt: at(5) }),
+    ]);
+    expect(runs.map((r) => r.events.length)).toEqual([4, 2]);
   });
 
   it('keeps a running row that shares its clock with the finished attempt in the run', () => {
@@ -101,100 +136,6 @@ describe('groupSagaRuns', () => {
 
   it('returns no runs for no events', () => {
     expect(groupSagaRuns([])).toEqual([]);
-  });
-});
-
-describe('foldSagaSteps', () => {
-  it('folds running and complete into one complete step with its duration', () => {
-    const steps = foldSagaSteps([
-      event({ status: 'running', occurredAt: at(0) }),
-      event({ status: 'complete', occurredAt: '2026-09-16T12:00:02.500Z' }),
-    ]);
-    expect(steps).toHaveLength(1);
-    expect(steps[0]).toMatchObject({
-      status: 'complete',
-      startedAt: at(0),
-      endedAt: '2026-09-16T12:00:02.500Z',
-      durationMs: 2500,
-      eventCount: 2,
-    });
-  });
-
-  it('keeps a running-only step running with no end', () => {
-    const [step] = foldSagaSteps([event({ status: 'running' })]);
-    expect(step).toMatchObject({ status: 'running', endedAt: null, durationMs: null });
-  });
-
-  it('reports a failed step with its error', () => {
-    const [step] = foldSagaSteps([
-      event({ status: 'running' }),
-      event({ status: 'failed', error: 'ipmi timeout', occurredAt: at(3) }),
-    ]);
-    expect(step).toMatchObject({ status: 'failed', error: 'ipmi timeout', durationMs: 3000 });
-  });
-
-  it('gives each retry its own row', () => {
-    const steps = foldSagaSteps([
-      event({ status: 'running' }),
-      event({ status: 'failed', error: 'first', occurredAt: at(1) }),
-      event({ status: 'running', attempt: 1, occurredAt: at(2) }),
-      event({ status: 'complete', attempt: 1, occurredAt: at(3) }),
-    ]);
-    expect(steps.map((s) => [s.attempt, s.status, s.error])).toEqual([
-      [0, 'failed', 'first'],
-      [1, 'complete', null],
-    ]);
-  });
-
-  it('prefers the terminal event when it is ordered before the running one', () => {
-    const [step] = foldSagaSteps([event({ status: 'complete' }), event({ status: 'running' })]);
-    expect(step).toMatchObject({ status: 'complete', durationMs: 0 });
-  });
-
-  it('keeps the last non-null result and error', () => {
-    const [step] = foldSagaSteps([
-      event({ status: 'running', result: { phase: 'start' }, error: 'transient' }),
-      event({ status: 'complete', result: null, error: null, occurredAt: at(1) }),
-    ]);
-    expect(step).toMatchObject({ result: { phase: 'start' }, error: 'transient' });
-  });
-
-  it('excludes outcome rows and marks hub rows', () => {
-    const steps = foldSagaSteps(liveProvision());
-    expect(steps).toHaveLength(26);
-    expect(steps.some((s) => s.stepName === '(saga)')).toBe(false);
-    expect(steps.at(-1)).toMatchObject({ stepName: 'phone_home', origin: 'hub', skewMs: null });
-    expect(steps.filter((s) => s.origin === 'bridge')).toHaveLength(25);
-  });
-
-  it('excludes the plan-level failure row', () => {
-    const steps = foldSagaSteps([event({ stepName: '__plan__', status: 'failed', error: 'plan failed' })]);
-    expect(steps).toEqual([]);
-  });
-
-  it('records the largest bridge skew', () => {
-    const [step] = foldSagaSteps([
-      event({ status: 'running', occurredAt: at(0), recordedAt: at(6) }),
-      event({ status: 'complete', occurredAt: at(1), recordedAt: at(3) }),
-    ]);
-    expect(step?.skewMs).toBe(6000);
-  });
-
-  it('keys steps by saga, step and attempt in first-seen order', () => {
-    const steps = foldSagaSteps([event({ stepName: 'b' }), event({ stepName: 'a' }), event({ stepName: 'b' })]);
-    expect(steps.map((s) => s.key)).toEqual(['provision:b:0', 'provision:a:0']);
-  });
-
-  it('carries the step label from its events and null when they have none', () => {
-    const steps = foldSagaSteps([
-      event({ status: 'running', operation: 'Set the boot order' }),
-      event({ status: 'complete', operation: 'Set the boot order', occurredAt: at(1) }),
-      event({ stepName: 'power_cycle', occurredAt: at(2) }),
-    ]);
-    expect(steps.map((s) => [s.stepName, s.operation])).toEqual([
-      ['set_boot_order', 'Set the boot order'],
-      ['power_cycle', null],
-    ]);
   });
 });
 

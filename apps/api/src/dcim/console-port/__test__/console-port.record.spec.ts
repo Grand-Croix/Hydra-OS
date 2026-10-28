@@ -2,7 +2,13 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { ConsolePortType } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONSOLE_PORT_TABLE, listPortRecords } from '../../connected-endpoint/port-page.query';
 import { ConsolePortRecord } from '../console-port.record';
+
+vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../connected-endpoint/port-page.query')>()),
+  listPortRecords: vi.fn(),
+}));
 
 describe('ConsolePortRecord', () => {
   const mockDelegate = {
@@ -16,6 +22,7 @@ describe('ConsolePortRecord', () => {
   const mockDevice = { findUnique: vi.fn() };
 
   const supplierOrgId = 'supplier-org-1';
+  const deviceInclude = { device: { select: { id: true, name: true, role: true } } };
   const deviceId = 'device-1';
 
   const fullPort = {
@@ -40,43 +47,29 @@ describe('ConsolePortRecord', () => {
   afterEach(() => vi.resetAllMocks());
 
   describe('listPaginated', () => {
-    beforeEach(() => {
-      (mockDelegate as { count?: ReturnType<typeof vi.fn> }).count = vi.fn().mockResolvedValue(0);
-    });
+    const list = vi.mocked(listPortRecords);
 
-    it('applies default sort + page size + scoped where to both findMany and count', async () => {
-      mockDelegate.findMany.mockResolvedValue([fullPort]);
-      const countSpy = mockDelegate as unknown as { count: ReturnType<typeof vi.fn> };
-      countSpy.count.mockResolvedValue(1);
-
-      const result = await ConsolePortRecord.listPaginated({});
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { device: { supplierId: supplierOrgId } },
-          orderBy: [{ name: 'asc' }],
-          skip: 0,
-          take: 50,
-        }),
-      );
-      expect(countSpy.count).toHaveBeenCalledWith({ where: { device: { supplierId: supplierOrgId } } });
-      expect(result.data).toHaveLength(1);
-      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
-    });
-
-    it('merges discrete filters into the scoped where', async () => {
+    it('pages its own table through the shared port list and hydrates the ids with the parent device', async () => {
+      const page = { data: [], meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 } };
       mockDelegate.findMany.mockResolvedValue([]);
+      list.mockImplementation(async (_table, _query, _config, hydrate) => {
+        await hydrate(['cp-1']);
+        return page;
+      });
+      const query = { zoneId: 'zone-1', cabled: true };
 
-      await ConsolePortRecord.listPaginated({ deviceId, type: ConsolePortType.RJ45 });
+      await expect(ConsolePortRecord.listPaginated(query)).resolves.toBe(page);
 
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            device: { supplierId: supplierOrgId },
-            AND: [{ deviceId }, { type: ConsolePortType.RJ45 }],
-          },
-        }),
+      expect(list).toHaveBeenCalledWith(
+        CONSOLE_PORT_TABLE,
+        query,
+        expect.objectContaining({ searchableFields: ['name', 'description', 'device.name'] }),
+        expect.any(Function),
       );
+      expect(mockDelegate.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['cp-1'] }, device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
+      });
     });
   });
 
@@ -87,6 +80,7 @@ describe('ConsolePortRecord', () => {
       expect(found.data.id).toBe('cp-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'cp-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
     });
 
@@ -104,6 +98,7 @@ describe('ConsolePortRecord', () => {
       await expect(ConsolePortRecord.findByIdOrThrow('cp-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'cp-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
     });
   });
@@ -124,7 +119,7 @@ describe('ConsolePortRecord', () => {
         where: { id: deviceId, supplierId: supplierOrgId },
         select: { id: true },
       });
-      expect(mockDelegate.create).toHaveBeenCalled();
+      expect(mockDelegate.create).toHaveBeenCalledWith(expect.objectContaining({ include: deviceInclude }));
     });
 
     it('rejects create when device is not owned by the caller', async () => {
@@ -148,19 +143,23 @@ describe('ConsolePortRecord', () => {
 
   describe('updateById', () => {
     it('updates within the caller supplier scope (relation filter lands in update WHERE)', async () => {
-      mockDelegate.findFirst.mockResolvedValueOnce(fullPort).mockResolvedValueOnce(null);
-      mockDelegate.update.mockResolvedValue({ ...fullPort, name: 'CP-02' });
+      const device = { id: deviceId, name: 'leaf-01', role: 'Switch' };
+      mockDelegate.findFirst.mockResolvedValueOnce({ ...fullPort, device }).mockResolvedValueOnce(null);
+      mockDelegate.update.mockResolvedValue({ ...fullPort, name: 'CP-02', device });
 
       const result = await ConsolePortRecord.updateById('cp-1', { name: 'CP-02' });
 
       expect(mockDelegate.findFirst).toHaveBeenNthCalledWith(1, {
         where: { id: 'cp-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
       expect(mockDelegate.update).toHaveBeenCalledWith({
         where: { id: 'cp-1', device: { supplierId: supplierOrgId } },
         data: { name: 'CP-02' },
+        include: deviceInclude,
       });
       expect(result.data.name).toBe('CP-02');
+      expect(result.data.device).toEqual(device);
     });
 
     it('throws NotFoundException when the console port is not visible to the caller', async () => {

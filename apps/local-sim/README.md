@@ -107,9 +107,10 @@ Default `false`: the seed writes `Server.netplanOverride` and the hub skips publ
 atom, so the guest's address comes from a static file the sim controls end to end.
 
 Set `true` and the sim stops short-circuiting the renderer — the override is not written (so
-`NetplanService` falls through to `renderNetplanYaml`), `46-prefixes` seeds a real `Gateway` on the
-primary prefix so a default route can resolve, and the hub publishes the atom for real. Use it to
-diff rendered output against the known-good static netplan on the same fleet.
+`NetplanService` falls through to `renderNetplanYaml`) and the hub publishes the atom for real. The
+primary prefix's `Gateway` row, which the planner resolves the default route from, is seeded by
+`46-prefixes` in every mode. Use it to diff rendered output against the known-good static netplan on
+the same fleet.
 
 Two constraints:
 
@@ -179,7 +180,7 @@ The spoke must run with `LOCAL_SIMULATION_ENABLED=true`, which flips two behavio
 
 ## Seed — Hub Postgres state the provision saga reads
 
-The seed is **generator-driven SQL**, not Python writes. The `sim:seed` devenv task runs the `sql-seed/NN-*.py` generators — each prints idempotent `INSERT … ON CONFLICT` SQL to stdout — captures it to `_generated/`, and applies static + generated SQL in numeric order via `psql`. The DAG runs it **after the hub is up** (the org bootstrap must exist) and **before `fleet:init`** (which needs the seeded Device rows for its BMC-IP join + per-VM prefetch); run it on demand via `devenv tasks run sim:seed` or the control center "Seed DB" op. **`fleet:init` does not seed** — seeding is a DAG concern.
+The seed is **generator-driven SQL**, not Python writes. The `sim:seed` devenv task runs the `sql-seed/NN-*.py` generators — each prints idempotent `INSERT … ON CONFLICT` SQL to stdout — captures it to `_generated/`, and applies static + generated SQL in numeric order via `psql`. The DAG runs it **after the hub is up** (the org bootstrap must exist) and **before `fleet:init`** (which needs the seeded Device rows for its BMC-IP join + per-VM prefetch); run it on demand via `devenv tasks run sim:seed --mode single` or the control center "Seed DB" op. **`fleet:init` does not seed** — seeding is a DAG concern.
 
 The seed writes **Hub only** — the spoke synthesizes its own Bridge Redis device record from Hub state on-miss (no Redis write in the seed). What it lands per device: `Device` (role=`Server`, `status=ACTIVE`) + a paired empty `Server` (`lifecycleStatus=INVENTORY`) + `Server.storageLayouts` + `Server.netplanOverride` + `StorageDrive`, plus a `Zone`, the OS catalog, SSH keys, and a listing.
 
@@ -227,7 +228,7 @@ task logs                     # process-compose overview TUI (status/health + pe
 # Fleet + seed + restarts (devenv, or the control center UI)
 process-compose -U -u "$PC_SOCKET_PATH" process start|stop|restart fleet   # power the VMs on / tear down / cycle
 process-compose -U -u "$PC_SOCKET_PATH" process restart hub-api            # restart one component (hub-admin / hub-web / spoke / …)
-devenv tasks run sim:seed                   # generator-driven Hub Postgres seed (on demand)
+devenv tasks run sim:seed --mode single     # generator-driven Hub Postgres seed (on demand)
 
 # Operator verbs (task sim:<verb>)
 task sim:setup                     # re-run the host bootstrap (deps, patches)

@@ -10,11 +10,13 @@ import {
   IpAddress,
   IpamPrefix,
   MAX_DHCP_DNS_SERVERS,
+  PrefixDetail,
   PrefixDhcpConfig,
   PrefixDhcpServing,
   PrefixDnsOverride,
   PrefixListQuery,
   PrefixUtilization,
+  PrefixVrrpBinding,
   RESERVED_DHCP_OPTION_CODES,
   RESERVED_DHCP_OPTIONS,
   UpdatePrefixDhcpConfig,
@@ -22,7 +24,12 @@ import {
   ValidatePrefixGatewayRequest,
   ValidatePrefixGatewayResult,
   VrrpBinding,
+  type PrefixTreeQuery,
 } from '@repo/api-client';
+import { TagObjectType } from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { TagAssignmentRepository, withTags } from '@repo/tags';
+import { prefixTreeNodes } from '@repo/utils';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
 import { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
@@ -34,7 +41,7 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrefixEntity } from './prefix.entity';
-import { type GatewaySyncResult, PrefixRepository } from './prefix.repository';
+import { PrefixRepository, type GatewaySyncResult } from './prefix.repository';
 
 // Maintainer ruling: an unset dhcpMode auto-enables AUTHORITATIVE only on a deliberate PRIMARY or
 // MANAGEMENT role assignment — a blanket default is hazardous (the reconciler auto-creates LAN uplinks).
@@ -53,16 +60,21 @@ export class PrefixService {
     private readonly dnsPublisher: DnsConfigPublisherService,
     @Logger(PrefixService.name)
     private readonly logger: LoggerService,
+    private readonly tagAssignments: TagAssignmentRepository,
   ) {}
 
-  async findById(id: string): Promise<IpamPrefix> {
+  async findById(id: string): Promise<PrefixDetail> {
     this.contextService.requirePermission('ipam', 'read');
-    return this.prefixRepository.restore(id);
+    const [prefix] = await withTags(this.tagAssignments, TagObjectType.PREFIX, [
+      await this.prefixRepository.findPrefixDetail(id),
+    ]);
+    return prefix;
   }
 
-  async listPrefixes(query: PrefixListQuery): Promise<IpamPrefix[]> {
+  async listPrefixes(query: PrefixListQuery): Promise<PaginatedResult<PrefixDetail>> {
     this.contextService.requirePermission('ipam', 'read');
-    return this.prefixRepository.listPrefixes(query);
+    const page = await this.prefixRepository.listPrefixes(query);
+    return { ...page, data: await withTags(this.tagAssignments, TagObjectType.PREFIX, page.data) };
   }
 
   async createPrefix(input: CreatePrefixRequest): Promise<IpamPrefix> {
@@ -330,7 +342,7 @@ export class PrefixService {
     return updated;
   }
 
-  async getPrefixVrrpBindings(prefixId: string): Promise<VrrpBinding[]> {
+  async getPrefixVrrpBindings(prefixId: string): Promise<PrefixVrrpBinding[]> {
     this.contextService.requirePermission('ipam', 'read');
     await this.prefixRepository.restore(prefixId);
     return this.prefixRepository.listPrefixVrrpBindings(prefixId);
@@ -536,6 +548,11 @@ export class PrefixService {
         throw new BadRequestException(`DHCP option ${option.code} is ${msg}`);
       }
     }
+  }
+
+  async getPrefixTree(query: PrefixTreeQuery) {
+    this.contextService.requirePermission('ipam', 'read');
+    return prefixTreeNodes(await this.prefixRepository.listPrefixTreeRows(query), query.depth);
   }
 
   async listChildPrefixes(id: string): Promise<IpamPrefix[]> {

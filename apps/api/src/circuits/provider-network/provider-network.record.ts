@@ -1,7 +1,13 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
-import { createActiveRecord } from '@repo/active-record';
+import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
+import { providerNetworkCircuitCounts } from '@repo/database';
+import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
+import { paginateQuery } from '@repo/database/pagination';
+import { NameSummaryRowSchema, nameSummarySelect } from 'src/common/summary-select';
 import { z } from 'zod';
+import { CircuitRecord } from '../circuit/circuit.record';
 import { ProviderRecord } from '../provider/provider.record';
+import { providerNetworkPaginationConfig } from './provider-network.pagination';
 
 const ProviderNetworkPersistenceSchema = z.object({
   id: z.string(),
@@ -9,9 +15,12 @@ const ProviderNetworkPersistenceSchema = z.object({
   description: z.string().nullable(),
   comments: z.string().nullable(),
   providerId: z.string(),
+  provider: NameSummaryRowSchema,
   createdAt: z.date(),
   updatedAt: z.date(),
 });
+
+const providerNetworkInclude = { provider: { select: nameSummarySelect } } as const;
 
 export interface CreateProviderNetworkInput {
   name: string;
@@ -24,21 +33,25 @@ export interface UpdateProviderNetworkInput {
   name?: string;
   description?: string | null;
   comments?: string | null;
+  providerId?: string;
 }
 
 export class ProviderNetworkRecord extends createActiveRecord(ProviderNetworkPersistenceSchema, 'providerNetwork') {
-  static async list(filters: { providerId?: string; search?: string } = {}): Promise<ProviderNetworkRecord[]> {
-    return this.findMany({
-      where: {
-        ...(filters.providerId ? { providerId: filters.providerId } : {}),
-        ...(filters.search ? { name: { contains: filters.search, mode: 'insensitive' } } : {}),
-      },
-      orderBy: { name: 'asc' },
-    });
+  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<ProviderNetworkRecord>> {
+    const result = await paginateQuery<z.infer<typeof ProviderNetworkPersistenceSchema>>(
+      this._delegate(),
+      query,
+      providerNetworkPaginationConfig,
+      { include: providerNetworkInclude },
+    );
+    return {
+      ...result,
+      data: result.data.map((row) => this.fromRow(row)),
+    };
   }
 
   static async findByIdOrThrow(id: string): Promise<ProviderNetworkRecord> {
-    const record = await this.findById(id);
+    const record = await this.findOne({ where: { id }, include: providerNetworkInclude });
     if (!record) {
       throw new NotFoundException('Provider network not found');
     }
@@ -46,11 +59,7 @@ export class ProviderNetworkRecord extends createActiveRecord(ProviderNetworkPer
   }
 
   static async createOne(input: CreateProviderNetworkInput): Promise<ProviderNetworkRecord> {
-    const provider = await ProviderRecord.findById(input.providerId);
-    if (!provider) {
-      throw new NotFoundException('Provider not found');
-    }
-
+    await ProviderRecord.findByIdOrThrow(input.providerId);
     await this.ensureNameUniquePerProvider(input.providerId, input.name);
 
     const delegate = this._delegate();
@@ -61,6 +70,7 @@ export class ProviderNetworkRecord extends createActiveRecord(ProviderNetworkPer
         comments: input.comments ?? undefined,
         providerId: input.providerId,
       },
+      include: providerNetworkInclude,
     });
 
     return new this(created, 'persisted');
@@ -73,11 +83,14 @@ export class ProviderNetworkRecord extends createActiveRecord(ProviderNetworkPer
       throw new NotFoundException('Provider network not found');
     }
 
-    if (input.name !== undefined) {
-      await this.ensureNameUniquePerProvider(existing.providerId, input.name, id);
+    if (input.providerId !== undefined && input.providerId !== existing.providerId) {
+      await ProviderRecord.findByIdOrThrow(input.providerId);
+    }
+    if (input.name !== undefined || input.providerId !== undefined) {
+      await this.ensureNameUniquePerProvider(input.providerId ?? existing.providerId, input.name ?? existing.name, id);
     }
 
-    const updated = await delegate.update({ where: { id }, data: input });
+    const updated = await delegate.update({ where: { id }, data: input, include: providerNetworkInclude });
     return new this(updated, 'persisted');
   }
 
@@ -88,6 +101,10 @@ export class ProviderNetworkRecord extends createActiveRecord(ProviderNetworkPer
       throw new NotFoundException('Provider network not found');
     }
     await delegate.delete({ where: { id } });
+  }
+
+  static circuitCounts(ids: string[]): Promise<Map<string, number>> {
+    return providerNetworkCircuitCounts(ActiveRecordRegistry.client, ids, CircuitRecord.scopedWhere());
   }
 
   private static async ensureNameUniquePerProvider(providerId: string, name: string, excludeId?: string) {

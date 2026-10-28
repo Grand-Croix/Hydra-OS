@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { DevicePrimaryIpsSchema } from './device-primary-ips';
 import { InterfaceSchema } from './interface';
 
 export const BridgeTypeEnum = z.enum(['managed', 'self-hosted']).describe('Deployment model of the bridge');
@@ -23,10 +24,13 @@ export const BridgeResponseSchema = z.object({
     })
     .describe('Zone the bridge is assigned to'),
   interfaces: z.array(InterfaceSchema).describe('Network interfaces attached to the bridge'),
+  ...DevicePrimaryIpsSchema.shape,
   online: z
     .boolean()
     .describe('Whether the bridge is reporting live right now (recent Redis heartbeat); derived at read time'),
   is_leader: z.boolean().describe('Whether this bridge currently holds zone leadership'),
+  created_at: z.string().describe('When the bridge device record was created (ISO-8601)'),
+  updated_at: z.string().describe('When the bridge device record was last updated (ISO-8601)'),
   active_plugins: z
     .array(
       z.object({

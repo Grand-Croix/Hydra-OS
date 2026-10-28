@@ -21,6 +21,8 @@ export interface NetplanRenderOptions {
   onFallback?: (reason: string) => void;
   /** Called when `Device.netplanPopulation` overrode the derived family. */
   onPin?: (reason: string) => void;
+  /** Called when a family leaves a configured address out of the render. */
+  onDrop?: (reason: string) => void;
 }
 
 export type NetplanPopulation = 'flat' | 'vpc' | 'vpc-roce' | 'bridge-default' | 'bridge-bonded' | 'bridge-sans-vrf';
@@ -50,7 +52,7 @@ export function renderNetplanYaml(ctx: DeviceContext, opts: NetplanRenderOptions
     case 'vpc':
       return renderVpc(ctx, opts.phase, { offset: 6, roce: false });
     case 'flat':
-      return renderFlat(ctx, opts.phase, opts.onFallback);
+      return renderFlat(ctx, opts.phase, opts.onFallback, opts.onDrop);
   }
 }
 

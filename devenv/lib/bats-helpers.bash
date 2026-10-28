@@ -73,8 +73,8 @@ registry_entry() { # <path> <slot> <checkout> [runtime] [pc-sock] [pc-daemon-pid
 }
 
 # ps/pgrep/lsof driven by a fake process table, one pipe-separated record per line:
-#   <pid>|<comm>|<ppid>|<command>|<cwd>
-# Those four views are the entire process surface the reap matchers read. comm records carry the
+#   <pid>|<comm>|<ppid>|<command>|<cwd>[|<pgid>]; an omitted pgid defaults to the pid, as a group leader's does
+# Those views are the entire process surface the reap matchers read. comm records carry the
 # full store path and, for argv-rewriting daemons, the process title — that is what darwin's real
 # `ps -o comm=` prints, and half the matchers exist to survive it.
 proc_table() { # <path>
@@ -101,6 +101,7 @@ awk -F'|' -v pid="$4" -v field="$2" '$1 == pid {
   if (field == "comm=") print $2
   else if (field == "ppid=") print $3
   else if (field == "command=") print $4
+  else if (field == "pgid=") print ($6 != "" ? $6 : $1)
   hit = 1
 } END { exit hit ? 0 : 1 }' "$PROCTABLE"
 STUB
@@ -153,19 +154,22 @@ task_log() { # <task> <body>
     _ "$ROOT" "$@"
 }
 
-# Print `<task>|<before,...>|<after,...>` for every task in the built graph, one line each. Those
-# edges are what decides which tasks devenv schedules under a given root, which is the whole
-# subject of the shell-entry spec. It goes through task.config rather than reading the attribute
-# directly because `devenv eval` splits an attribute path on `.` while every task name carries
-# colons, so `tasks."devenv:enterTest".after` is unaddressable. `build`, not `eval`: eval returns
-# the store path without realizing it, so a garbage collection between runs leaves it missing.
+# Print `<task>|<before,...>|<after,...>|<wanted_by,...>` for every task in the built graph, one
+# line each; an unset wanted_by prints `-`, an empty one prints nothing. Those edges are what
+# decides which tasks devenv schedules under a given root, which is the whole subject of the
+# shell-entry spec. It goes through task.config rather than reading the attribute directly because
+# `devenv eval` splits an attribute path on `.` while every task name carries colons, so
+# `tasks."devenv:enterTest".after` is unaddressable. `build`, not `eval`: eval returns the store
+# path without realizing it, so a garbage collection between runs leaves it missing. Arguments go
+# to devenv ahead of `build`, so a spec can pass `-O <option:type> <value>`.
 devenv_task_edges() {
   local path
-  path=$(devenv build task.config |
+  path=$(devenv "$@" build task.config |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["task.config"])') || return 1
   python3 -c '
 import json, sys
 for t in json.load(open(sys.argv[1])):
-    print("|".join([t["name"], ",".join(t.get("before") or []), ",".join(t.get("after") or [])]))
+    wanted = "-" if t.get("wanted_by") is None else ",".join(t["wanted_by"])
+    print("|".join([t["name"], ",".join(t.get("before") or []), ",".join(t.get("after") or []), wanted]))
 ' "$path"
 }

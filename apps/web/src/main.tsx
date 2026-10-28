@@ -1,7 +1,7 @@
 import { setDocumentTitleSuffix } from '@repo/ui/hooks/use-document-title';
 import { configureUiBrand } from '@repo/ui/lib/brand';
-import { unwrapErrorMessage } from '@repo/utils';
-import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { isRecord, unwrapErrorMessage } from '@repo/utils';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import ReactDOM from 'react-dom/client';
@@ -36,6 +36,12 @@ const queryClient = new QueryClient({
       retry: 1,
     },
   },
+  // ts-rest resolves a 401 as data; caching it would keep serving the signed-out answer after sign-in.
+  queryCache: new QueryCache({
+    onSuccess: (data, query) => {
+      if (isRecord(data) && data.status === 401) queryClient.removeQueries({ queryKey: query.queryKey, exact: true });
+    },
+  }),
   mutationCache: new MutationCache({
     onSuccess: (_data, _variables, _context, mutation) => {
       if (mutation.meta?.silent) return;
@@ -74,9 +80,11 @@ declare module '@tanstack/react-router' {
     router: typeof router;
   }
   interface StaticDataRouteOption {
-    breadcrumb?: string | ((loaderData: unknown) => string);
+    /** Crumb label(s); omit `path` on array items for a non-linked intermediate crumb. */
+    breadcrumb?: string | ((loaderData: unknown) => string | Array<{ label: string; path?: string }>);
     description?: string | ((loaderData: unknown) => string);
     hideZoneHeader?: boolean;
+    hideFacilityHeader?: boolean;
   }
 }
 

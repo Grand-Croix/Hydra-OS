@@ -1,17 +1,17 @@
 import { Module, type OnModuleInit, type Provider } from '@nestjs/common';
 
+import { ConnectionRegistry, Dispatcher } from '@repo/agent-channel-server';
 import { isRecord } from '@repo/utils';
-import { ConnectionRegistry } from '../agent/connection-registry/connection-registry.service';
-import { Dispatcher } from '../agent/dispatch/dispatcher.service';
 import { BrokkrLiveReadinessServiceFactory } from '../brokkr-live/brokkr-live-readiness.service';
 import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
+import { LiveCauseDiagnosticFactory } from '../brokkr-live/live-cause.diagnostic';
 import type { ResultsService } from '../bullmq/results.service';
 import { BULLMQ_RESULTS_SERVICE } from '../composition/composition-tokens';
 
 import { ContextLogger } from '../logger/logger.service';
 import { OobModule } from '../oob/oob.module';
-import { PowerManagementServiceFactory } from '../oob/power/power-management.service';
 import { SolServiceFactory } from '../oob/sol/sol.factory';
+import { getPlanReader } from '../saga-framework/plan-manager-holder';
 import { registerSagaDef } from '../saga-framework/saga-registry';
 import {
   SerialPortProbeService,
@@ -91,9 +91,9 @@ const probeSerialPortStepProvider: Provider = {
       useFactory: (
         factory: BrokkrLiveReadinessServiceFactory,
         logger: ContextLogger,
-        powerFactory: PowerManagementServiceFactory,
-      ) => new WaitForBrokkrLiveStep(factory, logger, powerFactory),
-      inject: [BrokkrLiveReadinessServiceFactory, ContextLogger, PowerManagementServiceFactory],
+        causes: LiveCauseDiagnosticFactory,
+      ) => new WaitForBrokkrLiveStep(factory, logger, causes, getPlanReader),
+      inject: [BrokkrLiveReadinessServiceFactory, ContextLogger, LiveCauseDiagnosticFactory],
     },
     {
       provide: CollectHardwareStep,

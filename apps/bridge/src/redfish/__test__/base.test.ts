@@ -166,6 +166,48 @@ describe('RedfishBaseHandler.fetch', () => {
     expect(entry?.responseHeaders['etag']).toBe('W/"123"');
   });
 
+  it('treats a license-gated error body as expected (info, not error)', async () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => {});
+    const requester = makeRequester().mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: {
+            code: 'Base.1.10.3.GeneralError',
+            '@Message.ExtendedInfo': [{ MessageId: 'SMC.1.0.OemLicenseNotPassed', Message: 'Not licensed' }],
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    const handler = makeHandler(requester);
+
+    await handler.fetch('GET', '/redfish/v1/Systems/1/Storage/NVMeSSD', {});
+
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(infoSpy.mock.calls.some(([m]) => typeof m === 'string' && m.includes('license-gated'))).toBe(true);
+  });
+
+  it('logs a non-license error body at error level', async () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const requester = makeRequester().mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: {
+            code: 'Base.1.18.GeneralError',
+            '@Message.ExtendedInfo': [{ MessageId: 'ExtendedError.1.2.RequestUriNotFound', Message: 'not found' }],
+          },
+        },
+        { status: 404 },
+      ),
+    );
+    const handler = makeHandler(requester);
+
+    await handler.fetch('GET', '/redfish/v1/Systems/1/Processors/GPU1/ProcessorMetrics', {});
+
+    expect(errorSpy.mock.calls.some(([m]) => typeof m === 'string' && m.includes('failed to fetch'))).toBe(true);
+  });
+
   it('wraps XML responses as {xml}', async () => {
     const requester = makeRequester().mockResolvedValueOnce({
       status: 200,

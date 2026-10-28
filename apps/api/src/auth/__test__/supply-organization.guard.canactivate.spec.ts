@@ -1,8 +1,8 @@
+import { IS_PUBLIC_KEY } from '@hydrahost/plugin-sdk';
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ContextService } from 'src/common/context/context.service';
 import { describe, expect, it, vi } from 'vitest';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { SupplyOrganizationGuard } from '../guards/supply-organization.guard';
 
 const handler = () => undefined;

@@ -87,7 +87,7 @@ export function registerDcimTools(server: McpServer) {
       search: z.string().optional().describe('Search by name'),
       sort: z.string().optional().describe('Sort field'),
     },
-    (args) => withClient((client) => listServers(client, { ...args, role: 'Decommissioned' })),
+    (args) => withClient((client) => listServers(client, { ...args, decommissioned: true })),
   );
 
   server.tool(

@@ -1,0 +1,48 @@
+{
+  "name": "@repo/agent-channel-server",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "description": "Server side of the bridge<->agent gRPC channel: connection registry, dispatch plumbing, AgentService servicer, bearer-token auth interceptor, and transport factory. Framework-free mechanism; NestJS wiring and app policy stay in the consuming app.",
+  "main": "./dist/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "require": "./dist/index.js",
+      "import": "./src/index.ts"
+    }
+  },
+  "files": [
+    "dist/",
+    "src/"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist *.tsbuildinfo",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.12.4",
+    "@grpc/proto-loader": "^0.7.13",
+    "@opentelemetry/api": "1.9.1",
+    "@repo/bridge-agent-protocol": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@opentelemetry/context-async-hooks": "2.9.0",
+    "@opentelemetry/core": "2.9.0",
+    "@opentelemetry/sdk-trace-base": "2.9.0",
+    "@repo/eslint-config": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "^22.10.5",
+    "eslint": "^9.31.0",
+    "typescript": "^5.6.3",
+    "vitest": "^4.0.17"
+  }
+}

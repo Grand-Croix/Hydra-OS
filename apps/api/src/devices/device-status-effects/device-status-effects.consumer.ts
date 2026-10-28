@@ -31,7 +31,10 @@ export class DeviceStatusEffectsConsumer extends WorkerHost {
     const data = StatusTransitionJobSchema.parse(job.data);
 
     try {
-      await this.notifications.handleStatusTransitionNotification(data.transition, data.deviceId);
+      await this.notifications.handleStatusTransitionNotification(data.transition, data.deviceId, {
+        cause: data.cause?.jobId ? { jobId: data.cause.jobId } : null,
+        occurredAt: data.occurredAt ? new Date(data.occurredAt) : null,
+      });
     } catch (error) {
       this.logger.error(
         `[device-status-effects] Failed to dispatch ${data.transition} for device ${data.deviceId}`,

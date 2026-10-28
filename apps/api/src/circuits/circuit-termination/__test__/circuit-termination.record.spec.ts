@@ -1,6 +1,6 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { CircuitTerminationSide } from '@repo/database';
+import { CircuitTerminationSide, Prisma } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CircuitTerminationRecord } from '../circuit-termination.record';
 
@@ -12,14 +12,16 @@ describe('CircuitTerminationRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
   };
-
   const mockCircuitDelegate = { findUnique: vi.fn() };
   const mockZoneDelegate = { findUnique: vi.fn() };
+  const mockProviderNetworkDelegate = { findUnique: vi.fn() };
+  const mockTransaction = vi.fn();
 
   const orgId = 'org-1';
 
-  const fullTermination = {
+  const termination = {
     id: 'ct-1',
     termSide: CircuitTerminationSide.A,
     portSpeed: 1_000_000,
@@ -28,227 +30,279 @@ describe('CircuitTerminationRecord', () => {
     description: null,
     circuitId: 'circuit-1',
     zoneId: null,
+    zone: null,
+    providerNetworkId: null,
+    providerNetwork: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
 
+  const mockCableTerminationDelegate = { findFirst: vi.fn() };
+
   beforeEach(() => {
     vi.resetAllMocks();
     ActiveRecordRegistry.configureForTest(
-      { circuitTermination: mockDelegate, circuit: mockCircuitDelegate, zone: mockZoneDelegate },
+      {
+        circuitTermination: mockDelegate,
+        circuit: mockCircuitDelegate,
+        zone: mockZoneDelegate,
+        providerNetwork: mockProviderNetworkDelegate,
+        cableTermination: mockCableTerminationDelegate,
+        $transaction: mockTransaction,
+      },
       () => ({
         organizationId: orgId,
         permissions: new Set(['network:read', 'network:create', 'network:update', 'network:delete']),
       }),
     );
+    mockTransaction.mockImplementation((fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ circuitTermination: mockDelegate }),
+    );
   });
 
   afterEach(() => vi.resetAllMocks());
 
-  describe('list', () => {
-    it('auto-scopes via nested where on parent circuit.organizationId', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-      await CircuitTerminationRecord.list({});
+  describe('findInCircuitOrThrow', () => {
+    it('scopes the lookup to the path circuit and the caller tenant', async () => {
+      mockDelegate.findFirst.mockResolvedValue(termination);
 
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { circuit: { organizationId: orgId } },
-      });
-    });
+      await CircuitTerminationRecord.findInCircuitOrThrow('circuit-1', 'ct-1');
 
-    it('layers circuitId + zoneId filters alongside the auto-injected parent scope', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-      await CircuitTerminationRecord.list({ circuitId: 'c-1', zoneId: 'z-1' });
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: {
-          circuitId: 'c-1',
-          zoneId: 'z-1',
-          circuit: { organizationId: orgId },
-        },
-      });
-    });
-
-    it('searches xconnectId OR description case-insensitively', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-      await CircuitTerminationRecord.list({ search: 'XC-9' });
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: {
-          circuit: { organizationId: orgId },
-          OR: [
-            { xconnectId: { contains: 'XC-9', mode: 'insensitive' } },
-            { description: { contains: 'XC-9', mode: 'insensitive' } },
-          ],
-        },
-      });
-    });
-  });
-
-  describe('findByIdOrThrow', () => {
-    it('auto-scopes via parent', async () => {
-      mockDelegate.findFirst.mockResolvedValue(fullTermination);
-      const result = await CircuitTerminationRecord.findByIdOrThrow('ct-1');
-
-      expect(result.data.id).toBe('ct-1');
-      expect(mockDelegate.findFirst).toHaveBeenCalledWith({
-        where: { id: 'ct-1', circuit: { organizationId: orgId } },
-      });
-    });
-
-    it('throws NotFoundException for a foreign-tenant termination', async () => {
-      mockDelegate.findFirst.mockResolvedValue(null);
-      await expect(CircuitTerminationRecord.findByIdOrThrow('ct-1')).rejects.toThrow(NotFoundException);
-    });
-
-    it('cross-tenant isolation: a termination whose parent circuit is owned by another tenant is invisible to the caller', async () => {
-      const foreignTermination = { ...fullTermination, circuitId: 'foreign-circuit' };
-      mockDelegate.findFirst.mockImplementation((args: { where: { circuit?: { organizationId?: string } } }) =>
-        Promise.resolve(args.where.circuit?.organizationId === 'other-tenant' ? foreignTermination : null),
+      expect(mockDelegate.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'ct-1', circuitId: 'circuit-1', circuit: { organizationId: orgId } } }),
       );
+    });
 
-      await expect(CircuitTerminationRecord.findByIdOrThrow('ct-1')).rejects.toThrow(NotFoundException);
-      expect(mockDelegate.findFirst).toHaveBeenCalledWith({
-        where: { id: 'ct-1', circuit: { organizationId: orgId } },
-      });
+    it('throws NotFoundException for a termination of a sibling circuit', async () => {
+      mockDelegate.findFirst.mockResolvedValue(null);
+      await expect(CircuitTerminationRecord.findInCircuitOrThrow('circuit-2', 'ct-1')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
-  describe('create', () => {
-    it('proceeds when the parent circuit belongs to the caller org', async () => {
+  describe('createInCircuit', () => {
+    it('creates under the path circuit with zone and region included', async () => {
       mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });
-      mockDelegate.create.mockResolvedValue(fullTermination);
-
-      await CircuitTerminationRecord.create({ termSide: CircuitTerminationSide.A, circuitId: 'circuit-1' });
-
-      expect(mockCircuitDelegate.findUnique).toHaveBeenCalledWith({
-        where: { id: 'circuit-1', organizationId: orgId },
-        select: { id: true },
+      mockZoneDelegate.findUnique.mockResolvedValue({ id: 'zone-1' });
+      mockDelegate.create.mockResolvedValue({
+        ...termination,
+        zoneId: 'zone-1',
+        zone: { id: 'zone-1', name: 'AMS1', region: { id: 'r-1', name: 'Europe' } },
       });
-      expect(mockDelegate.create).toHaveBeenCalled();
+
+      const result = await CircuitTerminationRecord.createInCircuit('circuit-1', {
+        termSide: CircuitTerminationSide.A,
+        zoneId: 'zone-1',
+      });
+
+      expect(mockDelegate.create.mock.calls[0][0].data).toMatchObject({
+        circuitId: 'circuit-1',
+        termSide: CircuitTerminationSide.A,
+        zoneId: 'zone-1',
+        providerNetworkId: null,
+      });
+      expect(result.data.zone?.region?.name).toBe('Europe');
     });
 
-    it('rejects when the parent circuit does not exist OR belongs to another tenant', async () => {
+    it('rejects a circuit owned by another tenant', async () => {
       mockCircuitDelegate.findUnique.mockResolvedValue(null);
 
       await expect(
-        CircuitTerminationRecord.create({ termSide: CircuitTerminationSide.A, circuitId: 'foreign-circuit' }),
+        CircuitTerminationRecord.createInCircuit('foreign-circuit', { termSide: CircuitTerminationSide.A }),
       ).rejects.toThrow(NotFoundException);
-      expect(mockDelegate.create).not.toHaveBeenCalled();
-    });
-
-    it('rejects a null-org (platform) parent on the tenant write path', async () => {
-      mockCircuitDelegate.findUnique.mockImplementation((args: { where: { organizationId?: unknown } }) =>
-        Promise.resolve(args.where.organizationId === null ? { id: 'platform-circuit' } : null),
-      );
-
-      await expect(
-        CircuitTerminationRecord.create({ termSide: CircuitTerminationSide.A, circuitId: 'platform-circuit' }),
-      ).rejects.toThrow(NotFoundException);
-
       expect(mockCircuitDelegate.findUnique).toHaveBeenCalledWith({
-        where: { id: 'platform-circuit', organizationId: orgId },
+        where: { id: 'foreign-circuit', organizationId: orgId },
         select: { id: true },
       });
       expect(mockDelegate.create).not.toHaveBeenCalled();
     });
 
-    it('rejects a foreign-org or soft-deleted zoneId', async () => {
+    it('rejects a foreign-org or soft-deleted zone', async () => {
       mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });
       mockZoneDelegate.findUnique.mockResolvedValue(null);
 
       await expect(
-        CircuitTerminationRecord.create({
+        CircuitTerminationRecord.createInCircuit('circuit-1', {
           termSide: CircuitTerminationSide.A,
-          circuitId: 'circuit-1',
           zoneId: 'foreign-zone',
         }),
       ).rejects.toThrow(NotFoundException);
-
       expect(mockZoneDelegate.findUnique).toHaveBeenCalledWith({
         where: { id: 'foreign-zone', organizationId: orgId, deletedAt: null },
         select: { id: true },
       });
+    });
+
+    it('rejects a side that ends in a zone and on a provider network at once', async () => {
+      mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });
+
+      await expect(
+        CircuitTerminationRecord.createInCircuit('circuit-1', {
+          termSide: CircuitTerminationSide.Z,
+          zoneId: 'zone-1',
+          providerNetworkId: 'pn-1',
+        }),
+      ).rejects.toThrow(BadRequestException);
       expect(mockDelegate.create).not.toHaveBeenCalled();
     });
 
-    it('accepts a same-org zoneId', async () => {
+    it('rejects an unknown provider network', async () => {
       mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });
+      mockProviderNetworkDelegate.findUnique.mockResolvedValue(null);
+
+      await expect(
+        CircuitTerminationRecord.createInCircuit('circuit-1', {
+          termSide: CircuitTerminationSide.Z,
+          providerNetworkId: 'missing',
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockDelegate.create).not.toHaveBeenCalled();
+    });
+
+    it('maps a duplicate side to 409', async () => {
+      mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });
+      mockDelegate.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' }),
+      );
+
+      await expect(
+        CircuitTerminationRecord.createInCircuit('circuit-1', { termSide: CircuitTerminationSide.A }),
+      ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('updateInCircuit', () => {
+    it('keeps the stored endpoint when the body leaves it out and pins the write to the tenant', async () => {
+      mockDelegate.findFirst.mockResolvedValue({ ...termination, providerNetworkId: 'pn-1' });
+      mockProviderNetworkDelegate.findUnique.mockResolvedValue({ id: 'pn-1' });
+      mockDelegate.update.mockResolvedValue({ ...termination, portSpeed: 10_000_000, providerNetworkId: 'pn-1' });
+
+      await CircuitTerminationRecord.updateInCircuit('circuit-1', 'ct-1', { portSpeed: 10_000_000 });
+
+      const args = mockDelegate.update.mock.calls[0][0];
+      expect(args.where).toMatchObject({ id: 'ct-1', circuit: { organizationId: orgId } });
+      expect(args.data).toMatchObject({ portSpeed: 10_000_000, zoneId: null, providerNetworkId: 'pn-1' });
+    });
+
+    it('rejects a zone added to a side that already ends on a provider network', async () => {
+      mockDelegate.findFirst.mockResolvedValue({ ...termination, providerNetworkId: 'pn-1' });
+
+      await expect(CircuitTerminationRecord.updateInCircuit('circuit-1', 'ct-1', { zoneId: 'zone-1' })).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockDelegate.update).not.toHaveBeenCalled();
+    });
+
+    it('moves a side from a provider network to a zone when the body clears the network', async () => {
+      mockDelegate.findFirst.mockResolvedValue({ ...termination, providerNetworkId: 'pn-1' });
       mockZoneDelegate.findUnique.mockResolvedValue({ id: 'zone-1' });
-      mockDelegate.create.mockResolvedValue({ ...fullTermination, zoneId: 'zone-1' });
+      mockDelegate.update.mockResolvedValue({ ...termination, zoneId: 'zone-1' });
 
-      const result = await CircuitTerminationRecord.create({
-        termSide: CircuitTerminationSide.A,
-        circuitId: 'circuit-1',
+      await CircuitTerminationRecord.updateInCircuit('circuit-1', 'ct-1', {
         zoneId: 'zone-1',
+        providerNetworkId: null,
       });
 
-      expect(result.data.zoneId).toBe('zone-1');
-      expect(mockDelegate.create).toHaveBeenCalled();
-    });
-  });
-
-  describe('updateById', () => {
-    it('updates within the caller org', async () => {
-      mockDelegate.findFirst.mockResolvedValue(fullTermination);
-      mockDelegate.update.mockResolvedValue({ ...fullTermination, portSpeed: 10_000_000 });
-
-      const result = await CircuitTerminationRecord.updateById('ct-1', { portSpeed: 10_000_000 });
-
-      expect(mockDelegate.findFirst).toHaveBeenCalledWith({
-        where: { id: 'ct-1', circuit: { organizationId: orgId } },
-      });
-      expect(result.data.portSpeed).toBe(10_000_000);
-      expect(mockCircuitDelegate.findUnique).not.toHaveBeenCalled();
-      expect(mockDelegate.update.mock.calls[0][0].where).toMatchObject({ circuit: { organizationId: orgId } });
+      expect(mockDelegate.update.mock.calls[0][0].data).toMatchObject({ zoneId: 'zone-1', providerNetworkId: null });
     });
 
-    it('rejects reparenting to a foreign-tenant circuit', async () => {
-      mockDelegate.findFirst.mockResolvedValue(fullTermination);
-      mockCircuitDelegate.findUnique.mockResolvedValue(null);
-
-      await expect(CircuitTerminationRecord.updateById('ct-1', { circuitId: 'foreign-circuit' })).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(mockDelegate.update).not.toHaveBeenCalled();
-    });
-
-    it('allows reparenting within the caller org', async () => {
-      mockDelegate.findFirst.mockResolvedValue(fullTermination);
-      mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-2' });
-      mockDelegate.update.mockResolvedValue({ ...fullTermination, circuitId: 'circuit-2' });
-
-      const result = await CircuitTerminationRecord.updateById('ct-1', { circuitId: 'circuit-2' });
-      expect(result.data.circuitId).toBe('circuit-2');
-    });
-
-    it('throws NotFoundException when the termination is not visible to the caller', async () => {
+    it('throws NotFoundException when the termination belongs to another circuit', async () => {
       mockDelegate.findFirst.mockResolvedValue(null);
-      await expect(CircuitTerminationRecord.updateById('ct-1', { portSpeed: 1 })).rejects.toThrow(NotFoundException);
-    });
-
-    it('rejects updating to a foreign-org zoneId', async () => {
-      mockDelegate.findFirst.mockResolvedValue(fullTermination);
-      mockZoneDelegate.findUnique.mockResolvedValue(null);
-
-      await expect(CircuitTerminationRecord.updateById('ct-1', { zoneId: 'foreign-zone' })).rejects.toThrow(
+      await expect(CircuitTerminationRecord.updateInCircuit('circuit-2', 'ct-1', { portSpeed: 1 })).rejects.toThrow(
         NotFoundException,
       );
-      expect(mockDelegate.update).not.toHaveBeenCalled();
     });
   });
 
-  describe('deleteById', () => {
-    it('pins the delete WHERE to the parent-circuit tenant filter (not id-only)', async () => {
-      mockDelegate.findFirst.mockResolvedValue(fullTermination);
-      await CircuitTerminationRecord.deleteById('ct-1');
+  describe('deleteInCircuit', () => {
+    it('pins the delete to the parent-circuit tenant filter', async () => {
+      mockDelegate.findFirst.mockResolvedValue(termination);
+
+      await CircuitTerminationRecord.deleteInCircuit('circuit-1', 'ct-1');
+
       expect(mockDelegate.delete).toHaveBeenCalledWith({
         where: { id: 'ct-1', circuit: { organizationId: orgId } },
       });
     });
 
+    it('refuses to delete a side with a cable attached', async () => {
+      mockDelegate.findFirst.mockResolvedValue(termination);
+      mockCableTerminationDelegate.findFirst.mockResolvedValue({ id: 'end-1' });
+
+      await expect(CircuitTerminationRecord.deleteInCircuit('circuit-1', 'ct-1')).rejects.toThrow(ConflictException);
+      expect(mockCableTerminationDelegate.findFirst).toHaveBeenCalledWith({
+        where: { terminationType: 'CIRCUIT_TERMINATION', terminationId: { in: ['ct-1'] } },
+        select: { id: true },
+      });
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
+
     it('throws NotFoundException for a foreign-tenant termination', async () => {
       mockDelegate.findFirst.mockResolvedValue(null);
-      await expect(CircuitTerminationRecord.deleteById('ct-1')).rejects.toThrow(NotFoundException);
+      await expect(CircuitTerminationRecord.deleteInCircuit('circuit-1', 'ct-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('swapSides', () => {
+    const z = {
+      ...termination,
+      id: 'ct-2',
+      termSide: CircuitTerminationSide.Z,
+      providerNetworkId: 'pn-1',
+      xconnectId: 'XC-9',
+    };
+
+    it('swaps both sides and keeps each termination id', async () => {
+      mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });
+      mockDelegate.findMany.mockResolvedValue([
+        { ...termination, zone: undefined, providerNetwork: undefined },
+        { ...z, zone: undefined, providerNetwork: undefined },
+      ]);
+
+      await CircuitTerminationRecord.swapSides('circuit-1');
+
+      expect(mockDelegate.delete).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'ct-2' } }));
+      expect(mockDelegate.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'ct-1' }, data: { termSide: CircuitTerminationSide.Z } }),
+      );
+      expect(mockDelegate.create.mock.calls[0][0].data).toMatchObject({
+        id: 'ct-2',
+        termSide: CircuitTerminationSide.A,
+        providerNetworkId: 'pn-1',
+        xconnectId: 'XC-9',
+      });
+      const order = [
+        mockDelegate.delete.mock.invocationCallOrder[0],
+        mockDelegate.update.mock.invocationCallOrder[0],
+        mockDelegate.create.mock.invocationCallOrder[0],
+      ];
+      expect(order).toEqual([...order].sort((x, y) => x - y));
+    });
+
+    it('rejects a circuit with only one termination with 409 and leaves it untouched', async () => {
+      mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });
+      mockDelegate.findMany.mockResolvedValue([termination]);
+
+      await expect(CircuitTerminationRecord.swapSides('circuit-1')).rejects.toThrow(ConflictException);
+      expect(mockDelegate.update).not.toHaveBeenCalled();
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
+      expect(mockDelegate.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a circuit with no terminations with 409', async () => {
+      mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await expect(CircuitTerminationRecord.swapSides('circuit-1')).rejects.toThrow(ConflictException);
+    });
+
+    it('rejects a circuit owned by another tenant before touching any row', async () => {
+      mockCircuitDelegate.findUnique.mockResolvedValue(null);
+
+      await expect(CircuitTerminationRecord.swapSides('foreign-circuit')).rejects.toThrow(NotFoundException);
+      expect(mockTransaction).not.toHaveBeenCalled();
     });
   });
 });

@@ -7,7 +7,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     id: '11111111-1111-1111-1111-111111111111',
     prefix: '10.0.0.0/24',
     status: 'ACTIVE',
-    isPool: false,
     role: null,
     zoneId: null,
     organizationId: '22222222-2222-2222-2222-222222222222',
@@ -18,6 +17,8 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     vrrpVipId: null,
     prefixRoleId: null,
     enableVlanTag: false,
+    description: null,
+    associatedPrefixId: null,
     bondParameters: null,
     createdAt: new Date('2025-01-01T00:00:00.000Z'),
     updatedAt: new Date('2025-01-01T00:00:00.000Z'),
@@ -36,7 +37,6 @@ describe('PrefixEntity', () => {
 
     expect(entity.state.prefix).toBe('192.168.1.0/24');
     expect(entity.state.status).toBe('ACTIVE');
-    expect(entity.state.isPool).toBe(false);
     expect(entity.state.organizationId).toBe('44444444-4444-4444-4444-444444444444');
     expect(entity.state.vrfId).toBeNull();
     expect(entity.state.parentId).toBeNull();
@@ -52,7 +52,6 @@ describe('PrefixEntity', () => {
     entity.applyUpdate({});
 
     expect(entity.changes.status).toBe(false);
-    expect(entity.changes.isPool).toBe(false);
     expect(entity.changes.vrfId).toBe(false);
     expect(entity.changes.parentId).toBe(false);
     expect(entity.changes.vlanId).toBe(false);
@@ -87,7 +86,6 @@ describe('PrefixEntity', () => {
     entity.applyUpdate({ status: 'RESERVED' });
 
     expect(entity.changes.status).toBe(true);
-    expect(entity.changes.isPool).toBe(false);
     expect(entity.state.status).toBe('RESERVED');
     expect(entity.shouldValidateVrf).toBe(false);
     expect(entity.shouldValidateParent).toBe(false);
@@ -109,15 +107,6 @@ describe('PrefixEntity', () => {
     expect(entity.changes.vrfId).toBe(true);
     expect(entity.shouldValidateVrf).toBe(true);
     expect(entity.state.vrfId).toBe('44444444-4444-4444-4444-444444444444');
-  });
-
-  it('partial update: isPool only', () => {
-    const entity = PrefixEntity.restore(makePrefix());
-    entity.applyUpdate({ isPool: true });
-
-    expect(entity.changes.isPool).toBe(true);
-    expect(entity.state.isPool).toBe(true);
-    expect(entity.shouldValidateParent).toBe(false);
   });
 
   it('partial update: vrfId triggers vrf, parent, vlan, and gateway validation', () => {
@@ -256,14 +245,9 @@ describe('PrefixEntity', () => {
     expect(entity.state.prefixRoleId).toBe('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
   });
 
-  it('create respects explicit status and isPool overrides', () => {
-    const entity = PrefixEntity.create(
-      { prefix: '172.16.0.0/12', status: 'CONTAINER', isPool: true },
-      'org-1',
-      '172.16.0.0/12',
-    );
+  it('create respects an explicit status override', () => {
+    const entity = PrefixEntity.create({ prefix: '172.16.0.0/12', status: 'CONTAINER' }, 'org-1', '172.16.0.0/12');
 
     expect(entity.state.status).toBe('CONTAINER');
-    expect(entity.state.isPool).toBe(true);
   });
 });

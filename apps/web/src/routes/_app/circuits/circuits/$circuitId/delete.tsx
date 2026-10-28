@@ -13,6 +13,8 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { tsr } from '~/lib/api';
+import { isCircuitQuery } from '~/lib/query-keys';
+import { CircuitOverview } from './-overview';
 
 export const Route = createFileRoute('/_app/circuits/circuits/$circuitId/delete')({
   staticData: { breadcrumb: 'Delete' },
@@ -46,7 +48,7 @@ function DeleteCircuitRoute() {
       params: { id: circuitId },
       body: {},
     });
-    await queryClient.invalidateQueries({ queryKey: ['circuits'] });
+    await queryClient.invalidateQueries({ predicate: isCircuitQuery });
     navigate({ to: '/circuits/circuits' });
   };
 
@@ -77,21 +79,25 @@ function DeleteCircuitRoute() {
   }
 
   return (
-    <AlertDialog open={true} onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent className="sm:max-w-[425px]">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete Circuit: {circuit.cid}</AlertDialogTitle>
-          <AlertDialogDescription>
-            Are you sure you want to delete <strong>{circuit.cid}</strong>? This action cannot be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" onClick={onDelete} disabled={isPending}>
-            {isPending ? 'Deleting...' : 'Delete Circuit'}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <>
+      <CircuitOverview />
+      <AlertDialog open={true} onOpenChange={(open) => !open && onClose()}>
+        <AlertDialogContent className="sm:max-w-[425px]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Circuit: {circuit.cid}</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete <strong>{circuit.cid}</strong> and its terminations? This action cannot be
+              undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
+            <Button variant="destructive" onClick={onDelete} disabled={isPending}>
+              {isPending ? 'Deleting...' : 'Delete Circuit'}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

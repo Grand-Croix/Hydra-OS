@@ -11,6 +11,7 @@ import { EventLogRepository } from 'src/event-log/event-log.repository';
 import { EventLogService } from 'src/event-log/event-log.service';
 import { MAIN_APP_PERMISSIONS } from 'src/permissions/permissions.constants';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { seedPermissions } from 'src/scripts/rbac/permissions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrganizationRolesService } from '../../organization-roles.service';
 import { OrganizationMembershipsController } from '../organization-members.controller';
@@ -186,6 +187,9 @@ describe.skipIf(!connectionString)('member event capture (integration, live DB)'
     rbacService = new RbacService(prisma, { permissions: MAIN_APP_PERMISSIONS, systemRoles: [] });
     contextService = new ContextService(new DesignationOperatorPolicy());
     repository = new OrganizationMembershipsRepository(prisma);
+    // Parallel suites call this too; without it the member role's permission set can grow after the
+    // snapshot below, and assigning it then fails the dominance check.
+    await seedPermissions(prisma);
 
     const org = await prisma.organization.create({
       data: { name: `it-member-evlog-${randomUUID()}`, tenantType: 'SupplyCustomer' },

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,6 +6,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { JobIdService } from '../../common/job-id.service.js';
+import type { DiscoveryFetchRecorder, DiscoveryIsoRecorder } from '../boot-fetch.recorders.js';
 import { DiscoveryFileError, DiscoveryFileService } from '../discovery-file.service.js';
 import { resetDiscoveryFileConfig } from '../discovery.config.js';
 import { DiscoveryController } from '../discovery.controller.js';
@@ -35,8 +37,8 @@ function recordingReply(): { reply: any; recorded: RecordedResponse } {
   return { reply, recorded };
 }
 
-function makeRequest(headers: Record<string, string> = {}): any {
-  return { headers, ip: '127.0.0.1' };
+function makeRequest(headers: Record<string, string> = {}, query: Record<string, string> = {}): any {
+  return { headers, ip: '127.0.0.1', query };
 }
 
 interface StubServiceOverrides {
@@ -62,7 +64,15 @@ function makeStubService(opts: StubServiceOverrides): DiscoveryFileService {
   return stub as DiscoveryFileService;
 }
 
-async function makeController(opts: StubServiceOverrides): Promise<{
+interface Recorders {
+  recordFetch?: DiscoveryFetchRecorder;
+  recordIso?: DiscoveryIsoRecorder;
+}
+
+async function makeController(
+  opts: StubServiceOverrides,
+  recorders: Recorders = {},
+): Promise<{
   controller: DiscoveryController;
   service: DiscoveryFileService;
   cleanup: () => Promise<void>;
@@ -70,7 +80,7 @@ async function makeController(opts: StubServiceOverrides): Promise<{
   const baseDir = await mkdtemp(join(tmpdir(), 'discovery-translated-'));
   const service = makeStubService({ ...opts, discoveryDir: baseDir });
   const jobIdService = new JobIdService();
-  const controller = new DiscoveryController(jobIdService, service);
+  const controller = new DiscoveryController(jobIdService, service, recorders.recordFetch, recorders.recordIso);
   const cleanup = async () => {
     await rm(baseDir, { recursive: true, force: true });
   };
@@ -82,6 +92,211 @@ async function writeAt(baseDir: string, arch: string, filename: string): Promise
   await mkdir(join(baseDir, 'full', arch), { recursive: true });
   await writeFile(join(baseDir, 'full', arch, filename), Buffer.from('file content'));
 }
+
+describe('routes/download — boot fetch markers', () => {
+  const MAC = '00-11-22-33-44-55';
+
+  it('records the kernel fetch once with the mac the chain script appended', async () => {
+    const recordFetch = vi.fn(async (_jobId: string, _mac: string, _file: string) => {});
+    const { controller, service, cleanup } = await makeController({}, { recordFetch });
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'vmlinuz');
+      const { reply, recorded } = recordingReply();
+      await controller.downloadFileByFlavorPath(
+        'full',
+        'amd64',
+        'vmlinuz',
+        makeRequest({ 'x-brokkr-job-id': 'job-7' }, { mac: MAC }),
+        reply,
+      );
+      expect(recorded.status).toBe(200);
+      expect(recordFetch).toHaveBeenCalledTimes(1);
+      expect(recordFetch).toHaveBeenCalledWith('job-7', MAC, 'vmlinuz');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('records the initrd fetch with the mac too', async () => {
+    const recordFetch = vi.fn(async (_jobId: string, _mac: string, _file: string) => {});
+    const { controller, service, cleanup } = await makeController({}, { recordFetch });
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'initrd.img');
+      const { reply, recorded } = recordingReply();
+      await controller.downloadFileByFlavorPath('full', 'amd64', 'initrd.img', makeRequest({}, { mac: MAC }), reply);
+      expect(recorded.status).toBe(200);
+      expect(recordFetch).toHaveBeenCalledWith('', MAC, 'initrd.img');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('records nothing for an image request without a mac', async () => {
+    const recordFetch = vi.fn(async (_jobId: string, _mac: string, _file: string) => {});
+    const { controller, service, cleanup } = await makeController({}, { recordFetch });
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'vmlinuz');
+      const { reply, recorded } = recordingReply();
+      await controller.downloadFileByFlavorPath('full', 'amd64', 'vmlinuz', makeRequest(), reply);
+      expect(recorded.status).toBe(200);
+      expect(recordFetch).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('records the iso fetch by job id and never by mac', async () => {
+    const recordFetch = vi.fn(async (_jobId: string, _mac: string, _file: string) => {});
+    const recordIso = vi.fn(async (_jobId: string) => {});
+    const { controller, service, cleanup } = await makeController({}, { recordFetch, recordIso });
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'brokkr-discovery.iso');
+      const { reply, recorded } = recordingReply();
+      await controller.downloadFileByFlavorPath(
+        'full',
+        'amd64',
+        'brokkr-discovery.iso',
+        makeRequest({}, { job_id: 'job-7', mac: MAC }),
+        reply,
+      );
+      expect(recorded.status).toBe(200);
+      expect(recordIso).toHaveBeenCalledTimes(1);
+      expect(recordIso).toHaveBeenCalledWith('job-7');
+      expect(recordFetch).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('records nothing for an iso request without a job id', async () => {
+    const recordIso = vi.fn(async (_jobId: string) => {});
+    const { controller, service, cleanup } = await makeController({}, { recordIso });
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'brokkr-discovery.iso');
+      const { reply, recorded } = recordingReply();
+      await controller.downloadFileByFlavorPath('full', 'amd64', 'brokkr-discovery.iso', makeRequest(), reply);
+      expect(recorded.status).toBe(200);
+      expect(recordIso).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('still serves the image when the marker write rejects', async () => {
+    const recordFetch = vi.fn(async () => {
+      throw new Error('redis down');
+    });
+    const { controller, service, cleanup } = await makeController({}, { recordFetch });
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'vmlinuz');
+      const { reply, recorded } = recordingReply();
+      await controller.downloadFileByFlavorPath('full', 'amd64', 'vmlinuz', makeRequest({}, { mac: MAC }), reply);
+      expect(recorded.status).toBe(200);
+      expect(recordFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe('routes/download — request start and abandoned stream lines', () => {
+  const MAC = '00-11-22-33-44-55';
+  const ISO = 'full/amd64/brokkr-discovery.iso';
+
+  function abandonableReply(): { reply: any; recorded: RecordedResponse; raw: any; socket: { bytesWritten: number } } {
+    const { reply, recorded } = recordingReply();
+    const socket = { bytesWritten: 0 };
+    const raw = Object.assign(new EventEmitter(), { writableFinished: false, socket });
+    reply.raw = raw;
+    return { reply, recorded, raw, socket };
+  }
+
+  it('logs the start of every image request with file, range, job id and mac', async () => {
+    const logInfoSpy = vi.spyOn(logger, 'logInfo').mockImplementation(() => undefined);
+    const { controller, service, cleanup } = await makeController({});
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'brokkr-discovery.iso');
+      const { reply, recorded } = recordingReply();
+      await controller.downloadFileByFlavorPath(
+        'full',
+        'amd64',
+        'brokkr-discovery.iso',
+        makeRequest({ 'x-brokkr-job-id': 'job-7', range: 'bytes=0-99' }, { mac: MAC }),
+        reply,
+      );
+      expect(recorded.status).toBe(206);
+      const startLine = logInfoSpy.mock.calls
+        .map(([message]) => message)
+        .find((message) => message.startsWith('Discovery image request:'));
+      expect(startLine).toContain(ISO);
+      expect(startLine).toContain('range=bytes=0-99');
+      expect(startLine).toContain('job_id=job-7');
+      expect(startLine).toContain(`mac=${MAC}`);
+    } finally {
+      logInfoSpy.mockRestore();
+      await cleanup();
+    }
+  });
+
+  it('warns with bytes written and elapsed time when the client closes before the response finishes', async () => {
+    const logWarningSpy = vi.spyOn(logger, 'logWarning').mockImplementation(() => undefined);
+    const { controller, service, cleanup } = await makeController({});
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'brokkr-discovery.iso');
+      const { reply, recorded, raw, socket } = abandonableReply();
+      await controller.downloadFileByFlavorPath('full', 'amd64', 'brokkr-discovery.iso', makeRequest(), reply);
+      expect(recorded.status).toBe(200);
+      socket.bytesWritten = 512;
+      raw.emit('close');
+      expect(logWarningSpy).toHaveBeenCalledTimes(1);
+      const [message] = logWarningSpy.mock.calls[0];
+      expect(message).toContain(ISO);
+      expect(message).toContain('after 512 bytes');
+      expect(message).toMatch(/\(\d+\.\ds\)/);
+    } finally {
+      logWarningSpy.mockRestore();
+      await cleanup();
+    }
+  });
+
+  it('stays quiet when the response finished before the connection closed', async () => {
+    const logWarningSpy = vi.spyOn(logger, 'logWarning').mockImplementation(() => undefined);
+    const { controller, service, cleanup } = await makeController({});
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'brokkr-discovery.iso');
+      const { reply, recorded, raw } = abandonableReply();
+      await controller.downloadFileByFlavorPath('full', 'amd64', 'brokkr-discovery.iso', makeRequest(), reply);
+      expect(recorded.status).toBe(200);
+      raw.writableFinished = true;
+      raw.emit('close');
+      expect(logWarningSpy).not.toHaveBeenCalled();
+    } finally {
+      logWarningSpy.mockRestore();
+      await cleanup();
+    }
+  });
+  it('names the bridge, not the client, when its idle timeout ends the stream', async () => {
+    const logWarningSpy = vi.spyOn(logger, 'logWarning').mockImplementation(() => undefined);
+    const { controller, service, cleanup } = await makeController({});
+    try {
+      await writeAt(service.discoveryDir, 'amd64', 'brokkr-discovery.iso');
+      vi.useFakeTimers();
+      const { reply, recorded, raw } = abandonableReply();
+      await controller.downloadFileByFlavorPath('full', 'amd64', 'brokkr-discovery.iso', makeRequest(), reply);
+      expect(recorded.status).toBe(200);
+      vi.advanceTimersByTime(310_000);
+      raw.emit('close');
+      expect(logWarningSpy).toHaveBeenCalledTimes(1);
+      const [message] = logWarningSpy.mock.calls[0]!;
+      expect(message).toContain('aborted by the bridge (idle timeout: no send progress for 300s)');
+      expect(message).not.toContain('abandoned by the client');
+    } finally {
+      vi.useRealTimers();
+      logWarningSpy.mockRestore();
+      await cleanup();
+    }
+  });
+});
 
 describe('routes/download — discovery (translated from discovery download tests)', () => {
   describe('TestDiscoveryDownloadEndpoint', () => {

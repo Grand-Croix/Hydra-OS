@@ -1,11 +1,11 @@
-import type { DeviceJob, LifecycleJobSummary, PaginatedResponse } from '@repo/api-client';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { DeviceJob, LifecycleJobSummary } from '@repo/api-client';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DiagnosticsApi } from '../../hooks/use-diagnostics-api';
 import type { ServerColumnDef } from '../../hooks/use-server-table';
-import { fakeDiagnosticsApi, renderWithDiagnostics } from '../../test/diagnostics-harness';
+import { fakeDiagnosticsApi, pageOf, renderWithDiagnostics } from '../../test/diagnostics-harness';
 import { JobsConsole, type JobsConsoleProps } from '../jobs-console';
 
 vi.mock('../../hooks/use-job-log-tail', () => ({
@@ -99,10 +99,6 @@ const deviceJobs: DeviceJob[] = [
   { id: NEWER_ID, jobType: 'Reboot', status: 'RUNNING', createdAt: '2026-09-02T10:00:00.000Z', error: null },
 ];
 
-function pageOf(rows: LifecycleJobSummary[]): PaginatedResponse<LifecycleJobSummary> {
-  return { data: rows, meta: { page: 1, pageSize: 20, totalItems: rows.length, totalPages: 1 } };
-}
-
 function renderConsole(props: Partial<JobsConsoleProps> = {}, diagnostics: DiagnosticsApi = api()) {
   const onSelectJob = vi.fn();
   const view = renderWithDiagnostics(
@@ -119,6 +115,7 @@ async function rowOf(shortId: string): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
+  localStorage.setItem('jobs-console-list-folded', 'false');
   gates.history = true;
   gates.logs = true;
   jobEvents.mockResolvedValue({ data: [], meta: { truncated: false, cap: 500 } });
@@ -241,5 +238,60 @@ describe('JobsConsole without either gate', () => {
     expect(container).toBeEmptyDOMElement();
     expect(listJobs).not.toHaveBeenCalled();
     expect(listDeviceJobs).not.toHaveBeenCalled();
+  });
+});
+
+describe('JobsConsole job rail', () => {
+  beforeEach(() => {
+    localStorage.removeItem('jobs-console-list-folded');
+  });
+
+  it('folds the job list to a rail of job chips by default', async () => {
+    listJobs.mockResolvedValue(pageOf(lifecycleRows));
+    renderConsole();
+    const rail = await screen.findByRole('navigation', { name: 'Jobs' });
+    expect(
+      await within(rail).findByRole('button', { name: `Provision job ${NEWER_ID.slice(0, 8)}, RUNNING` }),
+    ).toHaveAttribute('aria-current', 'true');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('selects a job from its chip', async () => {
+    listJobs.mockResolvedValue(pageOf(lifecycleRows));
+    const { onSelectJob } = renderConsole();
+    fireEvent.click(await screen.findByRole('button', { name: `Provision job ${OLDER_ID.slice(0, 8)}, COMPLETED` }));
+    expect(onSelectJob).toHaveBeenCalledWith(OLDER_ID);
+  });
+
+  it('paints a legacy in-progress device job as active on its chip', async () => {
+    gates.history = false;
+    listDeviceJobs.mockResolvedValue([
+      { id: NEWER_ID, jobType: 'Reboot', status: 'InProgress', createdAt: '2026-09-02T10:00:00.000Z', error: null },
+    ]);
+    renderConsole();
+    const rail = await screen.findByRole('navigation', { name: 'Jobs' });
+    const chip = await within(rail).findByRole('button', { name: /job-newe/ });
+    expect(chip.querySelector('.rounded-full')).toHaveClass('bg-status-info');
+  });
+
+  it('unfolds the list and stores the choice for the next visit', async () => {
+    listJobs.mockResolvedValue(pageOf(lifecycleRows));
+    renderConsole();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show the job list' }));
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    expect(localStorage.getItem('jobs-console-list-folded')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: /Fold the job list/ }));
+    expect(screen.getByRole('navigation', { name: 'Jobs' })).toBeInTheDocument();
+    expect(localStorage.getItem('jobs-console-list-folded')).toBe('true');
+  });
+
+  it('lists device jobs as chips for a job log reader', async () => {
+    gates.history = false;
+    listDeviceJobs.mockResolvedValue(deviceJobs);
+    renderConsole();
+    const rail = await screen.findByRole('navigation', { name: 'Jobs' });
+    expect(
+      await within(rail).findByRole('button', { name: `Reboot job ${NEWER_ID.slice(0, 8)}, RUNNING` }),
+    ).toBeInTheDocument();
   });
 });

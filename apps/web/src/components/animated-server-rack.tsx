@@ -54,10 +54,7 @@ export function AnimatedServerRack() {
   const indexRef = { current: 0 };
 
   return (
-    <pre
-      className="text-text-muted relative text-[10px] leading-[1.4] whitespace-pre xl:text-[11px]"
-      style={{ fontFamily: "'JetBrains Mono', 'Courier New', Courier, monospace" }}
-    >
+    <pre className="text-text-muted font-ascii relative text-[10px] leading-[1.4] whitespace-pre xl:text-[11px]">
       {RACK_LINES.map((line, i) => (
         <Fragment key={i}>
           {i > 0 && '\n'}

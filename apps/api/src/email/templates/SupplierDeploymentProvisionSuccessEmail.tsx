@@ -85,7 +85,7 @@ export function SupplierDeploymentProvisionSuccessEmail({
             <Text style={styles.text}>To view all devices in your {BRAND_NAME} inventory:</Text>
 
             <div style={styles.buttonWrapper}>
-              <Link href={`${baseUrl}/dcim/devices`} style={styles.button}>
+              <Link href={`${baseUrl}/dcim/servers`} style={styles.button}>
                 View Devices
               </Link>
             </div>

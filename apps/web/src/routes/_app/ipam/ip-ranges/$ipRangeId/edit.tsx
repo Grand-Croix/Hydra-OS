@@ -10,6 +10,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { PrefixRoleCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const statusOptions = [
@@ -23,6 +24,8 @@ const editIpRangeSchema = z.object({
   end: z.string().min(1, 'End address is required'),
   status: z.string(),
   purpose: z.string(),
+  zoneId: z.string(),
+  roleId: z.string(),
 });
 
 type EditIpRangeFormData = z.infer<typeof editIpRangeSchema>;
@@ -50,7 +53,7 @@ function EditIpRangePage() {
 
   const { control, handleSubmit, reset } = useForm<EditIpRangeFormData>({
     resolver: zodResolver(editIpRangeSchema),
-    defaultValues: { start: '', end: '', status: 'ACTIVE', purpose: '' },
+    defaultValues: { start: '', end: '', status: 'ACTIVE', purpose: '', zoneId: '', roleId: '' },
   });
 
   useEffect(() => {
@@ -60,6 +63,8 @@ function EditIpRangePage() {
         end: ipRange.end,
         status: ipRange.status,
         purpose: ipRange.purpose ?? '',
+        zoneId: ipRange.zoneId ?? '',
+        roleId: ipRange.roleId ?? '',
       });
     }
   }, [ipRange, reset]);
@@ -68,17 +73,19 @@ function EditIpRangePage() {
   if (!ipRange) return null;
 
   const onSubmit = async (formData: EditIpRangeFormData) => {
-    await updateMutation.mutateAsync({
+    const response = await updateMutation.mutateAsync({
       params: { id: ipRangeId },
       body: {
         start: formData.start,
         end: formData.end,
         status: formData.status as 'ACTIVE' | 'RESERVED' | 'DEPRECATED',
         purpose: formData.purpose || null,
+        zoneId: formData.zoneId || null,
+        roleId: formData.roleId || null,
       },
     });
-    await queryClient.invalidateQueries({ queryKey: ['ip-ranges'] });
-    await queryClient.invalidateQueries({ queryKey: ['ip-range', ipRangeId] });
+    queryClient.setQueryData(['ip-range', ipRangeId], response);
+    void queryClient.invalidateQueries({ queryKey: ['ip-ranges'] });
     navigate({ to: '/ipam/ip-ranges/$ipRangeId', params: { ipRangeId } });
   };
 
@@ -100,6 +107,19 @@ function EditIpRangePage() {
             label="Status"
             options={statusOptions}
             placeholder="Select status"
+          />
+          <ZoneCombobox
+            control={control}
+            name="zoneId"
+            noneLabel="No zone"
+            seedOption={ipRange.zone ? { value: ipRange.zone.id, label: ipRange.zone.name } : undefined}
+          />
+          <PrefixRoleCombobox
+            control={control}
+            name="roleId"
+            label="Role"
+            noneLabel="No role"
+            seedOption={ipRange.role ? { value: ipRange.role.id, label: ipRange.role.name } : undefined}
           />
           <FormTextarea control={control} name="purpose" label="Purpose" />
           <div className="flex gap-2 pt-2">

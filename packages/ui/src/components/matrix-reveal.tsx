@@ -103,7 +103,7 @@ export function MatrixReveal({ lines, className, delay = 0, onComplete }: Matrix
   const showColors = displayLines.length > 0 || done;
 
   return (
-    <pre className={cn('overflow-hidden font-mono whitespace-pre select-none', className)}>
+    <pre className={cn('font-ascii overflow-hidden whitespace-pre select-none', className)}>
       {visibleLines.map((line, lineIndex) => (
         <div key={lineIndex} className={showColors ? getLineColor(lineIndex, lines.length) : 'invisible'}>
           {line || '\u00A0'}

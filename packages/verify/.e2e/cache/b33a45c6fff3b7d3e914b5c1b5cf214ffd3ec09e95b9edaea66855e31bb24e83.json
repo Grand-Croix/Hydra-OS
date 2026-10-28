@@ -1,0 +1,178 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-26T20:30:56.178Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "tap",
+        "summary": "tap textbox \"First Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "First Name",
+          "placeholder": "John"
+        }
+      },
+      {
+        "name": "type",
+        "summary": "type \"Verify\" into textbox \"First Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "First Name",
+          "placeholder": "John"
+        },
+        "value": "Verify"
+      },
+      {
+        "name": "tap",
+        "summary": "tap textbox \"Last Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "Last Name",
+          "placeholder": "Doe"
+        }
+      },
+      {
+        "name": "type",
+        "summary": "type \"User\" into textbox \"Last Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "Last Name",
+          "placeholder": "Doe"
+        },
+        "value": "User"
+      },
+      {
+        "name": "tap",
+        "summary": "tap textbox \"Email\"",
+        "target": {
+          "role": "textbox",
+          "name": "Email",
+          "placeholder": "m@example.com"
+        }
+      },
+      {
+        "name": "type",
+        "summary": "type \"brokkr@brokkr.local\" into textbox \"Email\"",
+        "target": {
+          "role": "textbox",
+          "name": "Email",
+          "placeholder": "m@example.com"
+        },
+        "value": "brokkr@brokkr.local"
+      },
+      {
+        "name": "tap",
+        "summary": "tap textbox \"Password\"",
+        "target": {
+          "role": "textbox",
+          "name": "Password",
+          "placeholder": "Create a password (min 12 characters)",
+          "inputPurpose": "password"
+        }
+      },
+      {
+        "name": "typeSecret",
+        "summary": "fill secret \"test-password\" into textbox \"Password\"",
+        "target": {
+          "role": "textbox",
+          "name": "Password",
+          "placeholder": "Create a password (min 12 characters)",
+          "inputPurpose": "password"
+        },
+        "secret": "test-password"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Sign Up\"",
+        "target": {
+          "role": "button",
+          "name": "Sign Up"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/existing-email-signup.e2e.ts::signing%20up%20with%20a%20registered%20email%20does%20not%20reveal%20or%20change%20the%20account",
+      "targetId": "web",
+      "instructionDigest": "21c89ddb87f6a8e47d4624fd953387e016a7a43b6f66105669e122385d6b0b3d",
+      "paramsDigest": "a3bc093ccbb59e96fe167592c5f4ac6967f85babde66c5923892cb381e1f2b25",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=1.000, confidence 1.000).",
+    "startPath": "/auth/signup",
+    "endPath": "/auth/verify-email",
+    "endAnchors": [
+      {
+        "role": "heading",
+        "name": "Verify Your Email"
+      },
+      {
+        "text": "We sent a 6-digit code to brokkr@brokkr.local. Enter it below to finish setting up your BoSS account."
+      },
+      {
+        "text": "Enter the 6-digit code"
+      },
+      {
+        "text": "-"
+      },
+      {
+        "text": "Didn't get a code?"
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ○● ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ○○ │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "heading",
+        "name": "Create an account"
+      },
+      {
+        "text": "Enter your details to get started with BoSS."
+      },
+      {
+        "text": "First Name"
+      },
+      {
+        "role": "textbox",
+        "name": "First Name",
+        "placeholder": "John"
+      },
+      {
+        "text": "Last Name"
+      },
+      {
+        "role": "textbox",
+        "name": "Last Name",
+        "placeholder": "Doe"
+      },
+      {
+        "text": "Email"
+      },
+      {
+        "role": "textbox",
+        "name": "Email",
+        "placeholder": "m@example.com"
+      }
+    ],
+    "endWaitMs": 10283,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "831082611e2e905cb817e90ec4b59db85c29758afa15ef49916b41f11b46d9ac",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

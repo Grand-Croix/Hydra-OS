@@ -1,12 +1,13 @@
 import { HttpService } from '@nestjs/axios';
 import { HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { sleep } from '@repo/utils';
+import { hostOf, isSandbox, sleep } from '@repo/utils';
 import { AxiosError, AxiosRequestConfig, RawAxiosRequestHeaders } from 'axios';
 import * as qs from 'qs';
 import { firstValueFrom } from 'rxjs';
 import { LoggerService } from 'src/logger/logger.service';
 import { z, ZodError } from 'zod';
+import { SandboxOutboundBlockedException } from './errors/sandbox-outbound-blocked.exception';
 
 @Injectable()
 export class BaseApiClient {
@@ -56,6 +57,7 @@ export class BaseApiClient {
     },
   ): Promise<z.infer<T>> {
     const { method, url, schema, params, data, headers, httpsAgent, retryNonIdempotent = false } = config;
+    if (isSandbox(process.env)) throw new SandboxOutboundBlockedException(hostOf(this.baseUrl));
     const startTime = Date.now();
     this.logger.log(`[REQUEST] {${url}, ${method}} → ${this.baseUrl}`);
 

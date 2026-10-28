@@ -1,0 +1,67 @@
+{
+  "name": "@hydrahost/plugin-rediscloud-zone-acl",
+  "version": "0.1.0",
+  "description": "Brokkr plugin that provisions per-zone RedisCloud ACL users, roles, and rules, reconciling them against the platform's active zones.",
+  "license": "Apache-2.0",
+  "main": "./dist/plugin.js",
+  "types": "./plugin.ts",
+  "exports": {
+    ".": {
+      "types": "./plugin.ts",
+      "require": "./dist/plugin.js",
+      "import": "./dist/plugin.js"
+    },
+    "./backend": {
+      "types": "./backend/index.ts",
+      "require": "./dist/backend/index.js",
+      "import": "./dist/backend/index.js"
+    },
+    "./contract": {
+      "types": "./contract.ts",
+      "require": "./dist/contract.js",
+      "import": "./dist/contract.js"
+    }
+  },
+  "files": [
+    "dist",
+    "database",
+    "plugin.ts",
+    "contract.ts",
+    "schemas.ts",
+    "backend"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@hydrahost/plugin-sdk": "workspace:*",
+    "@nestjs/schedule": "^6.1.1",
+    "zod": "^3.25.0"
+  },
+  "peerDependencies": {
+    "@nestjs/common": ">=11",
+    "@repo/database": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "@ts-rest/core": ">=3.51",
+    "@ts-rest/nest": ">=3.51"
+  },
+  "devDependencies": {
+    "@nestjs/common": "^11.1.11",
+    "@nestjs/testing": "^11.1.11",
+    "@repo/database": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "@ts-rest/core": "^3.51.0",
+    "@ts-rest/nest": "^3.51.0",
+    "@types/node": "^22.0.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.0",
+    "typescript": "^5.9.3",
+    "unplugin-swc": "^1.5.9",
+    "vitest": "^4.0.0"
+  }
+}

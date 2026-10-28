@@ -5,7 +5,7 @@ plugins:
   # directly via createClient(ServiceDesc, transport); no separate
   # protoc-gen-connect-es plugin is needed.
   - local: ./node_modules/.bin/protoc-gen-es
-    out: apps/live-agent/src/gen
+    out: packages/agent-channel-client/src/gen
     opt:
       - target=ts
 inputs:

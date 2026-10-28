@@ -1,17 +1,19 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ServerPowerStatus } from '@repo/database';
+import { LifecycleJobRecord } from '@repo/lifecycle';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
 import { DeviceTestRunsService } from 'src/device-test-runs/device-test-runs.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { currentTransitionCause, type TransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { DEVICE_HEALTH_RECORDED } from 'src/events/events.types';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
 import { ZoneCryptoConfig } from 'src/zone-crypto/zone-crypto.config';
-import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { DeviceRecordPublisher } from '../../device-record/device-record-publisher.service';
 import { DiscoveryIngressService } from '../../discovery/discovery-ingress.service';
 import { JobLogWriterService } from '../../job-logs/job-log-writer.service';
@@ -62,6 +64,16 @@ function makeJobCompletedJob(overrides: Record<string, unknown> = {}) {
   };
 }
 
+type PowerRow = { powerStatus: ServerPowerStatus | null };
+
+function powerRowUpdateMany(row: PowerRow) {
+  return ({ where, data }: { where: { powerStatus?: ServerPowerStatus }; data: PowerRow }) => {
+    if (where.powerStatus !== undefined && where.powerStatus !== row.powerStatus) return Promise.resolve({ count: 0 });
+    Object.assign(row, data);
+    return Promise.resolve({ count: 1 });
+  };
+}
+
 describe('BridgeResultsConsumer — power status updates', () => {
   let consumer: BridgeResultsConsumer;
   let prisma: {
@@ -71,12 +83,15 @@ describe('BridgeResultsConsumer — power status updates', () => {
     lifecycleJob: { findUnique: Mock };
     operatingSystem: { findUnique: Mock };
     deviceHealthCheck: { create: Mock };
+    deployment: { findFirst: Mock };
   };
   let processResult: (job: unknown) => Promise<void>;
   let publish: Mock;
+  let applyJobCompleted: Mock;
 
   beforeEach(async () => {
     publish = vi.fn().mockResolvedValue(undefined);
+    applyJobCompleted = vi.fn().mockResolvedValue(false);
     prisma = {
       device: {
         update: vi.fn().mockResolvedValue({}),
@@ -90,7 +105,9 @@ describe('BridgeResultsConsumer — power status updates', () => {
       lifecycleJob: { findUnique: vi.fn().mockResolvedValue(null) },
       operatingSystem: { findUnique: vi.fn() },
       deviceHealthCheck: { create: vi.fn().mockResolvedValue({}) },
+      deployment: { findFirst: vi.fn().mockResolvedValue(null) },
     };
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(null);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -126,7 +143,7 @@ describe('BridgeResultsConsumer — power status updates', () => {
           provide: LifecycleInboundService,
           useValue: {
             applyStepResult: vi.fn().mockResolvedValue(false),
-            applyJobCompleted: vi.fn().mockResolvedValue(false),
+            applyJobCompleted,
             applyPhoneHome: vi.fn(),
           },
         },
@@ -152,6 +169,8 @@ describe('BridgeResultsConsumer — power status updates', () => {
     consumer = module.get(BridgeResultsConsumer);
     processResult = (consumer as any).processResult.bind(consumer);
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   describe('step result power status updates', () => {
     it('updates powerStatus to PoweringOn on power_on step running', async () => {
@@ -256,6 +275,32 @@ describe('BridgeResultsConsumer — power status updates', () => {
   });
 
   describe('handleJobCompleted updates', () => {
+    it('attributes a legacy provision failure status write to its plan', async () => {
+      const causes: (TransitionCause | null)[] = [];
+      prisma.server.updateMany.mockImplementation(async () => {
+        causes.push(currentTransitionCause());
+        return { count: 1 };
+      });
+
+      await processResult(makeJobCompletedJob({ saga_name: 'provision', status: 'failed', error: { message: 'x' } }));
+
+      expect(causes).toContainEqual({ jobId: 'plan-1' });
+      expect(currentTransitionCause()).toBeNull();
+    });
+
+    it('stamps no cause on a legacy non-FAILED lifecycle write', async () => {
+      const causes: (TransitionCause | null)[] = [];
+      prisma.server.updateMany.mockImplementation(async () => {
+        causes.push(currentTransitionCause());
+        return { count: 1 };
+      });
+
+      await processResult(makeJobCompletedJob({ saga_name: 'deprovision', status: 'complete' }));
+
+      expect(causes.length).toBeGreaterThan(0);
+      expect(causes.every((cause) => cause === null)).toBe(true);
+    });
+
     it('clears powerStatus to unknown on reboot failure', async () => {
       await processResult(
         makeJobCompletedJob({
@@ -270,7 +315,7 @@ describe('BridgeResultsConsumer — power status updates', () => {
       });
     });
 
-    it('does NOT update powerStatus on successful reboot (relies on phone-home)', async () => {
+    it('does NOT update powerStatus on a successful reboot outside a live OS rescue (relies on phone-home)', async () => {
       await processResult(
         makeJobCompletedJob({
           saga_name: 'reboot',
@@ -328,6 +373,83 @@ describe('BridgeResultsConsumer — power status updates', () => {
         }),
       );
 
+      expect(prisma.server.updateMany).toHaveBeenCalledWith({
+        where: { deviceId: DEVICE_UUID, device: { deletedAt: null } },
+        data: { powerStatus: null },
+      });
+    });
+  });
+
+  describe('completed reboot of a live OS rescue', () => {
+    const activeDeploymentQuery = {
+      where: { server: { deviceId: DEVICE_UUID }, endDate: null },
+      orderBy: { startDate: 'desc' },
+      select: { rescueLayer: { select: { slug: true } } },
+    };
+
+    it.each([false, true])(
+      'a completed reboot of a device whose active deployment rescues into brokkr-live settles PoweringOn to On (engine handled: %s)',
+      async (engineHandled) => {
+        const row: PowerRow = { powerStatus: ServerPowerStatus.PoweringOn };
+        prisma.server.updateMany.mockImplementation(powerRowUpdateMany(row));
+        applyJobCompleted.mockResolvedValue(engineHandled);
+        prisma.deployment.findFirst.mockResolvedValue({ rescueLayer: { slug: 'brokkr-live' } });
+
+        await processResult(makeJobCompletedJob({ saga_name: 'reboot', status: 'complete' }));
+
+        expect(prisma.deployment.findFirst).toHaveBeenCalledWith(activeDeploymentQuery);
+        expect(prisma.server.updateMany).toHaveBeenCalledWith({
+          where: { deviceId: DEVICE_UUID, device: { deletedAt: null }, powerStatus: ServerPowerStatus.PoweringOn },
+          data: { powerStatus: ServerPowerStatus.On },
+        });
+        expect(row.powerStatus).toBe(ServerPowerStatus.On);
+      },
+    );
+
+    it.each([ServerPowerStatus.Off, ServerPowerStatus.On])(
+      'a completed reboot into a live OS rescue does not overwrite a status that already moved on (%s)',
+      async (powerStatus) => {
+        const row: PowerRow = { powerStatus };
+        prisma.server.updateMany.mockImplementation(powerRowUpdateMany(row));
+        prisma.deployment.findFirst.mockResolvedValue({ rescueLayer: { slug: 'brokkr-live' } });
+
+        await processResult(makeJobCompletedJob({ saga_name: 'reboot', status: 'complete' }));
+
+        expect(row.powerStatus).toBe(powerStatus);
+      },
+    );
+
+    it('a completed reboot with the lifecycle override brokkr-discovery leaves the status unchanged', async () => {
+      prisma.deployment.findFirst.mockResolvedValue({ rescueLayer: { slug: 'brokkr-discovery' } });
+
+      await processResult(makeJobCompletedJob({ saga_name: 'reboot', status: 'complete' }));
+
+      expect(prisma.server.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a completed reboot with no active deployment leaves the status unchanged', async () => {
+      await processResult(makeJobCompletedJob({ saga_name: 'reboot', status: 'complete' }));
+
+      expect(prisma.deployment.findFirst).toHaveBeenCalledWith(activeDeploymentQuery);
+      expect(prisma.server.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a completed reboot whose rescue layer read fails leaves the status unchanged and resolves', async () => {
+      prisma.deployment.findFirst.mockRejectedValue(new Error('connection reset'));
+
+      await expect(
+        processResult(makeJobCompletedJob({ saga_name: 'reboot', status: 'complete' })),
+      ).resolves.toBeUndefined();
+
+      expect(prisma.server.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a failed reboot clears the power status without reading the rescue layer', async () => {
+      prisma.deployment.findFirst.mockResolvedValue({ rescueLayer: { slug: 'brokkr-live' } });
+
+      await processResult(makeJobCompletedJob({ saga_name: 'reboot', status: 'failed' }));
+
+      expect(prisma.deployment.findFirst).not.toHaveBeenCalled();
       expect(prisma.server.updateMany).toHaveBeenCalledWith({
         where: { deviceId: DEVICE_UUID, device: { deletedAt: null } },
         data: { powerStatus: null },

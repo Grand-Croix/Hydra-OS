@@ -1,10 +1,10 @@
 import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
 import {
-  ConnectionsQuerySchema,
-  ConsoleConnectionSchema,
-  InterfaceConnectionSchema,
-  PowerConnectionSchema,
+  ConnectionListQuerySchema,
+  ConsoleConnectionListResponseSchema,
+  InterfaceConnectionListResponseSchema,
+  PowerConnectionListResponseSchema,
 } from '../schemas/connections';
 import {
   BulkUpdateDeviceInterfacesRequestSchema,
@@ -20,6 +20,10 @@ import {
   DcimCableListQuerySchema,
   DcimCableListResponseSchema,
   DcimCableSchema,
+  DcimCableSideSchema,
+  DcimCableTerminationInputSchema,
+  DcimCableTracePathParamsSchema,
+  DcimCableTraceSchema,
   DcimConsolePortListQuerySchema,
   DcimConsolePortListResponseSchema,
   DcimConsolePortSchema,
@@ -29,15 +33,16 @@ import {
   DcimFrontPortListQuerySchema,
   DcimFrontPortListResponseSchema,
   DcimFrontPortSchema,
+  DcimInterfaceDetailSchema,
   DcimInterfaceListQuerySchema,
   DcimInterfaceListResponseSchema,
-  DcimInterfaceSchema,
   DcimPowerOutletListQuerySchema,
   DcimPowerOutletListResponseSchema,
   DcimPowerOutletSchema,
   DcimPowerPortListQuerySchema,
   DcimPowerPortListResponseSchema,
   DcimPowerPortSchema,
+  DcimRackDetailSchema,
   DcimRackListQuerySchema,
   DcimRackListResponseSchema,
   DcimRackSchema,
@@ -55,7 +60,8 @@ import {
   UpdateDcimRackRequestSchema,
   UpdateDcimRearPortRequestSchema,
 } from '../schemas/dcim';
-import { RackElevationQuerySchema, RackElevationUnitSchema } from '../schemas/elevations';
+import { DevicePrimaryIpsSchema, SetDevicePrimaryIpsRequestSchema } from '../schemas/device-primary-ips';
+import { RackElevationQuerySchema, RackElevationSchema } from '../schemas/elevations';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
 import { authedErrorResponses } from './responses';
@@ -74,25 +80,25 @@ export const dcimRoutes = c.router({
     responses: { ...authedErrorResponses, 200: DcimInterfaceListResponseSchema },
     summary: 'List interfaces',
     description:
-      'Returns a paginated list of network interfaces. Supports server-side `page`/`pageSize`/`sort`/`search`, plus discrete filters `deviceId`, `type`, `enabled`, and `linkType`.',
+      'Returns a paginated list of network interfaces. Supports server-side `page`/`pageSize`/`sort`/`search`, plus discrete filters `deviceId`, `type`, `enabled`, `linkType`, and `tagId` (repeatable; every listed tag must be present).',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getDcimInterface: {
     method: 'GET',
     path: '/dcim/interfaces/:id',
     pathParams: IdParamSchema,
-    responses: { ...authedErrorResponses, 200: DcimInterfaceSchema, 404: ErrorResponseSchema },
+    responses: { ...authedErrorResponses, 200: DcimInterfaceDetailSchema, 404: ErrorResponseSchema },
     summary: 'Get interface by ID',
-    description: 'Returns a single network interface by its UUID.',
+    description: 'Returns a single network interface by its UUID, with its sub-interfaces and LAG members.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   createDcimInterface: {
     method: 'POST',
     path: '/dcim/interfaces',
     body: CreateDcimInterfaceRequestSchema,
-    responses: { ...authedErrorResponses, 201: DcimInterfaceSchema, 400: ErrorResponseSchema },
+    responses: { ...authedErrorResponses, 201: DcimInterfaceDetailSchema, 400: ErrorResponseSchema },
     summary: 'Create interface',
-    description: 'Creates a new network interface on a device.',
+    description: 'Creates a new network interface on a device and returns its full detail read.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   updateDcimInterface: {
@@ -102,12 +108,12 @@ export const dcimRoutes = c.router({
     body: UpdateDcimInterfaceRequestSchema,
     responses: {
       ...authedErrorResponses,
-      200: DcimInterfaceSchema,
+      200: DcimInterfaceDetailSchema,
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
     },
     summary: 'Update interface',
-    description: 'Updates an existing network interface by its UUID.',
+    description: 'Updates an existing network interface by its UUID and returns its full detail read.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   deleteDcimInterface: {
@@ -142,22 +148,52 @@ export const dcimRoutes = c.router({
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
+  getDevicePrimaryIps: {
+    method: 'GET',
+    path: '/dcim/devices/:deviceId/primary-ips',
+    pathParams: z.object({ deviceId: z.string().uuid() }),
+    responses: { ...authedErrorResponses, 200: DevicePrimaryIpsSchema, 404: ErrorResponseSchema },
+    summary: 'Get a device’s primary IPs',
+    description:
+      'Returns the primary IPv4, primary IPv6 and out-of-band addresses of a device, each with its VRF and zone.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
+  setDevicePrimaryIps: {
+    method: 'PATCH',
+    path: '/dcim/devices/:deviceId/primary-ips',
+    pathParams: z.object({ deviceId: z.string().uuid() }),
+    body: SetDevicePrimaryIpsRequestSchema,
+    responses: {
+      ...authedErrorResponses,
+      200: DevicePrimaryIpsSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+    summary: 'Set a device’s primary IPs',
+    description:
+      'Sets or clears the primary IPv4, primary IPv6 and out-of-band addresses of a device. Each address must be assigned to an interface of the device, and the primary slots must match the address family.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
+
   listDcimRacks: {
     method: 'GET',
     path: '/dcim/racks',
     query: DcimRackListQuerySchema,
     responses: { ...authedErrorResponses, 200: DcimRackListResponseSchema },
     summary: 'List racks',
-    description: 'Returns a list of racks, optionally filtered by zone, status, or role.',
+    description:
+      'Returns a paginated list of racks with device counts and space utilization, filtered by zone, status, role, or tags and sorted by zone then name by default.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getDcimRack: {
     method: 'GET',
     path: '/dcim/racks/:id',
     pathParams: IdParamSchema,
-    responses: { ...authedErrorResponses, 200: DcimRackSchema, 404: ErrorResponseSchema },
+    responses: { ...authedErrorResponses, 200: DcimRackDetailSchema, 404: ErrorResponseSchema },
     summary: 'Get rack by ID',
-    description: 'Returns a single rack by its UUID.',
+    description:
+      'Returns a single rack by its UUID, with its previous and next racks in the zone and the unracked device counts for that zone.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   createDcimRack: {
@@ -196,7 +232,8 @@ export const dcimRoutes = c.router({
     query: DcimCableListQuerySchema,
     responses: { ...authedErrorResponses, 200: DcimCableListResponseSchema },
     summary: 'List cables',
-    description: 'Returns a list of cables, optionally filtered by status or type.',
+    description:
+      'Returns cables with both ends resolved to port, device, rack and zone, filterable by status, type, zone, rack, device, tags, unterminated and type mismatch.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getDcimCable: {
@@ -205,7 +242,7 @@ export const dcimRoutes = c.router({
     pathParams: IdParamSchema,
     responses: { ...authedErrorResponses, 200: DcimCableSchema, 404: ErrorResponseSchema },
     summary: 'Get cable by ID',
-    description: 'Returns a single cable by its UUID.',
+    description: 'Returns a single cable by its UUID with both ends resolved to port, device, rack and zone.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   createDcimCable: {
@@ -228,6 +265,26 @@ export const dcimRoutes = c.router({
     description: 'Updates an existing cable by its UUID.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
+  setDcimCableTermination: {
+    method: 'PUT',
+    path: '/dcim/cables/:id/terminations/:side',
+    pathParams: z.object({
+      id: z.string().uuid().describe('Cable UUID'),
+      side: DcimCableSideSchema,
+    }),
+    body: DcimCableTerminationInputSchema,
+    responses: {
+      ...authedErrorResponses,
+      200: DcimCableSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+    summary: 'Connect cable side',
+    description:
+      'Lands one side of a cable on a port. The side must be empty, the port free, and its type compatible with the other end.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
   deleteDcimCable: {
     method: 'DELETE',
     path: '/dcim/cables/:id',
@@ -236,6 +293,16 @@ export const dcimRoutes = c.router({
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Delete cable',
     description: 'Deletes a cable by its UUID.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
+  getDcimCableTrace: {
+    method: 'GET',
+    path: '/dcim/cable-trace/:portType/:portId',
+    pathParams: DcimCableTracePathParamsSchema,
+    responses: { ...authedErrorResponses, 200: DcimCableTraceSchema, 404: ErrorResponseSchema },
+    summary: 'Trace cable path',
+    description:
+      'Follows the cable from a port through patch-panel front and rear ports to the far endpoint, returning each segment, the pass-through hops, the total length and every related path through a patch-panel port.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -557,38 +624,41 @@ export const dcimRoutes = c.router({
     path: '/dcim/racks/:id/elevation',
     pathParams: IdParamSchema,
     query: RackElevationQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(RackElevationUnitSchema), 404: ErrorResponseSchema },
+    responses: { ...authedErrorResponses, 200: RackElevationSchema, 404: ErrorResponseSchema },
     summary: 'Get rack elevation',
-    description: 'Returns the rack elevation view showing unit occupancy for a given rack.',
+    description:
+      'Returns unit occupancy for a rack, per face, plus the devices racked without a position (0U devices such as vertical PDUs). Breaking change: this used to return a bare array of units; it now returns `{ units, zeroU }`, where `units` is that array and `zeroU` lists the 0U devices.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
   listDcimInterfaceConnections: {
     method: 'GET',
     path: '/dcim/interface-connections',
-    query: ConnectionsQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(InterfaceConnectionSchema) },
+    query: ConnectionListQuerySchema,
+    responses: { ...authedErrorResponses, 200: InterfaceConnectionListResponseSchema },
     summary: 'List interface connections',
-    description: 'Returns a list of interface-to-interface connections, optionally filtered by device or zone.',
+    description:
+      'Returns a paginated list of cables that join two interfaces, with both ends resolved to device and interface.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   listDcimConsoleConnections: {
     method: 'GET',
     path: '/dcim/console-connections',
-    query: ConnectionsQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(ConsoleConnectionSchema) },
+    query: ConnectionListQuerySchema,
+    responses: { ...authedErrorResponses, 200: ConsoleConnectionListResponseSchema },
     summary: 'List console connections',
     description:
-      'Returns a list of console port to console server port connections, optionally filtered by device or zone.',
+      'Returns a paginated list of cables that join a console port to a console server port, with both ends resolved.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   listDcimPowerConnections: {
     method: 'GET',
     path: '/dcim/power-connections',
-    query: ConnectionsQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(PowerConnectionSchema) },
+    query: ConnectionListQuerySchema,
+    responses: { ...authedErrorResponses, 200: PowerConnectionListResponseSchema },
     summary: 'List power connections',
-    description: 'Returns a list of power port to power outlet connections, optionally filtered by device or zone.',
+    description:
+      'Returns a paginated list of cables that join a power port to a PDU outlet, with both ends and the feed side resolved.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

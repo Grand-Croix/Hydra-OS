@@ -1,12 +1,14 @@
-import type { PowerPort } from '@repo/database';
+import type { Device, PowerPort } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
 
-type PowerPortField = ModelFieldPaths<PowerPort>;
+type PowerPortField = ModelFieldPaths<PowerPort, { device: Device }>;
 
 export const powerPortPaginationConfig = createPaginationConfig<PowerPortField>({
-  searchableFields: ['name', 'description'],
+  searchableFields: ['name', 'description', 'device.name'],
   filterFields: {
     deviceId: 'deviceId',
+    zoneId: 'device.zoneId',
+    deviceRole: 'device.role',
     type: 'type',
   },
   sortableFields: {

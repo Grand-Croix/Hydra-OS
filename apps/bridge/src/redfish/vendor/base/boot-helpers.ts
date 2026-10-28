@@ -1,14 +1,14 @@
-import { isRecord } from '@repo/utils';
+import { canonicalMac, isRecord } from '@repo/utils';
 
 import { asString, type JsonRecord, logger, PropertyAccessError } from './base.js';
 import type { RedfishBootHandler } from './boot.js';
 
 const APP_CLASS = 'adapters-redfish';
 
-export async function filterLinkUpEthernetInterfaces(
+async function fetchEthernetInterfaceMembers(
   handler: RedfishBootHandler,
   parentEndpoint: string,
-): Promise<JsonRecord[]> {
+): Promise<JsonRecord[] | null> {
   const parentResponse = await handler.fetch('GET', parentEndpoint, {});
   let ethernetInterfaceEndpoint = handler.extractString(parentResponse, 'EthernetInterfaces_@odata.id');
   if (ethernetInterfaceEndpoint === null) {
@@ -16,7 +16,7 @@ export async function filterLinkUpEthernetInterfaces(
       jobId: handler.jobId,
       appClassName: APP_CLASS,
     });
-    return [];
+    return null;
   }
 
   ethernetInterfaceEndpoint += '?$expand=*($levels=1)';
@@ -28,16 +28,47 @@ export async function filterLinkUpEthernetInterfaces(
   if (!Array.isArray(membersRaw)) {
     throw new PropertyAccessError(`'${typeof membersRaw}' is not iterable`);
   }
-  const results: JsonRecord[] = [];
+  const members: JsonRecord[] = [];
   for (const iface of membersRaw) {
     if (!isRecord(iface)) {
       throw new PropertyAccessError(`cannot read property 'get' of ${typeof iface}`);
     }
-    if (asString(iface['LinkStatus']) === 'LinkUp') {
-      results.push(iface);
+    const link = stubMemberLink(iface);
+    members.push(link === null ? iface : await handler.fetch('GET', link, {}));
+  }
+  return members;
+}
+
+// a BMC that ignores $expand (sushy is one) answers with link stubs; following each one is the Redfish-correct fallback
+function stubMemberLink(iface: JsonRecord): string | null {
+  if ('MACAddress' in iface || 'PermanentMACAddress' in iface) return null;
+  const link = iface['@odata.id'];
+  return typeof link === 'string' ? link : null;
+}
+
+export async function filterLinkUpEthernetInterfaces(
+  handler: RedfishBootHandler,
+  parentEndpoint: string,
+): Promise<JsonRecord[]> {
+  const members = await fetchEthernetInterfaceMembers(handler, parentEndpoint);
+  return members === null ? [] : members.filter((iface) => asString(iface['LinkStatus']) === 'LinkUp');
+}
+
+// no link filter: a powered-off machine reports every link down, and the wait steps need its MACs before it boots
+export async function collectEthernetInterfaceMacs(
+  handler: RedfishBootHandler,
+  parentEndpoint: string,
+): Promise<string[]> {
+  const members = await fetchEthernetInterfaceMembers(handler, parentEndpoint);
+  const macs = new Set<string>();
+  for (const iface of members ?? []) {
+    for (const field of ['MACAddress', 'PermanentMACAddress']) {
+      const raw = iface[field];
+      const mac = typeof raw === 'string' ? canonicalMac(raw) : null;
+      if (mac !== null) macs.add(mac);
     }
   }
-  return results;
+  return [...macs];
 }
 
 /** Deliberately not the vendor-profile default (which stays a no-op) so unmatched brands never get PXE PATCHes. */

@@ -1,3 +1,15 @@
+import type { BootCode, StepGroupId } from '@repo/utils';
+
+export interface StepWarning {
+  code: BootCode;
+  message: string;
+}
+
+export interface StepDeadline {
+  deadline_at_ms: number;
+  budget_ms: number;
+}
+
 export interface RecoveryAction {
   rewindTo: string;
   description: string;
@@ -14,6 +26,10 @@ export interface SagaContext {
   stepResults: Record<string, unknown>;
   signal?: AbortSignal;
   workId?: string;
+  // a wait step publishes its own deadline once it knows it; the runner sends it beside the running result
+  publishDeadline?: (deadline: StepDeadline) => Promise<void>;
+  // a warning rides the step's completion notification beside its result, so a completed step can still flag one
+  attachWarning?: (warning: StepWarning) => void;
 }
 
 export interface SagaStepExecutor {
@@ -23,6 +39,7 @@ export interface SagaStepExecutor {
 export interface SagaStepDef {
   name: string;
   operation?: string;
+  group?: StepGroupId;
   execute: (ctx: SagaContext) => Promise<unknown>;
   recovery?: RecoveryAction[];
   maxAttempts?: number;

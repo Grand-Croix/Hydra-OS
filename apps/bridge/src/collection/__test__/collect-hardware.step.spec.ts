@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  AgentNotConnected,
-  AgentNotResponsive,
-  DispatchFailed,
-  DispatchTimeout,
-} from '../../agent/dispatch/grpc.exceptions';
+import { AgentNotConnected, AgentNotResponsive, DispatchFailed, DispatchTimeout } from '@repo/agent-channel-server';
 import type { SagaContext } from '../../saga-framework/saga.types';
 import { CollectHardwareStep } from '../steps/collect-hardware.step';
 

@@ -4,6 +4,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DeviceRole, DeviceStatus, InterfaceType, Prisma } from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
+import { describeReleasedSlots, releasePrimaryIpSlots } from '@repo/device-domain';
 import { ipInCidr } from '@repo/utils';
 import Redis from 'ioredis';
 import { uuidv5 } from 'src/brokkr-bridge/device-record/placeholder-id';
@@ -42,6 +43,19 @@ interface LiveGateway {
   gatewayIp: string;
 }
 
+interface PrefixPointerRow {
+  id: string;
+  gatewayIpId: string | null;
+  vrrpVipId: string | null;
+  vrfId: string | null;
+}
+
+interface InterfaceSyncResult {
+  cacheable: boolean;
+  // absent when teardown was skipped: the deferred set carries over to the next clean tick
+  missedNow?: Set<string>;
+}
+
 // Canonicalize a stored MAC via the shared formatMacAddress for comparison against live MACs (already normalized by usableMac) — legacy DB rows may hold hyphen/uppercase forms.
 const normalizeDbMac = (mac: string | null): string | null => (mac == null ? null : formatMacAddress(mac));
 
@@ -68,10 +82,18 @@ const dbInterfaceSelect = {
   type: true,
   enabled: true,
   markConnected: true,
-  ipAddresses: { where: { deletedAt: null }, select: { id: true, address: true } },
+  ipAddresses: {
+    where: { deletedAt: null },
+    select: {
+      id: true,
+      address: true,
+      _count: { select: { gatewayForPrefixes: true, gateways: true, vrrpForPrefixes: true } },
+    },
+  },
 } satisfies Prisma.InterfaceSelect;
 
 type DbInterface = Prisma.InterfaceGetPayload<{ select: typeof dbInterfaceSelect }>;
+type DbIp = DbInterface['ipAddresses'][number];
 
 // Empty / all-zero MACs (loopback, WireGuard/NetBird tunnels) can't disambiguate interfaces, so those NICs key on name.
 function usableMac(mac: string): string | null {
@@ -145,6 +167,8 @@ export class BridgePresenceReconcilerService {
   private running = false;
   // deviceId -> last persisted signature (version + interfaces_json); an unchanged signature short-circuits the tick before any DB read.
   private readonly known = new Map<string, string>();
+  // deviceId -> DB interface ids absent from the last clean snapshot; a NIC is torn down on its second consecutive miss.
+  private readonly missing = new Map<string, Set<string>>();
 
   constructor(
     private readonly prisma: PrismaClient,
@@ -237,7 +261,6 @@ export class BridgePresenceReconcilerService {
         zoneId,
         bridge: {
           create: {
-            redisQueuePrefix: zoneId,
             bridgeVersion: version,
             brokkrLiveVersion: liveVersion,
             lastSeenAt: new Date(),
@@ -248,7 +271,6 @@ export class BridgePresenceReconcilerService {
         bridge: {
           upsert: {
             create: {
-              redisQueuePrefix: zoneId,
               bridgeVersion: version,
               brokkrLiveVersion: liveVersion,
               lastSeenAt: new Date(),
@@ -261,7 +283,7 @@ export class BridgePresenceReconcilerService {
 
     // Absent/malformed interfaces_json means "no data this tick", not "no NICs" — skip NIC
     // sync rather than disabling the bridge's whole interface set.
-    let nicSyncCompleted = interfacesJson === undefined; // no NIC data this tick → nothing to sync, cacheable
+    let cacheable = interfacesJson === undefined; // no NIC data this tick → nothing to sync, cacheable
     if (interfacesJson !== undefined) {
       const entries = parseInterfacesJson(interfacesJson);
       if (entries === null) {
@@ -274,12 +296,18 @@ export class BridgePresenceReconcilerService {
         const synced = await this.prisma.$transaction((tx) =>
           this.reconcileInterfaces(tx, deviceId, zoneId, organizationId, liveNics, liveGateways),
         );
-        nicSyncCompleted = synced;
+        cacheable = synced.cacheable;
+        // recorded only after commit: a rolled-back tick must not count as a miss
+        if (synced.missedNow) {
+          if (synced.missedNow.size > 0) this.missing.set(deviceId, synced.missedNow);
+          else this.missing.delete(deviceId);
+        }
       }
     }
 
-    // Cache stays stale on a skipped sync so the next tick retries rather than trusting bad input.
-    if (nicSyncCompleted) {
+    // Cache stays stale on a skipped sync (retry rather than trust bad input) and on a deferred
+    // teardown (the next tick must re-read the same snapshot to confirm the miss).
+    if (cacheable) {
       this.known.set(deviceId, signature);
     }
     this.logger.debug(`Reconciled bridge ${instanceId} (zone ${zoneId})`);
@@ -294,7 +322,7 @@ export class BridgePresenceReconcilerService {
     organizationId: string,
     liveNics: LiveNic[],
     liveGateways: LiveGateway[],
-  ): Promise<boolean> {
+  ): Promise<InterfaceSyncResult> {
     // A forged presence hash could plant shell metacharacters that reach the UFW iptables
     // renderer via Interface.name — drop unsafe names (mirrors assertValidInterfaceName).
     const safeNics = liveNics.filter((nic) => {
@@ -307,7 +335,7 @@ export class BridgePresenceReconcilerService {
     // disable the entire existing inventory off untrustworthy input.
     if (safeNics.length === 0) {
       this.logger.warn(`No usable NICs for device ${deviceId} — skipping NIC sync`);
-      return false;
+      return { cacheable: false };
     }
 
     await this.ensurePrefixes(tx, zoneId, organizationId, safeNics);
@@ -356,17 +384,21 @@ export class BridgePresenceReconcilerService {
     // A partially-forged hash must not tear down or rename real inventory; a rename onto a
     // name a not-yet-torn-down NIC still holds would also wedge reconcile in a retry loop.
     if (safeNics.length === liveNics.length) {
+      const liveNames = new Set(safeNics.map((nic) => nic.name));
+      const missedBefore = this.missing.get(deviceId) ?? new Set<string>();
+      const missedNow = new Set<string>();
       // Teardown first: soft-delete evicts each departing name from the partial-unique index,
       // freeing it for a survivor's rename or a new NIC.
       for (const dbIface of dbIfaces) {
         if (matched.has(dbIface.id)) continue;
-        await tx.interface.update({ where: { id: dbIface.id }, data: { enabled: false, deletedAt: new Date() } });
-        for (const ip of dbIface.ipAddresses) {
-          await tx.ipAddress.updateMany({
-            where: { id: ip.id, interfaceId: dbIface.id, deletedAt: null },
-            data: { deletedAt: new Date() },
-          });
+        // A NIC absent from a single snapshot (a bridge mid-restart) keeps its rows until a second
+        // miss — unless a live NIC now holds its name and needs the index slot this tick.
+        if (!missedBefore.has(dbIface.id) && !liveNames.has(dbIface.name)) {
+          missedNow.add(dbIface.id);
+          continue;
         }
+        await tx.interface.update({ where: { id: dbIface.id }, data: { enabled: false, deletedAt: new Date() } });
+        for (const ip of dbIface.ipAddresses) await this.retireIp(tx, ip, dbIface.id);
       }
       // Phase 1: park each renamed survivor on a temp name, freeing its OLD name.
       for (const r of renames) await tx.interface.update({ where: { id: r.id }, data: { name: `__tmp__${r.id}` } });
@@ -376,6 +408,7 @@ export class BridgePresenceReconcilerService {
       }
       // Phase 2: survivors take their final live names.
       for (const r of renames) await tx.interface.update({ where: { id: r.id }, data: { name: r.name } });
+      return { cacheable: missedNow.size === 0, missedNow };
     } else {
       // Unsafe tick: teardown + renames are skipped, so only create NICs whose name isn't already held
       // by a current DB interface — a colliding create waits for a clean tick rather than aborting the tx.
@@ -386,7 +419,7 @@ export class BridgePresenceReconcilerService {
       }
     }
 
-    return true;
+    return { cacheable: true };
   }
 
   private async createLiveNic(
@@ -447,7 +480,7 @@ export class BridgePresenceReconcilerService {
       interfaceId: string;
       deviceId: string;
       organizationId: string;
-      existingIps: Array<{ id: string; address: string }>;
+      existingIps: DbIp[];
       ips: LiveIp[];
     },
   ): Promise<void> {
@@ -465,15 +498,24 @@ export class BridgePresenceReconcilerService {
     }
 
     for (const ip of existingIps) {
-      if (!liveHosts.has(ip.address.split('/')[0])) {
-        // interfaceId guard: skip if an earlier ensureIpAddress moved this IP to
-        // another NIC in this same pass (snapshot still lists it here).
-        await tx.ipAddress.updateMany({
-          where: { id: ip.id, interfaceId, deletedAt: null },
-          data: { deletedAt: new Date() },
-        });
-      }
+      if (!liveHosts.has(ip.address.split('/')[0])) await this.retireIp(tx, ip, interfaceId);
     }
+  }
+
+  // A Prefix gateway or VRRP VIP pointer, or a Gateway row, keeps pointing at a retired address, so it
+  // is detached instead of soft-deleted and ensureIpAddress re-attaches it when its NIC returns.
+  private async retireIp(tx: Prisma.TransactionClient, ip: DbIp, interfaceId: string): Promise<void> {
+    const isReferenced = ip._count.gatewayForPrefixes > 0 || ip._count.gateways > 0 || ip._count.vrrpForPrefixes > 0;
+    // interfaceId guard: skip if an earlier ensureIpAddress moved this IP to another NIC in this
+    // same pass (the snapshot still lists it here).
+    const retired = await tx.ipAddress.updateMany({
+      where: { id: ip.id, interfaceId, deletedAt: null },
+      data: isReferenced
+        ? { interfaceId: null, assignedObjectType: null, assignedObjectId: null }
+        : { deletedAt: new Date() },
+    });
+    const released = retired.count > 0 ? await releasePrimaryIpSlots(tx, [ip.id]) : [];
+    if (released.length > 0) this.logger.log(`Retired IP ${ip.address}${describeReleasedSlots(released)}`);
   }
 
   // A containing live prefix wins, so a roleless connected /24 cannot shadow a roled supernet. The
@@ -498,8 +540,8 @@ export class BridgePresenceReconcilerService {
 
     for (const subnet of subnets) {
       await tx.$executeRaw(Prisma.sql`
-        INSERT INTO "Prefix" (id, prefix, status, "isPool", "enableVlanTag", "organizationId", "zoneId", "createdAt", "updatedAt")
-        SELECT gen_random_uuid(), ${subnet}::cidr, 'ACTIVE'::"PrefixStatus", false, false, ${organizationId}, ${zoneId}, now(), now()
+        INSERT INTO "Prefix" (id, prefix, status, "enableVlanTag", "organizationId", "zoneId", "createdAt", "updatedAt")
+        SELECT gen_random_uuid(), ${subnet}::cidr, 'ACTIVE'::"PrefixStatus", false, ${organizationId}, ${zoneId}, now(), now()
         WHERE NOT EXISTS (
           SELECT 1 FROM "Prefix"
           WHERE "zoneId" = ${zoneId}
@@ -528,9 +570,9 @@ export class BridgePresenceReconcilerService {
     for (const gw of gateways) {
       // Exact-CIDR match only: binding a bridge's default gateway to a containing supernet would
       // hand sibling child subnets a router they cannot reach.
-      const prefixRows = await tx.$queryRaw<Array<{ id: string; gatewayIpId: string | null; vrfId: string | null }>>(
+      const prefixRows = await tx.$queryRaw<PrefixPointerRow[]>(
         Prisma.sql`
-          SELECT id, "gatewayIpId", "vrfId" FROM "Prefix"
+          SELECT id, "gatewayIpId", "vrrpVipId", "vrfId" FROM "Prefix"
           WHERE "zoneId" = ${zoneId} AND "deletedAt" IS NULL AND prefix = ${gw.subnet}::cidr
           ORDER BY "vrfId" ASC NULLS FIRST, id ASC
           LIMIT 1
@@ -556,8 +598,8 @@ export class BridgePresenceReconcilerService {
         // Inherit the supernet's vlan/tagging/role/parent so the child never shadows operator config.
         // The NOT-EXISTS mirrors Prefix_active_unique so a same-CIDR row elsewhere cannot abort the sync.
         await tx.$executeRaw(Prisma.sql`
-          INSERT INTO "Prefix" (id, prefix, status, "isPool", "enableVlanTag", "organizationId", "zoneId", "vrfId", "vlanId", "prefixRoleId", "parentId", "createdAt", "updatedAt")
-          SELECT gen_random_uuid(), ${gw.subnet}::cidr, 'ACTIVE'::"PrefixStatus", false, s."enableVlanTag", ${organizationId}, ${zoneId}, s."vrfId", s."vlanId", s."prefixRoleId", s.id, now(), now()
+          INSERT INTO "Prefix" (id, prefix, status, "enableVlanTag", "organizationId", "zoneId", "vrfId", "vlanId", "prefixRoleId", "parentId", "createdAt", "updatedAt")
+          SELECT gen_random_uuid(), ${gw.subnet}::cidr, 'ACTIVE'::"PrefixStatus", s."enableVlanTag", ${organizationId}, ${zoneId}, s."vrfId", s."vlanId", s."prefixRoleId", s.id, now(), now()
           FROM "Prefix" s
           WHERE s.id = ${supernet.id}
             AND NOT EXISTS (
@@ -568,9 +610,9 @@ export class BridgePresenceReconcilerService {
                 AND prefix = ${gw.subnet}::cidr
             )
         `);
-        const createdRows = await tx.$queryRaw<Array<{ id: string; gatewayIpId: string | null; vrfId: string | null }>>(
+        const createdRows = await tx.$queryRaw<PrefixPointerRow[]>(
           Prisma.sql`
-            SELECT id, "gatewayIpId", "vrfId" FROM "Prefix"
+            SELECT id, "gatewayIpId", "vrrpVipId", "vrfId" FROM "Prefix"
             WHERE "zoneId" = ${zoneId} AND "deletedAt" IS NULL AND prefix = ${gw.subnet}::cidr
             ORDER BY "vrfId" ASC NULLS FIRST, id ASC
             LIMIT 1
@@ -585,18 +627,14 @@ export class BridgePresenceReconcilerService {
           continue;
         }
       }
+      await this.healPrefixPointers(tx, organizationId, prefix);
       if (prefix.gatewayIpId) continue;
       // Any existing Gateway row parks the prefix: auto-derivation is bootstrap-only, so a cleared
       // gatewayIpId is never re-imposed and operator rows (which set no gatewayIpId) are never contested.
       const existingRows = await tx.gateway.findFirst({ where: { prefixId: prefix.id }, select: { id: true } });
       if (existingRows) continue;
 
-      // Lock scope matches IpAddress dedup scope (org + VRF), not prefix — two prefixes
-      // sharing a VRF must not race on the same gateway IP.
-      const vrfKey = prefix.vrfId ?? 'null';
-      await tx.$executeRaw(
-        Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`ipam:gateway:${organizationId}:${vrfKey}`}))`,
-      );
+      await this.lockGatewayScope(tx, organizationId, prefix.vrfId);
 
       // Re-check under lock: an operator may have set gatewayIpId between the initial
       // SELECT and the lock acquisition.
@@ -657,6 +695,76 @@ export class BridgePresenceReconcilerService {
       });
       if (count === 0) {
         this.logger.log(`Prefix ${prefix.id} gateway was set concurrently — auto-derived ${gatewayIpId} not applied`);
+      }
+    }
+  }
+
+  // Lock scope matches IpAddress dedup scope (org + VRF), not prefix — two prefixes
+  // sharing a VRF must not race on the same gateway IP.
+  private async lockGatewayScope(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    vrfId: string | null,
+  ): Promise<void> {
+    await tx.$executeRaw(
+      Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`ipam:gateway:${organizationId}:${vrfId ?? 'null'}`}))`,
+    );
+  }
+
+  // Pointers left at a soft-deleted address drop the DHCP router or the VRRP VIP: re-point them at the
+  // live row with the same host address, or restore the row detached (the shape retireIp leaves).
+  private async healPrefixPointers(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    prefix: PrefixPointerRow,
+  ): Promise<void> {
+    const references: Prisma.IpAddressWhereInput[] = [{ gateways: { some: { prefixId: prefix.id } } }];
+    if (prefix.gatewayIpId) references.push({ id: prefix.gatewayIpId });
+    if (prefix.vrrpVipId) references.push({ id: prefix.vrrpVipId });
+    const dangling = await tx.ipAddress.findMany({
+      where: { deletedAt: { not: null }, OR: references },
+      select: { id: true, address: true },
+    });
+    if (dangling.length === 0) return;
+
+    await this.lockGatewayScope(tx, organizationId, prefix.vrfId);
+    for (const dead of dangling) {
+      const live = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`
+          SELECT id FROM "IpAddress"
+          WHERE "organizationId" = ${organizationId}
+            AND "deletedAt" IS NULL
+            AND "vrfId" IS NOT DISTINCT FROM ${prefix.vrfId}
+            AND host(address) = host(${dead.address}::inet)
+          LIMIT 1
+        `,
+      );
+      if (live[0]) {
+        if (prefix.gatewayIpId === dead.id) {
+          await tx.prefix.updateMany({
+            where: { id: prefix.id, gatewayIpId: dead.id },
+            data: { gatewayIpId: live[0].id },
+          });
+        }
+        if (prefix.vrrpVipId === dead.id) {
+          await tx.prefix.updateMany({
+            where: { id: prefix.id, vrrpVipId: dead.id },
+            data: { vrrpVipId: live[0].id },
+          });
+        }
+        await tx.gateway.updateMany({
+          where: { prefixId: prefix.id, gatewayIpId: dead.id },
+          data: { gatewayIpId: live[0].id },
+        });
+        this.logger.warn(
+          `Prefix ${prefix.id}: address ${dead.id} is soft-deleted — re-pointed at live row ${live[0].id}`,
+        );
+      } else {
+        await tx.ipAddress.updateMany({
+          where: { id: dead.id },
+          data: { deletedAt: null, interfaceId: null, assignedObjectType: null, assignedObjectId: null },
+        });
+        this.logger.warn(`Prefix ${prefix.id}: address ${dead.id} is soft-deleted with no live duplicate — restored`);
       }
     }
   }

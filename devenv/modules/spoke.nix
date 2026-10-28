@@ -2,6 +2,7 @@
   pkgs,
   lib,
   config,
+  inputs,
   ...
 }:
 
@@ -20,6 +21,7 @@
 # exactly one process named `spoke` on :8000/:9082 — byte-identical to the pre-zones setup.
 let
   inherit ((import ./lib.nix)) cdRepo envKnobMeta;
+  telegrafPkg = import ../pkgs/telegraf.nix { inherit pkgs inputs; };
   P = (import ./ports.nix).fromConfig config; # effective port/route map (overridable via config.ports)
   Z = (import ./zones.nix) {
     inherit lib;
@@ -119,16 +121,28 @@ let
     LIFECYCLE_WORKER_CONCURRENCY = "10";
     COLLECTION_WORKER_CONCURRENCY = "1";
 
-    # Telegraf telemetry (TS port of the prod nomad telegraf task). The bridge's
-    # TelegrafConfigWriter renders per-device inputs to TELEGRAF_OWNED_CONF_PATH;
-    # the sibling `<bridge>-telegraf` process (mkTelegraf below) reads that dir via
-    # --watch-config and remote_writes to the sim's Thanos receive (devenv.nix
-    # processes.thanos). Per-bridge TELEGRAF_OWNED_CONF_PATH + BRIDGE_API_URL are
-    # layered on in mkBridge. Flip TELEGRAF_ENABLED=false (here or via a stack
-    # override) to drop both the writer and the telegraf process.
+    # Telegraf telemetry (TS port of the prod nomad telegraf task). Each bridge's co-located
+    # telegraf-manager renders per-device inputs to its owned.conf; the sibling `<bridge>-telegraf`
+    # process (mkTelegraf below) watches that dir via --watch-config and remote_writes to the sim's
+    # Thanos receive (devenv.nix processes.thanos). Flip TELEGRAF_ENABLED=false (here or via a stack
+    # override) to drop the telegraf and telegraf-manager processes.
     TELEGRAF_ENABLED = "true";
-    TELEGRAF_POLL_INTERVAL = "30s";
-    TELEGRAF_HTTP_TIMEOUT = "10s";
+    # 45s so a multi-GPU host's `sensors` scrape (an 8-GPU Lenovo XCC issues ~40 sequential Redfish
+    # probes: ~15s warm, ~38s on a cold vendor-hints discovery) completes before telegraf's per-input
+    # HTTP deadline. Still under the fastest scrape interval (60s ICMP); fast tiers never approach it.
+    TELEGRAF_HTTP_TIMEOUT = "45s";
+    # Per-tier scrape cadence (integer seconds). Liveness fast, Redfish telemetry mid,
+    # drive/NIC health slow, near-static identity hourly — mirrors the old Zabbix tiers.
+    TELEGRAF_INTERVAL_ICMP = "60";
+    TELEGRAF_INTERVAL_CHASSIS_STATUS = "120";
+    TELEGRAF_INTERVAL_SENSORS = "300";
+    TELEGRAF_INTERVAL_HEALTH = "600";
+    TELEGRAF_INTERVAL_INVENTORY = "3600";
+    TELEGRAF_INTERVAL_PDU_SNMP = "300";
+    # Per-BMC scrape concurrency, split by transport. Redfish tolerates a few parallel
+    # sessions; IPMI is near-serial, so keep it at 1 to avoid wedging a weak BMC.
+    MONITORING_HOST_REDFISH_CONCURRENCY = "3";
+    MONITORING_HOST_IPMI_CONCURRENCY = "1";
   }
   // lib.optionalAttrs config.fleet.planes.vm {
     SIM_REDFISH_PORT = toString P.ports.redfish;
@@ -349,6 +363,7 @@ let
         replica = b;
         port = P.ports.spoke.base + P.ports.spoke.step * ordinal;
         grpc = P.ports.spokeGrpc.base + P.ports.spokeGrpc.step * ordinal;
+        telegrafManagerPort = P.ports.telegrafManager.base + P.ports.telegrafManager.step * ordinal;
         # zone 0 honors the BRIDGE_ZONE_ID override knob (single-zone back-compat); other zones
         # derive their UUID from the index. This is the Redis prefix + Hub Zone UUID for the bridge.
         zoneId = if z.index == 0 then config.env.BRIDGE_ZONE_ID else Z.zoneUuid z.index;
@@ -364,11 +379,12 @@ let
   # bridge's writer (via the env above) and the telegraf process set below, so they never drift.
   telegrafEnabled = (spokeEnv.TELEGRAF_ENABLED or "true") == "true";
 
-  # Each bridge writes its per-device inputs to <stateDir>/<bridgeProc>/telegraf.d/owned.conf; the
-  # sibling telegraf process watches that dir. State lives under DEVENV_STATE (writable; wiped by
-  # local:reset) — the prod /opt/brokkr/telegraf-conf host bind has no sim analogue.
-  telegrafConfDirFor = bridgeProc: "${config.env.DEVENV_STATE}/telegraf/${bridgeProc}/telegraf.d";
-  telegrafOwnedConfFor = bridgeProc: "${telegrafConfDirFor bridgeProc}/owned.conf";
+  # Each bridge's co-located telegraf-manager renders its owned.conf into
+  # <stateDir>/telegraf-manager/<bridgeProc>/telegraf.d/; the sibling telegraf process watches that
+  # dir. State lives under DEVENV_STATE (writable; wiped by local:reset) — the prod
+  # /opt/brokkr/telegraf-conf host bind has no sim analogue.
+  telegrafManagerConfDirFor =
+    bridgeProc: "${config.env.DEVENV_STATE}/telegraf-manager/${bridgeProc}/telegraf.d";
   # No auth/TLS: the sim's Thanos receive is a loopback-only single-node receiver (devenv.nix).
   thanosRemoteWriteUrl = "http://${P.hosts.loopback}:${toString P.ports.thanosRemoteWrite}/api/v1/receive";
   # Shared SNMPv2c community the rendered owned.conf references as ${PDU_SNMP_COMMUNITY} for PDU
@@ -384,8 +400,10 @@ let
       [agent]
         interval = "30s"
         round_interval = true
-        metric_batch_size = 1000
-        metric_buffer_limit = 10000
+        metric_batch_size = 5000
+        # Bumped from 10k: a real BMC's sensors tier plus a startup/reload flush overran the buffer
+        # (100k+ metrics dropped), so nothing reached Thanos. 100k gives headroom for those bursts.
+        metric_buffer_limit = 100000
         collection_jitter = "5s"
         flush_interval = "30s"
         flush_jitter = "5s"
@@ -430,11 +448,11 @@ let
           BROKKR_ZONE_ID = zoneId;
           REDIS_PREFIX = zoneId;
           PERSISTENT_STORAGE_PATH = bridgeStorage;
-          # Where this bridge's TelegrafConfigWriter renders owned.conf; its sibling
-          # telegraf process watches the parent dir. BRIDGE_API_URL is the loopback
-          # base the rendered inputs scrape (/api/monitoring/ping + /device/sensors).
-          TELEGRAF_OWNED_CONF_PATH = telegrafOwnedConfFor proc;
+          # BRIDGE_API_URL is the loopback base the rendered inputs scrape (/api/monitoring/ping +
+          # /device/sensors). TELEGRAF_MANAGER_URL is where the bridge pushes its owned-device set so
+          # the co-located telegraf-manager can render the conf.
           BRIDGE_API_URL = "http://${P.hosts.loopback}:${toString port}";
+          TELEGRAF_MANAGER_URL = "http://${P.hosts.loopback}:${toString r.telegrafManagerPort}";
         }
         // lib.optionalAttrs aclEnabled {
           # Zone-scoped Redis credential (see redis-acl.nix). The redis-acl:seed task provisions
@@ -504,9 +522,13 @@ let
             echo "capped node binary missing at $BRIDGE_NODE_BIN — run the fleet planes Apply from the control center (provisions the ambient-cap wrapper)" >&2
             exit 1
           fi
+          # an orphaned bridge on these ports would answer the health probe while this start died
+          export REAP_LSOF=${pkgs.lsof}/bin/lsof
+          . "${config.devenv.root}/devenv/lib/spoke-guard.sh"
+          spoke_port_guard "$PWD" "$PORT" "$GRPC_INTERNAL_PORT" || exit 1
           # --watch: restart when spoke-watch rewrites dist. Caps survive reloads — the bm
-          # BRIDGE_NODE_BIN is a setcap'd COPY of node, and watch re-execs that same inode.
-          exec "$BRIDGE_NODE_BIN" ${lib.optionalString config.spoke.watch "--watch --watch-preserve-output "}apps/bridge/dist/main.js
+          # BRIDGE_NODE_BIN is the ambient-cap wrapper, and the bridge node --watch spawns inherits them.
+          spoke_supervise "$BRIDGE_NODE_BIN" ${lib.optionalString config.spoke.watch "--watch --watch-preserve-output "}apps/bridge/dist/main.js
         '';
         ready = {
           http.get = {
@@ -519,10 +541,8 @@ let
           probe_timeout = 5;
           failure_threshold = 60;
         };
-        # The signal must reach the whole group: with --watch the node parent that pc tracks is not
-        # the bridge, and a live spoke ignored SIGTERM across seven restarts, so the pid never
-        # changed. 10s then SIGKILL: a restart that cannot end the old bridge fails fast instead of
-        # sitting behind the 45s graceful budget, which the lab reads as a failed restart.
+        # pc tracks devenv-tasks, so parent_only = false reaches that group only; spoke_supervise hands the stop to node.
+        # 10s then SIGKILL: a restart that cannot end the old bridge fails fast instead of waiting out the 45s budget.
         process-compose = {
           shutdown = {
             signal = 15;
@@ -542,7 +562,7 @@ let
     r:
     let
       bridgeProc = r.proc;
-      confDir = telegrafConfDirFor bridgeProc;
+      confDir = telegrafManagerConfDirFor bridgeProc;
       baseConf = mkTelegrafConf bridgeProc r.zoneId;
     in
     {
@@ -566,12 +586,72 @@ let
         # debounces 30s and only rewrites when the owned-device set changes, so 30s tracks it 1:1.
         exec = ''
           mkdir -p ${lib.escapeShellArg confDir}
-          exec ${pkgs.telegraf}/bin/telegraf \
+          exec ${telegrafPkg}/bin/telegraf \
             --config ${baseConf} \
             --config-directory ${lib.escapeShellArg confDir} \
             --watch-config poll \
             --watch-interval 30s
         '';
+        restart.on = "on_failure";
+      };
+    };
+
+  # One telegraf-manager per bridge, co-located. The bridge pushes its owned-device set here; the
+  # manager reaches hardware only through the bridge OOB proxy, so decrypted BMC creds never leave
+  # bridge-api. Renders owned.conf into its own dir, which the sibling telegraf process watches.
+  mkTelegrafManager =
+    r:
+    let
+      inherit (r) proc port telegrafManagerPort;
+      confDir = telegrafManagerConfDirFor proc;
+      # Inherit the telegraf render knobs (per-tier intervals + timeout) so the manager's owned.conf
+      # matches what the bridge writer produced — the basis for the cutover parity check.
+      telegrafRenderEnv =
+        lib.filterAttrs (n: _: lib.hasPrefix "TELEGRAF_INTERVAL_" n) spokeEnv
+        // lib.optionalAttrs (spokeEnv ? TELEGRAF_HTTP_TIMEOUT) {
+          inherit (spokeEnv) TELEGRAF_HTTP_TIMEOUT;
+        }
+        // lib.optionalAttrs (spokeEnv ? TELEGRAF_POLL_INTERVAL) {
+          inherit (spokeEnv) TELEGRAF_POLL_INTERVAL;
+        };
+      env = telegrafRenderEnv // {
+        HOST = P.hosts.loopback;
+        PORT = toString telegrafManagerPort;
+        BRIDGE_API_URL = "http://${P.hosts.loopback}:${toString port}";
+        TELEGRAF_OWNED_CONF_PATH = "${confDir}/owned.conf";
+        TELEGRAF_MANAGER_VERSION = spokeEnv.BRIDGE_API_VERSION or "sim";
+      };
+    in
+    {
+      name = "${proc}-telegraf-manager";
+      value = {
+        process-compose = {
+          environment = lib.mapAttrsToList (n: v: "${n}=${v}") env;
+          # Gate on the bridge being HEALTHY, not just started: the manager reaches hardware through
+          # the bridge OOB proxy, which only answers once Fastify is listening. Plain start-order
+          # (`after`) let the manager tick ahead of a still-booting bridge and log a spurious
+          # "fetch failed" WARN before self-healing on the next tick.
+          depends_on."${proc}".condition = "process_healthy";
+          namespace = "spoke";
+          description = "Telegraf manager";
+        };
+        exec = ''
+          ${cdRepo "HUB_REPO_PATH"}
+          export TELEGRAF_MANAGER_ASSETS_DIR="$PWD/apps/telegraf-manager/assets"
+          pnpm exec turbo run build --filter=telegraf-manager
+          exec node apps/telegraf-manager/dist/main.js
+        '';
+        ready = {
+          http.get = {
+            host = P.hosts.loopback;
+            port = telegrafManagerPort;
+            path = "/api/health";
+          };
+          initial_delay = 3;
+          period = 2;
+          probe_timeout = 5;
+          failure_threshold = 60;
+        };
         restart.on = "on_failure";
       };
     };
@@ -623,11 +703,11 @@ in
               # the agent bundle has no watcher, so it must stay fresh every run — but --only keeps turbo
               # off its dependency closure (packages/*/dist, hub:init's output, which the bridge loads).
               # live-agent's build script runs `pnpm gen` itself, so --only drops no codegen.
-              pnpm exec turbo run build --filter=bridge-agent --only
+              pnpm exec turbo run build --filter=live-agent --only
             ''
           else
             # no watcher and no `node --watch`: a dist rewrite reloads nothing, so build both outright.
-            "pnpm exec turbo run build --filter=bridge --filter=bridge-agent"
+            "pnpm exec turbo run build --filter=bridge --filter=live-agent"
         }
         # Build the native afpacket addon (BSD BPF/AF_PACKET) the DHCP server loads; `nest build` skips
         # it, so macOS DHCP silently falls back to the unusable dgram :67 path. pnpm exec keeps it hermetic.
@@ -821,7 +901,9 @@ in
   # and could dispatch ops to real hardware.
   processes = lib.optionalAttrs (!config.remoteInfra.enable) (
     lib.listToAttrs (
-      map mkBridge bridgeRoster ++ lib.optionals telegrafEnabled (map mkTelegraf bridgeRoster)
+      map mkBridge bridgeRoster
+      ++ lib.optionals telegrafEnabled (map mkTelegraf bridgeRoster)
+      ++ lib.optionals telegrafEnabled (map mkTelegrafManager bridgeRoster)
     )
     // lib.optionalAttrs config.spoke.watch {
       # ONE watch compiler for all bridges (they share apps/bridge/dist; per-bridge nest --watch

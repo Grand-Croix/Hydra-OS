@@ -20,7 +20,7 @@ export class SanitizationReportService {
   ): Promise<void> {
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, server: { select: { id: true } } },
     });
 
     if (!device) {
@@ -31,6 +31,17 @@ export class SanitizationReportService {
     const jobId = report.job_id ?? planId ?? `unknown-${deviceId}`;
     const overallResult = report.overall_result ?? 'fail';
     const mode = report.mode ?? 'full';
+
+    // Reports FK to Server; creating the row here would pre-empt the qualify claim (its createMany must win).
+    if (!device.server) {
+      this.logger.error(
+        `Dropping sanitization report: device ${deviceId} has no Server row (action=${actionType}, result=${overallResult}, job=${jobId})`,
+        undefined,
+        planId,
+      );
+      return;
+    }
+    const serverId = device.server.id;
 
     // An unparseable timestamp must NOT drop the audit record — fall back to now.
     const parseOr = (value: string | undefined, fallback: Date): Date => {
@@ -43,7 +54,7 @@ export class SanitizationReportService {
     const completedAt = parseOr(report.completed_at, now);
 
     const row = {
-      deviceId: device.id,
+      serverId,
       jobId,
       actionType,
       mode,
@@ -54,13 +65,13 @@ export class SanitizationReportService {
       report: report as unknown as Prisma.InputJsonValue,
     };
     await this.prisma.sanitizationReport.upsert({
-      where: { deviceId_jobId: { deviceId: device.id, jobId } },
+      where: { serverId_jobId: { serverId, jobId } },
       create: row,
       update: overallResult === 'pass' ? row : {},
     });
 
     this.logger.log(
-      `Sanitization report persisted for device ${device.id} (action=${actionType}, result=${overallResult}, job=${jobId})`,
+      `Sanitization report persisted for server ${serverId} of device ${device.id} (action=${actionType}, result=${overallResult}, job=${jobId})`,
     );
   }
 }

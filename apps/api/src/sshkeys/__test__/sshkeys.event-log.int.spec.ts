@@ -23,7 +23,13 @@ describe.skipIf(!connectionString)('ssh key event capture (integration, live DB)
 
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), verbose: vi.fn() };
 
-  const canaryBody = () => `ZZcanary${randomUUID().replace(/-/g, '')}${randomBytes(16).toString('base64url')}`;
+  const sshString = (bytes: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(bytes.length);
+    return Buffer.concat([length, bytes]);
+  };
+  const canaryBody = () =>
+    Buffer.concat([sshString(Buffer.from('ssh-ed25519')), sshString(randomBytes(32))]).toString('base64');
 
   function identity(permissions: string[]): IdentityContext {
     return {

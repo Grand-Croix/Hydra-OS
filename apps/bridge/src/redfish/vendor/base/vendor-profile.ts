@@ -3,6 +3,7 @@
 
 import type { JsonRecord } from './base.js';
 import { logger } from './base.js';
+import { collectEthernetInterfaceMacs } from './boot-helpers.js';
 import type { RedfishBootHandler } from './boot.js';
 import type { RedfishDiscoveryHandler } from './discovery.js';
 import type { RedfishPowerHandler } from './power.js';
@@ -71,6 +72,13 @@ export abstract class BaseVendorProfile {
       appClassName: APP_CLASS,
     });
     return Promise.resolve([]);
+  }
+  findHostNicMacs(handler: RedfishBootHandler): Promise<string[]> {
+    return collectEthernetInterfaceMacs(handler, handler.device.systemEndpoint);
+  }
+  async findSystemUuid(handler: RedfishBootHandler): Promise<string | null> {
+    const system = await handler.fetch('GET', handler.device.systemEndpoint, {});
+    return handler.extractString(system, 'UUID');
   }
   setPxeInterface(handler: RedfishBootHandler): Promise<void> {
     logger.warning(`support for set_pxe_interface() has not been implemented for: ${handler.device.tag()}`, {

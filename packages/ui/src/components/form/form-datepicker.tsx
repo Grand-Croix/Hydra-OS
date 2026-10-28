@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import { Calendar as CalendarIcon, Clock } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { Button } from '../button';
 import { Calendar } from '../calendar';
@@ -36,6 +36,7 @@ function FormDatePicker<T extends FieldValues>({
   className,
   withTime = false,
 }: FormDatePickerProps<T>) {
+  const id = useId();
   const [open, setOpen] = useState(false);
 
   return (
@@ -80,16 +81,16 @@ function FormDatePicker<T extends FieldValues>({
           <Field data-invalid={fieldState.invalid} className={className}>
             {labelRight ? (
               <div className="flex items-center">
-                <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+                <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <div className="ml-auto">{labelRight}</div>
               </div>
             ) : (
-              <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+              <FieldLabel htmlFor={id}>{label}</FieldLabel>
             )}
             <Popover open={open} onOpenChange={setOpen}>
               <PopoverTrigger asChild>
                 <Button
-                  id={field.name}
+                  id={id}
                   ref={field.ref}
                   variant="outline"
                   disabled={disabled}

@@ -22,6 +22,8 @@ export const BridgePresenceHashSchema = z.object({
   registered_at: z.string().optional(),
   interfaces_json: z.string().optional(),
   active_plugins_json: z.string().optional(),
+  // JSON of the bridge dhcp standby health projection; absent from a bridge that predates the field
+  dhcp_standby_health: z.string().optional(),
 });
 
 export type BridgePresenceHash = z.infer<typeof BridgePresenceHashSchema>;

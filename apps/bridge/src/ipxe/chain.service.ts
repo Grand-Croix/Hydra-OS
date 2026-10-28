@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 
+import type { BootHandoff } from '../common/redis/boot-markers.schema';
 import { getApplicationConfig } from '../core/application.config';
 import type { DeviceRecord } from '../device-record/device-record.schema';
 import { DeviceRecordService, ResolveOutcome, type ResolveResult } from '../device-record/device-record.service';
@@ -8,19 +9,22 @@ import { getDiscoveryFileConfig } from '../download/discovery.config';
 import { logWarning } from '../logger/logger.service';
 
 import { renderForRecord } from './chain-decision';
-import type { InventoryTriggerLogger, RendererSpy, RenderForRecordContext } from './chain.types';
+import type { InventoryTriggerLogger, KernelNetworkPlan, RendererSpy, RenderForRecordContext } from './chain.types';
 import { validateRenderRequest, type RenderRequest } from './ipxe-renderer.helpers';
 import { getIpxeConfig } from './ipxe.config';
 
 export const IPXE_RENDERER = Symbol('IpxeRenderer');
 export const IPXE_REDIS_IPXE_URL_LOOKUP = Symbol('IpxeRedisIpxeUrlLookup');
+export const IPXE_LIVE_OS_OVERRIDE_LOOKUP = Symbol('IpxeLiveOsOverrideLookup');
 export const IPXE_KERNEL_NETWORK_BUILDER = Symbol('IpxeKernelNetworkBuilder');
 export const IPXE_INVENTORY_TRIGGER = Symbol('IpxeInventoryTrigger');
 export const IPXE_INVENTORY_TRIGGER_LOGGER = Symbol('IpxeInventoryTriggerLogger');
 
 export type RedisIpxeUrlLookup = (deviceId: string, jobId: string) => Promise<string | null>;
-export type KernelNetworkBuilder = (record: DeviceRecord, jobId: string) => Promise<string[]>;
-export type InventoryTrigger = (deviceId: string, jobId: string) => Promise<void>;
+export type LiveOsOverrideLookup = (normalizedMac: string, jobId: string) => Promise<string | null>;
+export type KernelNetworkBuilder = (record: DeviceRecord, jobId: string) => Promise<KernelNetworkPlan>;
+// resolves to the plan id it enqueued, or null when the queue refused, so the chain marker can name the plan
+export type InventoryTrigger = (deviceId: string, jobId: string) => Promise<string | null>;
 
 export const CHAIN_RESOLVE_TIMEOUT_S = 3;
 
@@ -41,6 +45,9 @@ export class ChainService {
     @Optional()
     @Inject(IPXE_INVENTORY_TRIGGER_LOGGER)
     private readonly inventoryTriggerLogger?: InventoryTriggerLogger,
+    @Optional()
+    @Inject(IPXE_LIVE_OS_OVERRIDE_LOOKUP)
+    private readonly liveOsOverrideLookup?: LiveOsOverrideLookup,
   ) {}
 
   async resolveRecord(
@@ -104,6 +111,7 @@ export class ChainService {
     request: RenderRequest,
     jobId: string,
     pendingRegistered = false,
+    onHandoff?: (handoff: BootHandoff) => void,
   ): Promise<string> {
     const config = getIpxeConfig();
     const ctx: RenderForRecordContext = {
@@ -118,6 +126,8 @@ export class ChainService {
       ...(this.inventoryTrigger ? { triggerInventoryCollection: this.inventoryTrigger } : {}),
       ...(this.kernelNetworkBuilder ? { getKernelNetworkParams: this.kernelNetworkBuilder } : {}),
       ...(this.inventoryTriggerLogger ? { inventoryTriggerLogger: this.inventoryTriggerLogger } : {}),
+      ...(this.liveOsOverrideLookup ? { liveOsOverrideLookup: this.liveOsOverrideLookup } : {}),
+      ...(onHandoff ? { onHandoff } : {}),
     };
     return renderForRecord(ctx);
   }

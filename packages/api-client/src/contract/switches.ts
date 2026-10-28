@@ -24,7 +24,7 @@ export const switchRoutes = c.router({
     responses: { ...authedErrorResponses, 200: SwitchListResponseSchema },
     summary: 'List switches',
     description:
-      'Returns a paginated list of switch-role devices. Supports `page`/`pageSize`/`sort`/`search`, a `zoneId` filter, and a `decommissioned` flag to list soft-deleted switches instead.',
+      'Returns a paginated list of switch-role devices. Supports `page`/`pageSize`/`sort`/`search`, the shared device filters (zone, rack, model, manufacturer, status, tags, unracked), `switchRole` and `fabric` filters, and a `decommissioned` flag to list soft-deleted switches instead.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getSwitchById: {

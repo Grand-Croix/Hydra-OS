@@ -1,6 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { assertAuthBypassEnvSafe, isLocalSimulationEnabled, resolveAuthBypassPolicy } from '../local-simulation';
+import {
+  type AuthBypassPolicy,
+  assertAuthBypassEnvSafe,
+  describeAuthBypass,
+  isLocalSimulationEnabled,
+  resolveAuthBypassPolicy,
+} from '../local-simulation';
+
+const ENABLED_POLICY: AuthBypassPolicy = {
+  enabled: true,
+  autoResolveAdminOwner: true,
+  skipEntraLink: true,
+  relaxOrigins: true,
+  relaxPasswordPolicy: true,
+  relaxEmailVerification: true,
+  relaxRateLimit: true,
+  seedBypassUser: true,
+};
 
 describe('auth-bypass env gating', () => {
   const KEYS = [
@@ -41,6 +58,7 @@ describe('auth-bypass env gating', () => {
       expect(policy.skipEntraLink).toBe(true);
       expect(policy.relaxOrigins).toBe(true);
       expect(policy.relaxPasswordPolicy).toBe(true);
+      expect(policy.relaxEmailVerification).toBe(true);
       expect(policy.relaxRateLimit).toBe(true);
       expect(policy.seedBypassUser).toBe(true);
     });
@@ -68,6 +86,29 @@ describe('auth-bypass env gating', () => {
     it('is inert in production regardless of HH_ENV or allowlist', () => {
       set({ AUTH_BYPASS_ENABLED: 'true', HH_ENV: 'dev', NODE_ENV: 'production', AUTH_BYPASS_ALLOWED_ENVS: 'dev' });
       expect(resolveAuthBypassPolicy().enabled).toBe(false);
+    });
+  });
+
+  describe('describeAuthBypass', () => {
+    it('gates the email-verification line on its own flag', () => {
+      set({ AUTH_BYPASS_ENABLED: 'true', HH_ENV: 'dev', NODE_ENV: 'development' });
+      const lines = describeAuthBypass(resolveAuthBypassPolicy());
+      expect(lines.join('\n')).toContain('email verification requirement skipped');
+    });
+
+    it('returns nothing when bypass is disabled', () => {
+      set({ HH_ENV: 'dev', NODE_ENV: 'development' });
+      expect(describeAuthBypass(resolveAuthBypassPolicy())).toEqual([]);
+    });
+
+    it('gates the email-verification line on relaxEmailVerification, independent of relaxPasswordPolicy', () => {
+      const withoutEmail = describeAuthBypass({ ...ENABLED_POLICY, relaxEmailVerification: false }).join('\n');
+      expect(withoutEmail).not.toContain('email verification requirement skipped');
+
+      const onlyEmail = describeAuthBypass({ ...ENABLED_POLICY, relaxPasswordPolicy: false }).join('\n');
+      expect(onlyEmail).toContain('email verification requirement skipped');
+      expect(onlyEmail).not.toContain('breached-password screening disabled');
+      expect(onlyEmail).not.toContain('minimum password length lowered');
     });
   });
 

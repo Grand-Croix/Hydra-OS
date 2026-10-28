@@ -1,24 +1,24 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { OptionalAsnInputSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
+import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { invalidateRoleDevice, ROUTER_ROLE } from '~/components/devices/device-roles';
 import { tsr } from '~/lib/api';
-
-const wholeNumber = z.string().regex(/^\d*$/, 'Must be a whole number');
 
 const editSchema = z.object({
   nickname: z.string(),
+  description: z.string(),
   routerType: z.enum(['', 'edge', 'core', 'border', 'internal']),
-  bgpAsn: wholeNumber
-    .refine((v) => v === '' || Number(v) >= 1, 'ASN must be at least 1')
-    .refine((v) => v === '' || Number(v) <= 2147483647, 'ASN must be at most 2147483647'),
+  bgpAsn: OptionalAsnInputSchema,
   powerStatus: z.enum(['', 'On', 'Off']),
 });
 
@@ -48,19 +48,15 @@ function EditRouterPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getRouterById.useQuery({
-    queryKey: ['router', deviceId],
-    queryData: { params: { deviceId } },
-  });
+  const { item: rtr, isPending: isLoading } = ROUTER_ROLE.useItem(deviceId);
 
   const updateMutation = tsr.updateRouter.useMutation({ meta: { successMessage: 'Router updated' } });
-
-  const rtr = data?.status === 200 ? data.body : null;
 
   const { control, handleSubmit, reset } = useForm<EditFormData>({
     resolver: zodResolver(editSchema),
     defaultValues: {
       nickname: '',
+      description: '',
       routerType: '',
       bgpAsn: '',
       powerStatus: '',
@@ -70,12 +66,16 @@ function EditRouterPage() {
   useEffect(() => {
     if (rtr) {
       const type = editSchema.shape.routerType.safeParse(rtr.routerType);
-      reset({
-        nickname: rtr.nickname ?? '',
-        routerType: type.success ? type.data : '',
-        bgpAsn: rtr.bgpAsn != null ? String(rtr.bgpAsn) : '',
-        powerStatus: rtr.powerStatus ?? '',
-      });
+      reset(
+        {
+          nickname: rtr.nickname ?? '',
+          description: rtr.description ?? '',
+          routerType: type.success ? type.data : '',
+          bgpAsn: rtr.bgpAsn != null ? String(rtr.bgpAsn) : '',
+          powerStatus: rtr.powerStatus ?? '',
+        },
+        { keepDirtyValues: true },
+      );
     }
   }, [rtr, reset]);
 
@@ -109,13 +109,13 @@ function EditRouterPage() {
       params: { deviceId },
       body: {
         nickname: formData.nickname.trim() || null,
+        description: formData.description,
         ...(preserveLegacyType ? {} : { routerType: formData.routerType === '' ? null : formData.routerType }),
-        bgpAsn: formData.bgpAsn.trim() === '' ? null : Number(formData.bgpAsn),
+        bgpAsn: formData.bgpAsn === '' ? null : Number(formData.bgpAsn),
         powerStatus: formData.powerStatus === '' ? null : formData.powerStatus,
       },
     });
-    await queryClient.invalidateQueries({ queryKey: ['router', deviceId] });
-    await queryClient.invalidateQueries({ queryKey: ['routers-active'] });
+    await invalidateRoleDevice(ROUTER_ROLE, queryClient, deviceId);
     navigate({ to: '/dcim/routers/$deviceId', params: { deviceId } });
   };
 
@@ -128,6 +128,12 @@ function EditRouterPage() {
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <FormInput control={control} name="nickname" label="Nickname" />
+          <FormTextarea
+            control={control}
+            name="description"
+            label="Description"
+            description="Operator notes: what it feeds, quirks, who to call."
+          />
           <FormSelect control={control} name="routerType" label="Type" options={TYPE_OPTIONS} />
           <FormInput
             control={control}

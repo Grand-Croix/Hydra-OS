@@ -4,17 +4,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
+import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { invalidateRoleDevice, PDU_ROLE } from '~/components/devices/device-roles';
 import { tsr } from '~/lib/api';
 
 const wholeNumber = z.string().regex(/^\d*$/, 'Must be a whole number');
 
 const editSchema = z.object({
   nickname: z.string(),
+  description: z.string(),
   outletCount: wholeNumber,
   ratedAmperage: wholeNumber,
   voltageType: z.string(),
@@ -39,29 +42,35 @@ function EditPduPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getPduById.useQuery({
-    queryKey: ['pdu', deviceId],
-    queryData: { params: { deviceId } },
-  });
+  const { item: pdu, isPending: isLoading } = PDU_ROLE.useItem(deviceId);
 
   const updateMutation = tsr.updatePdu.useMutation({ meta: { successMessage: 'PDU updated' } });
 
-  const pdu = data?.status === 200 ? data.body : null;
-
   const { control, handleSubmit, reset } = useForm<EditFormData>({
     resolver: zodResolver(editSchema),
-    defaultValues: { nickname: '', outletCount: '', ratedAmperage: '', voltageType: '', powerStatus: '' },
+    defaultValues: {
+      nickname: '',
+      description: '',
+      outletCount: '',
+      ratedAmperage: '',
+      voltageType: '',
+      powerStatus: '',
+    },
   });
 
   useEffect(() => {
     if (pdu) {
-      reset({
-        nickname: pdu.nickname ?? '',
-        outletCount: pdu.outletCount != null ? String(pdu.outletCount) : '',
-        ratedAmperage: pdu.ratedAmperage != null ? String(pdu.ratedAmperage) : '',
-        voltageType: pdu.voltageType ?? '',
-        powerStatus: pdu.powerStatus ?? '',
-      });
+      reset(
+        {
+          nickname: pdu.nickname ?? '',
+          description: pdu.description ?? '',
+          outletCount: pdu.outletCount != null ? String(pdu.outletCount) : '',
+          ratedAmperage: pdu.ratedAmperage != null ? String(pdu.ratedAmperage) : '',
+          voltageType: pdu.voltageType ?? '',
+          powerStatus: pdu.powerStatus ?? '',
+        },
+        { keepDirtyValues: true },
+      );
     }
   }, [pdu, reset]);
 
@@ -92,14 +101,14 @@ function EditPduPage() {
       params: { deviceId },
       body: {
         nickname: formData.nickname.trim() || null,
+        description: formData.description,
         outletCount: toNum(formData.outletCount),
         ratedAmperage: toNum(formData.ratedAmperage),
         voltageType: formData.voltageType === '' ? null : formData.voltageType,
         powerStatus: formData.powerStatus === '' ? null : formData.powerStatus,
       },
     });
-    await queryClient.invalidateQueries({ queryKey: ['pdu', deviceId] });
-    await queryClient.invalidateQueries({ queryKey: ['pdus-active'] });
+    await invalidateRoleDevice(PDU_ROLE, queryClient, deviceId);
     navigate({ to: '/dcim/pdus/$deviceId', params: { deviceId } });
   };
 
@@ -112,6 +121,12 @@ function EditPduPage() {
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <FormInput control={control} name="nickname" label="Nickname" />
+          <FormTextarea
+            control={control}
+            name="description"
+            label="Description"
+            description="Operator notes: what it feeds, quirks, who to call."
+          />
           <FormInput control={control} name="outletCount" label="Outlets" description="Total switched outlets." />
           <FormInput
             control={control}

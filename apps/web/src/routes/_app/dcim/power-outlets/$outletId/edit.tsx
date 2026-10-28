@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { DcimFeedLegPhaseSchema, DcimPowerOutletTypeSchema } from '@repo/api-client';
+import { FEED_LEG_PHASE_OPTIONS, POWER_OUTLET_TYPE_OPTIONS } from '@repo/domain-ui/components/power';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -11,14 +12,15 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { PowerPortCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 const editSchema = z.object({
   name: z.string().min(1, 'Name is required'),
   type: DcimPowerOutletTypeSchema.or(z.literal('')),
   feedLegPhase: DcimFeedLegPhaseSchema.or(z.literal('')),
   description: z.string(),
+  powerPortId: z.string(),
 });
 
 type EditFormData = z.infer<typeof editSchema>;
@@ -46,7 +48,7 @@ function EditPowerOutletPage() {
 
   const { control, handleSubmit, reset } = useForm<EditFormData>({
     resolver: zodResolver(editSchema),
-    defaultValues: { name: '', type: '', feedLegPhase: '', description: '' },
+    defaultValues: { name: '', type: '', feedLegPhase: '', description: '', powerPortId: '' },
   });
 
   useEffect(() => {
@@ -56,6 +58,7 @@ function EditPowerOutletPage() {
         type: outlet.type ?? '',
         feedLegPhase: outlet.feedLegPhase ?? '',
         description: outlet.description ?? '',
+        powerPortId: outlet.powerPort?.id ?? '',
       });
     }
   }, [outlet, reset]);
@@ -71,6 +74,7 @@ function EditPowerOutletPage() {
         type: formData.type || undefined,
         feedLegPhase: formData.feedLegPhase || undefined,
         description: formData.description || undefined,
+        powerPortId: formData.powerPortId || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['dcim-power-outlets'] });
@@ -91,16 +95,17 @@ function EditPowerOutletPage() {
             control={control}
             name="type"
             label="Type"
-            options={enumOptions(DcimPowerOutletTypeSchema)}
+            options={POWER_OUTLET_TYPE_OPTIONS}
             placeholder="Select type"
           />
           <FormSelect
             control={control}
             name="feedLegPhase"
             label="Feed Leg Phase"
-            options={enumOptions(DcimFeedLegPhaseSchema)}
+            options={FEED_LEG_PHASE_OPTIONS}
             placeholder="Select feed leg phase"
           />
+          <PowerPortCombobox control={control} name="powerPortId" deviceId={outlet.deviceId} />
           <FormTextarea control={control} name="description" label="Description" />
           <div className="flex gap-2 pt-2">
             <Button type="submit" disabled={updateMutation.isPending}>

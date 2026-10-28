@@ -10,9 +10,3 @@ export const TEE_CPU_MODELS = ['173', '175', '207'];
 
 export const NVIDIA_ATTESTATION_URL = 'https://rim.attestation.nvidia.com/v1/rim/ids';
 export const NVIDIA_ATTESTATION_TTL_MS = 24 * 60 * 60 * 1000;
-
-export const TEE_CAP = {
-  TRUE: 'TRUE',
-  FALSE: 'FALSE',
-  PATCH: 'PATCH',
-};

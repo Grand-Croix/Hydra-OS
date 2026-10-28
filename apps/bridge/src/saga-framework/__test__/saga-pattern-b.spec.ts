@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AgentNotConnected, AgentNotResponsive } from '../../agent/dispatch/grpc.exceptions';
+import { AgentNotConnected, AgentNotResponsive } from '@repo/agent-channel-server';
 import { NotificationsService } from '../notifications.service';
 import { transitionPlanStep } from '../plan-manager.service';
 import { LockLost, NonRetryableSagaError, SagaRunnerService } from '../saga-runner.service';
@@ -141,6 +141,7 @@ describe('Pattern B: happy path', () => {
 
     const order = obs.notifications.map((n) => [n.step_name, n.status]);
     expect(order).toEqual([
+      ['__plan__', JobStatus.RUNNING],
       ['validate', JobStatus.RUNNING],
       ['validate', JobStatus.COMPLETED],
       ['provision', JobStatus.RUNNING],
@@ -537,9 +538,9 @@ describe('Pattern B: lock loss and crash recovery', () => {
     ]);
     expect(plans.get(initial.plan_id)?.steps[1].attempt).toBe(0);
     expect(rewindLog).toEqual([]);
-    expect(
-      notifications.some((notification: { status: JobStatus }) => notification.status === JobStatus.FAILED),
-    ).toBe(false);
+    expect(notifications.some((notification: { status: JobStatus }) => notification.status === JobStatus.FAILED)).toBe(
+      false,
+    );
 
     firstExecution = false;
     lost = false;

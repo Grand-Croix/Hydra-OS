@@ -1,8 +1,7 @@
-import { IpRange } from '@repo/api-client';
 import { describe, expect, it } from 'vitest';
-import { IpRangeEntity } from '../ip-range.entity';
+import { IpRangeEntity, type IpRangeState } from '../ip-range.entity';
 
-function makeIpRange(overrides?: Partial<IpRange>): IpRange {
+function makeIpRange(overrides?: Partial<IpRangeState>): IpRangeState {
   return {
     id: '11111111-1111-1111-1111-111111111111',
     start: '10.0.0.10',
@@ -12,6 +11,8 @@ function makeIpRange(overrides?: Partial<IpRange>): IpRange {
     organizationId: '22222222-2222-2222-2222-222222222222',
     prefixId: '33333333-3333-3333-3333-333333333333',
     vrfId: null,
+    zoneId: null,
+    roleId: null,
     createdAt: new Date('2025-01-01T00:00:00.000Z'),
     updatedAt: new Date('2025-01-01T00:00:00.000Z'),
     deletedAt: null,
@@ -29,6 +30,7 @@ describe('IpRangeEntity', () => {
       },
       '44444444-4444-4444-4444-444444444444',
       '55555555-5555-5555-5555-555555555555',
+      null,
     );
 
     expect(entity.state.status).toBe('ACTIVE');
@@ -49,6 +51,33 @@ describe('IpRangeEntity', () => {
     expect(entity.changes.purpose).toBe(true);
     expect(entity.shouldNormalizeBounds).toBe(true);
     expect(entity.shouldValidatePlacement).toBe(true);
+  });
+
+  it('creates with the scoped zone and the requested role', () => {
+    const entity = IpRangeEntity.create(
+      {
+        prefixId: '33333333-3333-3333-3333-333333333333',
+        start: '10.0.0.10',
+        end: '10.0.0.20',
+        roleId: '66666666-6666-6666-6666-666666666666',
+      },
+      '44444444-4444-4444-4444-444444444444',
+      null,
+      '77777777-7777-7777-7777-777777777777',
+    );
+
+    expect(entity.state.zoneId).toBe('77777777-7777-7777-7777-777777777777');
+    expect(entity.state.roleId).toBe('66666666-6666-6666-6666-666666666666');
+  });
+
+  it('tracks zone and role changes without revalidating placement', () => {
+    const entity = IpRangeEntity.restore(makeIpRange({ roleId: '66666666-6666-6666-6666-666666666666' }));
+    entity.applyUpdate({ zoneId: '77777777-7777-7777-7777-777777777777', roleId: null });
+
+    expect(entity.changes.zoneId).toBe(true);
+    expect(entity.changes.roleId).toBe(true);
+    expect(entity.state.roleId).toBeNull();
+    expect(entity.shouldValidatePlacement).toBe(false);
   });
 
   it('archives restored entity', () => {

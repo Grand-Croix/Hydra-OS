@@ -1,3 +1,4 @@
+import { PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import {
@@ -7,9 +8,11 @@ import {
   type ZoneContactInput,
   type ZoneDhcpPrefixSummary,
   ZoneDhcpPrefixSummarySchema,
+  type ZoneListQuery,
   type ZoneVrrpPrefixSummary,
   ZoneVrrpPrefixSummarySchema,
 } from '@repo/api-client';
+import { ZoneNetworkType } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
 import { toZoneAddressData } from '@repo/utils';
 import Redis from 'ioredis';
@@ -28,7 +31,7 @@ import { type BridgeZoneAdapterRow, getBridgesInZoneFromPrisma } from 'src/zones
 import { type ZoneRedisAclCredential, ZoneRedisAclService } from './zone-redis-acl.service';
 import { zoneAclLockKey } from './zone-redis-acl.util';
 import { generateZoneId, isUuidSuffixConflict, MAX_UUID_SUFFIX_ATTEMPTS } from './zone-uuid';
-import { ZoneRecord } from './zone.record';
+import { type ZoneListFilter, ZoneRecord } from './zone.record';
 import { zonesPaginationConfig } from './zones.pagination';
 
 // Explicitly select ZoneContactSchema fields to prevent Contact-table PII leaks.
@@ -56,15 +59,16 @@ export class ZonesService {
     private readonly prefixService: PrefixService,
     private readonly dnsPublisher: DnsConfigPublisherService,
     private readonly dnsRecordsPublisher: DnsRecordsPublisherService,
+    @Inject(PLUGIN_EVENT_BUS) private readonly eventBus: PluginEventBus,
   ) {}
 
-  async getZones() {
-    const zones = await ZoneRecord.findAllActive();
+  async getZones(filter: ZoneListFilter = {}) {
+    const zones = await ZoneRecord.findAllActive(filter);
     return zones.map((zone) => zone.toListItem());
   }
 
-  async getZonesPaginated(query: PaginationQuery) {
-    const zones = await this.getZones();
+  async getZonesPaginated(query: ZoneListQuery) {
+    const zones = await this.getZones({ regionId: query.regionId, colocationId: query.colocationId });
     return paginateArray(zones, query, zonesPaginationConfig);
   }
 
@@ -99,6 +103,12 @@ export class ZonesService {
         this.logger.log(
           `Zone "${dto.name}" (${zone.data.id}) created | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
         );
+
+        this.eventBus.emit('zone.created', {
+          id: zone.data.id,
+          name: zone.data.name,
+          networkType: ZoneNetworkType.FLAT,
+        });
 
         return {
           id: zone.data.id,
@@ -319,6 +329,8 @@ export class ZonesService {
     this.logger.log(
       `Zone "${zone.data.name}" (${zoneId}) soft-deleted | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
     );
+
+    this.eventBus.emit('zone.deactivated', { id: zoneId });
 
     // Best-effort: the zone is already soft-deleted, so a transient failure here must not 500 the
     // caller. Later reconciliation heals cleanup failures.

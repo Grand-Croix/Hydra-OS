@@ -17,6 +17,7 @@ describe('VlanGroupRepository', () => {
   let mockPrisma: {
     vlanGroup: {
       findMany: ReturnType<typeof vi.fn>;
+      count: ReturnType<typeof vi.fn>;
       findUnique: ReturnType<typeof vi.fn>;
       create: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
@@ -30,6 +31,7 @@ describe('VlanGroupRepository', () => {
     mockPrisma = {
       vlanGroup: {
         findMany: vi.fn(),
+        count: vi.fn().mockResolvedValue(0),
         findUnique: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
@@ -69,6 +71,7 @@ describe('VlanGroupRepository', () => {
 
     expect(result).toEqual(created);
     expect(mockPrisma.vlanGroup.create).toHaveBeenCalledWith({
+      include: expect.any(Object),
       data: { name: 'vg', description: undefined, minVid: 2, maxVid: 100, zoneId: 'zone-1' },
     });
   });
@@ -151,7 +154,6 @@ describe('VlanGroupRepository', () => {
     expect(mockPrisma.vlanGroup.update).not.toHaveBeenCalled();
   });
 
-
   it('customer scope: updates allowed fields', async () => {
     mockPrisma.vlanGroup.findUnique.mockResolvedValue({ id: 'vg-1', zoneId: 'zone-1' });
     mockPrisma.zone.findUnique.mockResolvedValue({ id: 'zone-1' });
@@ -161,6 +163,7 @@ describe('VlanGroupRepository', () => {
     await repo.update('vg-1', { name: 'renamed' }, 'caller-org');
 
     expect(mockPrisma.vlanGroup.update).toHaveBeenCalledWith({
+      include: expect.any(Object),
       where: { id: 'vg-1' },
       data: { name: 'renamed' },
     });
@@ -181,6 +184,7 @@ describe('VlanGroupRepository', () => {
     await repo.update('vg-1', { zoneId: 'zone-2' }, null);
 
     expect(mockPrisma.vlanGroup.update).toHaveBeenCalledWith({
+      include: expect.any(Object),
       where: { id: 'vg-1' },
       data: { zoneId: 'zone-2' },
     });
@@ -210,12 +214,43 @@ describe('VlanGroupRepository', () => {
     expect(mockPrisma.vlanGroup.delete).toHaveBeenCalledWith({ where: { id: 'vg-1' } });
   });
 
+  it('customer scope: moves a group only into a zone the caller owns', async () => {
+    mockPrisma.vlanGroup.findUnique.mockResolvedValue({ id: 'vg-1', zoneId: 'zone-1', minVid: 2, maxVid: 100 });
+    mockPrisma.zone.findUnique.mockResolvedValueOnce({ id: 'zone-1' }).mockResolvedValueOnce(null);
+
+    await expect(repo.update('vg-1', { zoneId: 'zone-foreign' }, 'caller-org')).rejects.toThrow(ForbiddenException);
+    expect(mockPrisma.vlanGroup.update).not.toHaveBeenCalled();
+  });
+
+  it('customer scope: rejects turning a group global', async () => {
+    mockPrisma.vlanGroup.findUnique.mockResolvedValue({ id: 'vg-1', zoneId: 'zone-1', minVid: 2, maxVid: 100 });
+    mockPrisma.zone.findUnique.mockResolvedValue({ id: 'zone-1' });
+
+    await expect(repo.update('vg-1', { zoneId: null }, 'caller-org')).rejects.toThrow(BadRequestException);
+  });
+
+  it('counts only the caller organization active vlans on read', async () => {
+    mockPrisma.vlanGroup.findUnique.mockResolvedValue({ id: 'vg-1', zoneId: 'zone-1' });
+
+    await repo.findById('vg-1', 'caller-org');
+
+    expect(mockPrisma.vlanGroup.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: {
+          zone: { select: { id: true, name: true } },
+          _count: { select: { vlans: { where: { deletedAt: null, organizationId: 'caller-org' } } } },
+        },
+      }),
+    );
+  });
+
   it('customer findById uses OR-with-zoneless filter', async () => {
     mockPrisma.vlanGroup.findUnique.mockResolvedValue({ id: 'vg-1', zoneId: 'zone-1' });
 
     await repo.findById('vg-1', 'caller-org');
 
     expect(mockPrisma.vlanGroup.findUnique).toHaveBeenCalledWith({
+      include: expect.any(Object),
       where: {
         id: 'vg-1',
         OR: [{ zone: { organizationId: 'caller-org' } }, { zoneId: null }],
@@ -232,22 +267,42 @@ describe('VlanGroupRepository', () => {
   it('customer list includes own-zone + global vlan groups', async () => {
     mockPrisma.vlanGroup.findMany.mockResolvedValue([]);
 
-    await repo.list({}, 'caller-org');
+    await repo.list({ page: 1, zoneId: 'zone-1', search: 'core' }, 'caller-org');
 
     expect(mockPrisma.vlanGroup.findMany).toHaveBeenCalledWith({
-      where: { OR: [{ zone: { organizationId: 'caller-org' } }, { zoneId: null }] },
-      orderBy: { name: 'asc' },
+      include: expect.any(Object),
+      where: {
+        OR: [{ zone: { organizationId: 'caller-org' } }, { zoneId: null }],
+        AND: [
+          {
+            OR: [
+              { name: { contains: 'core', mode: 'insensitive' } },
+              { description: { contains: 'core', mode: 'insensitive' } },
+            ],
+          },
+          { zoneId: 'zone-1' },
+        ],
+      },
+      orderBy: [{ name: 'asc' }],
+      skip: 0,
+      take: 50,
     });
   });
 
   it('admin list returns all groups', async () => {
     mockPrisma.vlanGroup.findMany.mockResolvedValue([]);
 
-    await repo.list({}, null);
+    await expect(repo.list({ page: 1 }, null)).resolves.toEqual({
+      data: [],
+      meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 },
+    });
 
     expect(mockPrisma.vlanGroup.findMany).toHaveBeenCalledWith({
-      where: undefined,
-      orderBy: { name: 'asc' },
+      include: expect.any(Object),
+      where: {},
+      orderBy: [{ name: 'asc' }],
+      skip: 0,
+      take: 50,
     });
   });
 

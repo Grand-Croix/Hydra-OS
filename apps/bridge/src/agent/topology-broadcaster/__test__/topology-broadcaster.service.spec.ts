@@ -3,7 +3,9 @@ import path from 'node:path';
 import { type AnyDefinition, type ServiceDefinition, loadSync } from '@grpc/proto-loader';
 import { describe, expect, it } from 'vitest';
 
-import { TopologyBroadcasterService, buildEndpoints, hostsEntriesForPeer } from '../topology-broadcaster.service';
+import { buildEndpoints } from '@repo/agent-channel-server';
+
+import { TopologyBroadcasterService, hostsEntriesForPeer } from '../topology-broadcaster.service';
 import type {
   BridgeRegistryReaderPort,
   BridgeSnapshot,
@@ -417,6 +419,7 @@ describe('hostsEntriesForPeer (unit-level)', () => {
     expect(await hostsEntriesForPeer('', [], anchor)).toEqual({ hostsEntries: [], missingBridges: [] });
     expect(anchor.calls).toEqual([]);
   });
+
 });
 
 function asServiceDefinition(def: AnyDefinition): ServiceDefinition {

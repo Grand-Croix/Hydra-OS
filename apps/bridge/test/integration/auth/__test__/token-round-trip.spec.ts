@@ -1,4 +1,3 @@
-
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -7,7 +6,7 @@ import {
   type AuthContextBinder,
   type AuthInterceptorLogger,
   type InterceptableCall,
-} from '../../../../src/agent/gateway/auth.interceptor';
+} from '@repo/agent-channel-server';
 import { AgentTokenService, type AgentTokenCache, type AuthSubject } from '../../../../src/auth/agent-token.service';
 import { bindSubject, currentSubject } from '../../../../src/auth/auth-context.service';
 import { ContextLogger } from '../../../../src/logger/logger.service';
@@ -60,8 +59,7 @@ const realBinder: AuthContextBinder = {
 };
 
 const silentLogger: AuthInterceptorLogger = {
-  warning() {
-  },
+  warning() {},
 };
 
 class AbortError extends Error {

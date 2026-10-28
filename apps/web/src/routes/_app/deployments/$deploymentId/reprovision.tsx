@@ -18,6 +18,7 @@ import {
   applyDirectModeToSubmission,
   diskLayoutSizeToBytes,
   getDefaultDiskLayouts,
+  validateDiskLayoutPresence,
   validateDiskLayoutSizeInputs,
 } from '@repo/domain-ui/provision/disk-layout-selector';
 import { ProvisionAdvancedSettings } from '@repo/domain-ui/provision/provision-advanced-settings';
@@ -133,6 +134,7 @@ const reprovisionFormSchema = ReprovisionDeploymentRequestSchema.omit({ customiz
     }
 
     validateDiskLayoutEncryption(data.diskLayouts, ctx, 'reprovision');
+    validateDiskLayoutPresence(data.diskLayouts, ctx);
     validateDiskLayoutSizeInputs(data.diskLayouts, ctx);
   });
 

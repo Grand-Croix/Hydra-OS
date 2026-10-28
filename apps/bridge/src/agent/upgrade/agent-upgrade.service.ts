@@ -3,26 +3,25 @@ import { getErrorMessage } from '../../common/error-utils';
 
 import { Injectable } from '@nestjs/common';
 
+import {
+  AgentNotConnected,
+  AgentUpgradeRateLimited,
+  AgentVersionMismatch,
+  DispatchFailed,
+  DispatchTimeout,
+} from '@repo/agent-channel-server';
 import { getLogger } from '../../logger/logger.service';
-import { AgentNotConnected, AgentVersionMismatch, DispatchFailed, DispatchTimeout } from '../dispatch/grpc.exceptions';
 
 import { buildUpgradePayload, type UpgradePayload } from './upgrade-payload';
+
+// AgentUpgradeRateLimited moved to the shared package; re-exported for bridge-internal consumers.
+export { AgentUpgradeRateLimited };
 
 const LOCK_TTL_S = 300;
 const COOLDOWN_TTL_S = 300;
 const DISPATCH_TIMEOUT_S = 120.0;
 const RENDER_TIMEOUT_S = 30.0;
 const CONFIG_CACHE_TTL_S = 600;
-
-export class AgentUpgradeRateLimited extends Error {
-  readonly deviceId: string;
-
-  constructor(deviceId: string) {
-    super(`device ${deviceId} in upgrade cooldown`);
-    this.name = 'AgentUpgradeRateLimited';
-    this.deviceId = deviceId;
-  }
-}
 
 export interface AgentUpgradeCachePort {
   exists(key: string, jobId?: string): Promise<boolean>;

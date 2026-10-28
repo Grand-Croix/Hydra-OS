@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ActiveRecordRegistry, PermissionContextRequiredError } from '@repo/active-record';
+import { hydrateCustomizationCatalogs } from '@repo/layers';
 import { ContextService } from 'src/common/context/context.service';
 import { LoggerService } from 'src/logger/logger.service';
 import {
@@ -14,6 +15,13 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance, typ
 import { DeploymentProjectRecord } from '../deployment-project.record';
 import { DeploymentRecord } from '../deployment.record';
 import { DeploymentsProjectsService } from '../services/deployments.projects.service';
+import { DeploymentAggregate } from '../types/deployments.types';
+import { createMockDeploymentAggregate } from './fixtures';
+
+vi.mock('@repo/layers', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@repo/layers')>()),
+  hydrateCustomizationCatalogs: vi.fn(async () => undefined),
+}));
 
 const saveSpies = new WeakMap<object, MockInstance>();
 function buildRecord(overrides: Partial<typeof mockDeploymentProject> = {}) {
@@ -131,6 +139,64 @@ describe('DeploymentsProjectsService', () => {
       expect(result.data).toHaveLength(1);
       expect(result.data[0]).toHaveProperty('id', mockDeploymentProject.id);
       expect(result.data[0]).toHaveProperty('deployments', []);
+    });
+
+    it('hydrates catalogs once across every project and gives each deployment its own catalog', async () => {
+      const catalogFor = (id: string) => ({
+        bases: [{ id, slug: id, name: id, family: 'base' }],
+        componentsByBase: {},
+      });
+      const projectWith = (id: string, deployments: DeploymentAggregate[]) => ({
+        ...mockDeploymentProject,
+        id,
+        deployments,
+      });
+      vi.spyOn(DeploymentProjectRecord, 'findActiveAggregates').mockResolvedValue([
+        projectWith('project-a', [createMockDeploymentAggregate({ id: 'dep-a' })]),
+        projectWith('project-b', [createMockDeploymentAggregate({ id: 'dep-b' })]),
+      ]);
+      vi.mocked(hydrateCustomizationCatalogs).mockClear();
+      vi.mocked(hydrateCustomizationCatalogs).mockImplementationOnce(async (devices) => {
+        devices.forEach((d, i) => {
+          d.customizationCatalog = catalogFor(i === 0 ? 'cat-a' : 'cat-b');
+        });
+      });
+
+      const result = await service.getProjectsForOrganization({});
+
+      expect(hydrateCustomizationCatalogs).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(hydrateCustomizationCatalogs).mock.calls[0][0]).toHaveLength(2);
+      expect(vi.mocked(hydrateCustomizationCatalogs).mock.calls[0][1]).toMatchObject({ failSoftZoneResolution: true });
+      expect(result.data.map((p) => p.deployments.map((d) => d.availableBaseLayers))).toEqual([
+        [catalogFor('cat-a').bases],
+        [catalogFor('cat-b').bases],
+      ]);
+    });
+
+    it('still lists projects with empty catalogs when catalog hydration throws', async () => {
+      vi.spyOn(DeploymentProjectRecord, 'findActiveAggregates').mockResolvedValue([
+        { ...mockDeploymentProject, deployments: [createMockDeploymentAggregate({ id: 'dep-a' })] },
+      ]);
+      vi.mocked(hydrateCustomizationCatalogs).mockRejectedValueOnce(new Error('layer table unavailable'));
+
+      const result = await service.getProjectsForOrganization({});
+
+      expect(result.data[0].deployments.map((d) => [d.id, d.availableBaseLayers])).toEqual([['dep-a', []]]);
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('layer table unavailable'));
+    });
+
+    it('skips deployments whose server/device is missing before hydrating catalogs', async () => {
+      const orphan = Object.assign(createMockDeploymentAggregate({ id: 'dep-orphan' }), { server: null });
+      vi.spyOn(DeploymentProjectRecord, 'findActiveAggregates').mockResolvedValue([
+        { ...mockDeploymentProject, deployments: [createMockDeploymentAggregate({ id: 'dep-a' }), orphan] },
+      ]);
+      vi.mocked(hydrateCustomizationCatalogs).mockClear();
+
+      const result = await service.getProjectsForOrganization({});
+
+      expect(result.data[0].deployments.map((d) => d.id)).toEqual(['dep-a']);
+      expect(vi.mocked(hydrateCustomizationCatalogs).mock.calls[0][0]).toHaveLength(1);
+      expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('dep-orphan'));
     });
 
     it('handles empty results', async () => {

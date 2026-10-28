@@ -37,6 +37,23 @@ export function buildFallbackDhcpYaml(): string {
   ].join('\n');
 }
 
+// the ethernets block matches on MAC, so an address held by a MAC-less row reaches no NIC
+export function misattributedAddresses(interfaces: DeviceInterface[]): string[] {
+  return addressedEligible(interfaces)
+    .filter((i) => !i.macAddress)
+    .map((i) => i.name);
+}
+
+// every addressed row lacks a MAC, so the rendered ethernets block would carry no address at all
+export function addressesReachNoNic(interfaces: DeviceInterface[]): boolean {
+  const addressed = addressedEligible(interfaces);
+  return addressed.length > 0 && addressed.every((i) => !i.macAddress);
+}
+
+function addressedEligible(interfaces: DeviceInterface[]): DeviceInterface[] {
+  return interfaces.filter((i) => isEligibleInterface(i) && i.ipAddresses.length > 0);
+}
+
 export function renderBondBlock(bond: BondDecision, interfacePlans: InterfacePlan[]): string[] {
   if (!bond.shouldBond || !bond.anchor || !bond.prefix) return [];
 

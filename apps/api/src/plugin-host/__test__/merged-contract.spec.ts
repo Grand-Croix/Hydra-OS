@@ -230,7 +230,7 @@ describe('generateApiDocument OS slug enum injection', () => {
       { slug: 'ubuntu-22.04', kind: 'BASE' },
       { slug: 'debian-12', kind: 'BASE' },
       { slug: 'centos-legacy', kind: 'LEGACY' },
-      { slug: 'brokkr-live', kind: 'LIVE' },
+      { slug: 'rescue-live', kind: 'LIVE' },
       { slug: 'nvidia-driver', kind: 'COMPONENT' },
       { slug: 'internal-bootstrap', kind: 'INTERNAL' },
     ];
@@ -238,7 +238,7 @@ describe('generateApiDocument OS slug enum injection', () => {
     const doc = await generateApiDocument(mockPrisma, ['public']);
     const allEnums = collectEnums(doc);
 
-    const nonBaseSlugs = ['centos-legacy', 'brokkr-live', 'nvidia-driver', 'internal-bootstrap'];
+    const nonBaseSlugs = ['centos-legacy', 'rescue-live', 'nvidia-driver', 'internal-bootstrap'];
     const flatEnums = allEnums.flat();
     for (const slug of nonBaseSlugs) {
       expect(flatEnums).not.toContain(slug);

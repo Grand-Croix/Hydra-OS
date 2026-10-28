@@ -1,11 +1,16 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Vlan, VLAN_VID_MAX, VLAN_VID_MIN, VlanListQuery } from '@repo/api-client';
-import { Prisma } from '@repo/database';
+import { rawPage } from '@repo/active-record';
+import { VLAN_VID_MAX, VLAN_VID_MIN, VlanListQuery } from '@repo/api-client';
+import { Prisma, TagObjectType } from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { taggedObjectIds } from '@repo/tags';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { BaseIpamRepository, type IpamQueryExecutor } from '../shared/base-ipam.repository';
-import { VlanRow } from '../shared/ipam.types';
+import { VlanRow, VlanState } from '../shared/ipam.types';
+import { customerReadWhere } from '../vlan-group/vlan-group.repository';
 import { VlanEntity } from './vlan.entity';
+import { vlanPaginationConfig, vlanRelationAliases } from './vlan.pagination';
 
 @Injectable()
 export class VlanRepository extends BaseIpamRepository {
@@ -13,47 +18,49 @@ export class VlanRepository extends BaseIpamRepository {
     super(prisma, contextService);
   }
 
-  async listVlans(query: VlanListQuery): Promise<Vlan[]> {
-    const clauses: Prisma.Sql[] = [Prisma.sql`v."organizationId" = ${this.contextService.organizationId}`];
-    if (!query.includeArchived) {
-      clauses.push(Prisma.sql`v."deletedAt" IS NULL`);
-    }
-    if (query.vrfId) {
-      clauses.push(Prisma.sql`v."vrfId" = ${query.vrfId}`);
-    }
-    if (query.status) {
-      clauses.push(Prisma.sql`v.status = ${query.status}::"VlanStatus"`);
-    }
-    if (query.search) {
-      clauses.push(
-        Prisma.sql`(v.name ILIKE ${`%${query.search}%`} OR COALESCE(v.description, '') ILIKE ${`%${query.search}%`})`,
-      );
-    }
+  async listVlans(query: VlanListQuery): Promise<PaginatedResult<VlanState>> {
+    const scope = [Prisma.sql`v."organizationId" = ${this.contextService.organizationId}`];
+    if (!query.includeArchived) scope.push(Prisma.sql`v."deletedAt" IS NULL`);
+    if (query.tagId?.length) scope.push(Prisma.sql`v.id IN (${taggedObjectIds(TagObjectType.VLAN, query.tagId)})`);
 
-    const rows = await this.queryRaw<VlanRow[]>`
-      SELECT
-        v.id,
-        v.name,
-        v.vid,
-        v.description,
-        v.status,
-        v."organizationId",
-        v."vrfId",
-        v."createdAt",
-        v."updatedAt",
-        v."deletedAt"
-      FROM "Vlan" v
-      WHERE ${Prisma.join(clauses, ' AND ')}
-      ORDER BY v.vid ASC, v.name ASC
-    `;
-    return rows.map((row) => this.toVlan(row));
+    return rawPage<VlanRow, VlanState>(
+      this.prisma,
+      {
+        select: Prisma.sql`
+          SELECT
+            v.id,
+            v.name,
+            v.vid,
+            v.description,
+            v.status,
+            v.role,
+            v."organizationId",
+            v."vrfId",
+            v."zoneId",
+            v."vlanGroupId",
+            v."createdAt",
+            v."updatedAt",
+            v."deletedAt"`,
+        from: Prisma.sql`
+          FROM "Vlan" v
+          LEFT JOIN "Zone" z ON z.id = v."zoneId"
+          LEFT JOIN "VlanGroup" g ON g.id = v."vlanGroupId"
+          LEFT JOIN "Vrf" f ON f.id = v."vrfId"`,
+        alias: 'v',
+        scope,
+        relationAliases: vlanRelationAliases,
+      },
+      query,
+      vlanPaginationConfig,
+      (row) => this.toVlan(row),
+    );
   }
 
-  async restore(id: string): Promise<Vlan> {
+  async restore(id: string): Promise<VlanState> {
     return this.requireVlan(id);
   }
 
-  async createWithConflictGuard(entity: VlanEntity): Promise<Vlan> {
+  async createWithConflictGuard(entity: VlanEntity): Promise<VlanState> {
     try {
       return await this.transaction(async (tx) => {
         await this.lockIpamScope(tx, 'vlan', entity.state.organizationId, entity.state.vrfId);
@@ -65,7 +72,7 @@ export class VlanRepository extends BaseIpamRepository {
     }
   }
 
-  async updateWithConflictGuard(entity: VlanEntity, before: Vlan): Promise<Vlan> {
+  async updateWithConflictGuard(entity: VlanEntity, before: VlanState): Promise<VlanState> {
     try {
       return await this.transaction(async (tx) => {
         await this.lockIpamScope(tx, 'vlan', entity.state.organizationId, entity.state.vrfId);
@@ -77,7 +84,7 @@ export class VlanRepository extends BaseIpamRepository {
     }
   }
 
-  async save(entity: VlanEntity, before: Vlan | null, executor: IpamQueryExecutor = this): Promise<Vlan> {
+  async save(entity: VlanEntity, before: VlanState | null, executor: IpamQueryExecutor = this): Promise<VlanState> {
     if (entity.isNew) {
       const rows = await executor.queryRaw<VlanRow[]>`
         INSERT INTO "Vlan" (
@@ -86,8 +93,11 @@ export class VlanRepository extends BaseIpamRepository {
           vid,
           description,
           status,
+          role,
           "organizationId",
           "vrfId",
+          "zoneId",
+          "vlanGroupId",
           "createdAt",
           "updatedAt"
         )
@@ -97,8 +107,11 @@ export class VlanRepository extends BaseIpamRepository {
           ${entity.state.vid},
           ${entity.state.description},
           ${entity.state.status}::"VlanStatus",
+          ${entity.state.role}::"IpamRole",
           ${entity.state.organizationId},
           ${entity.state.vrfId},
+          ${entity.state.zoneId},
+          ${entity.state.vlanGroupId},
           now(),
           now()
         )
@@ -108,8 +121,11 @@ export class VlanRepository extends BaseIpamRepository {
           vid,
           description,
           status,
+          role,
           "organizationId",
           "vrfId",
+          "zoneId",
+          "vlanGroupId",
           "createdAt",
           "updatedAt",
           "deletedAt"
@@ -132,8 +148,11 @@ export class VlanRepository extends BaseIpamRepository {
           vid,
           description,
           status,
+          role,
           "organizationId",
           "vrfId",
+          "zoneId",
+          "vlanGroupId",
           "createdAt",
           "updatedAt",
           "deletedAt"
@@ -166,6 +185,21 @@ export class VlanRepository extends BaseIpamRepository {
           THEN ${entity.state.vrfId}
           ELSE v."vrfId"
         END,
+        "zoneId" = CASE
+          WHEN ${entity.changes.zoneId}
+          THEN ${entity.state.zoneId}
+          ELSE v."zoneId"
+        END,
+        "vlanGroupId" = CASE
+          WHEN ${entity.changes.vlanGroupId}
+          THEN ${entity.state.vlanGroupId}
+          ELSE v."vlanGroupId"
+        END,
+        role = CASE
+          WHEN ${entity.changes.role}
+          THEN ${entity.state.role}::"IpamRole"
+          ELSE v.role
+        END,
         "updatedAt" = now()
       WHERE v.id = ${entity.state.id}
         AND v."organizationId" = ${this.contextService.organizationId}
@@ -176,8 +210,11 @@ export class VlanRepository extends BaseIpamRepository {
         vid,
         description,
         status,
+        role,
         "organizationId",
         "vrfId",
+        "zoneId",
+        "vlanGroupId",
         "createdAt",
         "updatedAt",
         "deletedAt"
@@ -196,12 +233,35 @@ export class VlanRepository extends BaseIpamRepository {
     }
   }
 
-  async ensureVrf(entity: VlanEntity): Promise<void> {
-    if (!entity.shouldValidateVrf) {
-      return;
-    }
+  async ensureReferences(entity: VlanEntity): Promise<void> {
+    const { vrfId, zoneId, vlanGroupId } = entity.state;
+    if (vrfId !== null && (entity.isNew || entity.changes.vrfId)) await this.requireVrf(vrfId);
+    if (zoneId !== null && (entity.isNew || entity.changes.zoneId)) await this.requireZone(zoneId);
+    if (vlanGroupId !== null && (entity.isNew || entity.changes.vlanGroupId)) await this.requireVlanGroup(vlanGroupId);
+  }
 
-    await this.requireVrf(entity.state.vrfId);
+  private async requireVlanGroup(id: string): Promise<void> {
+    const group = await this.prisma.vlanGroup.findFirst({
+      where: { id, ...customerReadWhere(this.contextService.organizationId) },
+      select: { id: true },
+    });
+    if (!group) {
+      throw new NotFoundException('VLAN group not found');
+    }
+  }
+
+  async relationsFor(ids: string[]) {
+    const rows = await this.prisma.vlan.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        vrf: { select: { id: true, name: true } },
+        zone: { select: { id: true, name: true } },
+        vlanGroup: { select: { id: true, name: true } },
+        _count: { select: { prefixes: { where: { deletedAt: null } } } },
+      },
+    });
+    return new Map(rows.map((row) => [row.id, row]));
   }
 
   async ensureNoConflict(

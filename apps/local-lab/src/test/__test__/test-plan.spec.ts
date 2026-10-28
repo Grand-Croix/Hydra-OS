@@ -28,9 +28,9 @@ describe('planForScenario (picker → plan translation)', () => {
   });
 
   it('rescue-boot threads the chosen rescue OS into rescue-activate', () => {
-    const p = planForScenario('rescue-boot', { rescueOs: 'ubuntu-rescue-os' })!;
+    const p = planForScenario('rescue-boot', { rescueOs: 'brokkr-live-light' })!;
     expect(p.steps.map((s) => s.step)).toEqual(['provision', 'rescue-activate', 'rescue-deactivate', 'end-rental']);
-    expect(p.steps[1]?.params).toEqual({ rescueOs: 'ubuntu-rescue-os' });
+    expect(p.steps[1]?.params).toEqual({ rescueOs: 'brokkr-live-light' });
   });
 
   it('layer-test carries base + customizations onto the provision step', () => {

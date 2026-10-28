@@ -5,9 +5,9 @@ const bmcSolSchema = z
   .object({
     sol_capable: z.boolean().optional(),
     sol_enabled: z.boolean().optional(),
-    hardware_channel: z.number().int().optional(),
-    hardware_baud_rate: z.number().int().optional(),
-    hardware_port: z.number().int().optional(),
+    hardware_channel: z.number().int().nullable().optional(),
+    hardware_baud_rate: z.number().int().nullable().optional(),
+    hardware_port: z.number().int().nullable().optional(),
     encryption_capable: z.boolean().optional(),
   })
   .passthrough();

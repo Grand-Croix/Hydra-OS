@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { DcimPortTypeSchema } from '@repo/api-client';
+import { PORT_TYPE_OPTIONS } from '@repo/domain-ui/components/port-types';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { FormInput } from '@repo/ui/form/form-input';
@@ -13,7 +14,6 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { DeviceCombobox, RearPortCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 const createSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -86,7 +86,7 @@ function CreateFrontPortPage() {
               control={control}
               name="type"
               label="Type"
-              options={enumOptions(DcimPortTypeSchema)}
+              options={PORT_TYPE_OPTIONS}
               placeholder="Select type"
             />
             <FormInput control={control} name="rearPortPosition" label="Rear Port Position" />

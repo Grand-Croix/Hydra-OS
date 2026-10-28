@@ -59,6 +59,8 @@ model PlatformSettings {
   id                  String      @id @default("singleton")
   defaultLayerBuildId String?
   defaultLayerBuild   LayerBuild? @relation("defaultBuild", fields: [defaultLayerBuildId], references: [id])
+  defaultLiveLayerId  String?
+  defaultLiveLayer    Layer?      @relation("platformDefaultLiveLayer", fields: [defaultLiveLayerId], references: [id], onDelete: Restrict)
   updatedById         String?
   updatedBy           User?       @relation("platformSettingsUpdates", fields: [updatedById], references: [id])
   updatedAt           DateTime    @updatedAt
@@ -86,17 +88,21 @@ model Layer {
   layerGroup   LayerGroup @relation(fields: [layerGroupId], references: [id])
   layerGroupId String
 
-  artifacts         LayerArtifact[]
-  deploymentLayers  DeploymentLayer[]
+  artifacts            LayerArtifact[]
+  deploymentLayers     DeploymentLayer[]
   // Reverse direction only — peer layers that REQUIRE this layer point here
   // via LayerRelation.relatedLayerId. Forward direction (this layer's own
   // requires) is per-artifact, exposed via LayerArtifact.relations.
-  relationsTo       LayerRelation[]   @relation("layerRelationTo")
+  relationsTo          LayerRelation[]    @relation("layerRelationTo")
   // Deployments selecting this layer as their base OS (kind=BASE) or rescue
   // boot override (kind=LIVE). Distinct from `deploymentLayers`, which is the
   // per-deployment customization-layer join.
-  baseDeployments   Deployment[]      @relation("deploymentBaseLayer")
-  rescueDeployments Deployment[]      @relation("deploymentRescueLayer")
+  baseDeployments      Deployment[]       @relation("deploymentBaseLayer")
+  rescueDeployments    Deployment[]       @relation("deploymentRescueLayer")
+  // Live OS choices that boot this LIVE layer.
+  liveServers          Server[]           @relation("serverLiveLayer")
+  liveZones            Zone[]             @relation("zoneLiveLayer")
+  livePlatformDefaults PlatformSettings[] @relation("platformDefaultLiveLayer")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

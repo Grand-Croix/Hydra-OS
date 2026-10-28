@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ServerLifecycleStatus } from '@repo/database';
+import { LifecycleJobRecord } from '@repo/lifecycle';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { SealOpenError } from 'src/crypto/sealed-envelope.types';
@@ -11,7 +12,7 @@ import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
 import { ZoneCryptoConfig } from 'src/zone-crypto/zone-crypto.config';
-import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { DeviceRecordPublisher } from '../../device-record/device-record-publisher.service';
 import { DiscoveryIngressService } from '../../discovery/discovery-ingress.service';
 import { JobLogWriterService } from '../../job-logs/job-log-writer.service';
@@ -62,6 +63,7 @@ describe('BridgeResultsConsumer — brokkr.bridge_results.processed outcomes', (
     serverUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
     serverCount = vi.fn().mockResolvedValue(1);
     serverCreateMany = vi.fn().mockResolvedValue({ count: 0 });
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(null);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -131,6 +133,8 @@ describe('BridgeResultsConsumer — brokkr.bridge_results.processed outcomes', (
     constructionAdds = counterAdd.mock.calls.map((call) => [...call]);
     counterAdd.mockClear();
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   it('counts a permanent inbound-resolve rejection as outcome=error and acks-without-retry', async () => {
     const job: ProcessableJob = { id: 'r1', name: 'job.result', data: { zone_prefix: ZONE } };

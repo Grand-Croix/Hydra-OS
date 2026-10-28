@@ -1,4 +1,5 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { type Redis } from 'ioredis';
 import { type DeviceContextService } from 'src/brokkr-bridge/device-context.service';
@@ -7,6 +8,20 @@ import { type LoggerService } from 'src/logger/logger.service';
 import { type PrismaClient } from 'src/prisma/prisma.client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JobLogsService } from '../job-logs.service';
+
+function lifecycleJob(over: { jobType?: JobType; deviceId: string | null; payload?: unknown }): LifecycleJobRecord {
+  return LifecycleJobRecord.build({
+    id: 'plan-1',
+    jobType: over.jobType ?? JobType.Provision,
+    phase: LifecycleJobPhase.RUNNING,
+    deviceId: over.deviceId,
+    deploymentId: null,
+    organizationId: null,
+    performedBy: null,
+    source: RequestSource.SYSTEM,
+    payload: over.payload ?? { request: {} },
+  });
+}
 
 function entryFields(over: Partial<Record<string, string>> = {}): string[] {
   const base: Record<string, string> = {
@@ -92,16 +107,29 @@ describe('JobLogsService', () => {
 
   it('returns 404 for a job without a device', async () => {
     findUnique.mockResolvedValue({ deviceId: null });
-    findByIdUnscoped.mockResolvedValue({ data: { deviceId: null } });
+    findByIdUnscoped.mockResolvedValue(lifecycleJob({ deviceId: null, payload: {} }));
 
     await expect(service.getJobLogs('job-1', { limit: 100 })).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('resolves the device from a lifecycle job without consulting the legacy table', async () => {
-    findByIdUnscoped.mockResolvedValue({ data: { deviceId: 'dev-1' } });
+  it('reads the logs of a device-less enrichment job under the zone in its payload', async () => {
+    findByIdUnscoped.mockResolvedValue(
+      lifecycleJob({ jobType: JobType.Enrichment, deviceId: null, payload: { source: 'manual', zoneId: 'zone-9' } }),
+    );
 
     await service.getJobLogs('plan-1', { limit: 100 });
 
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(resolveZoneContext).not.toHaveBeenCalled();
+    expect(xrange).toHaveBeenCalledWith('zone-9:job:logs:plan-1', '-', '+', 'COUNT', 100);
+  });
+
+  it('resolves the device from a lifecycle job without consulting the legacy table', async () => {
+    findByIdUnscoped.mockResolvedValue(lifecycleJob({ deviceId: 'dev-1' }));
+
+    await service.getJobLogs('plan-1', { limit: 100 });
+
+    expect(findByIdUnscoped).toHaveBeenCalledTimes(1);
     expect(findUnique).not.toHaveBeenCalled();
     expect(xrange).toHaveBeenCalledWith('zone-1:job:logs:plan-1', '-', '+', 'COUNT', 100);
   });
@@ -109,6 +137,7 @@ describe('JobLogsService', () => {
   it('falls back to the legacy job table when no lifecycle job exists', async () => {
     await service.getJobLogs('job-1', { limit: 100 });
 
+    expect(findByIdUnscoped).toHaveBeenCalledTimes(1);
     expect(findByIdUnscoped).toHaveBeenCalledWith('job-1');
     expect(findUnique).toHaveBeenCalledWith({ where: { id: 'job-1' }, select: { deviceId: true } });
     expect(xrange).toHaveBeenCalledWith('zone-1:job:logs:job-1', '-', '+', 'COUNT', 100);

@@ -1,10 +1,19 @@
 import type { DhcpMode } from '@repo/api-client';
 import { Badge } from '@repo/ui/components/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { SummaryRow } from '@repo/ui/components/detail-section';
 import { Skeleton } from '@repo/ui/components/skeleton';
-import { AlertTriangle } from 'lucide-react';
-import { SummaryRow } from '~/components/summary-row';
+import { AlertTriangle, Router } from 'lucide-react';
 import { tsr } from '~/lib/api';
+
+const DHCP_HEADER = (
+  <CardHeader>
+    <CardTitle className="flex items-center gap-2">
+      <Router className="h-5 w-5" />
+      DHCP
+    </CardTitle>
+  </CardHeader>
+);
 
 export function modeBadgeVariant(mode: DhcpMode) {
   switch (mode) {
@@ -52,9 +61,7 @@ export function PrefixDhcpSummaryCard({ prefixId }: { prefixId: string }) {
   if (configQuery.isError || !configData) {
     return (
       <Card>
-        <CardHeader>
-          <CardTitle>DHCP</CardTitle>
-        </CardHeader>
+        {DHCP_HEADER}
         <CardContent>
           <div className="text-muted-foreground flex items-center gap-2 text-sm">
             <AlertTriangle className="h-4 w-4" />
@@ -68,9 +75,7 @@ export function PrefixDhcpSummaryCard({ prefixId }: { prefixId: string }) {
   if (!isActive) {
     return (
       <Card>
-        <CardHeader>
-          <CardTitle>DHCP</CardTitle>
-        </CardHeader>
+        {DHCP_HEADER}
         <CardContent>
           <div className="flex items-center gap-2">
             {mode === 'OFF' ? (
@@ -101,9 +106,7 @@ export function PrefixDhcpSummaryCard({ prefixId }: { prefixId: string }) {
   if (supplementaryError) {
     return (
       <Card>
-        <CardHeader>
-          <CardTitle>DHCP</CardTitle>
-        </CardHeader>
+        {DHCP_HEADER}
         <CardContent>
           <div className="space-y-3">
             <SummaryRow label="Mode">
@@ -127,9 +130,7 @@ export function PrefixDhcpSummaryCard({ prefixId }: { prefixId: string }) {
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>DHCP</CardTitle>
-      </CardHeader>
+      {DHCP_HEADER}
       <CardContent>
         <div className="divide-border divide-y">
           <SummaryRow label="Mode">

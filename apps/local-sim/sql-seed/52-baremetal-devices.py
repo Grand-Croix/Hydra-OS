@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from local.derived import bm_device_uuid
 from local.schema import require_fleet
-from local.seed.interfaces import emit_device_name_clear
+from local.seed.interfaces import data_nic_where, emit_device_name_clear
+from local.seed.live_os import BAREMETAL_LIVE_OS
 from local.sqlemit import header, logs_to_stderr, q
 from local.zones import zone_uuid
 
@@ -20,7 +21,10 @@ def generate() -> str:
     sup = f'(SELECT "organizationId" FROM "Zone" WHERE id = {q(zone_id)})'
     org = sup
 
-    out: list[str] = [header("52-baremetal-devices.py"), "BEGIN;\n"]
+    out: list[str] = [
+        header("52-baremetal-devices.py"),
+        "BEGIN;\n",
+    ]
 
     for n in fleet.bm_nodes:
         name = n.name
@@ -59,6 +63,11 @@ VALUES (gen_random_uuid(), {q(device_id)}, 'On'::"ServerPowerStatus", NOW(), NOW
 ON CONFLICT ("deviceId") DO NOTHING;"""
         )
         out.append(
+            f"""UPDATE "Server" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = {q(BAREMETAL_LIVE_OS)}),
+    "updatedAt" = NOW()
+WHERE "deviceId" = {q(device_id)} AND "liveLayerId" IS NULL;"""
+        )
+        out.append(
             f"""INSERT INTO "DeviceSolConfig" (
     "deviceId", "solCapable", "solEnabled", "baudRate", "optimalPort", "availablePorts", "updatedAt"
 ) VALUES (
@@ -70,8 +79,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
     "availablePorts" = EXCLUDED."availablePorts", "updatedAt" = NOW();"""
         )
         # the data NIC is keyed on its MAC, not its name: discovery (or an operator) may rename the
-        # row, and no unique index on the MAC exists yet, so two statements stand in for an upsert.
-        pxe_row = f'"deviceId" = {q(device_id)} AND lower("macAddress") = {q(pxe_mac)} AND "deletedAt" IS NULL'
+        # row, and an upsert arbitrates only one of the MAC and name indexes, so two statements.
+        pxe_row = data_nic_where(device_id, pxe_mac)
         out.append(
             f"""UPDATE "Interface" SET
     type = 'ETHERNET_1G'::"InterfaceType", enabled = true, "mgmtOnly" = false,

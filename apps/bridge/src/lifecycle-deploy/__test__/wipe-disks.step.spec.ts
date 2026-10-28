@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { validateOperationOutput } from '../../agent/dispatch/dispatch-envelope';
-import { DispatchFailed } from '../../agent/dispatch/grpc.exceptions';
+import { DispatchFailed, validateOperationOutput } from '@repo/agent-channel-server';
 import type { SagaContext } from '../../saga-framework/saga.types';
 import { WipeDisksStep } from '../steps/wipe-disks.step';
 

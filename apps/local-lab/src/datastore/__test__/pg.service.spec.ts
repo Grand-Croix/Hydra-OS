@@ -378,6 +378,15 @@ describe('PgService.devicesStatusByName', () => {
     });
   });
 
+  it('joins only live device rows so a retired row cannot resurface under a reused name', async () => {
+    installScriptedPool((text) => (text.includes('FROM "Device"') ? { rows: [deviceRow] } : { rows: [] }));
+
+    await new PgService().devicesStatusByName(['gpu-1']);
+
+    const sql = queryTexts().find((t) => t.includes('FROM "Device"')) ?? '';
+    expect(sql).toContain('d."deletedAt" IS NULL');
+  });
+
   it('reports the read as failed rather than answering an empty map', async () => {
     installScriptedPool();
     hp.client.query.mockImplementation((arg: QueryArg) => {

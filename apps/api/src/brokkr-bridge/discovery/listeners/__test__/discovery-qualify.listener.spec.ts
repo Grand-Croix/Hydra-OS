@@ -11,7 +11,7 @@ const makeCompleted = (overrides: Partial<DiscoveryRunCompletedEvent> = {}): Dis
   deviceId: 'dev-uuid-1',
   zonePrefix: 'tenant-1-site-2-loc-3',
   jobId: 'job-1',
-  storageLayouts: { configs: [] },
+  serverUpdate: { storageLayouts: { configs: [] } },
   rawBundle: {},
   collectorsApplied: [],
   collectorsSkipped: [],
@@ -31,7 +31,7 @@ const makeFailed = (overrides: Partial<DiscoveryRunFailedEvent> = {}): Discovery
 });
 
 describe('DiscoveryQualifyListener', () => {
-  it('forwards RunCompleted to handleDiscoveryCompleteForCommission with Device.id (UUID) + zonePrefix + jobId + storageLayouts', async () => {
+  it('forwards RunCompleted to handleDiscoveryCompleteForCommission with Device.id (UUID) + zonePrefix + jobId + serverUpdate', async () => {
     const qualify = {
       handleDiscoveryCompleteForCommission: vi.fn().mockResolvedValue(undefined),
       handleQualifyFailure: vi.fn().mockResolvedValue(undefined),
@@ -44,7 +44,7 @@ describe('DiscoveryQualifyListener', () => {
       'dev-uuid-1',
       'tenant-1-site-2-loc-3',
       'job-1',
-      { configs: [] },
+      { storageLayouts: { configs: [] } },
     );
   });
 

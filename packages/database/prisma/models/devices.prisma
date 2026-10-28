@@ -4,16 +4,6 @@ enum DeviceNetworkType {
 }
 
 enum DeviceRole {
-  // Legacy values, retained for backward compat with rows from the original
-  // import pipeline. New rows use the canonical Brokkr role values below
-  // (Server, Bridge, Switch, Router, PDU, CDU, RackBrush, PatchPanel).
-  Hypervisor
-  Baremetal
-  Cluster
-  VM
-  Decommissioned
-  DiscoveredHost
-  OffMarketplaceHost
   // Generic role for fabric devices (leaf/spine/border/oob switches).
   // Granular role identity isn't tracked; Brokkr only needs to know
   // "it's a switch".

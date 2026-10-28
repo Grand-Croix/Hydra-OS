@@ -20,7 +20,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     id: PREFIX_ID,
     prefix: '10.0.1.0/24',
     status: 'ACTIVE',
-    isPool: false,
     role: null,
     organizationId: 'org-1',
     vrfId: null,
@@ -30,6 +29,8 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     vrrpVipId: null,
     prefixRoleId: null,
     enableVlanTag: false,
+    description: null,
+    associatedPrefixId: null,
     bondParameters: null,
     zoneId: ZONE_ID,
     createdAt: new Date(0),
@@ -88,6 +89,7 @@ describe('PrefixService DHCP auto-enable on PRIMARY/MANAGEMENT role', () => {
     dhcpDerivation as unknown as DhcpDerivationService,
     dnsPublisher as never,
     logger as unknown as LoggerService,
+    {} as never,
   );
 
   beforeEach(() => {

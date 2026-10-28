@@ -1,9 +1,11 @@
 import type { RenderReason } from '../device-record/atom/render-request.schema';
+import type { StepDeadline, StepWarning } from '../saga-framework/saga.types';
 
 export interface ErrorWrapper {
   message: string;
 }
 
+// the hub reads deadline_at_ms, budget_ms and warning as siblings of result, error and attempt
 export interface ResultPayload {
   plan_id: string;
   step_name: string;
@@ -16,6 +18,9 @@ export interface ResultPayload {
   result: Record<string, unknown> | null;
   error: ErrorWrapper | null;
   attempt: number;
+  deadline_at_ms?: number;
+  budget_ms?: number;
+  warning?: StepWarning;
   metadata: Record<string, unknown> | null;
   timestamp: number;
 }
@@ -68,6 +73,8 @@ export interface BuildResultPayloadArgs {
   result?: Record<string, unknown> | null;
   error?: string | null;
   attempt?: number;
+  deadline?: StepDeadline | null;
+  warning?: StepWarning | null;
   metadata?: Record<string, unknown> | null;
   timestamp: number;
 }
@@ -85,6 +92,8 @@ export function buildResultPayload(args: BuildResultPayloadArgs): ResultPayload 
     result: args.result ?? null,
     error: args.error ? { message: args.error } : null,
     attempt: args.attempt ?? 0,
+    ...(args.deadline ? { deadline_at_ms: args.deadline.deadline_at_ms, budget_ms: args.deadline.budget_ms } : {}),
+    ...(args.warning ? { warning: args.warning } : {}),
     metadata: args.metadata ?? null,
     timestamp: args.timestamp,
   };

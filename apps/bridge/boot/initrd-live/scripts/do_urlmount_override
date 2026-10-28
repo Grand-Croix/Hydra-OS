@@ -48,11 +48,17 @@ chmod +x /usr/bin/curl
 
 # Parse health_check parameter from kernel command line
 health_check_url=""
+job_id=""
 for param in $(cat /proc/cmdline); do
     case "$param" in
         health_check=*)
             health_check_url="${param#health_check=}"
             log_begin_msg "Found health_check parameter: ${health_check_url}"
+            log_end_msg
+            ;;
+        brokkr.job_id=*)
+            job_id="${param#brokkr.job_id=}"
+            log_begin_msg "Found brokkr.job_id parameter: ${job_id}"
             log_end_msg
             ;;
     esac
@@ -62,7 +68,7 @@ done
 if [ -n "$health_check_url" ]; then
     log_begin_msg "Performing health check before ISO download"
     log_end_msg
-    health_check_max_attempts=12  # 12 attempts × 5 seconds = 60 seconds for health check
+    health_check_max_attempts=36  # 36 attempts × 5 seconds = 6 minutes; a slow bridge bring-up must not strand the guest in the shell
     health_check_attempt=1
     health_check_passed=0
 
@@ -110,6 +116,13 @@ download_success=0
 log_begin_msg "Starting download with resume + stall detection (max ${max_attempts} attempts)"
 log_end_msg
 
+# casper keeps url= only when it ends in .iso, so the saga id arrives on its own
+# parameter and rides to the bridge as the header its request attribution reads first
+job_args=""
+if [ -n "$job_id" ]; then
+    job_args="--header x-brokkr-job-id:${job_id}"
+fi
+
 # Check if partial download exists
 partial_size=0
 
@@ -142,7 +155,7 @@ while [ $attempt -le $max_attempts ]; do
     if /usr/bin/curl $curl_args --connect-timeout 30 --max-time 900 \
         --speed-limit 2048 --speed-time 10 \
         --keepalive-time 30 \
-        $resume_args --output "$target" "$URL"; then
+        $resume_args $job_args --output "$target" "$URL"; then
         log_begin_msg "Download successful on attempt ${attempt}"
         log_end_msg
         download_success=1

@@ -1,9 +1,9 @@
 import * as nunjucks from 'nunjucks';
 
+import type { DiscoveryFlavor } from '@repo/utils';
 import { deviceDeployToken } from '../common/redis/redis-keys';
 import type { AtomFetchRequest } from '../device-record/atom/atom-fetcher';
 import type { DeployTokenAtom } from '../device-record/atom/deploy-token.schema';
-import type { DiscoveryFlavor } from '../download/discovery.config';
 import { logDebug } from '../logger/logger.service';
 
 import { IpxeDeployTokenUnavailableError, IpxeServiceError } from './ipxe-errors';
@@ -15,6 +15,11 @@ export const RETRY_SLEEP_SECONDS = 5;
 // eslint-disable-next-line no-control-regex -- deliberate: match C0 control chars + DEL
 const CONTROL_CHAR_RE = new RegExp('[\\u0000-\\u001f\\u007f]');
 
+// a named uart the machine lacks costs nothing: the kernel registers no console for it
+function defaultSerialConsole(arch: string): string {
+  return arch === 'arm64' ? 'ttyAMA0' : 'ttyS0';
+}
+
 export type DeployTokenAtomRequest = AtomFetchRequest<'deploy_token'>;
 
 export type DeployTokenAtomFetcher = (request: DeployTokenAtomRequest) => Promise<DeployTokenAtom | null>;
@@ -22,7 +27,6 @@ export type DeployTokenAtomFetcher = (request: DeployTokenAtomRequest) => Promis
 export interface RenderDiscoveryArgs {
   arch: string;
   platform: string;
-  platform_type: string;
   device_id: string;
   serial_port: string | null;
   serial_baud?: number | null;
@@ -86,11 +90,10 @@ export class IpxeTemplateRenderer {
       environment: this.config.environment,
       device_id: args.device_id,
       discovery_initrd_id: discoveryInitrdId,
-      serial_port: args.serial_port,
+      serial_port: args.serial_port ?? defaultSerialConsole(args.arch),
       serial_baud: args.serial_baud ?? 115200,
       job_id: args.job_id,
       kernel_network: args.kernel_network ?? [],
-      platform_type: args.platform_type,
       pci_realloc_off: args.pci_realloc_off,
       flavor: args.flavor,
     });

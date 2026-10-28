@@ -10,7 +10,7 @@ const makeCompleted = (overrides: Partial<DiscoveryRunCompletedEvent> = {}): Dis
   deviceId: 'dev-uuid-1',
   zonePrefix: 'tenant-1-site-2-loc-3',
   jobId: 'job-1',
-  storageLayouts: null,
+  serverUpdate: null,
   rawBundle: {},
   collectorsApplied: [],
   collectorsSkipped: [],

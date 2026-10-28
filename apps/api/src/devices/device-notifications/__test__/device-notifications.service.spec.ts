@@ -1,0 +1,194 @@
+import { PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
+import { ConfigService } from '@nestjs/config';
+import { Test, TestingModule } from '@nestjs/testing';
+import { JobType } from '@repo/database';
+import { EmailService } from 'src/email/email.service';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { StatusTransitionType } from '../../device-status-effects/transitions';
+import { type FailureJob, DeviceNotificationsRepository } from '../device-notifications.repository';
+import { DeviceNotificationsService } from '../device-notifications.service';
+
+async function buildService(overrides?: {
+  hhEnv?: string;
+  deviceRow?: unknown;
+  failureJob?: FailureJob | null;
+}): Promise<{
+  service: DeviceNotificationsService;
+  emit: ReturnType<typeof vi.fn>;
+  getFailureJob: ReturnType<typeof vi.fn>;
+}> {
+  const deviceRow =
+    overrides?.deviceRow === undefined
+      ? {
+          deviceId: 'device-1',
+          primaryIp4: '10.0.0.5',
+          primaryIp6: null,
+          device: { name: 'host-1', lastJobId: 'job-1', deployments: [] },
+        }
+      : overrides.deviceRow;
+
+  const getFailureJob = vi.fn().mockResolvedValue(overrides?.failureJob ?? null);
+  const repo = {
+    getDeviceWithSupplierAndDeployment: vi.fn().mockResolvedValue(deviceRow),
+    getFailureJob,
+  };
+
+  const emit = vi.fn();
+  const eventBus = { emit, on: vi.fn().mockReturnValue(() => {}), off: vi.fn() };
+
+  const module: TestingModule = await Test.createTestingModule({
+    providers: [
+      DeviceNotificationsService,
+      { provide: EmailService, useValue: {} },
+      { provide: DeviceNotificationsRepository, useValue: repo },
+      {
+        provide: ConfigService,
+        useValue: { get: vi.fn((key: string) => (key === 'HH_ENV' ? (overrides?.hhEnv ?? 'prod') : undefined)) },
+      },
+      { provide: PLUGIN_EVENT_BUS, useValue: eventBus },
+      {
+        provide: 'LoggerServiceDeviceNotificationsService',
+        useValue: { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), verbose: vi.fn() },
+      },
+    ],
+  }).compile();
+
+  const service = module.get(DeviceNotificationsService);
+  return { service, emit, getFailureJob };
+}
+
+const OCCURRED_AT = new Date('2026-10-06T12:00:00.000Z');
+const CAUSED_BY_JOB_1 = { cause: { jobId: 'job-1' }, occurredAt: OCCURRED_AT };
+
+describe('DeviceNotificationsService.handleDeviceFailure', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    [JobType.Provision, 'provision_failed'],
+    [JobType.Reprovision, 'provision_failed'],
+    [JobType.Deprovision, 'deprovision_failed'],
+    [JobType.Commission, 'commission_failed'],
+    [JobType.Reboot, 'status_failed'],
+    [JobType.PowerOff, 'status_failed'],
+    [JobType.Enrichment, 'status_failed'],
+  ])('maps lifecycle job type %s to failure class %s', async (jobType, expected) => {
+    const { service, emit } = await buildService({
+      failureJob: { isLifecycle: true, jobType, error: 'boom' },
+    });
+
+    await service.handleDeviceFailure('device-1', CAUSED_BY_JOB_1);
+
+    expect(emit).toHaveBeenCalledWith(
+      'device.failed',
+      expect.objectContaining({ failureClass: expected, lifecycleJobId: 'job-1', errorSummary: 'boom' }),
+    );
+  });
+
+  it('sets lifecycleJobId null for a legacy job', async () => {
+    const { service, emit } = await buildService({
+      failureJob: { isLifecycle: false, jobType: JobType.Provision, error: null },
+    });
+
+    await service.handleDeviceFailure('device-1', CAUSED_BY_JOB_1);
+
+    expect(emit).toHaveBeenCalledWith(
+      'device.failed',
+      expect.objectContaining({ failureClass: 'provision_failed', lifecycleJobId: null, errorSummary: null }),
+    );
+  });
+
+  it('emits status_failed without guessing from device.lastJobId when the transition names no cause', async () => {
+    const { service, emit, getFailureJob } = await buildService({
+      failureJob: { isLifecycle: true, jobType: JobType.Provision, error: 'stale' },
+    });
+
+    await service.handleDeviceFailure('device-1', { cause: null, occurredAt: OCCURRED_AT });
+
+    expect(getFailureJob).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith(
+      'device.failed',
+      expect.objectContaining({ failureClass: 'status_failed', lifecycleJobId: null, errorSummary: null }),
+    );
+  });
+
+  it('attributes the failure to the cause stamped at write time, not the current device.lastJobId', async () => {
+    const { service, emit, getFailureJob } = await buildService({
+      deviceRow: {
+        deviceId: 'device-1',
+        primaryIp4: null,
+        primaryIp6: null,
+        device: { name: 'host-1', lastJobId: 'power-op-9', deployments: [] },
+      },
+      failureJob: { isLifecycle: true, jobType: JobType.Deprovision, error: 'wipe failed' },
+    });
+
+    await service.handleDeviceFailure('device-1', { cause: { jobId: 'lc-b' }, occurredAt: OCCURRED_AT });
+
+    expect(getFailureJob).toHaveBeenCalledWith('lc-b');
+    expect(emit).toHaveBeenCalledWith(
+      'device.failed',
+      expect.objectContaining({ failureClass: 'deprovision_failed', lifecycleJobId: 'lc-b', occurredAt: OCCURRED_AT }),
+    );
+  });
+
+  it('emits status_failed with no lifecycleJobId when the stamped cause resolves to no job', async () => {
+    const { service, emit, getFailureJob } = await buildService({ failureJob: null });
+
+    await service.handleDeviceFailure('device-1', CAUSED_BY_JOB_1);
+
+    expect(getFailureJob).toHaveBeenCalledWith('job-1');
+    expect(emit).toHaveBeenCalledWith(
+      'device.failed',
+      expect.objectContaining({ failureClass: 'status_failed', lifecycleJobId: null, errorSummary: null }),
+    );
+  });
+
+  it('still emits as status_failed when the failure job lookup throws', async () => {
+    const { service, emit, getFailureJob } = await buildService();
+    getFailureJob.mockRejectedValue(new Error('connection pool exhausted'));
+
+    await service.handleDeviceFailure('device-1', CAUSED_BY_JOB_1);
+
+    expect(getFailureJob).toHaveBeenCalledWith('job-1');
+    expect(emit).toHaveBeenCalledWith(
+      'device.failed',
+      expect.objectContaining({ failureClass: 'status_failed', lifecycleJobId: null, errorSummary: null }),
+    );
+  });
+
+  it('truncates errorSummary to 300 characters', async () => {
+    const { service, emit } = await buildService({
+      failureJob: { isLifecycle: true, jobType: JobType.Provision, error: 'x'.repeat(500) },
+    });
+
+    await service.handleDeviceFailure('device-1', CAUSED_BY_JOB_1);
+
+    const payload = emit.mock.calls[0][1];
+    expect(payload.errorSummary).toHaveLength(300);
+  });
+
+  it('passes the queued transition context through from the status-effects entry point', async () => {
+    const { service, emit, getFailureJob } = await buildService({
+      failureJob: { isLifecycle: true, jobType: JobType.Provision, error: null },
+    });
+
+    await service.handleStatusTransitionNotification(StatusTransitionType.FailedStatus, 'device-1', CAUSED_BY_JOB_1);
+
+    expect(getFailureJob).toHaveBeenCalledWith('job-1');
+    expect(emit).toHaveBeenCalledWith(
+      'device.failed',
+      expect.objectContaining({ failureClass: 'provision_failed', lifecycleJobId: 'job-1', occurredAt: OCCURRED_AT }),
+    );
+  });
+
+  it('does not emit outside prod', async () => {
+    const { service, emit } = await buildService({ hhEnv: 'local' });
+
+    await service.handleStatusTransitionNotification(StatusTransitionType.FailedStatus, 'device-1');
+
+    expect(emit).not.toHaveBeenCalled();
+  });
+});

@@ -8,6 +8,7 @@ import {
   classifyEventType,
   type EventType,
 } from '../notifications.service';
+import type { StepWarning } from '../saga.types';
 import { JobStatus } from '../state.types';
 
 interface EnqueueResultCall {
@@ -72,6 +73,41 @@ describe('NotificationsService', () => {
     expect(call.eventType).toBe('stage_changed');
     expect(call.actionType).toBe('provision');
     expect(call.result).toEqual({ ok: true });
+  });
+
+  it('forwards the deadline and the warning beside the result', async () => {
+    const { producer, enqueueResult } = makeProducer();
+    const svc = new NotificationsService(producer);
+    const deadline = { deadline_at_ms: 1_890_000, budget_ms: 1_800_000 };
+    const warning: StepWarning = { code: 'PXE-117', message: 'the kernel booted with ip=dhcp' };
+
+    await svc.notifyStepTransition({
+      planId: 'plan-1',
+      stepName: 'wait_for_brokkr_live',
+      status: JobStatus.RUNNING,
+      deviceId: 42,
+      deadline,
+      warning,
+      metadata: { saga_name: 'commission' },
+    });
+
+    expect(enqueueResult).toHaveBeenCalledWith(expect.objectContaining({ result: null, deadline, warning }));
+  });
+
+  it('sends null for the deadline and the warning when the transition carries none', async () => {
+    const { producer, enqueueResult } = makeProducer();
+    const svc = new NotificationsService(producer);
+
+    await svc.notifyStepTransition({
+      planId: 'plan-1',
+      stepName: 'deploy_os',
+      status: JobStatus.COMPLETED,
+      deviceId: 42,
+      result: { ok: true },
+      metadata: { saga_name: 'provision' },
+    });
+
+    expect(enqueueResult).toHaveBeenCalledWith(expect.objectContaining({ deadline: null, warning: null }));
   });
 
   it('defaults operation to null when the transition carries none', async () => {

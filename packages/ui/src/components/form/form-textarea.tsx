@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
 import { Textarea } from '../textarea';
@@ -20,6 +21,7 @@ function FormTextarea<T extends FieldValues>({
   className,
   ...textareaProps
 }: FormTextareaProps<T>) {
+  const id = useId();
   return (
     <Controller
       name={name}
@@ -28,13 +30,13 @@ function FormTextarea<T extends FieldValues>({
         <Field data-invalid={fieldState.invalid} className={className}>
           {labelRight ? (
             <div className="flex items-center">
-              <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+              <FieldLabel htmlFor={id}>{label}</FieldLabel>
               <div className="ml-auto">{labelRight}</div>
             </div>
           ) : (
-            <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
           )}
-          <Textarea {...field} {...textareaProps} id={field.name} aria-invalid={fieldState.invalid} />
+          <Textarea {...field} {...textareaProps} id={id} aria-invalid={fieldState.invalid} />
           {description && <FieldDescription>{description}</FieldDescription>}
           {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
         </Field>

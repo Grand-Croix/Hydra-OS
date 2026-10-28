@@ -12,7 +12,7 @@ import { cn } from '@repo/ui/utils';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 
-export function formatZoneLocation(zone: ZoneListItem): string {
+export function formatZoneLocation(zone: Pick<ZoneListItem, 'primaryAddress'>): string {
   const address = zone.primaryAddress;
   if (!address) return '';
   return [address.city, address.stateOrProvince, address.countryCode].filter(Boolean).join(', ');

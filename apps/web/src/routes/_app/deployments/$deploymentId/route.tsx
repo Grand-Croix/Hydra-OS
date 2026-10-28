@@ -10,9 +10,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { CountdownTimer } from '@repo/ui/components/countdown-timer';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 
+import { useActiveOrganizationId } from '~/hooks/use-active-organization-id';
 import { useDeploymentEvents } from '~/hooks/use-device-events';
+import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { isLocalSimulationEnabled } from '~/lib/env';
+import { PluginSlot } from '~/plugin-host/plugin-slot';
 
 const deploymentQueryKey = (deploymentId: string) => ['deployment', deploymentId] as const;
 
@@ -51,10 +54,18 @@ function DeploymentLayout() {
 }
 
 function DeploymentHeader({ deployment }: { deployment: Deployment }) {
+  const activeOrgId = useActiveOrganizationId();
+  const { can, isLoading: permissionsLoading } = usePermissions();
+  const canUpdate = can('deployment', 'update');
+  const canPowerControl = can('device', 'power-control');
+  // An action is hidden only once permissions are known to exclude it; during the load it renders disabled,
+  // so the header does not flash its buttons in and out.
+  const showsUpdateActions = permissionsLoading || canUpdate;
+  const showsPowerControl = permissionsLoading || canPowerControl;
   const isQueued = deployment.status?.label?.toLowerCase() === 'queued';
   const inRescueMode = !!deployment.specs?.current_rescue_operating_system_name;
-  // Entering rescue is gated on a settled status (backend enforces the same); Exit must NOT be gated — a device in rescue is no longer `provisioned`/`failed`, so gating Exit would strand it.
-  const canEnterRescueMode = ['provisioned', 'failed'].includes(deployment.status?.value ?? '');
+  // Entering rescue needs a settled status; Exit must not be status-gated, or a device in rescue strands. The permission gate covers both.
+  const canEnterRescueMode = ['provisioned', 'failed', 'offline'].includes(deployment.status?.value ?? '');
 
   return (
     <>
@@ -86,56 +97,76 @@ function DeploymentHeader({ deployment }: { deployment: Deployment }) {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <ButtonLink
-              variant="outline"
-              size="sm"
-              to="/deployments/$deploymentId/reprovision"
-              params={{ deploymentId: String(deployment.id) }}
-              disabled={(isQueued || deployment.isLocked) && !isLocalSimulationEnabled()}
-            >
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Reprovision
-            </ButtonLink>
-            <ButtonLink
-              variant="outline"
-              size="sm"
-              to="/deployments/$deploymentId/power-control"
-              params={{ deploymentId: String(deployment.id) }}
-            >
-              <Power className="mr-2 h-4 w-4" />
-              Power Control
-            </ButtonLink>
-            <ButtonLink
-              variant="outline"
-              size="sm"
-              to="/deployments/$deploymentId/settings"
-              params={{ deploymentId: String(deployment.id) }}
-            >
-              <Settings className="mr-2 h-4 w-4" />
-              Settings
-            </ButtonLink>
-            {inRescueMode ? (
+            {showsUpdateActions && (
               <ButtonLink
-                variant="destructive"
+                variant="outline"
                 size="sm"
-                to="/deployments/$deploymentId/exit-rescue-mode"
+                to="/deployments/$deploymentId/reprovision"
                 params={{ deploymentId: String(deployment.id) }}
+                disabled={permissionsLoading || ((isQueued || deployment.isLocked) && !isLocalSimulationEnabled())}
               >
-                <Ambulance className="mr-2 h-4 w-4" />
-                Exit Rescue Mode
+                <RefreshCw className="mr-2 h-4 w-4" />
+                Reprovision
               </ButtonLink>
-            ) : (
-              canEnterRescueMode && (
-                <ButtonLink
-                  variant="outline"
-                  size="sm"
-                  to="/deployments/$deploymentId/enter-rescue-mode"
-                  params={{ deploymentId: String(deployment.id) }}
-                >
-                  <Ambulance className="mr-2 h-4 w-4" />
-                  Rescue Mode
-                </ButtonLink>
-              )
+            )}
+            {showsPowerControl && (
+              <ButtonLink
+                variant="outline"
+                size="sm"
+                to="/deployments/$deploymentId/power-control"
+                params={{ deploymentId: String(deployment.id) }}
+                disabled={permissionsLoading}
+              >
+                <Power className="mr-2 h-4 w-4" />
+                Power Control
+              </ButtonLink>
+            )}
+            {showsUpdateActions && (
+              <ButtonLink
+                variant="outline"
+                size="sm"
+                to="/deployments/$deploymentId/settings"
+                params={{ deploymentId: String(deployment.id) }}
+                disabled={permissionsLoading}
+              >
+                <Settings className="mr-2 h-4 w-4" />
+                Settings
+              </ButtonLink>
+            )}
+            {inRescueMode
+              ? showsUpdateActions && (
+                  <ButtonLink
+                    variant="destructive"
+                    size="sm"
+                    to="/deployments/$deploymentId/exit-rescue-mode"
+                    params={{ deploymentId: String(deployment.id) }}
+                    disabled={permissionsLoading}
+                  >
+                    <Ambulance className="mr-2 h-4 w-4" />
+                    Exit Rescue Mode
+                  </ButtonLink>
+                )
+              : showsUpdateActions &&
+                canEnterRescueMode && (
+                  <ButtonLink
+                    variant="outline"
+                    size="sm"
+                    to="/deployments/$deploymentId/enter-rescue-mode"
+                    params={{ deploymentId: String(deployment.id) }}
+                    disabled={permissionsLoading}
+                  >
+                    <Ambulance className="mr-2 h-4 w-4" />
+                    Rescue Mode
+                  </ButtonLink>
+                )}
+            {activeOrgId && (
+              <PluginSlot
+                name="deployment-header-actions"
+                deploymentId={String(deployment.id)}
+                organizationId={activeOrgId}
+                deviceName={deployment.customer?.deviceName ?? ''}
+                status={deployment.status?.value ?? null}
+              />
             )}
           </div>
         </CardHeader>

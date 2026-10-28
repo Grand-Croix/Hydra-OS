@@ -12,7 +12,7 @@ import {
   Server,
   ServersInReservationInvite,
 } from '@repo/database';
-import { hardwareSummaryInclude } from '@repo/device-domain';
+import { devicePrimaryIpsInclude, hardwareSummaryInclude } from '@repo/device-domain';
 
 export type UpdateDeploymentRecordDTO = UpdateDeploymentRequest;
 
@@ -69,7 +69,7 @@ const deploymentServerInclude = () =>
     device: {
       include: {
         supplier: true,
-        zone: { select: { name: true, region: { select: { name: true } } } },
+        zone: { select: { name: true, layerBuildId: true, region: { select: { name: true } } } },
         interfaces: {
           where: { deletedAt: null },
           include: {
@@ -80,6 +80,7 @@ const deploymentServerInclude = () =>
           },
         },
         ...hardwareSummaryInclude,
+        ...devicePrimaryIpsInclude,
       },
     },
     serversInReservationInvite: {
@@ -127,36 +128,13 @@ export const deploymentAggregateInclude = () =>
     },
     deploymentProject: true,
     deviceDiagnostics: { orderBy: { createdAt: 'desc' as const } },
-  }) satisfies Prisma.DeploymentInclude;
-
-export const deploymentListAggregateInclude = () =>
-  ({
-    deployer: true,
-    server: { include: deploymentServerInclude() },
-    baseLayer: true,
-    rescueLayer: true,
-    deploymentKeys: {
-      include: {
-        sshKey: {
-          include: { user: { select: { firstName: true, lastName: true } } },
+    deploymentLayers: {
+      select: {
+        layer: {
+          select: { slug: true, name: true, kind: true, layerGroup: { select: { slug: true, name: true } } },
         },
       },
     },
-    lifecycleActions: {
-      include: { user: true },
-      orderBy: { performedAt: 'desc' as const },
-    },
-    lifecycleRequests: {
-      include: { requestedBy: true },
-      orderBy: { createdAt: 'desc' as const },
-    },
-    lifecycleJobs: {
-      where: { phase: LifecycleJobPhase.DEFERRED, jobType: { in: [JobType.Provision, JobType.Reprovision] } },
-      select: { id: true },
-      take: 1,
-    },
-    deploymentProject: true,
-    deviceDiagnostics: { orderBy: { createdAt: 'desc' as const } },
   }) satisfies Prisma.DeploymentInclude;
 
 export type DeploymentAggregate = Prisma.DeploymentGetPayload<{

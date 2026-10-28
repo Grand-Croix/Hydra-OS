@@ -31,7 +31,6 @@ const benchmarkRunDataSchema = z.object({
 export const latestDeviceTestRunRowSchema = z
   .object({
     id: z.string().uuid().nullable(),
-    deviceMetadataId: z.number().nullable(),
     deviceId: z.string().uuid().nullable(),
     type: z.string().nullable(),
     status: z.string().nullable(),

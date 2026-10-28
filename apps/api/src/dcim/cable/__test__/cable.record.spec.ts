@@ -1,6 +1,15 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { CableSide, CableStatus, CableTerminationType, CableType, Prisma } from '@repo/database';
+import {
+  CableLengthUnit,
+  CableSide,
+  CableStatus,
+  CableTerminationType,
+  CableType,
+  InterfaceType,
+  Prisma,
+  TagObjectType,
+} from '@repo/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CablePresenter } from '../cable.presenter';
 import { CableRecord } from '../cable.record';
@@ -23,7 +32,8 @@ describe('CableRecord', () => {
     powerOutlet: { findMany: vi.fn() },
     frontPort: { findMany: vi.fn() },
     rearPort: { findMany: vi.fn() },
-    cableTermination: { findMany: vi.fn(), findFirst: vi.fn() },
+    cableTermination: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
+    circuitTermination: { findMany: vi.fn(), findFirst: vi.fn() },
     $queryRaw: vi.fn(),
   };
 
@@ -52,6 +62,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         terminations: validTerminations,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -83,6 +94,48 @@ describe('CableRecord', () => {
       );
     });
 
+    it('lands an interface on a circuit side, as NetBox allows', () => {
+      expect(() =>
+        CableRecord.validateTerminations([
+          { cableSide: CableSide.A, terminationType: CableTerminationType.INTERFACE, terminationId: 'if-1' },
+          { cableSide: CableSide.B, terminationType: CableTerminationType.CIRCUIT_TERMINATION, terminationId: 'ct-1' },
+        ]),
+      ).not.toThrow();
+    });
+
+    it('rejects a power port on a circuit side', () => {
+      expect(() =>
+        CableRecord.validateTerminations([
+          { cableSide: CableSide.A, terminationType: CableTerminationType.POWER_PORT, terminationId: 'pp-1' },
+          { cableSide: CableSide.B, terminationType: CableTerminationType.CIRCUIT_TERMINATION, terminationId: 'ct-1' },
+        ]),
+      ).toThrow(/Incompatible termination types/);
+    });
+
+    it('rejects a circuit side that ends on a provider network', async () => {
+      portDelegates.interface.findMany.mockResolvedValue([{ id: 'if-1' }]);
+      portDelegates.circuitTermination.findMany.mockResolvedValue([{ id: 'ct-1', termSide: 'A', circuit: {} }]);
+      portDelegates.circuitTermination.findFirst.mockResolvedValue({ id: 'ct-1' });
+
+      await expect(
+        CableRecord.createWithTerminations({
+          terminations: [
+            { cableSide: CableSide.A, terminationType: CableTerminationType.INTERFACE, terminationId: 'if-1' },
+            {
+              cableSide: CableSide.B,
+              terminationType: CableTerminationType.CIRCUIT_TERMINATION,
+              terminationId: 'ct-1',
+            },
+          ],
+        }),
+      ).rejects.toThrow('Circuit terminations attached to a provider network may not be cabled');
+      expect(portDelegates.circuitTermination.findFirst).toHaveBeenCalledWith({
+        where: { id: { in: ['ct-1'] }, providerNetworkId: { not: null } },
+        select: { id: true },
+      });
+      expect(mockDelegate.create).not.toHaveBeenCalled();
+    });
+
     it('rejects incompatible termination types', async () => {
       const incompatibleTerminations = [
         { cableSide: CableSide.A, terminationType: CableTerminationType.POWER_PORT, terminationId: 'pp-1' },
@@ -104,6 +157,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         terminations: validTerminations,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -153,6 +207,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         terminations: consoleTerminations,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -185,6 +240,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -197,6 +253,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         terminations: [],
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -231,39 +288,139 @@ describe('CableRecord', () => {
   });
 
   describe('CablePresenter.toResponse', () => {
-    it('converts length to number', () => {
-      const record = CableRecord.build({
+    const noEnds = { a: null, b: null, terminationCount: 0, typeMismatch: false };
+    const row = (length: number | null) =>
+      CableRecord.build({
         id: 'cable-1',
         type: null,
-        status: 'CONNECTED',
+        status: CableStatus.CONNECTED,
         label: null,
         color: null,
-        length: 10.5,
-        lengthUnit: 'METERS',
+        length,
+        lengthUnit: length === null ? null : CableLengthUnit.METERS,
         description: null,
+        cableDetails: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      const response = CablePresenter.toResponse(record);
+
+    it('converts length to number', () => {
+      const response = CablePresenter.toResponse(row(10.5), noEnds, []);
       expect(response.length).toBe(10.5);
       expect(typeof response.length).toBe('number');
     });
 
     it('returns null for null length', () => {
-      const record = CableRecord.build({
-        id: 'cable-1',
-        type: null,
-        status: 'CONNECTED',
-        label: null,
-        color: null,
-        length: null,
-        lengthUnit: null,
-        description: null,
-        createdAt: new Date(),
-        updatedAt: new Date(),
+      expect(CablePresenter.toResponse(row(null), noEnds, []).length).toBeNull();
+    });
+
+    it('projects each end without the interface type or organization', () => {
+      const end = {
+        port: { id: 'if-1', name: 'eth0', type: CableTerminationType.INTERFACE },
+        interfaceType: InterfaceType.ETHERNET_1G,
+        device: { id: 'd-1', name: 'gpu-01', role: null },
+        circuit: null,
+        organization: { id: 'org-1', name: 'Org' },
+        zone: { id: 'z-1', name: 'Lab' },
+        rack: null,
+      };
+      const response = CablePresenter.toResponse(
+        row(null),
+        { a: end, b: null, terminationCount: 1, typeMismatch: false },
+        [],
+      );
+      expect(response.aTermination).toEqual({
+        port: end.port,
+        device: end.device,
+        circuit: null,
+        rack: null,
+        zone: end.zone,
       });
-      const response = CablePresenter.toResponse(record);
-      expect(response.length).toBeNull();
+      expect(response.bTermination).toBeNull();
+      expect(response.terminationCount).toBe(1);
+    });
+  });
+
+  describe('setTermination', () => {
+    const cableRow = {
+      id: 'cable-1',
+      type: null,
+      status: CableStatus.CONNECTED,
+      label: null,
+      color: null,
+      length: null,
+      lengthUnit: null,
+      description: null,
+      cableDetails: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const aEnd = { cableSide: CableSide.A, terminationType: CableTerminationType.INTERFACE, terminationId: 'if-1' };
+    const port = { terminationType: CableTerminationType.INTERFACE, terminationId: 'if-2' };
+
+    beforeEach(() => {
+      mockDelegate.findFirst.mockResolvedValue(cableRow);
+      portDelegates.cableTermination.findMany.mockResolvedValue([aEnd]);
+      portDelegates.interface.findMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
+        Promise.resolve(where.id.in.map((id) => ({ id }))),
+      );
+      portDelegates.cableTermination.create.mockResolvedValue({});
+    });
+
+    it('lands the empty side on a free compatible port', async () => {
+      await CableRecord.setTermination('cable-1', CableSide.B, port, 'org-1');
+      expect(portDelegates.cableTermination.create).toHaveBeenCalledWith({
+        data: { cableId: 'cable-1', cableSide: CableSide.B, ...port },
+      });
+    });
+
+    it('rejects a side that is already connected', async () => {
+      await expect(CableRecord.setTermination('cable-1', CableSide.A, port, 'org-1')).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('rejects a port that already hosts a cable end', async () => {
+      portDelegates.cableTermination.findFirst.mockResolvedValue(port);
+      await expect(CableRecord.setTermination('cable-1', CableSide.B, port, 'org-1')).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('rejects a port type that cannot connect to the other end', async () => {
+      await expect(
+        CableRecord.setTermination(
+          'cable-1',
+          CableSide.B,
+          { terminationType: CableTerminationType.POWER_OUTLET, terminationId: 'po-1' },
+          'org-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects a circuit side that ends on a provider network', async () => {
+      portDelegates.circuitTermination.findMany.mockResolvedValue([
+        { id: 'ct-1', termSide: 'A', circuit: { id: 'cir-1', cid: 'CID-100' } },
+      ]);
+      portDelegates.circuitTermination.findFirst.mockResolvedValue({ id: 'ct-1' });
+
+      await expect(
+        CableRecord.setTermination(
+          'cable-1',
+          CableSide.B,
+          { terminationType: CableTerminationType.CIRCUIT_TERMINATION, terminationId: 'ct-1' },
+          'org-1',
+        ),
+      ).rejects.toThrow('Circuit terminations attached to a provider network may not be cabled');
+      expect(portDelegates.cableTermination.create).not.toHaveBeenCalled();
+    });
+
+    it('returns NotFound for a cable on another tenant', async () => {
+      portDelegates.interface.findMany.mockResolvedValue([]);
+      await expect(CableRecord.setTermination('cable-1', CableSide.B, port, 'caller-org')).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(portDelegates.cableTermination.create).not.toHaveBeenCalled();
     });
   });
 
@@ -289,6 +446,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -298,7 +456,7 @@ describe('CableRecord', () => {
       expect(result.data.id).toBe('cable-1');
       expect(portDelegates.interface.findMany).toHaveBeenCalledWith({
         where: { id: { in: ['if-1', 'if-2'] }, device: { supplierId: 'supplier-1' } },
-        select: { id: true },
+        select: { id: true, name: true, device: { select: { id: true, name: true, role: true } } },
       });
     });
   });
@@ -314,6 +472,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -336,6 +495,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -350,6 +510,28 @@ describe('CableRecord', () => {
     });
   });
 
+  describe('trace', () => {
+    it('returns 404 when the start port is not visible to the supplier', async () => {
+      portDelegates.$queryRaw.mockResolvedValueOnce([]);
+
+      await expect(CableRecord.trace({ type: CableTerminationType.INTERFACE, id: 'if-1' }, 'org-1')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('rejects a caller without dcim:read', async () => {
+      ActiveRecordRegistry.configureForTest({ cable: mockDelegate, ...portDelegates }, () => ({
+        organizationId: 'org-1',
+        permissions: new Set(['dcim:update']),
+      }));
+
+      await expect(CableRecord.trace({ type: CableTerminationType.INTERFACE, id: 'if-1' })).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(portDelegates.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
   describe('listPaginated with supplier scope', () => {
     const row = (id: string) => ({
       id,
@@ -360,24 +542,53 @@ describe('CableRecord', () => {
       length: null,
       lengthUnit: null,
       description: null,
+      cableDetails: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
 
-    it('hydrates the SQL page in page order and reports the SQL total', async () => {
-      portDelegates.$queryRaw
-        .mockResolvedValueOnce([{ id: 'c-3' }, { id: 'c-1' }])
-        .mockResolvedValueOnce([{ count: 31707 }]);
-      mockDelegate.findMany.mockResolvedValue([row('c-1'), row('c-3')]);
+    it('wraps the SQL page rows in page order and reports the SQL total', async () => {
+      portDelegates.$queryRaw.mockResolvedValueOnce([row('c-3'), row('c-1')]).mockResolvedValueOnce([{ count: 31707 }]);
 
       const result = await CableRecord.listPaginated({ page: 2, pageSize: 2 }, 'org-1');
 
       expect(result.data.map((c) => c.data.id)).toEqual(['c-3', 'c-1']);
       expect(result.meta).toEqual({ page: 2, pageSize: 2, totalItems: 31707, totalPages: 15854 });
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: { in: ['c-3', 'c-1'] } } }),
+      expect(mockDelegate.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deleteById', () => {
+    it('drops the cable tag assignments in the same transaction as the cable', async () => {
+      const tx = { tagAssignment: { deleteMany: vi.fn() }, cable: mockDelegate };
+      ActiveRecordRegistry.configureForTest(
+        {
+          cable: mockDelegate,
+          ...portDelegates,
+          $transaction: vi.fn((callback: (client: typeof tx) => Promise<void>) => callback(tx)),
+        },
+        () => ({ organizationId: 'org-1', permissions: new Set(['dcim:read', 'dcim:delete']) }),
       );
-      expect(portDelegates.interface.findMany).not.toHaveBeenCalled();
+      mockDelegate.findFirst.mockResolvedValue({
+        id: 'cable-1',
+        type: null,
+        status: 'CONNECTED',
+        label: null,
+        color: null,
+        length: null,
+        lengthUnit: null,
+        description: null,
+        cableDetails: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      await CableRecord.deleteById('cable-1');
+
+      expect(tx.tagAssignment.deleteMany).toHaveBeenCalledWith({
+        where: { objectType: TagObjectType.CABLE, objectId: 'cable-1' },
+      });
+      expect(mockDelegate.delete).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'cable-1' } }));
     });
   });
 
@@ -392,6 +603,7 @@ describe('CableRecord', () => {
         length: null,
         lengthUnit: null,
         description: null,
+        cableDetails: null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });

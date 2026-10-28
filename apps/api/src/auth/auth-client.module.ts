@@ -1,5 +1,5 @@
-import { Inject, Module, type OnModuleDestroy } from '@nestjs/common';
-import { createAuthClient, type SecondaryStorage } from '@repo/auth';
+import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
+import { createAuthClient, type EmailVerificationOtpType, type SecondaryStorage } from '@repo/auth';
 import { ContextModule } from 'src/common/context/context.module';
 import { BYPASS_MIN_PASSWORD_LENGTH, resolveAuthBypassPolicy } from 'src/common/local-simulation';
 import { EmailModule } from 'src/email/email.module';
@@ -24,6 +24,38 @@ export function toWebOriginResetLink(url: string, env: NodeJS.ProcessEnv = proce
   } catch {
     return url;
   }
+}
+
+const sendVerificationOtpLogger = new Logger('AuthClientModule');
+
+// The OTP callback only hands the plugin the address; the greeting name and human-readable expiry
+// are looked up/derived here. Extracted so both can be tested without booting better-auth.
+export function buildSendVerificationOtp(prismaClient: PrismaClient, emailService: EmailService) {
+  return async ({
+    email,
+    otp,
+    type,
+    expiresIn,
+  }: {
+    email: string;
+    otp: string;
+    type: EmailVerificationOtpType;
+    expiresIn: number;
+  }) => {
+    // Only email-verification is generated today; skip loudly if a future flow routes another type here
+    // through the plugin's single callback, so it can't silently send a mis-themed verification email.
+    if (type !== 'email-verification') {
+      sendVerificationOtpLogger.warn(`ignoring unsupported OTP type '${type}'; no email template is wired for it`);
+      return;
+    }
+    const user = await prismaClient.user.findUnique({ where: { email }, select: { firstName: true } });
+    await emailService.send.emailVerification({
+      email,
+      code: otp,
+      firstName: user?.firstName || 'there',
+      expirationDate: new Date(Date.now() + expiresIn * 1000).toUTCString(),
+    });
+  };
 }
 
 export function deriveTrustedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
@@ -73,6 +105,8 @@ export function deriveTrustedOrigins(env: NodeJS.ProcessEnv = process.env): stri
           relaxOrigins: bypass.relaxOrigins,
           trustedOrigins: deriveTrustedOrigins(),
           minPasswordLength: bypass.relaxPasswordPolicy ? BYPASS_MIN_PASSWORD_LENGTH : undefined,
+          relaxBreachCheck: bypass.relaxPasswordPolicy,
+          relaxEmailVerification: bypass.relaxEmailVerification,
           relaxRateLimit: bypass.relaxRateLimit,
           sendResetPassword: async ({ user, url }) => {
             const firstName = user.name?.split(' ')[0] || 'there';
@@ -82,6 +116,7 @@ export function deriveTrustedOrigins(env: NodeJS.ProcessEnv = process.env): stri
               url: toWebOriginResetLink(url),
             });
           },
+          sendVerificationOtp: buildSendVerificationOtp(prismaClient, emailService),
         });
       },
       inject: [PrismaClient, EmailService, 'AUTH_SESSION_CACHE'],

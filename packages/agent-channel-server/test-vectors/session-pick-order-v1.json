@@ -1,0 +1,784 @@
+{
+  "version": "session-pick-order-v1",
+  "comment": "Pattern A test-vector corpus locking the handle-selection ordering of bridge.servicers.connection_registry._pick_preferred_handle across runtimes.\n\nThe function selects which SessionHandle the gRPC dispatcher hands out for a device that has multiple concurrent OpenSession streams. It prefers the first non-cancelled handle with no recent enqueue timeout (deprioritizing half-open sessions), falling back to ANY non-cancelled handle, else None.\n\nDrift between the Python bridge and the TS port = wrong session picked for dispatch:\n  - Skipping recent-timeout deprioritization picks a wedged half-open stream, burning _QUEUE_PUT_TIMEOUT_S seconds per op until keepalive fires.\n  - Returning a cancelled handle dispatches to a stream that's tearing down in its finally block (race against unregister).\n  - FIFO order on equal-quality handles avoids ping-pong between concurrent sessions (see version-drift carve-out).\n\nEach vector: {handles: list[{cancelled, last_enqueue_timeout_at}], now: float, recent_timeout_window_s: float} -> picked_index: int | null.\n\nCoverage spans: zero handles, single handle (fresh/stale/cancelled), multi-handle preference ordering (FIFO on equal quality, deprioritization on stale), full cancellation set, fallback-to-stale, window boundary (exactly-at, just-inside, just-outside, window=0, huge window), and clock-skew edges (timeout >= now).",
+  "stats": {
+    "zero": 1,
+    "single": 6,
+    "multi_fresh_pick": 11,
+    "multi_fallback_pick": 5,
+    "no_pick": 1,
+    "boundary": 5,
+    "window_zero_or_huge": 3,
+    "many": 4,
+    "vectors_generated": 36
+  },
+  "vectors": [
+    {
+      "name": "zero_handles",
+      "input": {
+        "handles": [],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": null
+      }
+    },
+    {
+      "name": "single_fresh_no_timeout",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "single_recent_timeout_stale",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "single_old_timeout_counts_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 80.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "single_cancelled_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": null
+      }
+    },
+    {
+      "name": "single_cancelled_with_stale_timeout",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": null
+      }
+    },
+    {
+      "name": "two_fresh_picks_first_fifo",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "three_fresh_picks_first_fifo",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "stale_then_fresh_picks_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 1
+      }
+    },
+    {
+      "name": "fresh_then_stale_picks_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "all_stale_fallback_first",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "cancelled_then_stale_fallback_to_stale",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 1
+      }
+    },
+    {
+      "name": "stale_then_cancelled_picks_stale_via_fallback",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "cancelled_then_fresh_picks_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 1
+      }
+    },
+    {
+      "name": "fresh_then_cancelled_picks_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "all_cancelled_returns_none",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": null
+      }
+    },
+    {
+      "name": "two_cancelled_then_fresh_picks_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 2
+      }
+    },
+    {
+      "name": "cancelled_stale_fresh_picks_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 2
+      }
+    },
+    {
+      "name": "stale_cancelled_fresh_picks_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 2
+      }
+    },
+    {
+      "name": "fresh_stale_cancelled_picks_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "cancelled_stale_cancelled_fallback_to_stale",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 1
+      }
+    },
+    {
+      "name": "timeout_exactly_at_window_counts_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 90.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "timeout_just_inside_window_stale",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 90.1
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 1
+      }
+    },
+    {
+      "name": "timeout_just_outside_window_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 89.9
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "window_zero_treats_all_timeouts_as_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 80.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 0.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "window_zero_picks_first_regardless",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 0.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "huge_window_all_stale_fallback_first",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 0.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 1000000000.0,
+        "recent_timeout_window_s": 1000000000000.0
+      },
+      "expected": {
+        "picked_index": 1
+      }
+    },
+    {
+      "name": "now_before_timeout_counts_stale",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 150.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 1
+      }
+    },
+    {
+      "name": "now_before_timeout_single_fallback",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 150.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "timeout_at_now_is_stale",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 100.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 1
+      }
+    },
+    {
+      "name": "five_handles_first_fresh_wins",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "five_handles_only_last_fresh",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 4
+      }
+    },
+    {
+      "name": "five_handles_all_stale_fallback_first",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "five_handles_all_cancelled_returns_none",
+      "input": {
+        "handles": [
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": true,
+            "last_enqueue_timeout_at": 95.0
+          }
+        ],
+        "now": 100.0,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": null
+      }
+    },
+    {
+      "name": "prod_dual_session_both_fresh_picks_fifo_first",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 12345.678,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    },
+    {
+      "name": "prod_halfopen_then_healthy_picks_healthy",
+      "input": {
+        "handles": [
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": 95.0
+          },
+          {
+            "cancelled": false,
+            "last_enqueue_timeout_at": null
+          }
+        ],
+        "now": 12345.678,
+        "recent_timeout_window_s": 10.0
+      },
+      "expected": {
+        "picked_index": 0
+      }
+    }
+  ]
+}

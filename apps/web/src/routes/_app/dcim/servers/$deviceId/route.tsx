@@ -14,11 +14,13 @@ import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tab
 import { activeTab, tabHref, visibleTabs } from '@repo/domain-ui/hooks/server-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useCanViewJobHistory } from '~/components/job-history-table';
 import { RecentJobChip, type RecentJob } from '~/components/recent-job-chip';
+import { TagsEditor } from '~/components/tags-editor';
 import { useDcimDeviceEvents } from '~/hooks/use-device-events';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
@@ -57,15 +59,11 @@ export const Route = createFileRoute('/_app/dcim/servers/$deviceId')({
 function ServerLayoutSkeleton() {
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between space-y-0">
-          <div className="space-y-3">
-            <Skeleton className="h-8 w-48" />
-            <Skeleton className="h-6 w-64" />
-            <Skeleton className="h-4 w-32" />
-          </div>
-        </CardHeader>
-      </Card>
+      <div className="space-y-3">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-6 w-64" />
+        <Skeleton className="h-4 w-32" />
+      </div>
       <Skeleton className="h-64 w-full" />
     </div>
   );
@@ -105,13 +103,12 @@ function ServerHeader({ device }: { device: Server }) {
   const active = activeTab(pathname, basePath, tabs) ?? tabs[0];
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between space-y-0 space-x-8">
+    <PageHeader
+      title={<TypewriterText text={displayName} />}
+      meta={
         <div className="space-y-2">
-          <CardTitle className="text-2xl">
-            <TypewriterText text={displayName} />
-          </CardTitle>
           <div className="flex items-center gap-2">
+            <ClickToCopyString value={deviceId} />
             {device.status?.label && <DeviceStatusBadge status={device.status.label} />}
             {device.powerStatus?.label && <DeviceStatusBadge status={device.powerStatus.label} icon={Power} />}
             <Badge variant="secondary" className="h-6 px-2">
@@ -131,7 +128,9 @@ function ServerHeader({ device }: { device: Server }) {
             }
           />
         </div>
-
+      }
+      tags={<TagsEditor key={deviceId} objectType="DEVICE" objectId={deviceId} />}
+      actions={
         <div className="flex flex-col items-end gap-2">
           <Button
             variant="outline"
@@ -144,13 +143,12 @@ function ServerHeader({ device }: { device: Server }) {
           </Button>
           {recentJob && <RecentJobChip deviceId={deviceId} job={recentJob} />}
         </div>
-      </CardHeader>
-      <CardContent>
-        <ResponsiveNavTabs
-          tabs={tabs.map((tab) => ({ name: tab.name, href: tabHref(basePath, tab) }))}
-          activeValue={active ? tabHref(basePath, active) : ''}
-        />
-      </CardContent>
-    </Card>
+      }
+    >
+      <ResponsiveNavTabs
+        tabs={tabs.map((tab) => ({ name: tab.name, href: tabHref(basePath, tab) }))}
+        activeValue={active ? tabHref(basePath, active) : ''}
+      />
+    </PageHeader>
   );
 }

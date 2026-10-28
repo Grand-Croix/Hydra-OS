@@ -4,7 +4,7 @@
     "guid": "c470:bd03:0033:649a",
     "speed": "400 Gb/sec (4X NDR)",
     "speed_kbps": 400000000,
-    "pci_device_id": "0xa2dc",
+    "pci_device_id": "0x1021",
     "max_speed_gbps": 400,
     "max_speed_kbps": 400000000,
     "link_type": "Ethernet",

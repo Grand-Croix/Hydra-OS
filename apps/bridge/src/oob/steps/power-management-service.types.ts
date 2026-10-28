@@ -1,4 +1,4 @@
-import type { BrokkrLiveDiagnosticCheck } from '../../brokkr-live/brokkr-live-readiness.service';
+import type { WaitForBrokkrLiveOptions } from '../../brokkr-live/brokkr-live-readiness.service';
 import type { BmcCredentials } from '../../common/bmc.types';
 
 export interface PowerManagementServiceLike {
@@ -12,6 +12,7 @@ export interface PowerManagementServiceLike {
   ): Promise<Record<string, unknown>>;
   verifyBootDevice(creds: BmcCredentials, bootDevice?: unknown): Promise<Record<string, unknown>>;
   powerOn(creds: BmcCredentials): Promise<Record<string, unknown>>;
+  powerStatus(creds: BmcCredentials): Promise<string>;
   verifyPowerOn(
     creds: BmcCredentials,
     opts?: { timeout?: number; pollInterval?: number },
@@ -24,13 +25,7 @@ export interface PowerManagementServiceFactoryLike {
 }
 
 export interface BrokkrLiveReadinessServiceLike {
-  waitForBrokkrLive(
-    deviceId: string,
-    opts?: {
-      initialDelay?: number;
-      diagnosticCheck?: BrokkrLiveDiagnosticCheck;
-    },
-  ): Promise<boolean>;
+  waitForBrokkrLive(deviceId: string, opts?: WaitForBrokkrLiveOptions): Promise<boolean>;
 }
 
 export interface BrokkrLiveReadinessServiceFactoryLike {

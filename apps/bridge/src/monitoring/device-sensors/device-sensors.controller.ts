@@ -54,6 +54,7 @@ export class DeviceSensorsController {
         request.device_id,
         bmcCredentials(bmcIp, username, password),
         request.kind,
+        request.group,
       );
 
       if (this.deviceSensors.authRejected && usedResolver && request.device_id) {
@@ -65,7 +66,7 @@ export class DeviceSensorsController {
             `Device sensors auth rejected; re-resolved creds for device_id ${request.device_id}, retrying`,
             { jobId, appClassName: APP_CLASS_NAME },
           );
-          doc = await this.deviceSensors.collect(request.device_id, creds, request.kind);
+          doc = await this.deviceSensors.collect(request.device_id, creds, request.kind, request.group);
         }
       }
 
@@ -77,7 +78,9 @@ export class DeviceSensorsController {
         `Device sensors collected - device_id: ${request.device_id}, kind: ${request.kind}, points: ${total}`,
         { jobId, appClassName: APP_CLASS_NAME },
       );
-      await reply.status(200).send(doc);
+      // Always-present credential health so a rotation failure is a visible 0 rather than
+      // just missing sensor series, which also happens when the BMC is simply down.
+      await reply.status(200).send({ ...doc, status: { bmc_auth_ok: this.deviceSensors.authRejected ? 0 : 1 } });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await logError(`Error collecting device sensors: ${message}`, { jobId, appClassName: APP_CLASS_NAME });

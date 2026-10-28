@@ -23,6 +23,7 @@ import {
   parseNoticePeriodMs,
   scalePricesForFrequencyChange,
 } from '@repo/utils';
+import { CalendarClock, DollarSign, FileText, Mail } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
@@ -163,7 +164,7 @@ export function DcimInviteForm({
   const updatePrice = useCallback((newCents: number) => setValue('price', newCents), [setValue]);
 
   return (
-    <form onSubmit={(e) => void form.handleSubmit(onSubmit)(e)} className="space-y-6">
+    <form onSubmit={(e) => void form.handleSubmit(onSubmit)(e)} className="space-y-4">
       {isInterruptibleOnly && (
         <Alert variant="warning">
           <AlertDescription>
@@ -171,15 +172,18 @@ export function DcimInviteForm({
           </AlertDescription>
         </Alert>
       )}
-      <Card>
-        <CardHeader>
-          <CardTitle>Invitee</CardTitle>
-          <CardDescription>
-            {isEdit ? 'The invitee cannot be changed after creation.' : 'Enter the email of the customer to invite.'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="max-w-sm">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Mail className="h-5 w-5" />
+              Invitee
+            </CardTitle>
+            <CardDescription>
+              {isEdit ? 'The invitee cannot be changed after creation.' : 'Enter the email of the customer to invite.'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
             <FormInput
               control={control}
               name="inviteeEmail"
@@ -188,108 +192,117 @@ export function DcimInviteForm({
               placeholder="customer@example.com"
               disabled={isEdit}
             />
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Contract Details</CardTitle>
-          <CardDescription>Configure the contract type and billing frequency.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <FormSelect
-              control={control}
-              name="contractType"
-              label="Contract Type"
-              options={CONTRACT_TYPE_OPTIONS}
-              placeholder="Select contract type"
-            />
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5" />
+              Contract Details
+            </CardTitle>
+            <CardDescription>Configure the contract type and billing frequency.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <FormSelect
+                control={control}
+                name="contractType"
+                label="Contract Type"
+                options={CONTRACT_TYPE_OPTIONS}
+                placeholder="Select contract type"
+              />
 
-            <FormSelect
-              control={control}
-              name="billingFrequency"
-              label="Billing Frequency"
-              options={BILLING_FREQUENCY_OPTIONS}
-              placeholder="Select frequency..."
-            />
-          </div>
+              <FormSelect
+                control={control}
+                name="billingFrequency"
+                label="Billing Frequency"
+                options={BILLING_FREQUENCY_OPTIONS}
+                placeholder="Select frequency..."
+              />
+            </div>
 
-          {isInterruptible && (
-            <>
-              <Separator />
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <FormInput
-                  control={control}
-                  name="interruptibleNoticePeriodValue"
-                  label="Notice Period"
-                  type="number"
-                  min={1}
-                  placeholder="1"
-                />
-                <FormSelect
-                  control={control}
-                  name="interruptibleNoticePeriodUnit"
-                  label="Unit"
-                  options={NOTICE_PERIOD_UNIT_OPTIONS}
-                />
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+            {isInterruptible && (
+              <>
+                <Separator />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <FormInput
+                    control={control}
+                    name="interruptibleNoticePeriodValue"
+                    label="Notice Period"
+                    type="number"
+                    min={1}
+                    placeholder="1"
+                  />
+                  <FormSelect
+                    control={control}
+                    name="interruptibleNoticePeriodUnit"
+                    label="Unit"
+                    options={NOTICE_PERIOD_UNIT_OPTIONS}
+                  />
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Pricing</CardTitle>
-          <CardDescription>Set the price per billing period.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <FormMoneyInput
-              control={control}
-              name="price"
-              label="GPU/Hour"
-              disabled={!gpuCount}
-              externalValue={gpuCount && periodHours ? watchedPrice / (periodHours * gpuCount) : 0}
-              onValueChange={(cents) => updatePrice(cents * periodHours * gpuCount)}
-            />
-            <FormMoneyInput
-              control={control}
-              name="price"
-              label="Server/Hour"
-              externalValue={periodHours ? watchedPrice / periodHours : 0}
-              onValueChange={(cents) => updatePrice(cents * periodHours)}
-            />
-            <FormMoneyInput
-              control={control}
-              name="price"
-              label={formatBillingFrequencyCopy(billingFrequency) || 'Server/Period'}
-              onValueChange={(val) => updatePrice(val)}
-            />
-          </div>
-        </CardContent>
-      </Card>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <DollarSign className="h-5 w-5" />
+              Pricing
+            </CardTitle>
+            <CardDescription>Set the price per billing period.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <FormMoneyInput
+                control={control}
+                name="price"
+                label="GPU/Hour"
+                disabled={!gpuCount}
+                externalValue={gpuCount && periodHours ? watchedPrice / (periodHours * gpuCount) : 0}
+                onValueChange={(cents) => updatePrice(cents * periodHours * gpuCount)}
+              />
+              <FormMoneyInput
+                control={control}
+                name="price"
+                label="Server/Hour"
+                externalValue={periodHours ? watchedPrice / periodHours : 0}
+                onValueChange={(cents) => updatePrice(cents * periodHours)}
+              />
+              <FormMoneyInput
+                control={control}
+                name="price"
+                label={formatBillingFrequencyCopy(billingFrequency) || 'Server/Period'}
+                onValueChange={(val) => updatePrice(val)}
+              />
+            </div>
+          </CardContent>
+        </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Expiration & Notes</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="max-w-sm">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <CalendarClock className="h-5 w-5" />
+              Expiration & Notes
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
             <FormDatePicker control={control} name="dateExpires" label="Expiration Date" minDate={new Date()} />
-          </div>
 
-          <FormTextarea
-            control={control}
-            name="notes"
-            label="Notes"
-            placeholder="Optional internal notes about this invite..."
-            rows={3}
-          />
-        </CardContent>
-      </Card>
+            <FormTextarea
+              control={control}
+              name="notes"
+              label="Notes"
+              placeholder="Optional internal notes about this invite..."
+              rows={3}
+            />
+          </CardContent>
+        </Card>
+      </div>
 
       <div className="flex items-center justify-end gap-3">
         <Button type="button" variant="outline" onClick={onCancel}>

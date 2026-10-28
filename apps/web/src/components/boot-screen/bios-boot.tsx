@@ -39,7 +39,7 @@ function buildLines(logoIndex: number): ReactNode[] {
   return [
     <pre
       key="logo"
-      className="mb-2 overflow-hidden text-[0.35rem] leading-tight whitespace-pre select-none sm:text-[0.5rem] md:text-[0.55rem]"
+      className="font-ascii mb-2 overflow-hidden text-[0.35rem] leading-tight whitespace-pre select-none sm:text-[0.5rem] md:text-[0.55rem]"
     >
       {logoLines.map((line, i) => (
         <div key={i} className={getLogoColor(i, logoLines.length)}>

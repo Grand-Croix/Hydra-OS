@@ -1,5 +1,6 @@
 import { Badge } from '@repo/ui/components/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { SummaryRow } from '@repo/ui/components/detail-section';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { getIpamStatusBadgeVariant } from '@repo/utils';
 import { createFileRoute } from '@tanstack/react-router';
@@ -8,15 +9,6 @@ import { tsr } from '~/lib/api';
 export const Route = createFileRoute('/_app/ipam/ip-addresses/$ipAddressId/')({
   component: IpAddressOverview,
 });
-
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="border-border-dim flex justify-between border-b py-1.5 last:border-b-0">
-      <span className="text-muted-foreground text-sm">{label}</span>
-      <span className="text-sm font-medium">{value ?? <span className="text-muted-foreground">--</span>}</span>
-    </div>
-  );
-}
 
 function IpAddressOverview() {
   const { ipAddressId } = Route.useParams();
@@ -49,31 +41,25 @@ function IpAddressOverview() {
   const ipAddress = data.body;
 
   return (
-    <div className="grid gap-6 md:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>Details</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Address" value={<span className="font-mono">{ipAddress.address}</span>} />
-          <InfoRow
-            label="Status"
-            value={<Badge variant={getIpamStatusBadgeVariant(ipAddress.status)}>{ipAddress.status}</Badge>}
-          />
-          <InfoRow label="DNS Name" value={ipAddress.dnsName} />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Metadata</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="VRF ID" value={ipAddress.vrfId} />
-          <InfoRow label="Created" value={new Date(ipAddress.createdAt).toLocaleDateString()} />
-          <InfoRow label="Updated" value={new Date(ipAddress.updatedAt).toLocaleDateString()} />
-        </CardContent>
-      </Card>
+    <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Details</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="divide-border divide-y">
+              <SummaryRow label="Address">
+                <span className="font-mono">{ipAddress.address}</span>
+              </SummaryRow>
+              <SummaryRow label="Status">
+                <Badge variant={getIpamStatusBadgeVariant(ipAddress.status)}>{ipAddress.status}</Badge>
+              </SummaryRow>
+              <SummaryRow label="DNS Name">{ipAddress.dnsName}</SummaryRow>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

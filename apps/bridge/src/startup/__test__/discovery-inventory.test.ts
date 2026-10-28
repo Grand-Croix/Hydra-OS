@@ -1,11 +1,7 @@
+import { REQUIRED_DISCOVERY_FILES } from '@repo/utils';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  REQUIRED_DISCOVERY_FILES,
-  inventoryDiscoveryImages,
-  type DiscoveryImageInput,
-  type FileStat,
-} from '../discovery-image-assert.js';
+import { inventoryDiscoveryImages, type DiscoveryImageInput, type FileStat } from '../discovery-image-assert.js';
 
 const DIR = '/var/lib/brokkr/brokkr-live';
 const input = (architectures: readonly string[]): DiscoveryImageInput => ({

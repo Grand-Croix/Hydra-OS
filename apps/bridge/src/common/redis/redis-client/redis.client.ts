@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { getErrorMessage } from '../../error-utils';
 
+import { AtRestEncryptor } from '@repo/crypto';
 import { z } from 'zod';
 
 import type { RedisDriver, RedisDriverFactory } from './redis-driver';
-import { RedisEncryptor } from './redis-encryptor';
 import type { RedisConfig } from './redis.config';
-import { RedisConnectionError, RedisOperationError } from './redis.errors';
+import { RedisConnectionError, RedisEncryptionError, RedisOperationError } from './redis.errors';
 
 export type RedisClientLogger = {
   debug: (message: string, jobId?: string) => void;
@@ -54,7 +54,7 @@ export type LockInfo = z.infer<typeof lockInfoSchema>;
 export class RedisClient {
   private readonly config: RedisConfig;
   private readonly driverFactory: RedisDriverFactory;
-  private readonly encryptor: RedisEncryptor;
+  private readonly encryptor: AtRestEncryptor;
   private readonly logger: RedisClientLogger;
   private driver: RedisDriver | null = null;
   // Single-flight: concurrent callers share one connect so a second connection is never orphaned.
@@ -65,7 +65,13 @@ export class RedisClient {
     this.config = config;
     this.driverFactory = driverFactory;
     this.logger = logger;
-    this.encryptor = new RedisEncryptor(config.encryptionKey);
+    // The shared @repo/crypto encryptor doesn't know this env var; re-raise its key errors
+    // under the bridge's taxonomy so startup failures still name BRIDGE_AT_REST_KEY.
+    try {
+      this.encryptor = new AtRestEncryptor(config.encryptionKey);
+    } catch (error) {
+      throw new RedisEncryptionError(`Invalid BRIDGE_AT_REST_KEY: ${getErrorMessage(error)}`);
+    }
   }
 
   private key(key: string): string {
@@ -259,7 +265,13 @@ export class RedisClient {
   }
 
   private decryptValue(value: string): string {
-    return this.encryptor.decrypt(value);
+    // zone-crypto-bootstrap fail-closes on RedisEncryptionError specifically; keep the
+    // bridge taxonomy at this boundary now that the cipher lives in @repo/crypto.
+    try {
+      return this.encryptor.decrypt(value);
+    } catch (error) {
+      throw new RedisEncryptionError(getErrorMessage(error));
+    }
   }
 
   async secretSet(key: string, value: string, ttl?: number, jobId?: string): Promise<unknown> {
@@ -293,7 +305,7 @@ export class RedisClient {
       'SCAN',
       async (d) => {
         const out: string[] = [];
-        for await (const k of d.scanMatch(prefixed, 100)) {
+        for await (const k of d.scanMatch(prefixed, this.config.scanCount)) {
           out.push(prefixLen ? k.slice(prefixLen) : k);
         }
         return out;

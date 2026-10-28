@@ -13,7 +13,7 @@ export class PrefixListController {
   async list() {
     return tsRestHandler(contract.listPrefixLists, async ({ query }) => ({
       status: 200,
-      body: await this.service.list({ family: query.family, search: query.search }),
+      body: await this.service.list(query),
     }));
   }
 

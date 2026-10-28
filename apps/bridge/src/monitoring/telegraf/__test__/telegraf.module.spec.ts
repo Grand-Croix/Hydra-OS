@@ -3,8 +3,7 @@ import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
 
 import { ContextLogger } from '../../../logger/logger.service';
-import type { TelegrafConfigWriterConfig } from '../telegraf-config-writer.service';
-import { TelegrafConfigWriterService } from '../telegraf-config-writer.service';
+import { OwnedDevicesResolverService } from '../owned-devices-resolver.service';
 import type {
   ActiveDevicesPort,
   BmcCredentialsLookupPort,
@@ -13,7 +12,6 @@ import type {
   PduVendorClassifierPort,
 } from '../telegraf-config-writer.types';
 import {
-  TELEGRAF_CONFIG_WRITER,
   TelegrafRuntimeService,
   type TelegrafBmcCredentialsLookupLike,
   type TelegrafPartitionerLike,
@@ -49,23 +47,29 @@ function stubOptions(): TelegrafModuleOptions {
   const pduClassifier: PduVendorClassifierPort = {
     classifyPduVendor: () => null,
   };
-  const writerConfig: TelegrafConfigWriterConfig = {
-    outputPath: '/tmp/telegraf-test.conf',
-    renderConfig: {
-      bridge_api_url: 'http://127.0.0.1:80',
-      poll_interval: '30s',
-      timeout: '10s',
-    },
-  };
   const runtimeConfig: TelegrafRuntimeConfig = {
     outputPath: '/tmp/telegraf-test.conf',
     renderConfig: {
       bridgeApiUrl: 'http://127.0.0.1:80',
       pollInterval: '30s',
       timeout: '10s',
+      intervals: {
+        icmp: '60s',
+        chassis_status: '120s',
+        sensors: '300s',
+        health: '600s',
+        inventory: '3600s',
+        pdu_snmp: '300s',
+      },
     },
     debounceSeconds: 30,
     pollIntervalSeconds: 10,
+  };
+  const publisherConfig = {
+    managerUrl: null,
+    pushIntervalSeconds: 10,
+    snapshotEveryTicks: 6,
+    timeoutMs: 5000,
   };
   return {
     partitioner,
@@ -73,34 +77,19 @@ function stubOptions(): TelegrafModuleOptions {
     activeDevices,
     infraTargets,
     pduClassifier,
-    writerConfig,
     runtimeConfig,
+    publisherConfig,
   };
 }
 
 describe('TelegrafModule.forRoot', () => {
-  it('resolves TelegrafConfigWriterService when port adapters are supplied', async () => {
+  it('resolves the owned-devices resolver and runtime when port adapters are supplied', async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [LoggerStubModule, TelegrafModule.forRoot(stubOptions())],
     }).compile();
     try {
-      const writer = moduleRef.get(TelegrafConfigWriterService);
-      expect(writer).toBeInstanceOf(TelegrafConfigWriterService);
-    } finally {
-      await moduleRef.close();
-    }
-  });
-
-  it('resolves TelegrafRuntimeService and aliases TELEGRAF_CONFIG_WRITER to the writer instance', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [LoggerStubModule, TelegrafModule.forRoot(stubOptions())],
-    }).compile();
-    try {
-      const writer = moduleRef.get(TelegrafConfigWriterService);
-      const runtime = moduleRef.get(TelegrafRuntimeService);
-      const aliased = moduleRef.get(TELEGRAF_CONFIG_WRITER);
-      expect(runtime).toBeInstanceOf(TelegrafRuntimeService);
-      expect(aliased).toBe(writer);
+      expect(moduleRef.get(OwnedDevicesResolverService)).toBeInstanceOf(OwnedDevicesResolverService);
+      expect(moduleRef.get(TelegrafRuntimeService)).toBeInstanceOf(TelegrafRuntimeService);
     } finally {
       await moduleRef.close();
     }

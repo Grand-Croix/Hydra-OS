@@ -3,13 +3,13 @@ import { useState } from 'react';
 import { NodeChips, useFleetNodes } from '@/components/ui/node-chips';
 import { PickerModal } from '@/components/ui/picker-modal';
 
-// Slugs must exist in the hub's Layer catalog (seeded by sql-seed/40-os-catalog.py); both classify as a live OS, so the test assertion is the same.
+// Slugs must be live OS layers; the hub refuses any other rescue slug.
 const RESCUE_OPTIONS: { slug: string; label: string; note: string }[] = [
-  { slug: 'ubuntu-rescue-os', label: 'Ubuntu Rescue OS', note: 'Default — Ubuntu-based live recovery environment.' },
+  { slug: 'brokkr-live', label: 'Brokkr Live OS Bundle', note: 'Default — the full live image a real machine boots.' },
   {
-    slug: 'brokkr-discovery',
-    label: 'Brokkr Live (discovery)',
-    note: 'The brokkr-live discovery image used for hardware collection.',
+    slug: 'brokkr-live-light',
+    label: 'Brokkr Live OS Bundle (Light)',
+    note: 'The light live image a simulated VM boots.',
   },
 ];
 

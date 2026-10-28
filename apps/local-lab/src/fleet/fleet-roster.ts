@@ -1,4 +1,6 @@
-import type { BareMetalNode, NodeKind } from '@repo/local-lab-contract';
+import { BadRequestException } from '@nestjs/common';
+
+import type { BareMetalNode, FleetNodeSeed, NodeKind } from '@repo/local-lab-contract';
 
 import { bmDeviceUuid, simDeviceUuid } from '../common/hub-client';
 
@@ -6,28 +8,40 @@ import { bmDeviceUuid, simDeviceUuid } from '../common/hub-client';
 export interface RosterNode {
   name: string;
   kind: NodeKind;
-  deviceId: string;
+  /** null for a dormant vm: the hub has not discovered it, so no Device row carries the index-derived id. */
+  deviceId: string | null;
   pxeMac: string | null;
   bmcIp: string | null;
   zone: string | null;
   systemId?: string | null;
+  /** A `seed: none` vm is defined powered off and left for the hub to discover, so it is never expected to run. */
+  dormant: boolean;
+}
+
+export interface RosterVmNode {
+  name: string;
+  seed: FleetNodeSeed;
 }
 
 export interface RosterSources {
-  vmNodeNames: () => string[];
+  vmNodes: () => RosterVmNode[];
   baremetalNodes: () => BareMetalNode[];
 }
 
 const vmRoster = (sources: RosterSources): RosterNode[] =>
-  sources.vmNodeNames().map((name, index) => ({
-    name,
-    kind: 'vm',
-    deviceId: simDeviceUuid(index),
-    pxeMac: null,
-    bmcIp: null,
-    zone: null,
-    systemId: null,
-  }));
+  sources.vmNodes().map((n, index): RosterNode => {
+    const dormant = n.seed === 'none';
+    return {
+      name: n.name,
+      kind: 'vm',
+      deviceId: dormant ? null : simDeviceUuid(index),
+      pxeMac: null,
+      bmcIp: null,
+      zone: null,
+      systemId: null,
+      dormant,
+    };
+  });
 
 const bmRoster = (sources: RosterSources): RosterNode[] =>
   sources
@@ -42,7 +56,18 @@ const bmRoster = (sources: RosterSources): RosterNode[] =>
       bmcIp: n.bmc_ip || null,
       zone: n.zone ?? null,
       systemId: n.system_id,
+      dormant: false,
     }));
 
 /** VM rows first, then bare-metal rows; an empty roster is a plane that is off. */
 export const resolveRoster = (sources: RosterSources): RosterNode[] => [...vmRoster(sources), ...bmRoster(sources)];
+
+export const seededDeviceId = (node: RosterNode, purpose: string, nodeIndex?: number): string => {
+  if (node.deviceId === null) {
+    const position = nodeIndex === undefined ? '' : ` (index ${nodeIndex})`;
+    throw new BadRequestException(
+      `node '${node.name}'${position} is dormant (seed: none): the hub has not discovered it yet, so it has no device id to ${purpose}`,
+    );
+  }
+  return node.deviceId;
+};

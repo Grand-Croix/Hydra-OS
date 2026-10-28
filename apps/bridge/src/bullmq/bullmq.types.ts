@@ -31,6 +31,9 @@ export const LOCKLESS_SAGAS: ReadonlySet<string> = new Set([
   'secret_reveal',
 ]);
 
+// the device slot carries the plan id (it is what the device: lock keys on), so no device exists to collect afterwards
+export const DEVICELESS_SAGAS: ReadonlySet<string> = new Set(['enrich_via_pxe']);
+
 export const AGENT_HANDOFF_REDELAY_SECONDS = 5.0;
 export const AGENT_WAIT_REDELAY_SLACK_SECONDS = 60;
 export const HANDOFF_REDELAY_ESCALATION: ReadonlyArray<{ maxElapsedSeconds: number; delaySeconds: number }> = [
@@ -81,6 +84,14 @@ export class BridgeLocalPlanMissing extends UnrecoverableError {
   ) {
     super(`bridge-local pickup for saga '${sagaName}' found no persisted plan ${planId}`);
     this.name = 'BridgeLocalPlanMissing';
+  }
+}
+
+// Terminal on this bridge: a retry here cannot register the saga, and every bridge of a zone must run the same plugins.
+export class UnknownSagaWorkflow extends UnrecoverableError {
+  constructor(readonly sagaName: string) {
+    super(`Unknown saga workflow: ${sagaName}`);
+    this.name = 'UnknownSagaWorkflow';
   }
 }
 

@@ -4,6 +4,7 @@ import { ColumnDef } from '@tanstack/react-table';
 import { Check, Info, Loader2, X } from 'lucide-react';
 
 import type { Deployment } from '@repo/api-client';
+import { LifecycleProgressCard } from '@repo/domain-ui/components/lifecycle-progress-card';
 import { Alert, AlertDescription, AlertTitle } from '@repo/ui/components/alert';
 import { Avatar, AvatarFallback } from '@repo/ui/components/avatar';
 import { Badge } from '@repo/ui/components/badge';
@@ -16,15 +17,16 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@repo/
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { cn } from '@repo/ui/utils';
 import { formatSize } from '@repo/utils';
-import { DeploymentProgressCard } from '~/components/deployment-progress-card';
 import { DeploymentSerialLogCard } from '~/components/deployment-serial-log-card';
 import { DeviceDiagnosticsCard } from '~/components/device-diagnostics-card';
 import { JobHistoryTable, useCanViewJobHistory } from '~/components/job-history-table';
+import { useActiveOrganizationId } from '~/hooks/use-active-organization-id';
 import { tsr } from '~/lib/api';
 import { COMPANY_NAME } from '~/lib/branding';
 import { HubDeploymentDiagnosticsProvider } from '~/lib/diagnostics-api';
 import { formatLegacyOsSlug } from '~/lib/format-os';
 import { LIFECYCLE_JOBS_KEY } from '~/lib/query-keys';
+import { PluginSlot } from '~/plugin-host/plugin-slot';
 
 const parentRoute = getRouteApi('/_app/deployments/$deploymentId');
 
@@ -74,6 +76,7 @@ function DeploymentOverviewPage() {
 function DeploymentOverview() {
   const deployment = parentRoute.useLoaderData();
   useDocumentTitle(deployment.customer?.deviceName ?? 'Deployment');
+  const appliedComponents = (deployment.appliedLayers ?? []).filter((l) => l.kind === 'COMPONENT');
 
   const stats = [
     {
@@ -112,6 +115,8 @@ function DeploymentOverview() {
   })();
 
   const sshCommand = `ssh ${username}@${deployment.networking?.ipv4 || deployment.networking?.ipv6}`;
+
+  const activeOrgId = useActiveOrganizationId();
 
   return (
     <div className="space-y-4">
@@ -200,6 +205,17 @@ function DeploymentOverview() {
                   <SpecRow label="Total RAM" value={formatSize(deployment.specs?.memory?.total, 'GB', 2) || '-'} />
                 </SpecSection>
               </div>
+
+              {appliedComponents.length > 0 && (
+                <>
+                  <div className="border-border-dim border-t" />
+                  <SpecSection title="OS Customizations">
+                    {appliedComponents.map((l) => (
+                      <SpecRow key={l.slug} label={l.group.name} value={l.name} />
+                    ))}
+                  </SpecSection>
+                </>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -304,6 +320,16 @@ function DeploymentOverview() {
       {deployment.deviceDiagnostics && deployment.deviceDiagnostics.length > 0 && (
         <DeviceDiagnosticsCard diagnostics={deployment.deviceDiagnostics} />
       )}
+
+      {activeOrgId && (
+        <PluginSlot
+          name="deployment-overview-cards"
+          deploymentId={String(deployment.id)}
+          organizationId={activeOrgId}
+          deviceName={deployment.customer?.deviceName ?? ''}
+          status={deployment.status?.value ?? null}
+        />
+      )}
     </div>
   );
 }
@@ -314,7 +340,15 @@ function CustomerProvisioningProgress({ deployment }: { deployment: Deployment }
 
   if (isPending || canView) return null;
 
-  return <DeploymentProgressCard deploymentId={deployment.id} />;
+  return (
+    <LifecycleProgressCard
+      scope={{ deploymentId: deployment.id }}
+      title="Provisioning progress"
+      description="Steps the bridge ran for this deployment's lifecycle jobs."
+      emptyText="No lifecycle job has run for this deployment yet."
+      redact
+    />
+  );
 }
 
 function DeploymentJobHistory({ deployment }: { deployment: Deployment }) {

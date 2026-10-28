@@ -250,6 +250,12 @@ let
     # startup reconcile maintains the seeded zones' users. Layered before the
     # stack overrides so a control-center override can still flip it.
     // lib.optionalAttrs config.redisAcl.enable { REDIS_ACL_MANAGEMENT_ENABLED = "true"; }
+    # Zone bridge-setup (zone-service decoupling, phase 2): flag + key derive from one option so they
+    # cannot desync; admin-api fails closed at boot on mismatch. "" in devenv.local.nix disables both.
+    // lib.optionalAttrs (config.zoneCrypto.zoneSecretsAtRestKey != "") {
+      ZONE_BRIDGE_SETUP_ENABLED = "true";
+      ZONE_SECRETS_AT_REST_KEY = config.zoneCrypto.zoneSecretsAtRestKey;
+    }
     // (mapHubOverrides config.stackOverrides.hub)
     // lib.optionalAttrs (config.zoneCrypto.hubPrivateKey != "") {
       BROKKR_HUB_PRIVATE_KEY = config.zoneCrypto.hubPrivateKey;

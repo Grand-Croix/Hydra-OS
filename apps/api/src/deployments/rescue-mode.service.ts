@@ -1,8 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { LayerRecord } from '@repo/layers';
+import { isLiveOsSlug, LIFECYCLE_LIVE_BOOT_SLUG, LIVE_OS_SLUGS } from '@repo/utils';
 import { randomUUID } from 'crypto';
 import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
+import { LiveOsReader } from 'src/brokkr-bridge/device-record/live-os.reader';
 import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
 import { ServerTokenService } from 'src/brokkr-bridge/server-token/server-token.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -18,6 +20,8 @@ type RescueMutableRecord = {
   save: () => Promise<unknown>;
 };
 
+export type RescueAccess = 'renter' | 'operator';
+
 @Injectable()
 export class RescueModeService {
   constructor(
@@ -25,6 +29,7 @@ export class RescueModeService {
     private readonly configAtomWriter: ConfigAtomWriter,
     private readonly serverTokenService: ServerTokenService,
     private readonly deviceRecordPublisher: DeviceRecordPublisher,
+    private readonly liveOsReader: LiveOsReader,
     private readonly bridgePowerControlService: BridgePowerControlService,
     @Logger(RescueModeService.name) private readonly logger: LoggerService,
   ) {}
@@ -33,21 +38,26 @@ export class RescueModeService {
     deviceId: string;
     aggregate: DeploymentAggregate;
     record: RescueMutableRecord;
-    rescueOsSlug: string;
+    rescueOsSlug?: string;
+    access: RescueAccess;
     opLabel: string;
   }): Promise<string> {
-    const { deviceId, aggregate, record, rescueOsSlug, opLabel } = opts;
+    const { deviceId, aggregate, record, rescueOsSlug, access, opLabel } = opts;
 
     if (aggregate.isLocked) {
       throw new BadRequestException('Cannot activate rescue mode: deployment is locked');
     }
     if (!DeploymentPresenter.isRescueModeEligible(aggregate)) {
       throw new BadRequestException(
-        'Cannot activate rescue mode: rescue mode is only available when the deployment is provisioned or failed',
+        'Cannot activate rescue mode: rescue mode is only available when the deployment is provisioned, failed or offline',
       );
     }
 
-    const rescueLayer = await LayerRecord.findBySlug(rescueOsSlug);
+    const slug = rescueOsSlug ?? (await this.liveOsReader.forDevice(deviceId)).slug;
+    if (!isLiveOsSlug(slug)) {
+      throw new BadRequestException(`Rescue boots a live OS (${LIVE_OS_SLUGS.join(', ')}); '${slug}' is not one`);
+    }
+    const rescueLayer = await LayerRecord.findBySlug(slug);
     if (!rescueLayer) {
       throw new NotFoundException('Rescue mode operating system not found');
     }
@@ -55,11 +65,16 @@ export class RescueModeService {
       throw new BadRequestException('Device is already in requested mode');
     }
 
-    const sshKeysStr = DeploymentPresenter.extractSshKeys(aggregate)
-      .map((key) => key.key)
-      .join('\n');
     const { zoneId } = await this.deviceContextService.resolveZoneContext(deviceId);
-    await this.configAtomWriter.setString(zoneId, rescueSshKeys(deviceId), sshKeysStr, TTL_RESCUE_SSH_KEYS_SECONDS);
+    if (access === 'renter') {
+      const sshKeysStr = DeploymentPresenter.extractSshKeys(aggregate)
+        .map((key) => key.key)
+        .join('\n');
+      await this.configAtomWriter.setString(zoneId, rescueSshKeys(deviceId), sshKeysStr, TTL_RESCUE_SSH_KEYS_SECONDS);
+    } else {
+      // an operator rescue must not admit the renter, so drop keys an earlier renter rescue left behind
+      await this.configAtomWriter.delKey(zoneId, rescueSshKeys(deviceId));
+    }
 
     record.setRescueLayer(rescueLayer.id);
     await record.save();
@@ -75,7 +90,7 @@ export class RescueModeService {
   }): Promise<string> {
     const { deviceId, aggregate, record, opLabel } = opts;
 
-    if (!aggregate.rescueLayer) {
+    if (!aggregate.rescueLayer || aggregate.rescueLayer.slug === LIFECYCLE_LIVE_BOOT_SLUG) {
       throw new BadRequestException('Deployment is not in rescue mode');
     }
     if (aggregate.isLocked) {

@@ -744,3 +744,8 @@ export function mapStatusToDeploymentStatus(status: string) {
       return 'unknown';
   }
 }
+
+/** `CONSOLE_SERVER_PORT` → `Console server port`. */
+export function sentenceCase(value: string): string {
+  return value.charAt(0) + value.slice(1).toLowerCase().replace(/_/g, ' ');
+}

@@ -96,6 +96,8 @@ describe('StatusService.overview — fleet bring-up health', () => {
     elapsedSec: 72,
     machinesExpected: 4,
     machinesRunning: 0,
+    machinesDormant: 0,
+    machinesDormantOn: 0,
     accel: null,
     accelForced: null,
     detail: 'building per-VM iPXE binary for cpu-3',

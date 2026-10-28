@@ -57,6 +57,26 @@ network:
           via: 10.20.30.1
 `;
 
+const FALLBACK_DHCP_NETPLAN = [
+  'network:',
+  '  ethernets:',
+  '    all-interfaces:',
+  '      match:',
+  '        name: "*"',
+  '      dhcp4: true',
+  '      optional: true',
+  '  version: 2',
+  '',
+].join('\n');
+
+const PER_INTERFACE_DHCP_NETPLAN = `
+network:
+  version: 2
+  ethernets:
+    eno1:
+      dhcp4: true
+`;
+
 function record(netplan: string | null): DeviceRecord {
   return deviceRecordSchema.parse({
     id: DEVICE_UUID,
@@ -116,13 +136,16 @@ describe('iPXE kernel network params', () => {
   it('falls back to the live netplan atom when the record carries no manual override', async () => {
     const { builder, getLiveNetplan, close } = await buildBuilder(VLAN_BOND_NETPLAN);
 
-    const params = await builder(record(null), 'job-1');
+    const { params, mode } = await builder(record(null), 'job-1');
 
     expect(getLiveNetplan).toHaveBeenCalledWith(DEVICE_UUID, { jobId: 'job-1', timeoutS: expect.any(Number) });
+    expect(mode).toBe('static');
     expect(params).toContain('bond=bond0:eno1,eno2:mode=802.3ad');
     expect(params).toContain('vlan=bond0.105:bond0');
     expect(
-      params.some((param) => param.startsWith('ip=10.20.30.40::10.20.30.1:255.255.255.0:') && param.includes(':bond0.105:')),
+      params.some(
+        (param) => param.startsWith('ip=10.20.30.40::10.20.30.1:255.255.255.0:') && param.includes(':bond0.105:'),
+      ),
     ).toBe(true);
     expect(params).toContain('ifname=eno1:aa:bb:cc:dd:ee:01');
     expect(params).toContain('ifname=eno2:aa:bb:cc:dd:ee:02');
@@ -134,20 +157,41 @@ describe('iPXE kernel network params', () => {
     const manualNetplan = VLAN_BOND_NETPLAN.replace('bond0.105', 'bond0.777').replace('id: 105', 'id: 777');
     const { builder, getLiveNetplan, close } = await buildBuilder(VLAN_BOND_NETPLAN);
 
-    const params = await builder(record(manualNetplan), 'job-2');
+    const { params, mode } = await builder(record(manualNetplan), 'job-2');
 
     expect(getLiveNetplan).not.toHaveBeenCalled();
+    expect(mode).toBe('static');
     expect(params).toContain('vlan=bond0.777:bond0');
 
     await close();
   });
 
-  it('returns no parameters when the manual and live netplans are empty', async () => {
+  it('returns no parameters in dhcp mode when the manual and live netplans are empty', async () => {
     const { builder, close } = await buildBuilder('');
 
-    const params = await builder(record(null), 'job-3');
+    const plan = await builder(record(null), 'job-3');
 
-    expect(params).toEqual([]);
+    expect(plan).toEqual({ params: [], mode: 'dhcp' });
+
+    await close();
+  });
+
+  it('names the hub wildcard dhcp netplan as the fallback it is', async () => {
+    const { builder, close } = await buildBuilder(FALLBACK_DHCP_NETPLAN);
+
+    const plan = await builder(record(null), 'job-4');
+
+    expect(plan).toEqual({ params: [], mode: 'dhcp-fallback' });
+
+    await close();
+  });
+
+  it('treats a per-interface dhcp netplan as plain dhcp, not the fallback', async () => {
+    const { builder, close } = await buildBuilder(PER_INTERFACE_DHCP_NETPLAN);
+
+    const plan = await builder(record(null), 'job-5');
+
+    expect(plan).toEqual({ params: [], mode: 'dhcp' });
 
     await close();
   });

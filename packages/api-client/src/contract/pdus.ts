@@ -1,6 +1,12 @@
 import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
-import { PduListResponseSchema, PduSchema, PdusQuerySchema, UpdatePduRequestSchema } from '../schemas/pdus';
+import {
+  PduListResponseSchema,
+  PduPowerUtilizationResponseSchema,
+  PduSchema,
+  PdusQuerySchema,
+  UpdatePduRequestSchema,
+} from '../schemas/pdus';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
 import { authedErrorResponses } from './responses';
@@ -19,7 +25,7 @@ export const pduRoutes = c.router({
     responses: { ...authedErrorResponses, 200: PduListResponseSchema },
     summary: 'List PDUs',
     description:
-      'Returns a paginated list of power distribution units. Supports `page`/`pageSize`/`sort`/`search`, a `zoneId` filter, and a `decommissioned` flag to list soft-deleted PDUs instead.',
+      'Returns a paginated list of power distribution units. Supports `page`/`pageSize`/`sort`/`search`, the shared device filters (zone, rack, model, manufacturer, status, tags, unracked), and a `decommissioned` flag to list soft-deleted PDUs instead.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getPduById: {
@@ -29,6 +35,16 @@ export const pduRoutes = c.router({
     responses: { ...authedErrorResponses, 200: PduSchema, 404: ErrorResponseSchema },
     summary: 'Get PDU by device ID',
     description: 'Returns a single power distribution unit by its Device UUID.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
+  getPduPowerUtilization: {
+    method: 'GET',
+    path: '/pdus/:deviceId/power-utilization',
+    pathParams: DeviceIdParamSchema,
+    responses: { ...authedErrorResponses, 200: PduPowerUtilizationResponseSchema, 404: ErrorResponseSchema },
+    summary: 'Get PDU power utilization',
+    description:
+      'Returns one row per inlet of the PDU with the outlets it feeds, the draw allocated on the power ports cabled to those outlets, and the share of the inlet maximum in use.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   updatePdu: {

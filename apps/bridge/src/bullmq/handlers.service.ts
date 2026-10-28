@@ -1,3 +1,4 @@
+import { parsePluginSagaName } from '@hydrahost/plugin-sdk';
 import { Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 
@@ -5,7 +6,7 @@ import { getErrorMessage } from '../common/error-utils';
 
 import { isRecord } from '@repo/utils';
 
-import { AgentNotConnected, AgentNotResponsive } from '../agent/dispatch/grpc.exceptions';
+import { AgentNotConnected, AgentNotResponsive } from '@repo/agent-channel-server';
 import { ContextLogger } from '../logger/logger.service';
 import {
   AGENT_WAIT_STEP_NAME,
@@ -26,6 +27,7 @@ import {
   HANDOFF_REDELAY_ESCALATION,
   JOB_NAME,
   LOCK_LOST_REDELAY_SECONDS,
+  UnknownSagaWorkflow,
 } from './bullmq.types';
 import {
   calculateLockWaitTtlSeconds,
@@ -45,8 +47,11 @@ export interface ProcessableJob<T = unknown> {
   id: string | null;
   name: string;
   data: T;
+  // bullmq stamps the producer's clock at add time
+  timestamp?: number;
   // Stamped by BullmqProcessorService.process from the opened envelope; absent before processing.
   isBridgeLocal?: boolean;
+  createdAtMs?: number;
   queue: { name: string; opts?: unknown };
   scripts: {
     moveToDelayed(
@@ -195,6 +200,7 @@ export class BullmqProcessorService {
     const mutableJob = job as ProcessableJob<unknown> & { data: unknown };
     mutableJob.data = payload;
     mutableJob.isBridgeLocal = isBridgeLocal;
+    mutableJob.createdAtMs = createdAtMs;
     if (!isRecord(payload)) {
       const tag = payload === null ? 'null' : Array.isArray(payload) ? 'array' : typeof payload;
       throw new TypeError(`Expected a plain object but received ${tag}`);
@@ -276,6 +282,19 @@ export class BullmqProcessorService {
           isBridgeLocal,
         );
         throw new CrossBridgeHandoff(`lock recovery: ${reason}`);
+      }
+      if (error instanceof UnknownSagaWorkflow && parsePluginSagaName(error.sagaName) !== null) {
+        const reason =
+          `saga '${error.sagaName}' is not registered on this bridge; ` +
+          'enable its plugin on every bridge of the zone (BRIDGE_PLUGIN_<ID>_ENABLED)';
+        await this.notifySafely(
+          this.planEvent(dispatchJob, reason, {
+            error_code: 'saga_not_registered',
+            retryable: false,
+            saga: error.sagaName,
+          }),
+          planIdForLog,
+        );
       }
       await this.logger.error(
         `Job handler failed: name=${dispatchJob.name} id=${dispatchJob.id ?? ''}: ${getErrorMessage(error)}`,
@@ -371,13 +390,18 @@ export class BullmqProcessorService {
     };
   }
 
-  private planEvent(job: ProcessableJob<Record<string, unknown>>, error: string): StepTransitionEvent {
+  private planEvent(
+    job: ProcessableJob<Record<string, unknown>>,
+    error: string,
+    result?: Record<string, unknown>,
+  ): StepTransitionEvent {
     return {
       planId: String(job.data.plan_id ?? ''),
       stepName: '__plan__',
       status: JobStatus.FAILED,
       deviceId: this.deviceIdFromJob(job),
       error,
+      ...(result === undefined ? {} : { result }),
       metadata: this.metadataFromJob(job),
     };
   }

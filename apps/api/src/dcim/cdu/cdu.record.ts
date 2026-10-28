@@ -1,21 +1,26 @@
 import { NotFoundException } from '@nestjs/common';
-import { createActiveRecord } from '@repo/active-record';
+import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import type { CdusQuery, UpdateCduRequest } from '@repo/api-client';
-import { Airflow, CduPowerStatus, DeviceRole, DeviceStatus, Prisma } from '@repo/database';
+import { Airflow, CduPowerStatus, DeviceRole, DeviceStatus, Prisma, TagObjectType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
-import { DeviceSpecColumnsSchema } from '@repo/device-domain';
-import { sanitizeNickname } from 'src/common/sanitize-nickname.util';
+import {
+  deviceCoreInclude,
+  DeviceCoreRowSchema,
+  deviceListPaginationConfig,
+  deviceListWhere,
+  DeviceSpecColumnsSchema,
+} from '@repo/device-domain';
+import { taggedWhereClause } from '@repo/tags';
+import { buildDeviceCorePatch } from 'src/common/device-core-patch.util';
 import { z } from 'zod';
-import { cduPaginationConfig } from './cdu.pagination';
 
 const cduAggregateInclude = {
   cdu: true,
-  supplier: { select: { id: true, name: true } },
-  zone: { select: { name: true, region: { select: { name: true } } } },
+  ...deviceCoreInclude,
 } satisfies Prisma.DeviceInclude;
 
-export const CduPersistenceSchema = DeviceSpecColumnsSchema.extend({
+export const CduPersistenceSchema = DeviceSpecColumnsSchema.merge(DeviceCoreRowSchema).extend({
   cdu: z.object({
     id: z.string(),
     coolantType: z.string().nullable(),
@@ -24,7 +29,6 @@ export const CduPersistenceSchema = DeviceSpecColumnsSchema.extend({
     airflow: z.nativeEnum(Airflow),
     powerStatus: z.nativeEnum(CduPowerStatus).nullable(),
   }),
-  supplier: z.object({ id: z.string(), name: z.string() }).nullable(),
 });
 
 type _RawCduAggregate = Prisma.DeviceGetPayload<{ include: typeof cduAggregateInclude }>;
@@ -61,15 +65,16 @@ export class CduRecord extends createActiveRecord(CduPersistenceSchema, 'device'
 
   static async listPaginated(query: CdusQuery): Promise<PaginatedResult<CduAggregate>> {
     this.requireAction('read');
-    const where: Prisma.DeviceWhereInput = {};
-    if (query.zoneId) where.zoneId = query.zoneId;
-    if (query.decommissioned) where.deletedAt = { not: null };
-    else where.status = DeviceStatus.ACTIVE;
+    const where: Prisma.DeviceWhereInput = {
+      ...deviceListWhere(query),
+      ...(await taggedWhereClause(ActiveRecordRegistry.client, TagObjectType.DEVICE, query.tagId)),
+      ...(query.decommissioned ? { deletedAt: { not: null } } : {}),
+    };
 
     return paginateQuery<CduAggregate>(
       this._paginationDelegate<CduAggregate>({ includeDeleted: query.decommissioned ?? false }),
       query,
-      cduPaginationConfig,
+      deviceListPaginationConfig,
       { where },
     );
   }
@@ -90,10 +95,7 @@ export class CduRecord extends createActiveRecord(CduPersistenceSchema, 'device'
   }
 
   private applyPatch(input: UpdateCduRequest): void {
-    const devicePatch: { nickname?: string | null } = {};
-    if (input.nickname !== undefined) {
-      devicePatch.nickname = input.nickname === null ? null : sanitizeNickname(input.nickname).trim() || null;
-    }
+    const devicePatch = buildDeviceCorePatch(input);
 
     const cduPatch: {
       coolantType?: string | null;

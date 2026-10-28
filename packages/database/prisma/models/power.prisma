@@ -31,6 +31,8 @@ model PowerPort {
   device   Device @relation(fields: [deviceId], references: [id])
   deviceId String
 
+  powerOutlets PowerOutlet[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -48,9 +50,14 @@ model PowerOutlet {
   device   Device @relation(fields: [deviceId], references: [id])
   deviceId String
 
+  // The inlet that feeds this outlet; must sit on the same device (NetBox `PowerOutlet.power_port`).
+  powerPort   PowerPort? @relation(fields: [powerPortId], references: [id], onDelete: SetNull)
+  powerPortId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([deviceId, name])
   @@index([deviceId])
+  @@index([powerPortId])
 }

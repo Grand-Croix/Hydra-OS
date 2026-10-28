@@ -1,4 +1,5 @@
-import { CreateVlanRequest, UpdateVlanRequest, Vlan } from '@repo/api-client';
+import { CreateVlanRequest, UpdateVlanRequest } from '@repo/api-client';
+import { VlanState } from '../shared/ipam.types';
 
 interface VlanChangeSet {
   name: boolean;
@@ -6,6 +7,9 @@ interface VlanChangeSet {
   description: boolean;
   status: boolean;
   vrfId: boolean;
+  zoneId: boolean;
+  vlanGroupId: boolean;
+  role: boolean;
 }
 
 interface VlanUniquenessProbe {
@@ -14,12 +18,12 @@ interface VlanUniquenessProbe {
 }
 
 export class VlanEntity {
-  private _vlan: Vlan;
+  private _vlan: VlanState;
   private _changes: VlanChangeSet;
   private _isNew: boolean;
   private _isArchived: boolean;
 
-  private constructor(vlan: Vlan, isNew: boolean) {
+  private constructor(vlan: VlanState, isNew: boolean) {
     this._vlan = vlan;
     this._isNew = isNew;
     this._isArchived = false;
@@ -29,6 +33,9 @@ export class VlanEntity {
       description: false,
       status: false,
       vrfId: false,
+      zoneId: false,
+      vlanGroupId: false,
+      role: false,
     };
   }
 
@@ -40,8 +47,11 @@ export class VlanEntity {
         vid: input.vid,
         description: input.description ?? null,
         status: input.status ?? 'ACTIVE',
+        role: input.role ?? null,
         organizationId,
         vrfId: input.vrfId ?? null,
+        zoneId: input.zoneId ?? null,
+        vlanGroupId: input.vlanGroupId ?? null,
         createdAt: new Date(0),
         updatedAt: new Date(0),
         deletedAt: null,
@@ -50,11 +60,11 @@ export class VlanEntity {
     );
   }
 
-  static restore(vlan: Vlan): VlanEntity {
+  static restore(vlan: VlanState): VlanEntity {
     return new VlanEntity(vlan, false);
   }
 
-  get state(): Vlan {
+  get state(): VlanState {
     return this._vlan;
   }
 
@@ -68,10 +78,6 @@ export class VlanEntity {
 
   get isArchived(): boolean {
     return this._isArchived;
-  }
-
-  get shouldValidateVrf(): boolean {
-    return this._vlan.vrfId !== null;
   }
 
   get shouldCheckUniqueness(): boolean {
@@ -112,6 +118,18 @@ export class VlanEntity {
     if (input.vrfId !== undefined) {
       this._vlan.vrfId = input.vrfId ?? null;
       this._changes.vrfId = true;
+    }
+    if (input.zoneId !== undefined) {
+      this._vlan.zoneId = input.zoneId;
+      this._changes.zoneId = true;
+    }
+    if (input.vlanGroupId !== undefined) {
+      this._vlan.vlanGroupId = input.vlanGroupId;
+      this._changes.vlanGroupId = true;
+    }
+    if (input.role !== undefined) {
+      this._vlan.role = input.role;
+      this._changes.role = true;
     }
   }
 

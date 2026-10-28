@@ -1,125 +1,75 @@
-import type { LifecycleJobEvent, LifecycleJobEventsResponse } from '@repo/api-client';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { LifecycleJobEvent } from '@repo/api-client';
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
 
-import { OPEN_JOB_POLL_MS } from '../../hooks/poll-intervals';
-import type { DiagnosticsApi } from '../../hooks/use-diagnostics-api';
-import { fakeDiagnosticsApi, renderWithDiagnostics } from '../../test/diagnostics-harness';
-import { JobStepsPane, recoveryNotes } from '../job-steps-pane';
-
-const jobEvents = vi.fn<DiagnosticsApi['jobEvents']>();
-const gate = { canView: true };
-
-const api = () =>
-  fakeDiagnosticsApi({
-    jobEvents,
-    gates: { isLoading: false, can: (name) => (name === 'jobs.view' ? gate.canView : true) },
-  });
+import { foldJobTimeline, type JobTimelineState } from '../../hooks/saga-timeline';
+import {
+  JOB_EVENTS_UNAVAILABLE_MESSAGE,
+  JobStepsPane,
+  NO_JOB_EVENTS_ACCESS_MESSAGE,
+  RECORDED_SAGAS_NOTE,
+} from '../job-steps-pane';
 
 const event = (over: Partial<LifecycleJobEvent> = {}): LifecycleJobEvent => ({
   id: 'e-1',
   sagaName: 'provision',
   stepName: 'set_boot_order',
   operation: null,
-  eventType: 'job_completed',
+  eventType: 'stage_changed',
   status: 'complete',
   result: null,
   error: null,
   attempt: 0,
+  deadlineAtMs: null,
+  warning: null,
   occurredAt: '2026-09-16T12:00:00.000Z',
   recordedAt: '2026-09-16T12:00:00.000Z',
   origin: 'bridge',
   ...over,
 });
 
-const page = (data: LifecycleJobEvent[]): LifecycleJobEventsResponse => ({
-  data,
-  meta: { truncated: false, cap: 500 },
-});
-
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  jobEvents.mockReset();
-  gate.canView = true;
-});
-
-describe('recoveryNotes', () => {
-  it('reports the highest retry per step once', () => {
-    const notes = recoveryNotes([
-      event({ id: 'a', stepName: 'power_cycle', attempt: 1, status: 'failed' }),
-      event({ id: 'b', stepName: 'power_cycle', attempt: 2 }),
-    ]);
-    expect(notes).toEqual(['The bridge retried power_cycle 2 times.']);
-  });
-
-  it('names a retried step by its label when the event carries one', () => {
-    const notes = recoveryNotes([
-      event({ id: 'a', stepName: 'disable_os_boot', operation: 'Disable OS boot options', attempt: 1 }),
-    ]);
-    expect(notes).toEqual(['The bridge retried Disable OS boot options 1 time.']);
-  });
-
-  it('names hub-stamped failures and the ipxe give-up', () => {
-    const notes = recoveryNotes([
-      event({
-        id: 'a',
-        stepName: 'power_watchdog',
-        eventType: 'power_watchdog',
-        status: 'failed',
-        origin: 'hub',
-        error: 'power saga deadline exceeded',
-      }),
-      event({
-        id: 'b',
-        stepName: 'ipxe_chainload',
-        eventType: 'job_failed',
-        status: 'failed',
-        error: 'gave up after 5 attempts',
-      }),
-    ]);
-    expect(notes).toEqual([
-      'The hub power watchdog failed the job: power saga deadline exceeded.',
-      'iPXE gave up chainloading: gave up after 5 attempts.',
-    ]);
-  });
+const ready = (events: LifecycleJobEvent[]): JobTimelineState => ({
+  kind: 'ready',
+  timeline: foldJobTimeline(events, 'completed'),
+  eventCount: events.length,
+  truncated: false,
+  cap: 500,
 });
 
 describe('JobStepsPane', () => {
-  it('does not query and shows the access message without the history gate', () => {
-    gate.canView = false;
-    renderWithDiagnostics(<JobStepsPane jobId="job-1" inFlight={false} />, api());
-    expect(screen.getByText('You do not have access to job events.')).toBeInTheDocument();
-    expect(jobEvents).not.toHaveBeenCalled();
+  it('shows the access message for a viewer without the history gate', () => {
+    render(<JobStepsPane state={{ kind: 'forbidden' }} />);
+    expect(screen.getByText(NO_JOB_EVENTS_ACCESS_MESSAGE)).toBeInTheDocument();
   });
 
-  it('shows the recorded-sagas note when a job has no step events', async () => {
-    jobEvents.mockResolvedValue(page([]));
-    renderWithDiagnostics(<JobStepsPane jobId="job-1" inFlight={false} />, api());
-    expect(await screen.findByText(/No step events were recorded for this job\./)).toBeInTheDocument();
-    expect(jobEvents).toHaveBeenCalledWith('job-1');
+  it('shows a skeleton while the events load', () => {
+    const { container } = render(<JobStepsPane state={{ kind: 'loading' }} />);
+    expect(container.firstElementChild).toHaveClass('h-40');
   });
 
-  it('lists recovery notes above the timeline', async () => {
-    jobEvents.mockResolvedValue(page([event({ id: 'a', stepName: 'power_cycle', attempt: 2 })]));
-    renderWithDiagnostics(<JobStepsPane jobId="job-1" inFlight={false} />, api());
-    expect(await screen.findByText('The bridge retried power_cycle 2 times.')).toBeInTheDocument();
+  it('states a failed load in an alert', () => {
+    render(<JobStepsPane state={{ kind: 'error' }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent(JOB_EVENTS_UNAVAILABLE_MESSAGE);
   });
 
-  it('tells a forbidden viewer so instead of showing the generic failure', async () => {
-    jobEvents.mockRejectedValue(Object.assign(new Error('forbidden'), { status: 403 }));
-    renderWithDiagnostics(<JobStepsPane jobId="job-1" inFlight={false} />, api());
-    expect(await screen.findByText('You do not have access to job events.')).toBeInTheDocument();
+  it('shows the recorded-sagas note when a job has no step events', () => {
+    render(<JobStepsPane state={ready([])} />);
+    expect(screen.getByText(/No step events were recorded for this job\./)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(RECORDED_SAGAS_NOTE.slice(0, 40)))).toBeInTheDocument();
   });
 
-  it('polls an in-flight job at the open job interval', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    jobEvents.mockResolvedValue(page([]));
-    renderWithDiagnostics(<JobStepsPane jobId="job-1" inFlight />, api());
-    await screen.findByText(/No step events were recorded for this job\./);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(OPEN_JOB_POLL_MS);
-    });
-    await waitFor(() => expect(jobEvents).toHaveBeenCalledTimes(2));
+  it('counts enrichment jobs among the sagas that record steps', () => {
+    expect(RECORDED_SAGAS_NOTE).toMatch(/enrichment jobs/);
+  });
+
+  it('lets the caller replace the note that follows the no-events sentence', () => {
+    render(<JobStepsPane state={ready([])} emptyNote="The bridge has not started this attempt yet." />);
+    expect(screen.getByText(/The bridge has not started this attempt yet\./)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(RECORDED_SAGAS_NOTE.slice(0, 40)))).not.toBeInTheDocument();
+  });
+
+  it('renders the timeline once the events are ready', () => {
+    render(<JobStepsPane state={ready([event()])} />);
+    expect(screen.getByText('set_boot_order')).toBeInTheDocument();
   });
 });

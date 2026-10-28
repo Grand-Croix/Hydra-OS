@@ -62,19 +62,42 @@ describe('diagnosticsKeys', () => {
     expect(diagnosticsKeys.deviceJobs('dev-1')).toEqual(['device-jobs', 'dev-1']);
   });
 
+  it('spells the zone keys with the zone id second', () => {
+    expect(diagnosticsKeys.zoneReadiness('zone-1')).toEqual(['zone-boot-readiness', 'zone-1']);
+    expect(diagnosticsKeys.zoneBootTrail('zone-1', { macs: 'aa' })).toEqual([
+      'zone-boot-trail',
+      'zone-1',
+      { macs: 'aa' },
+    ]);
+  });
+
   it('carries the scope and query on the list keys', () => {
     expect(diagnosticsKeys.jobs({ deviceId: 'dev-1' }, { page: 2 })).toEqual([
       'lifecycle-jobs',
       { deviceId: 'dev-1' },
       { page: 2 },
     ]);
+    expect(diagnosticsKeys.jobs({ zoneId: 'zone-1' }, { page: 1 })).toEqual([
+      'lifecycle-jobs',
+      { zoneId: 'zone-1' },
+      { page: 1 },
+    ]);
     expect(diagnosticsKeys.healthChecks('dev-1', { page: 1 })).toEqual(['device-health-checks', 'dev-1', { page: 1 }]);
+  });
+
+  it('makes the zone attempts key a prefix of every jobs page for that zone', () => {
+    const prefix = diagnosticsKeys.zoneAttempts('zone-1');
+    const page = diagnosticsKeys.jobs({ zoneId: 'zone-1' }, { page: 3, pageSize: 20 });
+    expect(page.slice(0, prefix.length)).toEqual([...prefix]);
+    expect(prefix).not.toEqual(diagnosticsKeys.zoneAttempts('zone-2'));
   });
 
   it('gives every key family a distinct prefix', () => {
     const prefixes = [
       diagnosticsKeys.bootTrail('x')[0],
       diagnosticsKeys.bootReadiness('x')[0],
+      diagnosticsKeys.zoneReadiness('x')[0],
+      diagnosticsKeys.zoneBootTrail('x', {})[0],
       diagnosticsKeys.health('x')[0],
       diagnosticsKeys.healthChecks('x', {})[0],
       diagnosticsKeys.deviceTokens('x')[0],

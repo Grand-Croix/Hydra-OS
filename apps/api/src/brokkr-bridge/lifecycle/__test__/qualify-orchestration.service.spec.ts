@@ -1,11 +1,13 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
-import { ServerLifecycleStatus } from '@repo/database';
+import { ServerLifecycleStatus, TeeCapability } from '@repo/database';
+import { PHONE_HOME_OPERATION } from '@repo/lifecycle';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { BridgeCommissioningService } from '../commissioning.service';
 import { BridgeDeprovisionService } from '../deprovision.service';
 import { LifecyclePreparationService } from '../lifecycle-preparation.service';
-import { BridgeCommissioningService } from '../commissioning.service';
 import { QualifyOrchestrationService } from '../qualify-orchestration.service';
 
 const DEVICE_ID = '550e8400-e29b-41d4-a716-446655440099';
@@ -26,6 +28,8 @@ describe('QualifyOrchestrationService', () => {
   let enqueueQualifyProvision: Mock;
   let prepareForDeprovision: Mock;
   let deprovisionDevice: Mock;
+  let jobFindUnique: Mock;
+  let configGet: Mock;
 
   beforeEach(async () => {
     qualifyLookup = vi.fn();
@@ -40,6 +44,8 @@ describe('QualifyOrchestrationService', () => {
     enqueueQualifyProvision = vi.fn().mockResolvedValue(undefined);
     prepareForDeprovision = vi.fn().mockResolvedValue(undefined);
     deprovisionDevice = vi.fn().mockResolvedValue({ success: true });
+    jobFindUnique = vi.fn().mockResolvedValue(null);
+    configGet = vi.fn().mockReturnValue(undefined);
 
     const prisma = {
       device: {
@@ -51,6 +57,7 @@ describe('QualifyOrchestrationService', () => {
       },
       server: { createMany: serverCreateMany, updateMany: serverUpdateMany },
       deployment: { updateMany: deploymentUpdateMany },
+      job: { findUnique: jobFindUnique },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -60,6 +67,7 @@ describe('QualifyOrchestrationService', () => {
         { provide: BridgeDeprovisionService, useValue: { deprovisionDevice } },
         { provide: BridgeCommissioningService, useValue: { enqueueQualifyProvision } },
         { provide: LifecyclePreparationService, useValue: { prepareForDeprovision } },
+        { provide: ConfigService, useValue: { get: configGet } },
         { provide: REDIS_CLIENT, useValue: { eval: redisEval, get: redisGet } },
         {
           provide: `LoggerService${QualifyOrchestrationService.name}`,
@@ -117,7 +125,51 @@ describe('QualifyOrchestrationService', () => {
         data: { zoneId: ZONE_PREFIX },
       });
       expect(enqueueQualifyProvision).toHaveBeenCalledOnce();
-      expect(enqueueQualifyProvision).toHaveBeenCalledWith(DEVICE_ID, expect.any(String), null);
+      expect(enqueueQualifyProvision).toHaveBeenCalledWith(DEVICE_ID, expect.any(String));
+    });
+
+    it('copies the Commission job live OS onto the server row it creates', async () => {
+      qualifyLookup.mockResolvedValueOnce({ id: DEVICE_ID });
+      jobFindUnique.mockResolvedValueOnce({
+        job: { zoneId: ZONE_PREFIX, bmcMacAddress: 'aa:bb:cc:dd:ee:ff', bmcIp: null, liveLayerId: 'layer-light' },
+      });
+
+      await service.handleDiscoveryCompleteForCommission(DEVICE_ID, ZONE_PREFIX, JOB_ID, null);
+
+      expect(serverCreateMany).toHaveBeenCalledWith({
+        data: { deviceId: DEVICE_ID, lifecycleStatus: ServerLifecycleStatus.PROVISIONING, liveLayerId: 'layer-light' },
+        skipDuplicates: true,
+      });
+    });
+
+    it('writes the discovered server fields in the create claim', async () => {
+      qualifyLookup.mockResolvedValueOnce({ id: DEVICE_ID });
+      serverUpdateMany.mockResolvedValueOnce({ count: 0 });
+      serverCreateMany.mockResolvedValueOnce({ count: 1 });
+      const discovered = { storageLayouts: { configs: [], default: {} }, teeCapable: TeeCapability.FALSE };
+
+      await service.handleDiscoveryCompleteForCommission(DEVICE_ID, ZONE_PREFIX, JOB_ID, discovered);
+
+      expect(serverCreateMany).toHaveBeenCalledWith({
+        data: { deviceId: DEVICE_ID, lifecycleStatus: ServerLifecycleStatus.PROVISIONING, ...discovered },
+        skipDuplicates: true,
+      });
+      expect(enqueueQualifyProvision).toHaveBeenCalledWith(DEVICE_ID, expect.any(String));
+    });
+
+    it('re-claims a FAILED row without rewriting the discovered fields', async () => {
+      qualifyLookup.mockResolvedValueOnce({ id: DEVICE_ID });
+      serverUpdateMany.mockResolvedValueOnce({ count: 1 });
+
+      await service.handleDiscoveryCompleteForCommission(DEVICE_ID, ZONE_PREFIX, JOB_ID, {
+        teeCapable: TeeCapability.TRUE,
+      });
+
+      expect(serverUpdateMany).toHaveBeenCalledWith({
+        where: { deviceId: DEVICE_ID, lifecycleStatus: ServerLifecycleStatus.FAILED },
+        data: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING },
+      });
+      expect(serverCreateMany).not.toHaveBeenCalled();
     });
 
     it('re-claims a FAILED Server row on retry and enqueues qualify (no createMany)', async () => {
@@ -193,6 +245,35 @@ describe('QualifyOrchestrationService', () => {
 
       expect(prepareForDeprovision).toHaveBeenCalledWith(DEVICE_ID, expect.any(String));
       expect(deprovisionDevice).toHaveBeenCalledWith(DEVICE_ID, expect.any(String));
+    });
+
+    it('completes the phone_home step only from running and does NOT deprovision when the sweep already failed it', async () => {
+      qualifyLookup.mockResolvedValue({ id: DEVICE_ID });
+      findUnique
+        .mockResolvedValueOnce({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } })
+        .mockResolvedValue({ lastJobId: JOB_ID, zoneId: ZONE_PREFIX });
+      redisEval.mockResolvedValueOnce(0);
+
+      await service.handleDeviceProvisioned(DEVICE_ID);
+
+      const [, , , stepName, , status, , , , onlyFrom]: string[] = redisEval.mock.calls[0];
+      expect(stepName).toBe('phone_home');
+      expect(status).toBe('complete');
+      expect(onlyFrom).toBe('running');
+      expect(prepareForDeprovision).not.toHaveBeenCalled();
+      expect(deprovisionDevice).not.toHaveBeenCalled();
+    });
+
+    it('still deprovisions when the phone_home step update throws', async () => {
+      qualifyLookup.mockResolvedValue({ id: DEVICE_ID });
+      findUnique
+        .mockResolvedValueOnce({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } })
+        .mockResolvedValue({ lastJobId: JOB_ID, zoneId: ZONE_PREFIX });
+      redisEval.mockRejectedValueOnce(new Error('redis down'));
+
+      await service.handleDeviceProvisioned(DEVICE_ID);
+
+      expect(prepareForDeprovision).toHaveBeenCalledWith(DEVICE_ID, expect.any(String));
     });
 
     it('does NOT deprovision when lifecycle is INVENTORY (done device re-PXE)', async () => {
@@ -275,6 +356,115 @@ describe('QualifyOrchestrationService', () => {
     });
   });
 
+  describe('setPhoneHomeRunning', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-09-23T21:20:35.000Z'));
+    });
+
+    afterEach(() => vi.useRealTimers());
+
+    it('appends a running phone_home step carrying a 30 minute deadline by default', async () => {
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+
+      await expect(service.setPhoneHomeRunning(DEVICE_ID, JOB_ID)).resolves.toBe(true);
+
+      expect(redisEval).toHaveBeenCalledOnce();
+      const [, , key, stepName, operation, status, , result, , onlyFrom]: string[] = redisEval.mock.calls[0];
+      expect(key).toBe(`${ZONE_PREFIX}:bridge:jobs:plan:${JOB_ID}`);
+      expect(stepName).toBe('phone_home');
+      expect(operation).toBe(PHONE_HOME_OPERATION);
+      expect(status).toBe('running');
+      expect(JSON.parse(result)).toEqual({ deadline_at_ms: Date.now() + 1_800_000, budget_ms: 1_800_000 });
+      expect(onlyFrom).toBe('absent');
+    });
+
+    it('resolves false when the plan already carries a phone_home step', async () => {
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+      redisEval.mockResolvedValueOnce(0);
+
+      await expect(service.setPhoneHomeRunning(DEVICE_ID, JOB_ID)).resolves.toBe(false);
+    });
+
+    it('swallows a redis failure so the provision completion still settles', async () => {
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+      redisEval.mockRejectedValueOnce(new Error('redis down'));
+
+      await expect(service.setPhoneHomeRunning(DEVICE_ID, JOB_ID)).resolves.toBe(true);
+    });
+
+    it('takes the budget from QUALIFY_PHONE_HOME_WAIT_SECONDS', async () => {
+      configGet.mockImplementation((name: string) => (name === 'QUALIFY_PHONE_HOME_WAIT_SECONDS' ? '60' : undefined));
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+
+      await service.setPhoneHomeRunning(DEVICE_ID, JOB_ID);
+
+      const result: string = redisEval.mock.calls[0][7];
+      expect(JSON.parse(result)).toEqual({ deadline_at_ms: Date.now() + 60_000, budget_ms: 60_000 });
+    });
+
+    it('falls back to the default budget when the env value is not a positive number', async () => {
+      configGet.mockImplementation((name: string) => (name === 'QUALIFY_PHONE_HOME_WAIT_SECONDS' ? 'soon' : undefined));
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+
+      await service.setPhoneHomeRunning(DEVICE_ID, JOB_ID);
+
+      const result: string = redisEval.mock.calls[0][7];
+      expect(JSON.parse(result).budget_ms).toBe(1_800_000);
+    });
+  });
+
+  describe('setPhoneHomeFailed', () => {
+    it('marks the phone_home step failed with the reason as its error text', async () => {
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+      const reason = 'ONB-02 The installed OS never phoned home within 30m 0s';
+
+      await expect(service.setPhoneHomeFailed(DEVICE_ID, JOB_ID, reason)).resolves.toBe(true);
+
+      const [, , , stepName, , status, , result, error, onlyFrom]: string[] = redisEval.mock.calls[0];
+      expect(stepName).toBe('phone_home');
+      expect(status).toBe('failed');
+      expect(result).toBe('');
+      expect(error).toBe(reason);
+      expect(onlyFrom).toBe('running');
+    });
+
+    it('writes the structured failure into the step result when the caller hands one over', async () => {
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+      const failure = {
+        deadline_at_ms: 1_000,
+        budget_ms: 1_800_000,
+        reason: { code: 'ONB-02', stage: null, detail: 'The installed OS never phoned home within 30m 0s' },
+      };
+
+      await expect(service.setPhoneHomeFailed(DEVICE_ID, JOB_ID, 'ONB-02 expired', failure)).resolves.toBe(true);
+
+      const [, , , , , , , result]: string[] = redisEval.mock.calls[0];
+      expect(JSON.parse(result)).toEqual(failure);
+    });
+
+    it('resolves false when the step already left running', async () => {
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+      redisEval.mockResolvedValueOnce(0);
+
+      await expect(service.setPhoneHomeFailed(DEVICE_ID, JOB_ID, 'ONB-02 expired')).resolves.toBe(false);
+    });
+
+    it('resolves true when the plan is gone', async () => {
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+      redisEval.mockResolvedValueOnce(null);
+
+      await expect(service.setPhoneHomeFailed(DEVICE_ID, JOB_ID, 'ONB-02 expired')).resolves.toBe(true);
+    });
+
+    it('propagates a redis failure so the sweeper retries on its next tick', async () => {
+      findUnique.mockResolvedValueOnce({ zoneId: ZONE_PREFIX });
+      redisEval.mockRejectedValueOnce(new Error('redis down'));
+
+      await expect(service.setPhoneHomeFailed(DEVICE_ID, JOB_ID, 'ONB-02 expired')).rejects.toThrow('redis down');
+    });
+  });
+
   describe('promoteQualifyDevice', () => {
     it('promotes (Server -> INVENTORY) when lifecycle is DEPROVISIONING', async () => {
       qualifyLookup.mockResolvedValue({ id: DEVICE_ID });
@@ -288,6 +478,29 @@ describe('QualifyOrchestrationService', () => {
 
       await service.promoteQualifyDevice(DEVICE_ID);
 
+      expect(update).toHaveBeenCalledWith({
+        where: { id: DEVICE_ID },
+        data: {
+          lastJobId: JOB_ID,
+          server: { update: { lifecycleStatus: ServerLifecycleStatus.INVENTORY } },
+        },
+      });
+    });
+
+    it('keeps the promotion when the step annotation cannot be written', async () => {
+      qualifyLookup.mockResolvedValue({ id: DEVICE_ID });
+      findUnique
+        .mockResolvedValueOnce({
+          id: DEVICE_ID,
+          lastJobId: JOB_ID,
+          server: { lifecycleStatus: ServerLifecycleStatus.DEPROVISIONING },
+        })
+        .mockResolvedValue({ zoneId: ZONE_PREFIX });
+      redisEval.mockRejectedValue(new Error('redis down'));
+
+      await service.promoteQualifyDevice(DEVICE_ID);
+
+      expect(update).toHaveBeenCalledTimes(1);
       expect(update).toHaveBeenCalledWith({
         where: { id: DEVICE_ID },
         data: {

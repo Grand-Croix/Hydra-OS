@@ -2,13 +2,17 @@ import { createActiveRecord, type SaveOptions } from '@repo/active-record';
 import {
   toZoneAddress,
   ZoneAddressPersistenceSchema,
+  type ColocationZone,
   type CreateZoneRequest,
   type Zone,
   type ZoneAddressPersistence,
   type ZoneBridge,
   type ZoneListItem,
 } from '@repo/api-client';
+import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
+import { paginateQuery } from '@repo/database/pagination';
 import { z } from 'zod';
+import { colocationZonesPaginationConfig } from './colocation-zones.pagination';
 
 const ZonePersistenceSchema = z.object({
   id: z.string(),
@@ -16,11 +20,33 @@ const ZonePersistenceSchema = z.object({
   internalName: z.string().nullable(),
   name: z.string(),
   organizationId: z.string(),
+  regionId: z.string().nullable().optional(),
+  colocationId: z.string().nullable().optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
   deletedAt: z.date().nullable(),
   addresses: z.array(ZoneAddressPersistenceSchema).optional(),
-  _count: z.object({ contacts: z.number() }).optional(),
+  _count: z.object({ contacts: z.number(), devices: z.number().optional(), racks: z.number().optional() }).optional(),
+});
+
+export interface ZoneListFilter {
+  regionId?: string;
+  colocationId?: string;
+}
+
+const liveDeviceAndRackCounts = { devices: { where: { deletedAt: null } }, racks: true } as const;
+
+const ColocationZoneRowSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  createdAt: z.date(),
+  _count: z.object({ devices: z.number(), racks: z.number() }),
+});
+
+const ZoneGroupCountRowSchema = z.object({
+  regionId: z.string().nullable().optional(),
+  colocationId: z.string().nullable().optional(),
+  _count: z.object({ _all: z.number() }),
 });
 
 export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone', {
@@ -29,19 +55,71 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
     read: 'zone:read',
     create: 'zone:create',
     rename: 'zone:update',
+    relocate: 'zone:update',
     delete: 'zone:delete',
   },
 }) {
-  static findAllActive(): Promise<ZoneRecord[]> {
+  static findAllActive(filter: ZoneListFilter = {}): Promise<ZoneRecord[]> {
     this.requireAction('read');
     return this.findMany({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        ...(filter.regionId ? { regionId: filter.regionId } : {}),
+        ...(filter.colocationId ? { colocationId: filter.colocationId } : {}),
+      },
       include: {
         addresses: { where: { deletedAt: null } },
-        _count: { select: { contacts: { where: { deletedAt: null } } } },
+        _count: { select: { contacts: { where: { deletedAt: null } }, ...liveDeviceAndRackCounts } },
       },
       orderBy: { name: 'asc' },
     });
+  }
+
+  static countByRegionIds(regionIds: string[]): Promise<Map<string, number>> {
+    return this.countGroupedBy('regionId', regionIds);
+  }
+
+  static countByColocationIds(colocationIds: string[]): Promise<Map<string, number>> {
+    return this.countGroupedBy('colocationId', colocationIds);
+  }
+
+  // Tenant-visible live zones per parent; the org pin comes from `_delegate()`.
+  private static async countGroupedBy(field: 'regionId' | 'colocationId', ids: string[]): Promise<Map<string, number>> {
+    this.requireAction('read');
+    if (ids.length === 0) return new Map();
+    const rows = await this._delegate().groupBy({
+      by: [field],
+      where: { [field]: { in: ids }, deletedAt: null },
+      _count: { _all: true },
+    });
+    const counts = new Map<string, number>();
+    for (const row of ZoneGroupCountRowSchema.array().parse(rows)) {
+      const key = row[field];
+      if (key) counts.set(key, row._count._all);
+    }
+    return counts;
+  }
+
+  static async listPaginatedInColocation(
+    colocationId: string,
+    query: PaginationQuery,
+  ): Promise<PaginatedResult<ColocationZone>> {
+    this.requireAction('read');
+    const page = await paginateQuery<unknown>(this._delegate(), query, colocationZonesPaginationConfig, {
+      where: { colocationId, deletedAt: null },
+      select: { id: true, name: true, createdAt: true, _count: { select: liveDeviceAndRackCounts } },
+    });
+    const rows = ColocationZoneRowSchema.array().parse(page.data);
+    return {
+      ...page,
+      data: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        deviceCount: row._count.devices,
+        rackCount: row._count.racks,
+        createdAt: row.createdAt,
+      })),
+    };
   }
 
   static findActiveById(id: string, opts?: Pick<SaveOptions, 'tx'>): Promise<ZoneRecord | null> {
@@ -77,6 +155,11 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
     return this.set({ name });
   }
 
+  setColocation(colocationId: string | null): this {
+    ZoneRecord.requireAction('relocate');
+    return this.set({ colocationId });
+  }
+
   override async delete(opts?: SaveOptions): Promise<void> {
     await this.set({ deletedAt: new Date() }).save(opts);
   }
@@ -105,6 +188,8 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
       organizationId: this.data.organizationId,
       primaryAddress: this.primaryAddress ? toZoneAddress(this.primaryAddress) : null,
       contactCount: this.data._count?.contacts ?? 0,
+      deviceCount: this.data._count?.devices ?? 0,
+      rackCount: this.data._count?.racks ?? 0,
       createdAt: this.data.createdAt,
     };
   }

@@ -1,0 +1,163 @@
+import { DeviceRole, DeviceStatus, type PrismaClient, RackFace } from '@repo/database';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  type DeviceCoreRow,
+  deviceCableCounts,
+  deviceCountsByRole,
+  deviceListWhere,
+  presentDeviceCore,
+} from '../device-core.query';
+
+const row: DeviceCoreRow = {
+  status: DeviceStatus.ACTIVE,
+  systemSerial: null,
+  serial: 'LEGACY-1',
+  assetTag: 'AT-7',
+  description: 'Feeds row 3',
+  zone: { id: 'zone-1', name: 'Andromeda', region: { id: 'region-1', name: 'US East' } },
+  supplier: { id: 'org-1', name: 'Hydra' },
+  deviceModel: { id: 'model-1', manufacturer: 'Vertiv', model: 'VP4N6037', heightU: 0 },
+  rackAssignment: { position: null, face: RackFace.FRONT, heightU: 0, rack: { id: 'rack-1', name: 'R15' } },
+  primaryIp4: null,
+  primaryIp6: null,
+  oobIp: { id: 'ip-1', address: '10.0.0.5/24', deletedAt: null, vrf: null },
+  _count: {
+    interfaces: 2,
+    consolePorts: 0,
+    consoleServerPorts: 0,
+    powerPorts: 1,
+    powerOutlets: 24,
+    frontPorts: 0,
+    rearPorts: 0,
+  },
+};
+
+describe('presentDeviceCore', () => {
+  it('nests zone, region, rack, model and supplier, and merges the cable count into counts', () => {
+    const tags = [{ id: 'tag-1', name: 'feed-a', color: null }];
+
+    expect(presentDeviceCore(row, tags, 3)).toEqual({
+      status: DeviceStatus.ACTIVE,
+      serial: 'LEGACY-1',
+      assetTag: 'AT-7',
+      description: 'Feeds row 3',
+      zone: { id: 'zone-1', name: 'Andromeda', region: { id: 'region-1', name: 'US East' } },
+      rackAssignment: { rack: { id: 'rack-1', name: 'R15' }, position: null, face: RackFace.FRONT, heightU: 0 },
+      deviceModel: { id: 'model-1', manufacturer: 'Vertiv', model: 'VP4N6037', heightU: 0 },
+      supplier: { id: 'org-1', name: 'Hydra' },
+      primaryIp4: null,
+      primaryIp6: null,
+      oobIp: { id: 'ip-1', address: '10.0.0.5/24', vrf: null, zone: null },
+      tags,
+      counts: {
+        interfaces: 2,
+        consolePorts: 0,
+        consoleServerPorts: 0,
+        powerPorts: 1,
+        powerOutlets: 24,
+        frontPorts: 0,
+        rearPorts: 0,
+        cables: 3,
+      },
+    });
+  });
+
+  it('prefers the system serial over the legacy column', () => {
+    expect(presentDeviceCore({ ...row, systemSerial: 'SYS-1' }, [], 0).serial).toBe('SYS-1');
+  });
+
+  it('returns null summaries for an unplaced device', () => {
+    const core = presentDeviceCore(
+      { ...row, zone: null, supplier: null, deviceModel: null, rackAssignment: null },
+      [],
+      0,
+    );
+
+    expect(core).toMatchObject({ zone: null, supplier: null, deviceModel: null, rackAssignment: null });
+  });
+});
+
+describe('deviceListWhere', () => {
+  it('is empty without filters', () => {
+    expect(deviceListWhere({})).toEqual({});
+  });
+
+  it('maps the FK, status and manufacturer filters', () => {
+    expect(
+      deviceListWhere({
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        manufacturer: 'vertiv',
+        status: DeviceStatus.PLANNED,
+      }),
+    ).toEqual({
+      zoneId: 'zone-1',
+      deviceModelId: 'model-1',
+      status: DeviceStatus.PLANNED,
+      deviceModel: { manufacturer: { equals: 'vertiv', mode: 'insensitive' } },
+    });
+  });
+
+  it('keeps only devices without a rack when unracked is true', () => {
+    expect(deviceListWhere({ zoneId: 'zone-1', unracked: true })).toEqual({
+      zoneId: 'zone-1',
+      rackAssignment: { is: null },
+    });
+  });
+
+  it('keeps only racked devices when unracked is false', () => {
+    expect(deviceListWhere({ unracked: false })).toEqual({ rackAssignment: { isNot: null } });
+  });
+
+  it('filters by rack', () => {
+    expect(deviceListWhere({ rackId: 'rack-1' })).toEqual({ rackAssignment: { is: { rackId: 'rack-1' } } });
+  });
+});
+
+describe('deviceCountsByRole', () => {
+  it('counts live devices per role in role order, role-less last', async () => {
+    const groupBy = vi.fn().mockResolvedValue([
+      { role: null, _count: { _all: 1 } },
+      { role: DeviceRole.PDU, _count: { _all: 4 } },
+      { role: DeviceRole.Switch, _count: { _all: 2 } },
+    ]);
+
+    const counts = await deviceCountsByRole({ device: { groupBy } } as unknown as Pick<PrismaClient, 'device'>, {
+      deviceModelId: 'model-1',
+    });
+
+    expect(groupBy).toHaveBeenCalledWith({
+      by: ['role'],
+      where: { deviceModelId: 'model-1', deletedAt: null },
+      _count: { _all: true },
+    });
+    expect(counts).toEqual([
+      { role: DeviceRole.Switch, count: 2 },
+      { role: DeviceRole.PDU, count: 4 },
+      { role: null, count: 1 },
+    ]);
+  });
+});
+
+describe('deviceCableCounts', () => {
+  it('skips the query when no devices are given', async () => {
+    const $queryRaw = vi.fn();
+
+    const counts = await deviceCableCounts({ $queryRaw } as unknown as Pick<PrismaClient, '$queryRaw'>, []);
+
+    expect(counts.size).toBe(0);
+    expect($queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('maps the bigint counts per device', async () => {
+    const $queryRaw = vi.fn().mockResolvedValue([{ deviceId: 'device-1', cables: 5n }]);
+
+    const counts = await deviceCableCounts({ $queryRaw } as unknown as Pick<PrismaClient, '$queryRaw'>, [
+      'device-1',
+      'device-2',
+    ]);
+
+    expect(counts.get('device-1')).toBe(5);
+    expect(counts.has('device-2')).toBe(false);
+  });
+});

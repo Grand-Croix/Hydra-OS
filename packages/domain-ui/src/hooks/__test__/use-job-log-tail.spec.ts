@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { diagnosticsWrapper, fakeDiagnosticsApi } from '../../test/diagnostics-harness';
-import { OPEN_JOB_POLL_MS } from '../poll-intervals';
+import { LOG_TAIL_POLL_MS } from '../poll-intervals';
 import { useJobLogTail } from '../use-job-log-tail';
 import { LOG_TAIL_DRAIN_PAGE_CAP, LOG_TAIL_PAGE_LIMIT } from '../use-paged-log-tail';
 
@@ -81,15 +81,15 @@ describe('useJobLogTail', () => {
     expect(result.current.hasMore).toBe(false);
   });
 
-  it('polls the tip at the open job interval while in flight and caught up', async () => {
+  it('polls the tip at the log tail interval while in flight and caught up', async () => {
     jobLogsPage.mockResolvedValue(page(['1'], null));
     const { result } = renderTail(true);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['1']));
 
     jobLogsPage.mockResolvedValue(page([], null));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(jobLogsPage).toHaveBeenCalledTimes(2));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(jobLogsPage).toHaveBeenCalledTimes(3));
     expect(requestedCursors()).toEqual([undefined, '1', '1']);
     expect(result.current.isTailing).toBe(true);
@@ -99,7 +99,7 @@ describe('useJobLogTail', () => {
     jobLogsPage.mockResolvedValue(page(['1'], null));
     const { result } = renderTail(false);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['1']));
-    await elapse(OPEN_JOB_POLL_MS * 2);
+    await elapse(LOG_TAIL_POLL_MS * 2);
     expect(jobLogsPage).toHaveBeenCalledTimes(1);
     expect(result.current.isTailing).toBe(false);
   });
@@ -108,7 +108,7 @@ describe('useJobLogTail', () => {
     jobLogsPage.mockResolvedValueOnce(page(['1', '2'], null)).mockResolvedValueOnce(page(['2', '3'], null));
     const { result } = renderTail(true);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['1', '2']));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['1', '2', '3']));
     expect(requestedCursors()).toEqual([undefined, '2']);
   });
@@ -132,7 +132,7 @@ describe('useJobLogTail', () => {
     expect(jobLogsPage).toHaveBeenCalledTimes(LOG_TAIL_DRAIN_PAGE_CAP);
     expect(result.current.hasMore).toBe(true);
     expect(result.current.isTailing).toBe(false);
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     expect(jobLogsPage).toHaveBeenCalledTimes(LOG_TAIL_DRAIN_PAGE_CAP);
   });
 
@@ -144,7 +144,7 @@ describe('useJobLogTail', () => {
     rerender({ flag: false });
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['1', '2']));
     expect(requestedCursors()).toEqual([undefined, '1']);
-    await elapse(OPEN_JOB_POLL_MS * 2);
+    await elapse(LOG_TAIL_POLL_MS * 2);
     expect(jobLogsPage).toHaveBeenCalledTimes(2);
     expect(result.current.isTailing).toBe(false);
   });

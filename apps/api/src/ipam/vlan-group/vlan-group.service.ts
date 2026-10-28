@@ -1,41 +1,63 @@
 import { Injectable } from '@nestjs/common';
-import { CreateVlanGroupRequest, UpdateVlanGroupRequest } from '@repo/api-client';
+import { CreateVlanGroupRequest, UpdateVlanGroupRequest, VlanGroup, VlanGroupListQuery } from '@repo/api-client';
+import { changelogSnapshot } from '@repo/utils';
 import { ContextService } from 'src/common/context/context.service';
-import { VlanGroupRepository } from './vlan-group.repository';
+import { IpamChangelogWriter } from '../changelog/changelog.writer';
+import { VlanGroupRepository, type VlanGroupWithRelations } from './vlan-group.repository';
+
+const RELATIONS = ['zone'];
+
+function toVlanGroup({ _count, ...group }: VlanGroupWithRelations): VlanGroup {
+  return { ...group, vlanCount: _count.vlans };
+}
 
 @Injectable()
 export class VlanGroupService {
   constructor(
     private readonly contextService: ContextService,
     private readonly repo: VlanGroupRepository,
+    private readonly changelog: IpamChangelogWriter,
   ) {}
 
   private get organizationId(): string {
     return this.contextService.organizationId;
   }
 
-  async list(query: { zoneId?: string }) {
+  async list(query: VlanGroupListQuery) {
     this.contextService.requirePermission('ipam', 'read');
-    return this.repo.list(query, this.organizationId);
+    const page = await this.repo.list(query, this.organizationId);
+    return { ...page, data: page.data.map(toVlanGroup) };
   }
 
   async findById(id: string) {
     this.contextService.requirePermission('ipam', 'read');
-    return this.repo.findById(id, this.organizationId);
+    return toVlanGroup(await this.repo.findById(id, this.organizationId));
   }
 
   async create(input: CreateVlanGroupRequest) {
     this.contextService.requirePermission('ipam', 'create');
-    return this.repo.create(input, this.organizationId);
+    const created = await this.repo.create(input, this.organizationId);
+    await this.changelog.record('VlanGroup', created.id, null, changelogSnapshot(created, RELATIONS));
+    return toVlanGroup(created);
   }
 
   async update(id: string, input: UpdateVlanGroupRequest) {
     this.contextService.requirePermission('ipam', 'update');
-    return this.repo.update(id, input, this.organizationId);
+    const before = await this.repo.findById(id, this.organizationId);
+    const updated = await this.repo.update(id, input, this.organizationId);
+    await this.changelog.record(
+      'VlanGroup',
+      id,
+      changelogSnapshot(before, RELATIONS),
+      changelogSnapshot(updated, RELATIONS),
+    );
+    return toVlanGroup(updated);
   }
 
   async delete(id: string) {
     this.contextService.requirePermission('ipam', 'delete');
-    return this.repo.delete(id, this.organizationId);
+    const before = await this.repo.findById(id, this.organizationId);
+    await this.repo.delete(id, this.organizationId);
+    await this.changelog.record('VlanGroup', id, changelogSnapshot(before, RELATIONS), null);
   }
 }

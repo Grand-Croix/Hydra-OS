@@ -57,10 +57,12 @@ describe('SealedEnvelopeService', () => {
   let service: SealedEnvelopeService;
   let mockConfig: { isAvailable: boolean; privateKey: Buffer | null; publicKey: Buffer | null };
   let mockRepo: { findEnrollmentByZoneId: Mock };
+  let mockLogger: { log: Mock; warn: Mock; error: Mock; debug: Mock };
 
   beforeEach(async () => {
     mockConfig = { isAvailable: true, privateKey: HUB_PRIV, publicKey: HUB_PUB };
     mockRepo = { findEnrollmentByZoneId: vi.fn().mockResolvedValue({ zoneId: ZONE_ID, zonePub: ZONE_PUB }) };
+    mockLogger = { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -69,7 +71,7 @@ describe('SealedEnvelopeService', () => {
         { provide: ZoneCryptoRepository, useValue: mockRepo },
         {
           provide: `LoggerService${SealedEnvelopeService.name}`,
-          useValue: { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+          useValue: mockLogger,
         },
       ],
     }).compile();
@@ -242,6 +244,84 @@ describe('SealedEnvelopeService', () => {
       await expect(service.isZoneEnrolled(ZONE_ID)).resolves.toBe(true);
       await expect(service.isZoneEnrolled(ZONE_ID)).resolves.toBe(true);
       expect(mockRepo.findEnrollmentByZoneId).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('sticky downgrade guard (transient enrollment-null)', () => {
+    it('stays enrolled AND fails closed when a seen-sealed zone lookup returns null (no plaintext downgrade)', async () => {
+      vi.useFakeTimers();
+      try {
+        await expect(service.isZoneEnrolled(ZONE_ID)).resolves.toBe(true);
+
+        mockRepo.findEnrollmentByZoneId.mockResolvedValue(null);
+        vi.advanceTimersByTime(31_000);
+
+        await expect(service.isZoneEnrolled(ZONE_ID)).resolves.toBe(true);
+        await expect(service.sealHubToBridge(ZONE_ID, Buffer.from('x'), hubToBridgeAad())).rejects.toBeInstanceOf(
+          SealKeyUnknownError,
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('inbound open also fails closed on a seen-sealed zone during the transient null', async () => {
+      vi.useFakeTimers();
+      try {
+        const env = makeBridgeToHubEnvelope(Buffer.from('x'));
+        await service.openBridgeToHub(env, { queueName: 'inbox' });
+
+        mockRepo.findEnrollmentByZoneId.mockResolvedValue(null);
+        vi.advanceTimersByTime(31_000);
+
+        await expect(service.isZoneEnrolled(ZONE_ID)).resolves.toBe(true);
+        await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toBeInstanceOf(SealKeyUnknownError);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('warns with the operator-greppable downgrade-guard line when a seen zone lookup returns null', async () => {
+      vi.useFakeTimers();
+      try {
+        await service.isZoneEnrolled(ZONE_ID);
+
+        mockRepo.findEnrollmentByZoneId.mockResolvedValue(null);
+        vi.advanceTimersByTime(31_000);
+        await service.isZoneEnrolled(ZONE_ID);
+
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('downgrade guard fired (reason=transient_enrollment_null)'),
+        );
+        expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining(`zone=${ZONE_ID}`));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not warn for a never-seen zone whose lookup returns null', async () => {
+      mockRepo.findEnrollmentByZoneId.mockResolvedValue(null);
+      await expect(service.isZoneEnrolled(ZONE_ID)).resolves.toBe(false);
+      expect(mockLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it('logs sealed transport ACTIVE once per zone, on the first enrollment observed', async () => {
+      vi.useFakeTimers();
+      try {
+        await service.isZoneEnrolled(ZONE_ID);
+        vi.advanceTimersByTime(31_000);
+        await service.isZoneEnrolled(ZONE_ID);
+
+        const activeLines = mockLogger.log.mock.calls.filter(([msg]) =>
+          String(msg).includes('sealed transport ACTIVE'),
+        );
+        expect(activeLines).toEqual([
+          [`zone-crypto: zone ${ZONE_ID} sealed transport ACTIVE (first enrollment observed this process)`],
+        ]);
+        expect(mockRepo.findEnrollmentByZoneId).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

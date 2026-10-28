@@ -19,6 +19,7 @@ esac'
   REDIS=/nix/store/aaaaaaaa-redis-7.2.11/bin/redis-server
   PG=/nix/store/bbbbbbbb-postgresql-16.10/bin/postgres
   PC=/nix/store/cccccccc-process-compose-1.64.1/bin/process-compose
+  NODE=/nix/store/eeeeeeee-nodejs-24.11.1/bin/node
   cat > "$TMP/proctable" <<EOF
 999101|$REDIS 127.0.0.1:20515|1|$REDIS 127.0.0.1:20515|$OWN/.devenv/state/redis
 999102|$REDIS 127.0.0.1:6379|999900|$REDIS 127.0.0.1:6379|$OWN/.devenv/state/redis
@@ -67,6 +68,13 @@ run_orphan_gate() { # <post-down>
   reaper_logging reap_orphan_builds "$1" "$OWN" "$OWN"
 }
 
+watch_orphan_rows() {
+  cat >> "$TMP/proctable" <<EOF
+999301|$NODE|1|$NODE --watch apps/bridge/dist/main.js|$OWN|999301
+999302|$NODE|999301|$NODE apps/bridge/dist/main.js|$OWN|999301
+EOF
+}
+
 @test "sourcing the reaper does not parse argv, reap, or exit the caller" {
   run bash -c '. devenv/lib/reap-stale.sh --bogus; printf alive'
   [ "$status" -eq 0 ]
@@ -101,6 +109,12 @@ run_orphan_gate() { # <post-down>
 
 @test "supervisor exemption declines a pid reparented to init" {
   reaper pc_ancestored 999101
+  [ "$status" -eq 1 ]
+}
+
+@test "supervisor exemption declines a --watch orphan whose listener's parent is not init" {
+  watch_orphan_rows
+  reaper pc_ancestored 999302
   [ "$status" -eq 1 ]
 }
 
@@ -179,6 +193,41 @@ run_orphan_gate() { # <post-down>
   run_orphan_gate 0
   [ "$status" -eq 0 ]
   [ "$(cat "$REAPLOG")" = 999201 ]
+}
+
+@test "reaps an orphan whose comm is a full nix store node path" {
+  make_nested_worktree
+  mkdir -p "$OWN/apps/bridge"
+  printf '%s\n' "999204|$NODE|1|$NODE $OWN/apps/bridge/dist/main.js|$OWN/apps/bridge" >>"$TMP/proctable"
+  run_orphan_gate 0
+  [ "$status" -eq 0 ]
+  [ "$(cat "$REAPLOG")" = "$(printf '999201\n999204')" ]
+}
+
+@test "the bridge-orphan matcher claims a --watch orphan's listener whose parent is not PID 1" {
+  watch_orphan_rows
+  reaper bridge_orphan 999302 "$OWN"
+  [ "$status" -eq 0 ]
+}
+
+@test "the bridge-orphan matcher spares a supervised bridge" {
+  cat >> "$TMP/proctable" <<EOF
+999311|$NODE|999900|$NODE --watch apps/bridge/dist/main.js|$OWN|999311
+999312|$NODE|999311|$NODE apps/bridge/dist/main.js|$OWN|999311
+EOF
+  reaper bridge_orphan 999311 "$OWN"
+  [ "$status" -eq 1 ]
+  reaper bridge_orphan 999312 "$OWN"
+  [ "$status" -eq 1 ]
+}
+
+@test "the bridge-orphan matcher spares a sibling checkout's orphan" {
+  cat >> "$TMP/proctable" <<EOF
+999321|$NODE|1|$NODE --watch apps/bridge/dist/main.js|$SIB|999321
+999322|$NODE|999321|$NODE apps/bridge/dist/main.js|$SIB|999321
+EOF
+  reaper bridge_orphan 999322 "$OWN"
+  [ "$status" -eq 1 ]
 }
 
 @test "reap_stale_main reports no stragglers and exits 0" {

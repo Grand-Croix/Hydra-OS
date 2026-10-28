@@ -1,5 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { Prisma, PrismaClient } from '../generated/js/client.js';
+import { FEED_SIDE_PATTERN } from '@repo/utils/feed-side';
+import { Prisma, PrismaClient, type IpamRole, type PrefixStatus } from '../generated/js/client.js';
+import type { AdvancedFilterFieldConfig } from './pagination/paginate';
 
 export * from '../generated/js/client.js';
 export { PrismaPg };
@@ -16,3 +18,191 @@ export const createPrismaClientOptions = ({ connectionString, log }: CreatePrism
 
 export const createPrismaClient = (options: CreatePrismaClientOptions): PrismaClient =>
   new PrismaClient(createPrismaClientOptions(options));
+
+/** Prisma's unique-constraint failure (P2002): the race-safe signal behind every "already exists" 409. */
+export const isUniqueViolation = (error: unknown): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+
+/** Distinct circuits per provider network: a circuit with both sides on one network counts once. */
+export async function providerNetworkCircuitCounts(
+  client: Pick<PrismaClient, 'circuitTermination'>,
+  networkIds: string[],
+  circuitWhere: Prisma.CircuitWhereInput = {},
+): Promise<Map<string, number>> {
+  if (networkIds.length === 0) return new Map();
+  const pairs = await client.circuitTermination.groupBy({
+    by: ['providerNetworkId', 'circuitId'],
+    where: { providerNetworkId: { in: networkIds }, circuit: circuitWhere },
+  });
+  const counts = new Map<string, number>();
+  for (const { providerNetworkId } of pairs) {
+    if (providerNetworkId) counts.set(providerNetworkId, (counts.get(providerNetworkId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export const PROVIDER_NETWORK_ADVANCED_FILTERS = {
+  provider: { prismaField: 'provider.name', type: 'string' },
+} satisfies Record<string, AdvancedFilterFieldConfig>;
+
+/** Each side lands in one zone or on one network, so a zone and a network filter must match separate terminations. */
+export function circuitTerminationFilters({
+  zoneId,
+  providerNetworkId,
+}: {
+  zoneId?: string;
+  providerNetworkId?: string;
+}): Prisma.CircuitWhereInput[] {
+  return [
+    ...(zoneId ? [{ terminations: { some: { zoneId } } }] : []),
+    ...(providerNetworkId ? [{ terminations: { some: { providerNetworkId } } }] : []),
+  ];
+}
+
+/** `ip` falls inside range `r`: same tenant and VRF, between the bounds; host() strips masks so hosts compare plainly. */
+export const ADDRESS_IN_RANGE = Prisma.sql`ip."organizationId" = r."organizationId"
+  AND ip."vrfId" IS NOT DISTINCT FROM r."vrfId"
+  AND host(ip.address)::inet BETWEEN host(r.start)::inet AND host(r."end")::inet`;
+
+/**
+ * One row per termination: the port it lands on and that port's device, or the circuit of a circuit termination;
+ * port columns are null when the port is gone.
+ * One LEFT JOIN per `CableTerminationType` member (cable.prisma): a new member needs its own join here.
+ */
+export const CABLE_ENDS = Prisma.sql`(
+  SELECT t."cableId", t."cableSide", t."terminationType", t."terminationId",
+    COALESCE(i.name, cp.name, csp.name, pp.name, po.name, fp.name, rp.name, 'Side ' || ctm."termSide") AS "portName",
+    COALESCE(i."deviceId", cp."deviceId", csp."deviceId", pp."deviceId", po."deviceId", fp."deviceId", rp."deviceId") AS "deviceId",
+    ctm."circuitId",
+    i.type AS "interfaceType"
+  FROM "CableTermination" t
+  LEFT JOIN "Interface" i ON t."terminationType" = 'INTERFACE' AND i.id = t."terminationId"
+  LEFT JOIN "ConsolePort" cp ON t."terminationType" = 'CONSOLE_PORT' AND cp.id = t."terminationId"
+  LEFT JOIN "ConsoleServerPort" csp ON t."terminationType" = 'CONSOLE_SERVER_PORT' AND csp.id = t."terminationId"
+  LEFT JOIN "PowerPort" pp ON t."terminationType" = 'POWER_PORT' AND pp.id = t."terminationId"
+  LEFT JOIN "PowerOutlet" po ON t."terminationType" = 'POWER_OUTLET' AND po.id = t."terminationId"
+  LEFT JOIN "FrontPort" fp ON t."terminationType" = 'FRONT_PORT' AND fp.id = t."terminationId"
+  LEFT JOIN "RearPort" rp ON t."terminationType" = 'REAR_PORT' AND rp.id = t."terminationId"
+  LEFT JOIN "CircuitTermination" ctm ON t."terminationType" = 'CIRCUIT_TERMINATION' AND ctm.id = t."terminationId"
+)`;
+
+/**
+ * Cables the supplier owns: every termination sits on one of its devices, or on a circuit of its organization.
+ * NULL owners count as not owned, and a cable without terminations yields no row. `null` is the admin scope.
+ */
+export function ownedCableIds(supplierId: string | null): Prisma.Sql {
+  if (supplierId === null) return Prisma.sql`SELECT id AS "cableId" FROM "Cable"`;
+  return Prisma.sql`
+    SELECT e."cableId" FROM ${CABLE_ENDS} e
+    LEFT JOIN "Device" d ON d.id = e."deviceId"
+    LEFT JOIN "Circuit" circ ON circ.id = e."circuitId"
+    GROUP BY e."cableId"
+    HAVING bool_and(COALESCE(d."supplierId", circ."organizationId") IS NOT DISTINCT FROM ${supplierId})
+  `;
+}
+
+// Feed side: "Feed A" / "Feed B" in a label, the pattern `feedSideFromText` uses; outlets fall back to the inlet
+// that feeds them, power ports to the outlet across their cable.
+const FEED_SIDE_SQL_PATTERN = Prisma.raw(String.raw`'\m${FEED_SIDE_PATTERN}\M'`);
+const labelFeedSide = (label: Prisma.Sql) =>
+  Prisma.sql`upper(substring(lower(${label}) from ${FEED_SIDE_SQL_PATTERN}))`;
+
+// A closed set of literals keeps `Prisma.raw` away from caller-built strings.
+type FeedSideAlias = 'o' | 'p';
+
+const aliasColumn = (alias: FeedSideAlias, column: string) => Prisma.raw(`${alias}."${column}"`);
+
+export const outletFeedSideSql = (outlet: FeedSideAlias) => Prisma.sql`COALESCE(
+  ${labelFeedSide(aliasColumn(outlet, 'description'))},
+  (SELECT ${labelFeedSide(Prisma.sql`inlet."description"`)} FROM "PowerPort" inlet
+    WHERE inlet."id" = ${aliasColumn(outlet, 'powerPortId')})
+)`;
+
+/** `outletScope` joins onto outlet `o` to pin the far end, e.g. to the caller's supplier. */
+export const powerPortFeedSideSql = (
+  port: FeedSideAlias,
+  outletScope: Prisma.Sql = Prisma.empty,
+) => Prisma.sql`COALESCE(
+  ${labelFeedSide(aliasColumn(port, 'description'))},
+  (SELECT ${outletFeedSideSql('o')} FROM "CableTermination" ct
+    JOIN "CableTermination" far ON far."cableId" = ct."cableId" AND far."id" <> ct."id"
+      AND far."terminationType" = 'POWER_OUTLET'::"CableTerminationType"
+    JOIN "PowerOutlet" o ON o."id" = far."terminationId"${outletScope}
+    WHERE ct."terminationType" = 'POWER_PORT'::"CableTerminationType" AND ct."terminationId" = ${aliasColumn(port, 'id')})
+)`;
+
+export interface PrefixTreeScope {
+  /** `null` is the admin scope. */
+  organizationId: string | null;
+  vrfId?: string;
+  zoneId?: string;
+  /** Limits the rows to this prefix and everything inside it, in its VRF. */
+  rootId?: string;
+}
+
+export interface PrefixTreeRow {
+  id: string;
+  prefix: string;
+  status: PrefixStatus;
+  role: IpamRole | null;
+  organizationId: string;
+  vrfId: string | null;
+  vrfName: string | null;
+  zoneId: string | null;
+  zoneName: string | null;
+  parentId: string | null;
+  usedCount: number;
+}
+
+/** Live prefixes in scope with their closest containing prefix (by CIDR, not `parentId`, which real data leaves unset). */
+export function prefixTreeRowsSql({ organizationId, vrfId, zoneId, rootId }: PrefixTreeScope): Prisma.Sql {
+  const scope = [
+    Prisma.sql`p."deletedAt" IS NULL`,
+    ...(organizationId === null ? [] : [Prisma.sql`p."organizationId" = ${organizationId}`]),
+    ...(vrfId ? [Prisma.sql`p."vrfId" = ${vrfId}`] : []),
+    ...(zoneId ? [Prisma.sql`p."zoneId" = ${zoneId}`] : []),
+    ...(rootId
+      ? [
+          Prisma.sql`EXISTS (
+            SELECT 1 FROM "Prefix" r
+            WHERE r.id = ${rootId}
+              AND r."organizationId" = p."organizationId"
+              AND r."vrfId" IS NOT DISTINCT FROM p."vrfId"
+              AND p.prefix <<= r.prefix
+          )`,
+        ]
+      : []),
+  ];
+  return Prisma.sql`
+    SELECT
+      p.id,
+      p.prefix::text AS prefix,
+      p.status,
+      p.role,
+      p."organizationId",
+      p."vrfId",
+      v.name AS "vrfName",
+      p."zoneId",
+      z.name AS "zoneName",
+      (
+        SELECT c.id FROM "Prefix" c
+        WHERE c."organizationId" = p."organizationId"
+          AND c."deletedAt" IS NULL
+          AND c."vrfId" IS NOT DISTINCT FROM p."vrfId"
+          AND c.prefix >> p.prefix
+        ORDER BY masklen(c.prefix) DESC
+        LIMIT 1
+      ) AS "parentId",
+      (
+        SELECT count(*)::int FROM "IpAddress" ip
+        WHERE ip."organizationId" = p."organizationId"
+          AND ip."deletedAt" IS NULL
+          AND ip."vrfId" IS NOT DISTINCT FROM p."vrfId"
+          AND ip.address <<= p.prefix
+      ) AS "usedCount"
+    FROM "Prefix" p
+    LEFT JOIN "Vrf" v ON v.id = p."vrfId"
+    LEFT JOIN "Zone" z ON z.id = p."zoneId"
+    WHERE ${Prisma.join(scope, ' AND ')}
+    ORDER BY p.prefix`;
+}

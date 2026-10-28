@@ -115,29 +115,6 @@ export function recordLockContention(
   return lockWaitStateSchema.parse(next);
 }
 
-export function recordDeferredState(
-  existing: LockWaitState | null,
-  reason: Exclude<DeferredReason, 'lock_contention'>,
-  nowSeconds: number,
-  runId?: string,
-): LockWaitState {
-  const now = timestampSchema.parse(nowSeconds);
-  const current = existing === null ? null : lockWaitStateSchema.parse(existing);
-  const stateRunId = runId ?? current?.run_id;
-  return lockWaitStateSchema.parse({
-    ...(stateRunId === undefined ? {} : { run_id: stateRunId }),
-    first_deferred_at: current?.first_deferred_at ?? now,
-    first_blocked_at: current?.first_blocked_at,
-    attempts: (current?.attempts ?? 0) + 1,
-    reason,
-    lock_key: current?.lock_key,
-    last_notified_at: current?.last_notified_at ?? 0,
-    holder_plan_id: current?.holder_plan_id,
-    holder_saga_name: current?.holder_saga_name,
-    holder_since: current?.holder_since,
-  });
-}
-
 export function deferredElapsedSeconds(state: LockWaitState, nowSeconds: number): number {
   const parsed = lockWaitStateSchema.parse(state);
   const now = timestampSchema.parse(nowSeconds);

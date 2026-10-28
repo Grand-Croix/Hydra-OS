@@ -79,6 +79,7 @@ function makeService(opts: {
   const overlay = { planes: () => opts.planes ?? BM_ONLY };
   const topology = {
     nodeNames: () => opts.vmNames ?? [],
+    nodeSeeds: () => (opts.vmNames ?? []).map((name) => ({ name, seed: 'server' })),
     baremetalView: () => ({ nodes: opts.nodes ?? [] }),
     resolveBmcCred: (name: string) =>
       opts.credByNode ? (opts.credByNode[name] ?? null) : { user: 'root', pass: 'secret' },
@@ -423,6 +424,7 @@ async function makePowerService(opts: {
         provide: FleetTopologyService,
         useValue: {
           nodeNames: () => opts.vmNames ?? [],
+          nodeSeeds: () => (opts.vmNames ?? []).map((name) => ({ name, seed: 'server' })),
           baremetalView: () => ({ nodes: opts.nodes ?? [] }),
           hostFacts: () => ({ os: 'linux' }),
           resolveBmcCred: (name: string) =>

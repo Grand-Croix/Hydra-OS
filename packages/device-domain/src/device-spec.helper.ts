@@ -10,10 +10,11 @@ import {
   MemoryConfig,
   StorageDrive,
 } from '@repo/database';
-import { mapStatusToDeploymentStatus } from '@repo/utils';
+import { formatIpAddress, mapStatusToDeploymentStatus } from '@repo/utils';
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import { type HardwareSummary, projectHardwareSummary } from './hardware-summary.projection';
+import { DevicePrimaryIpsRowSchema, type DevicePrimaryIpsRow } from './device-primary-ips';
+import { projectHardwareSummary, type HardwareSummary } from './hardware-summary.projection';
 
 export const DeviceSpecColumnsSchema = z.object({
   id: z.string(),
@@ -63,17 +64,23 @@ export const DeviceSpecColumnsSchema = z.object({
   gpus: z.custom<Gpu[]>().optional(),
   storageDrives: z.custom<StorageDrive[]>().optional(),
   memoryConfig: z.custom<MemoryConfig | null>().optional(),
+  ...DevicePrimaryIpsRowSchema.shape,
 });
 
 export type DeviceSpecColumns = z.infer<typeof DeviceSpecColumnsSchema>;
 
+function slotHost(slot: DevicePrimaryIpsRow['primaryIp4']): string | null {
+  return slot && !slot.deletedAt ? formatIpAddress(slot.address) : null;
+}
+
 export class DeviceSpecHelper {
+  // The stored slots win; the interface guess stays for devices whose slots the import has not backfilled.
   static ipv4(device: Partial<DeviceSpecColumns>): string {
-    return DeviceSpecHelper.firstDataIp(device, 4) ?? '';
+    return slotHost(device.primaryIp4) ?? DeviceSpecHelper.firstDataIp(device, 4) ?? '';
   }
 
   static ipv6(device: Partial<DeviceSpecColumns>): string {
-    return DeviceSpecHelper.firstDataIp(device, 6) ?? '';
+    return slotHost(device.primaryIp6) ?? DeviceSpecHelper.firstDataIp(device, 6) ?? '';
   }
 
   static mac(device: Partial<DeviceSpecColumns>): string | null {
@@ -83,7 +90,9 @@ export class DeviceSpecHelper {
   }
 
   static ipmiIp(device: Partial<DeviceSpecColumns>): string | null {
-    return DeviceSpecHelper.firstInterfaceIp(device.interfaces, { mgmtOnly: true, family: 4 });
+    return (
+      slotHost(device.oobIp) ?? DeviceSpecHelper.firstInterfaceIp(device.interfaces, { mgmtOnly: true, family: 4 })
+    );
   }
 
   protected static firstDataIp(device: Partial<DeviceSpecColumns>, family: 4 | 6): string | null {
@@ -157,7 +166,8 @@ export class DeviceSpecHelper {
   }
 
   static region(device: Partial<DeviceSpecColumns>): string {
-    return device.zone?.region?.name ?? '';
+    // A zone that has no region yet still tells the customer where the hardware sits.
+    return device.zone?.region?.name ?? device.zone?.name ?? '';
   }
 
   static zoneName(device: Partial<DeviceSpecColumns>): string {
@@ -165,10 +175,6 @@ export class DeviceSpecHelper {
   }
 
   static status(device: Partial<DeviceSpecColumns>, activeDeployment?: Deployment | null): string {
-    if (device.role === DeviceRole.OffMarketplaceHost) {
-      return 'Off Market';
-    }
-
     const statusStr = (device.status ?? 'active').toLowerCase();
 
     if (activeDeployment) {

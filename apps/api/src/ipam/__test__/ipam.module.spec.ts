@@ -1,4 +1,5 @@
 import { Test } from '@nestjs/testing';
+import { TagAssignmentRepository } from '@repo/tags';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
 import { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
@@ -17,10 +18,6 @@ import { IpRangeRepository } from '../ip-range/ip-range.repository';
 import { IpRangeService } from '../ip-range/ip-range.service';
 import { PrefixRepository } from '../prefix/prefix.repository';
 import { PrefixService } from '../prefix/prefix.service';
-import { VlanRepository } from '../vlan/vlan.repository';
-import { VlanService } from '../vlan/vlan.service';
-import { VrfRepository } from '../vrf/vrf.repository';
-import { VrfService } from '../vrf/vrf.service';
 
 describe('IPAM module service delegation coverage', () => {
   class TestContextService extends ContextService {
@@ -92,7 +89,9 @@ describe('IPAM module service delegation coverage', () => {
           provide: `LoggerService${PrefixService.name}`,
           useValue: { log: vi.fn(), warn: vi.fn(), error: vi.fn() },
         },
+        { provide: `LoggerService${IpAddressService.name}`, useValue: { log: vi.fn() } },
         { provide: NetplanLiveInvalidatorService, useValue: { forInterface: vi.fn() } },
+        { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn() } },
       ],
     }).compile();
 
@@ -112,12 +111,7 @@ describe('IPAM module service delegation coverage', () => {
     expect(result).toEqual(expectedResult);
   }
 
-  const vrfCases: Array<{ methodName: string; args: unknown[] }> = [
-    { methodName: 'listVrfs', args: [{ includeArchived: false }] },
-  ];
-
   const prefixCases: Array<{ methodName: string; args: unknown[] }> = [
-    { methodName: 'listPrefixes', args: [{ includeArchived: false }] },
     { methodName: 'listChildPrefixes', args: ['prefix-1'] },
     { methodName: 'listIpsInPrefix', args: ['prefix-1'] },
     { methodName: 'getPrefixUtilization', args: ['prefix-1'] },
@@ -126,16 +120,11 @@ describe('IPAM module service delegation coverage', () => {
     { methodName: 'validatePrefixGatewayRequest', args: [{ prefixId: 'prefix-1', gatewayIpId: 'ip-1' }] },
   ];
 
-  const vlanCases: Array<{ methodName: string; args: unknown[] }> = [
-    { methodName: 'listVlans', args: [{ includeArchived: false }] },
-  ];
-
   const ipAddressCases: Array<{ methodName: string; args: unknown[] }> = [
     { methodName: 'listIpAddresses', args: [{ includeArchived: false }] },
   ];
 
   const ipRangeCases: Array<{ methodName: string; args: unknown[] }> = [
-    { methodName: 'listIpRanges', args: [{ includeArchived: false }] },
     { methodName: 'detectIpRangeOverlap', args: [{ prefixId: 'prefix-1', start: '10.0.0.12', end: '10.0.0.18' }] },
   ];
 
@@ -143,21 +132,9 @@ describe('IPAM module service delegation coverage', () => {
     { methodName: 'listIpamChangelog', args: [{ limit: 10 }] },
   ];
 
-  for (const testCase of vrfCases) {
-    it(`VrfService delegates ${testCase.methodName}`, async () => {
-      await assertDelegation(VrfService, VrfRepository, testCase.methodName, testCase.args);
-    });
-  }
-
   for (const testCase of prefixCases) {
     it(`PrefixService delegates ${testCase.methodName}`, async () => {
       await assertDelegation(PrefixService, PrefixRepository, testCase.methodName, testCase.args);
-    });
-  }
-
-  for (const testCase of vlanCases) {
-    it(`VlanService delegates ${testCase.methodName}`, async () => {
-      await assertDelegation(VlanService, VlanRepository, testCase.methodName, testCase.args);
     });
   }
 

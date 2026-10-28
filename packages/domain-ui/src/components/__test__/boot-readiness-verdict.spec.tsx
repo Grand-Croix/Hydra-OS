@@ -1,4 +1,4 @@
-import type { DeviceBootReadiness } from '@repo/api-client';
+import { type DeviceBootReadiness, EMPTY_BOOT_HANDOFF } from '@repo/api-client';
 import { BOOT_CODES } from '@repo/utils';
 import { cleanup, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -23,8 +23,15 @@ const readiness = (findings: DeviceBootReadiness['findings']): DeviceBootReadine
   pxeMacSource: null,
   bmcAddress: null,
   findings,
-  evaluated: { hubPrefix: true, bootTrail: true, bootedWithoutDhcp: false },
-  trail: { pxe: null, chainReached: false, chainAtMs: null, chainDeviceMismatch: false, readError: null },
+  evaluated: { hubPrefix: true, bootTrail: true, bootedWithoutDhcp: false, gateway: false },
+  trail: {
+    pxe: null,
+    chainReached: false,
+    chainAtMs: null,
+    chainDeviceMismatch: false,
+    readError: null,
+    handoff: EMPTY_BOOT_HANDOFF,
+  },
 });
 
 afterEach(cleanup);
@@ -89,7 +96,7 @@ describe('BootReadinessVerdict', () => {
             { code: 'PXE-104', severity: 'error', message: 'excluded', source: 'hub-prefix', prefixId: PREFIX },
             { code: 'PXE-111', severity: 'warn', message: 'silent', source: 'boot-trail', prefixId: null },
           ]),
-          evaluated: { hubPrefix: true, bootTrail: true, bootedWithoutDhcp: true },
+          evaluated: { hubPrefix: true, bootTrail: true, bootedWithoutDhcp: true, gateway: false },
         }),
       }),
     );

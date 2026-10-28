@@ -1,6 +1,7 @@
 import { access } from 'node:fs/promises';
 import { getErrorMessage } from '../../errors';
 import { run } from '../../exec';
+import { detectGpus } from './gpu-probe';
 
 export interface NcclSizeResult {
   size_bytes: number;
@@ -159,16 +160,6 @@ async function resolveNcclBinary(): Promise<string | null> {
   return null;
 }
 
-async function detectGpuCount(): Promise<{ count: number; exit_code: number }> {
-  try {
-    const { stdout, exit_code } = await run('nvidia-smi', ['-L'], { timeout_ms: 30_000 });
-    const count = stdout.split('\n').filter((l) => l.startsWith('GPU ')).length;
-    return { count, exit_code };
-  } catch {
-    return { count: 0, exit_code: 6 };
-  }
-}
-
 export interface NcclResult {
   test_passed: boolean;
   skipped?: boolean;
@@ -189,7 +180,7 @@ export interface NcclResult {
 const NCCL_TIMEOUT_MS = 3600 * 1000;
 
 export async function runNccl(): Promise<NcclResult> {
-  const { count: gpuCount, exit_code: smiExit } = await detectGpuCount();
+  const { count: gpuCount, exit_code: smiExit } = await detectGpus();
   if (smiExit !== 0 && gpuCount === 0) {
     if (smiExit === 6) {
       return { test_passed: true, skipped: true, reason: 'No GPUs detected' };

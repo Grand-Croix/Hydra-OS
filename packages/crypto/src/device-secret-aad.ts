@@ -1,5 +1,7 @@
 import { Buffer } from 'node:buffer';
 
+import { isNonEmptyString, serializeAadFlat } from './aad-internal';
+
 export const DEVICE_SECRET_AAD_VERSION = 1;
 
 /** `zoneKeyId` binds the blob to the sealing enrollment beyond `keyGen` — a blob can never open under a different enrollment even with matching generations. */
@@ -10,10 +12,6 @@ export interface DeviceSecretAadFields {
   purpose: string;
   kind: string;
   keyGen: number;
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
 }
 
 function validateFields(fields: DeviceSecretAadFields): void {
@@ -30,7 +28,7 @@ function validateFields(fields: DeviceSecretAadFields): void {
 
 export function deviceSecretAad(fields: DeviceSecretAadFields): Buffer {
   validateFields(fields);
-  const flat: Record<string, string | number> = {
+  return serializeAadFlat({
     aad_v: DEVICE_SECRET_AAD_VERSION,
     device_id: fields.deviceId,
     key_gen: fields.keyGen,
@@ -39,11 +37,5 @@ export function deviceSecretAad(fields: DeviceSecretAadFields): Buffer {
     secret_purpose: fields.purpose,
     zone_id: fields.zoneId,
     zone_key_id: fields.zoneKeyId,
-  };
-  const sorted: Record<string, string | number> = {};
-  for (const key of Object.keys(flat).sort()) {
-    const value = flat[key];
-    if (value !== undefined) sorted[key] = value;
-  }
-  return Buffer.from(JSON.stringify(sorted), 'utf8');
+  });
 }

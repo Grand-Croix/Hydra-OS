@@ -5,12 +5,13 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { BondParametersSchema, IpAddress, IpamPrefix, IpRange, Vlan, Vrf } from '@repo/api-client';
+import { BondParametersSchema, IpAddress, IpamPrefix } from '@repo/api-client';
 import { Prisma } from '@repo/database';
-import { isRecord, networkBase, parseCidr } from '@repo/utils';
+import { changelogCreateData } from '@repo/device-domain';
+import { changelogSnapshot, type IpamChangelogTable, isRecord } from '@repo/utils';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import { IpAddressRow, IpRangeRow, PrefixRow, VlanRow } from './ipam.types';
+import { IpAddressRow, PrefixRow, VlanRow, VlanState, VrfState } from './ipam.types';
 
 export interface IpamQueryExecutor {
   queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
@@ -23,14 +24,14 @@ export class IpamTransactionRepository implements IpamQueryExecutor {
   public readonly queryRaw: <T = unknown>(query: TemplateStringsArray, ...values: unknown[]) => Promise<T>;
   public readonly executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number>;
 
-  constructor(private readonly tx: Prisma.TransactionClient) {
+  constructor(readonly client: Prisma.TransactionClient) {
     this.queryRaw = <T = unknown>(query: TemplateStringsArray, ...values: unknown[]) =>
-      this.tx.$queryRaw<T>(query, ...values);
-    this.executeRaw = (query: TemplateStringsArray, ...values: unknown[]) => this.tx.$executeRaw(query, ...values);
+      this.client.$queryRaw<T>(query, ...values);
+    this.executeRaw = (query: TemplateStringsArray, ...values: unknown[]) => this.client.$executeRaw(query, ...values);
   }
 
   createChangelog(args: Prisma.ChangelogCreateArgs) {
-    return this.tx.changelog.create(args);
+    return this.client.changelog.create(args);
   }
 }
 
@@ -55,10 +56,6 @@ export abstract class BaseIpamRepository {
     return this.prisma.$transaction((tx) => handler(new IpamTransactionRepository(tx)));
   }
 
-  vrfFindMany(args: Prisma.VrfFindManyArgs) {
-    return this.prisma.vrf.findMany(args);
-  }
-
   vrfCreate(args: Prisma.VrfCreateArgs) {
     return this.prisma.vrf.create(args);
   }
@@ -69,10 +66,6 @@ export abstract class BaseIpamRepository {
 
   vrfFindFirst(args: Prisma.VrfFindFirstArgs) {
     return this.prisma.vrf.findFirst(args);
-  }
-
-  changelogFindMany(args: Prisma.ChangelogFindManyArgs) {
-    return this.prisma.changelog.findMany(args);
   }
 
   createChangelog(args: Prisma.ChangelogCreateArgs) {
@@ -135,7 +128,7 @@ export abstract class BaseIpamRepository {
     return meta.code === '23505' || meta.code === '23P01';
   }
 
-  protected async requireVrf(id: string): Promise<Vrf> {
+  protected async requireVrf(id: string): Promise<VrfState> {
     const row = await this.vrfFindFirst({
       where: {
         id,
@@ -149,7 +142,7 @@ export abstract class BaseIpamRepository {
     return row;
   }
 
-  protected async requireVlan(id: string): Promise<Vlan> {
+  protected async requireVlan(id: string): Promise<VlanState> {
     const rows = await this.queryRaw<VlanRow[]>`
       SELECT
         v.id,
@@ -157,8 +150,11 @@ export abstract class BaseIpamRepository {
         v.vid,
         v.description,
         v.status,
+        v.role,
         v."organizationId",
         v."vrfId",
+        v."zoneId",
+        v."vlanGroupId",
         v."createdAt",
         v."updatedAt",
         v."deletedAt"
@@ -207,7 +203,6 @@ export abstract class BaseIpamRepository {
         p.id,
         p.prefix::text AS prefix,
         p.status,
-        p."isPool",
         p.role,
         p."zoneId",
         p."organizationId",
@@ -220,6 +215,8 @@ export abstract class BaseIpamRepository {
         p."prefixRoleId",
         p."enableVlanTag",
         p."bondParameters",
+        p."description",
+        p."associatedPrefixId",
         p."createdAt",
         p."updatedAt",
         p."deletedAt"
@@ -260,32 +257,6 @@ export abstract class BaseIpamRepository {
       throw new NotFoundException('IP address not found');
     }
     return this.toIpAddress(rows[0]);
-  }
-
-  protected async requireIpRange(id: string): Promise<IpRange> {
-    const rows = await this.queryRaw<IpRangeRow[]>`
-      SELECT
-        r.id,
-        r.start::text AS start,
-        r."end"::text AS "end",
-        r.status,
-        r.purpose,
-        r."organizationId",
-        r."prefixId",
-        r."vrfId",
-        r."createdAt",
-        r."updatedAt",
-        r."deletedAt"
-      FROM "IpRange" r
-      WHERE r.id = ${id}
-        AND r."organizationId" = ${this.contextService.organizationId}
-        AND r."deletedAt" IS NULL
-      LIMIT 1
-    `;
-    if (rows.length === 0) {
-      throw new NotFoundException('IP range not found');
-    }
-    return this.toIpRange(rows[0]);
   }
 
   protected async validatePrefixParent(
@@ -585,7 +556,6 @@ export abstract class BaseIpamRepository {
       id: row.id,
       prefix: row.prefix,
       status: row.status,
-      isPool: row.isPool,
       role: row.role,
       zoneId: row.zoneId,
       organizationId: row.organizationId,
@@ -596,6 +566,8 @@ export abstract class BaseIpamRepository {
       vrrpVipId: row.vrrpVipId,
       prefixRoleId: row.prefixRoleId,
       enableVlanTag: row.enableVlanTag,
+      description: row.description,
+      associatedPrefixId: row.associatedPrefixId,
       // bondParameters is JSONB (external data): validate on read and degrade malformed legacy values
       // to null rather than 500-ing the whole prefix; the write path enforces the shape.
       bondParameters: BondParametersSchema.safeParse(row.bondParameters).data ?? null,
@@ -622,31 +594,18 @@ export abstract class BaseIpamRepository {
     };
   }
 
-  protected toVlan(row: VlanRow): Vlan {
+  protected toVlan(row: VlanRow): VlanState {
     return {
       id: row.id,
       name: row.name,
       vid: row.vid,
       description: row.description,
       status: row.status,
+      role: row.role,
       organizationId: row.organizationId,
       vrfId: row.vrfId,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-      deletedAt: row.deletedAt,
-    };
-  }
-
-  protected toIpRange(row: IpRangeRow): IpRange {
-    return {
-      id: row.id,
-      start: row.start,
-      end: row.end,
-      status: row.status,
-      purpose: row.purpose,
-      organizationId: row.organizationId,
-      prefixId: row.prefixId,
-      vrfId: row.vrfId,
+      zoneId: row.zoneId,
+      vlanGroupId: row.vlanGroupId,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       deletedAt: row.deletedAt,
@@ -663,27 +622,8 @@ export abstract class BaseIpamRepository {
     return value;
   }
 
-  protected diffRecords(
-    before: Prisma.InputJsonObject | null,
-    after: Prisma.InputJsonObject | null,
-  ): Prisma.InputJsonObject {
-    const keys = new Set<string>([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
-    const diff: Record<string, Prisma.InputJsonValue> = {};
-    for (const key of keys) {
-      const previous = before ? before[key] : undefined;
-      const next = after ? after[key] : undefined;
-      if (JSON.stringify(previous) !== JSON.stringify(next)) {
-        diff[key] = {
-          before: previous,
-          after: next,
-        };
-      }
-    }
-    return diff;
-  }
-
   protected async writeAudit(
-    tableName: 'Vrf' | 'Prefix' | 'IpAddress' | 'Vlan' | 'IpRange',
+    tableName: IpamChangelogTable,
     pk: string,
     before: Prisma.InputJsonObject | null,
     after: Prisma.InputJsonObject | null,
@@ -691,16 +631,11 @@ export abstract class BaseIpamRepository {
   ): Promise<void> {
     const { actorId, actorType } = this.contextService.resolveActor();
     await executor.createChangelog({
-      data: {
-        tableName,
-        pk,
-        before: before ?? Prisma.JsonNull,
-        after: after ?? Prisma.JsonNull,
-        diff: this.diffRecords(before, after),
+      data: changelogCreateData(tableName, pk, before && changelogSnapshot(before), after && changelogSnapshot(after), {
         organizationId: this.contextService.identity?.organizationId ?? null,
         actorId,
         actorType,
-      },
+      }),
     });
   }
 
@@ -741,15 +676,5 @@ export abstract class BaseIpamRepository {
 
   protected isJsonObject(value: Prisma.InputJsonValue): value is Prisma.InputJsonObject {
     return isRecord(value);
-  }
-
-  protected parseIpv4Prefix(prefix: string): { network: number; broadcast: number; mask: number } | null {
-    const parsed = parseCidr(prefix);
-    const network = networkBase(prefix);
-    if (parsed === null || network === null) {
-      return null;
-    }
-    const broadcast = network + 2 ** (32 - parsed.prefix) - 1;
-    return { network, broadcast, mask: parsed.prefix };
   }
 }

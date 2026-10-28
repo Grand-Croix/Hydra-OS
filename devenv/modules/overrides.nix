@@ -203,6 +203,12 @@ let
       editable = false;
       description = "Base of the bridge gRPC band, stepped by the same ordinal as the bridge HTTP port.";
     };
+    telegrafManager = baseStep slotPorts.telegrafManager {
+      label = "Telegraf manager";
+      group = "Bridge";
+      editable = false;
+      description = "Base of the telegraf-manager sidecar band (one per bridge), stepped by the same ordinal as the bridge HTTP port.";
+    };
     otlpGrpc = port slotPorts.otlpGrpc {
       label = "OTLP gRPC (collector)";
       group = "Observability";

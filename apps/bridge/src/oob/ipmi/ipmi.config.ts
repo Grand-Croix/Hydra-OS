@@ -5,6 +5,9 @@ export interface IpmiConfig {
   cipherDetectionList: (string | number | null)[];
   cipherCacheDir: string;
   ttlBmcCipher: number;
+  // Backoff after a total cipher-detection failure — negative-cached this long so a BMC with bad
+  // creds / a dead account is not re-probed (a fresh RMCP+ handshake) on every call. (hydra-zlt.8)
+  ttlBmcCipherFailure: number;
 }
 
 const INT_RE = /^[+-]?\d(_?\d)*$/;
@@ -29,6 +32,7 @@ export function buildIpmiConfig(env: NodeJS.ProcessEnv = process.env): IpmiConfi
     cipherDetectionList: [null, 3, 17],
     cipherCacheDir: '/ipmi_ciphers',
     ttlBmcCipher: loadRedisConfig().ttls.bmcCipher,
+    ttlBmcCipherFailure: envInt(env, 'IPMI_BMC_CIPHER_FAILURE_TTL', 600),
   };
 }
 

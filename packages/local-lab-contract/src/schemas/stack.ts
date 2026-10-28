@@ -132,8 +132,20 @@ export const FleetStatusSchema = z.object({
   stepOrdinal: z.number().describe('0-based position of step in the happy-path sequence; -1 if off-sequence.'),
   stepCount: z.number().describe('Length of the happy-path bring-up sequence (drives the overall progress bar).'),
   elapsedSec: z.number().nullable().describe('Seconds since bring-up started, or null.'),
-  machinesExpected: z.number().describe('Number of nodes in the active fleet config.'),
+  machinesExpected: z
+    .number()
+    .describe('Number of nodes in the active fleet config that are meant to run; seed: none nodes are not counted.'),
   machinesRunning: z.number().describe('Number of fleet domains currently powered on.'),
+  machinesDormant: z
+    .number()
+    .describe(
+      'Number of seed: none nodes in the active fleet config — defined powered off and left for the hub to discover, so they sit outside machinesExpected.',
+    ),
+  machinesDormantOn: z
+    .number()
+    .describe(
+      'Number of dormant nodes whose power is on — the hub powers a discoverable node on for an enrich, so they run outside machinesRunning.',
+    ),
   accel: FleetAccelSchema.nullable().describe(
     'Accelerator the engine resolved for this fleet, or null when no progress record carries one. `tcg` emulates every CPU instruction in software, so boot and OS install run 5 to 20 times slower.',
   ),
@@ -146,6 +158,13 @@ export const FleetStatusSchema = z.object({
   detail: z.string().describe('One-line human status for the card.'),
 });
 export type FleetStatus = z.infer<typeof FleetStatusSchema>;
+
+/** Shared by the lab detail line and the dashboard ratio so both read the dormant tail the same way. */
+export const dormantSuffix = (fleet: Pick<FleetStatus, 'machinesDormant' | 'machinesDormantOn'>): string => {
+  if (fleet.machinesDormant <= 0) return '';
+  const on = fleet.machinesDormantOn > 0 ? ` (${fleet.machinesDormantOn} on)` : '';
+  return ` · ${fleet.machinesDormant} dormant${on}`;
+};
 
 export const StackStateSchema = z.object({
   datastoresUp: z.boolean().describe('All datastore containers are up'),

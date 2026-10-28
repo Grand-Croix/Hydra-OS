@@ -11,6 +11,9 @@ inputs:
     inputs:
       nixpkgs:
         follows: nixpkgs
+  # 26.11's 1.39.3 — 26.05 freezes at 1.38.4, below which json_v2 explodes on the sensor config.
+  nixpkgs-telegraf:
+    url: github:NixOS/nixpkgs/6b5e5b7a6631f065bf6908986990b37d845f847f
   # backs the declarative treefmt config (devenv/treefmt-module.nix). Its formatter modules
   # resolve against our pinned nixpkgs; devenv/flake.nix evaluates the same module via
   # treefmt-nix.lib.evalModule so dev + CI run the identical formatter set.
@@ -22,7 +25,7 @@ inputs:
   # devenv injects this input implicitly when undeclared, and the implicit form tracks main.
   # Pin the release tag; devenv.nix pairs devenv.latestVersion to it.
   devenv:
-    url: github:cachix/devenv/v2.2.2?dir=src/modules
+    url: github:cachix/devenv/v2.4.0?dir=src/modules
 allowUnfree: true
 strict_ports: true
 

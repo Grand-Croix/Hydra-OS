@@ -13,6 +13,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('ioredis', () => ({ default: h.RedisCtor }));
 
+import { REQUIRED_DISCOVERY_FILES } from '@repo/utils';
 import type { ProcessEnv } from '../../contract';
 import { RedisConnectionsService } from '../../datastore/redis-connections.service';
 import { NULL_RUN_SINK } from '../../runner/run-sink';
@@ -25,7 +26,6 @@ import {
   listFiles,
   originHostFromBaseUrl,
   readCacheMetadata,
-  REQUIRED_DISCOVERY_FILES,
   StorageService,
 } from '../storage.service';
 

@@ -35,6 +35,11 @@ class InMemoryBufferDriver implements BufferAwareRedisDriver {
     return this.strings.delete(key) ? 1 : 0;
   }
 
+  async scan(pattern: string): Promise<string[]> {
+    const re = new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+    return [...this.strings.keys(), ...this.hashes.keys()].filter((key) => re.test(key));
+  }
+
   async hgetall(key: string): Promise<Record<string, string>> {
     const hash = this.hashes.get(key);
     return hash === undefined ? {} : Object.fromEntries(hash);

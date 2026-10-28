@@ -56,7 +56,11 @@ model LifecycleJobEvent {
   status     String
   result     Json?
   error      String?
+  // Non-fatal bridge finding on the step, shaped { code, message }.
+  warning    Json?
   attempt    Int          @default(0)
+  // Bridge-supplied deadline of a running wait step.
+  deadlineAt DateTime?
   // Bridge-supplied event time; recordedAt is hub ingest time.
   occurredAt DateTime
   recordedAt DateTime     @default(now())

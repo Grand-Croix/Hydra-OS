@@ -48,22 +48,11 @@ CI publishes both images to the public Docker Hub repositories `hydrahost/brokkr
   `BROKKR_BRIDGE_IMAGE` at your own tags.
 </Note>
 
-## Trial stack vs production stack
-
-The repository carries two Compose stacks. They have different security postures, so pick deliberately.
-
-| Stack           | Location                 | Posture                                                                                                                                                              |
-| --------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Trial / sim** | `deploy/docker-compose/` | The stack CI exercises in its end-to-end provision job. Auth is bypassed, there is no TLS, and no real provisioning takes place. Runs on one machine for evaluation. |
-| **Production**  | `deploy/self-hosted/`    | Real authentication, the web UI, TLS at the edge, and registration-token Bridge enrollment.                                                                          |
-
-<Warning>Never expose the trial stack to an untrusted network.</Warning>
-
-This section documents the production stack. To evaluate the platform without hardware first, see the [quickstart](/get-started/quickstart) and the [simulation lab](/get-started/sim-lab).
+Both units run the production posture: real authentication, the web UI, TLS at the edge, and registration-token Bridge enrollment. The unit files are printed in full on the [Docker Compose](/self-host/docker-compose) page. To evaluate the platform without hardware first, see the [quickstart](/get-started/quickstart) and the [simulation lab](/get-started/sim-lab).
 
 ## Configuration contract
 
-Every deployment target sets the same keys. Only the delivery mechanism differs. The `.env.example` in each Compose unit is the authoritative, fully commented listing of the configuration surface.
+Every deployment target sets the same keys. Only the delivery mechanism differs. The commented `.env` printed for each Compose unit on the [Docker Compose](/self-host/docker-compose) page is the authoritative listing of the configuration surface.
 
 | Group          | Keys                                      | Notes                                                                   |
 | -------------- | ----------------------------------------- | ----------------------------------------------------------------------- |

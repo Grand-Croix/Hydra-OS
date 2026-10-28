@@ -1,3 +1,4 @@
+import { EMPTY_BOOT_HANDOFF } from '@repo/api-client';
 import { JobType, LifecycleJobPhase, ServerLifecycleStatus } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BootTrailReader, parseChainHit, UNREADABLE, type BootTrailInput } from '../boot-trail.reader';
@@ -44,7 +45,12 @@ const input = (over: Partial<BootTrailInput> = {}): BootTrailInput => ({
 function setup(opts: {
   probes?: Reply[] | Error;
   replies?: Reply[] | Error;
-  interfaces?: Array<{ name: string; macAddress: string | null; mgmtOnly: boolean; ipAddresses: Array<{ address: string }> }>;
+  interfaces?: Array<{
+    name: string;
+    macAddress: string | null;
+    mgmtOnly: boolean;
+    ipAddresses: Array<{ address: string }>;
+  }>;
   job?: { createdAt: Date } | null;
 }) {
   const interfaces = opts.interfaces ?? [
@@ -77,7 +83,7 @@ describe('BootTrailReader.read', () => {
   beforeEach(() => vi.useFakeTimers({ now: new Date('2026-09-16T12:00:00.000Z') }));
   afterEach(() => vi.useRealTimers());
 
-  it('reads the three markers by exact key and reports an offered request with a chain hit', async () => {
+  it('reads the markers by exact key and reports an offered request with a chain hit', async () => {
     const { reader, keys } = setup({
       replies: [
         [null, { outcome: 'offered', at: '1789560131000' }],
@@ -86,10 +92,14 @@ describe('BootTrailReader.read', () => {
       ],
     });
     const out = await reader.read(input());
-    expect(keys.slice(-3)).toEqual([
+    expect(keys.slice(-7)).toEqual([
       `${ZONE}:dhcp:pxe:${MAC}`,
       `${ZONE}:ipxe:chain:${MAC}`,
       `${ZONE}:discovery:pending:${MAC}`,
+      `${ZONE}:ipxe:giveup:${MAC}`,
+      `${ZONE}:discovery:fetch:${MAC}`,
+      `${ZONE}:live:session:${MAC}`,
+      `${ZONE}:discovery:iso:${DEVICE}`,
     ]);
     expect(out.pxeMac).toBe(MAC);
     expect(out.candidateMacs).toEqual(['3c:ec:ef:1a:2b:3d']);
@@ -101,6 +111,7 @@ describe('BootTrailReader.read', () => {
       chainAtMs: 1789560139000,
       chainDeviceMismatch: false,
       readError: null,
+      handoff: EMPTY_BOOT_HANDOFF,
     });
   });
 
@@ -170,6 +181,7 @@ describe('BootTrailReader.read', () => {
       chainAtMs: null,
       chainDeviceMismatch: false,
       readError: null,
+      handoff: EMPTY_BOOT_HANDOFF,
     });
   });
 
@@ -184,6 +196,33 @@ describe('BootTrailReader.read', () => {
     const out = await reader.read(input());
     expect(out.trail.chainReached).toBe(true);
     expect(out.trail.chainAtMs).toBeNull();
+  });
+
+  it('reads an outcome this hub does not know as unrecognized', async () => {
+    const { reader } = setup({
+      replies: [
+        [null, { outcome: 'pxe-future', at: '1789560131000', mode: 'PROXY' }],
+        [null, null],
+        [null, 0],
+      ],
+    });
+    const out = await reader.read(input());
+    expect(out.trail.pxe).toEqual({ outcome: 'unrecognized', atMs: 1789560131000 });
+    expect(out.trail.readError).toBeNull();
+  });
+
+  it('reports a pxe hash it cannot parse as readError rather than as no request', async () => {
+    const { reader } = setup({
+      replies: [
+        [null, { outcome: 'offered', at: 'soon' }],
+        [null, null],
+        [null, 0],
+      ],
+    });
+    const out = await reader.read(input());
+    expect(out.trail.readError).toContain('pxe decision hash did not parse: at:');
+    expect(out.trail.pxe).toBeNull();
+    expect(out.trail.chainReached).toBeNull();
   });
 
   it('reports a redis failure as readError with unknown booleans', async () => {
@@ -254,7 +293,7 @@ describe('BootTrailReader.read', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           deviceId: DEVICE,
-          jobType: { in: [JobType.Provision, JobType.Reprovision, JobType.Deprovision] },
+          jobType: { in: [JobType.Provision, JobType.Reprovision, JobType.Deprovision, JobType.Enrichment] },
           phase: { notIn: [LifecycleJobPhase.COMPLETED, LifecycleJobPhase.FAILED, LifecycleJobPhase.ABORTED] },
         }),
       }),
@@ -278,12 +317,314 @@ describe('BootTrailReader.read', () => {
   });
 });
 
+describe('BootTrailReader.readMarkersFor', () => {
+  const chain = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      atMs: 1789560139000,
+      deviceId: DEVICE,
+      flavor: 'light',
+      flavorReason: 'tag',
+      kernelNetwork: 'static',
+      kernelIp: '10.0.0.5',
+      casperParams: 3,
+      jobId: null,
+      ...over,
+    });
+
+  it('reads the give-up, fetch and iso markers in the first round trip and the contact marker in the second', async () => {
+    const { redis, keys } = fakeRedis(
+      [
+        [null, {}],
+        [null, chain()],
+        [null, 0],
+        [null, JSON.stringify({ atMs: 1789560150000, attempts: 3 })],
+        [null, JSON.stringify({ atMs: 1789560141000, file: 'vmlinuz' })],
+        [null, null],
+        [null, JSON.stringify({ atMs: 1789560145000 })],
+      ],
+      [[null, JSON.stringify({ atMs: 1789560190000 })]],
+    );
+    const reader = new BootTrailReader(redis, {
+      interface: { findMany: vi.fn() },
+      lifecycleJob: { findFirst: vi.fn() },
+    });
+    const out = await reader.readMarkersFor(ZONE, MAC, DEVICE);
+    expect(keys.at(-1)).toBe(`${ZONE}:live:contact:10.0.0.5`);
+    expect(out.handoff).toEqual({
+      flavor: 'light',
+      flavorReason: 'tag',
+      kernelNetwork: 'static',
+      kernelIp: '10.0.0.5',
+      imagesFetchedAt: 1789560141000,
+      isoFetchedAt: 1789560145000,
+      liveContactAt: 1789560190000,
+      chainGaveUpAt: 1789560150000,
+    });
+    expect(out.chainDeviceMismatch).toBe(false);
+  });
+
+  it('reads no contact marker when the chain marker carries no kernel address', async () => {
+    const { redis, keys } = fakeRedis(
+      [
+        [null, {}],
+        [null, chain({ kernelNetwork: 'dhcp-fallback', kernelIp: null })],
+        [null, 0],
+        [null, null],
+        [null, JSON.stringify({ atMs: 1789560141000, file: 'initrd.img' })],
+        [null, null],
+        [null, null],
+      ],
+      [],
+    );
+    const reader = new BootTrailReader(redis, {
+      interface: { findMany: vi.fn() },
+      lifecycleJob: { findFirst: vi.fn() },
+    });
+    const out = await reader.readMarkersFor(ZONE, MAC, DEVICE);
+    expect(keys.some((key) => key.includes(':live:contact:'))).toBe(false);
+    expect(out.handoff).toMatchObject({
+      kernelNetwork: 'dhcp-fallback',
+      kernelIp: null,
+      imagesFetchedAt: 1789560141000,
+      isoFetchedAt: null,
+      liveContactAt: null,
+      chainGaveUpAt: null,
+    });
+  });
+
+  it('takes the discovery agent session as live contact when no kernel ip contact exists', async () => {
+    const { redis, keys } = fakeRedis(
+      [
+        [null, {}],
+        [null, chain({ kernelNetwork: 'dhcp-fallback', kernelIp: null })],
+        [null, 0],
+        [null, null],
+        [null, JSON.stringify({ atMs: 1789560141000, file: 'initrd.img' })],
+        [null, JSON.stringify({ atMs: 1789560195000, peerIp: '10.0.0.77' })],
+        [null, JSON.stringify({ atMs: 1789560145000 })],
+      ],
+      [],
+    );
+    const reader = new BootTrailReader(redis, {
+      interface: { findMany: vi.fn() },
+      lifecycleJob: { findFirst: vi.fn() },
+    });
+    const out = await reader.readMarkersFor(ZONE, MAC, DEVICE);
+    expect(keys).toContain(`${ZONE}:live:session:${MAC}`);
+    expect(out.handoff).toMatchObject({
+      kernelIp: null,
+      isoFetchedAt: 1789560145000,
+      liveContactAt: 1789560195000,
+    });
+  });
+
+  it('keeps the kernel ip contact when both markers exist', async () => {
+    const { redis } = fakeRedis(
+      [
+        [null, {}],
+        [null, chain()],
+        [null, 0],
+        [null, null],
+        [null, JSON.stringify({ atMs: 1789560141000, file: 'vmlinuz' })],
+        [null, JSON.stringify({ atMs: 1789560195000, peerIp: '10.0.0.5' })],
+        [null, JSON.stringify({ atMs: 1789560145000 })],
+      ],
+      [[null, JSON.stringify({ atMs: 1789560190000 })]],
+    );
+    const reader = new BootTrailReader(redis, {
+      interface: { findMany: vi.fn() },
+      lifecycleJob: { findFirst: vi.fn() },
+    });
+    const out = await reader.readMarkersFor(ZONE, MAC, DEVICE);
+    expect(out.handoff).toMatchObject({
+      kernelIp: '10.0.0.5',
+      isoFetchedAt: 1789560145000,
+      liveContactAt: 1789560190000,
+    });
+  });
+
+  it('never reports a device mismatch and keys the iso marker on the chain device when no device id is given', async () => {
+    const { redis, keys } = fakeRedis(
+      [
+        [null, {}],
+        [null, chain({ deviceId: 'plan-1', kernelIp: null })],
+        [null, 1],
+        [null, null],
+        [null, null],
+        [null, null],
+      ],
+      [[null, JSON.stringify({ atMs: 1789560145000 })]],
+    );
+    const reader = new BootTrailReader(redis, {
+      interface: { findMany: vi.fn() },
+      lifecycleJob: { findFirst: vi.fn() },
+    });
+    const out = await reader.readMarkersFor(ZONE, MAC, null);
+    expect(keys.filter((key) => key.includes(':discovery:iso:'))).toEqual([`${ZONE}:discovery:iso:plan-1`]);
+    expect(out.chainDeviceMismatch).toBe(false);
+    expect(out.chainReached).toBe(true);
+    expect(out.handoff.isoFetchedAt).toBe(1789560145000);
+  });
+
+  it('reads the iso marker under the chain device and the contact marker under the kernel ip when no device id is given', async () => {
+    const T_ISO = 1789560145000;
+    const T_CONTACT = 1789560190000;
+    const { redis, keys } = fakeRedis(
+      [
+        [null, {}],
+        [null, chain({ deviceId: 'plan-x', kernelIp: '10.0.0.5' })],
+        [null, 0],
+        [null, null],
+        [null, null],
+        [null, null],
+      ],
+      [
+        [null, JSON.stringify({ atMs: T_ISO })],
+        [null, JSON.stringify({ atMs: T_CONTACT })],
+      ],
+    );
+    const reader = new BootTrailReader(redis, {
+      interface: { findMany: vi.fn() },
+      lifecycleJob: { findFirst: vi.fn() },
+    });
+    const out = await reader.readMarkersFor(ZONE, MAC, null);
+    expect(keys.slice(-2)).toEqual([`${ZONE}:discovery:iso:plan-x`, `${ZONE}:live:contact:10.0.0.5`]);
+    expect(out.handoff.isoFetchedAt).toBe(T_ISO);
+    expect(out.handoff.liveContactAt).toBe(T_CONTACT);
+  });
+
+  it('reads a marker value the schema rejects as absent', async () => {
+    const { redis } = fakeRedis(
+      [
+        [null, {}],
+        [null, null],
+        [null, 0],
+        [null, JSON.stringify({ attempts: 'three' })],
+        [null, '{not json'],
+      ],
+      [],
+    );
+    const reader = new BootTrailReader(redis, {
+      interface: { findMany: vi.fn() },
+      lifecycleJob: { findFirst: vi.fn() },
+    });
+    const out = await reader.readMarkersFor(ZONE, MAC, DEVICE);
+    expect(out.readError).toBeNull();
+    expect(out.handoff).toEqual(EMPTY_BOOT_HANDOFF);
+  });
+});
+
+describe('BootTrailReader.readForCandidates', () => {
+  const prisma = { interface: { findMany: vi.fn() }, lifecycleJob: { findFirst: vi.fn() } };
+  const expected = { expected: true, since: '2026-09-16T11:00:00.000Z', reason: 'active-job' } as const;
+
+  it('leads with the addressed candidate and reports the caller order as name order', async () => {
+    const { redis, keys } = fakeRedis(
+      [
+        [null, 0],
+        [null, 0],
+        [null, 0],
+        [null, 0],
+      ],
+      [
+        [null, {}],
+        [null, null],
+        [null, 0],
+      ],
+    );
+    const out = await new BootTrailReader(redis, prisma).readForCandidates(
+      ZONE,
+      [
+        { mac: '3C:EC:EF:1A:2B:3D', source: 'name-order' },
+        { mac: MAC, source: 'address' },
+      ],
+      expected,
+    );
+    expect(out).toMatchObject({ pxeMac: MAC, pxeMacSource: 'address', candidateMacs: ['3c:ec:ef:1a:2b:3d'] });
+    expect(out.bootExpected).toEqual(expected);
+    expect(keys.slice(0, 2)).toEqual([`${ZONE}:dhcp:pxe:${MAC}`, `${ZONE}:ipxe:chain:${MAC}`]);
+    expect(prisma.interface.findMany).not.toHaveBeenCalled();
+  });
+
+  it('promotes the candidate the bridge recorded a marker for', async () => {
+    const { redis } = fakeRedis(
+      [
+        [null, 0],
+        [null, 0],
+        [null, 0],
+        [null, 1],
+      ],
+      [
+        [null, {}],
+        [null, JSON.stringify({ atMs: 1789560139000, deviceId: 'plan-1' })],
+        [null, 1],
+      ],
+    );
+    const out = await new BootTrailReader(redis, prisma).readForCandidates(
+      ZONE,
+      [
+        { mac: MAC, source: 'address' },
+        { mac: '3c:ec:ef:1a:2b:3d', source: 'name-order' },
+      ],
+      expected,
+    );
+    expect(out).toMatchObject({ pxeMac: '3c:ec:ef:1a:2b:3d', pxeMacSource: 'marker', candidateMacs: [MAC] });
+    expect(out.trail.chainDeviceMismatch).toBe(false);
+  });
+
+  it('keeps one entry for a MAC named twice and drops one that is not a MAC', async () => {
+    const { redis } = fakeRedis(
+      [
+        [null, 0],
+        [null, 0],
+      ],
+      [
+        [null, {}],
+        [null, null],
+        [null, 0],
+      ],
+    );
+    const out = await new BootTrailReader(redis, prisma).readForCandidates(
+      ZONE,
+      [
+        { mac: MAC, source: 'name-order' },
+        { mac: MAC.toUpperCase(), source: 'address' },
+        { mac: 'not-a-mac', source: 'name-order' },
+      ],
+      expected,
+    );
+    expect(out).toMatchObject({ pxeMac: MAC, pxeMacSource: 'name-order', candidateMacs: [] });
+  });
+
+  it('reports an unreadable trail and reads nothing when no candidate remains', async () => {
+    const { redis, keys } = fakeRedis([], []);
+    const out = await new BootTrailReader(redis, prisma).readForCandidates(ZONE, [], expected);
+    expect(out).toMatchObject({ pxeMac: null, pxeMacSource: null, candidateMacs: [] });
+    expect(out.trail.readError).toBe('no candidate MAC');
+    expect(keys).toEqual([]);
+  });
+});
+
 describe('parseChainHit', () => {
   it('returns the parsed hit', () => {
     expect(parseChainHit(JSON.stringify({ atMs: 1789560139000, deviceId: DEVICE }))).toEqual({
       atMs: 1789560139000,
       deviceId: DEVICE,
     });
+  });
+
+  it('carries the handoff fields through', () => {
+    const marker = {
+      atMs: 1789560139000,
+      deviceId: DEVICE,
+      flavor: 'light',
+      flavorReason: 'tag',
+      kernelNetwork: 'static',
+      kernelIp: '10.0.0.5',
+      casperParams: 3,
+      jobId: null,
+    };
+    expect(parseChainHit(JSON.stringify(marker))).toEqual(marker);
   });
 
   it('returns null for malformed json and for a value the schema rejects', () => {

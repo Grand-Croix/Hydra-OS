@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { OrganizationMembershipRole } from '@repo/database';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContextService } from '../../../common/context/context.service';
@@ -69,7 +69,7 @@ function build(callerRole: OrganizationMembershipRole) {
   } as unknown as WebhookDeliveryService;
 
   const service = new OrganizationWebhooksService(ctx, webhookService, webhookDeliveryService, eventLog, prisma);
-  return { service, create, update, remove, retryDelivery };
+  return { service, create, update, remove, retryDelivery, findOne, getDeliveryDetails };
 }
 
 const createDto = { endpoint: 'https://example.com/hook', events: [] } as unknown as CreateWebhookDTO;
@@ -126,5 +126,35 @@ describe('OrganizationWebhooksService role enforcement', () => {
     const { service, retryDelivery } = build(Admin);
     await expect(service.retryDelivery('del-1')).resolves.toBeDefined();
     expect(retryDelivery).toHaveBeenCalled();
+  });
+});
+
+describe('OrganizationWebhooksService organization scoping', () => {
+  it('looks up webhooks and deliveries inside the caller organization', async () => {
+    const { service, findOne, getDeliveryDetails } = build(Admin);
+    await service.getWebhook('wh-1');
+    await service.updateWebhook('wh-1', updateDto);
+    await service.deleteWebhook('wh-1');
+    await service.retryDelivery('del-1');
+    expect(findOne.mock.calls).toEqual([
+      ['wh-1', 'org-1'],
+      ['wh-1', 'org-1'],
+      ['wh-1', 'org-1'],
+      ['wh-1', 'org-1'],
+    ]);
+    expect(getDeliveryDetails).toHaveBeenCalledWith('del-1', 'org-1');
+  });
+
+  it("answers another organization's webhook with not found and changes nothing", async () => {
+    const { service, findOne, getDeliveryDetails, update, remove, retryDelivery } = build(Admin);
+    findOne.mockRejectedValue(new NotFoundException('Webhook not found'));
+    getDeliveryDetails.mockRejectedValue(new NotFoundException('Delivery not found'));
+    await expect(service.getWebhook('wh-2')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.updateWebhook('wh-2', updateDto)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.deleteWebhook('wh-2')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.retryDelivery('del-2')).rejects.toBeInstanceOf(NotFoundException);
+    expect(update).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(retryDelivery).not.toHaveBeenCalled();
   });
 });

@@ -1,17 +1,39 @@
 import {
   AssignedObjectType,
   DhcpMode,
+  IpamRole,
   IpRangeStatus,
   IpStatus,
-  IpamRole,
   IpxeBuildTarget,
   PrefixStatus,
   VlanStatus,
 } from '@repo/database/enums';
-import { BOOT_CODE_LIST, BOOT_SEVERITIES, CANONICAL_MAC_REGEX } from '@repo/utils';
+import {
+  BOOT_CODE_LIST,
+  BOOT_SEVERITIES,
+  CANONICAL_MAC_REGEX,
+  CHANGELOG_ACTIONS,
+  IPAM_CHANGELOG_TABLES,
+} from '@repo/utils';
 import { z } from 'zod';
 import { BooleanQueryParamSchema } from './common';
+import { EventActorTypeSchema } from './event-log';
+import { createPaginatedResponseSchema, PaginationQuerySchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
+import {
+  DeviceSummarySchema,
+  IpAddressSummarySchema,
+  IpamRoleSummarySchema,
+  OrganizationSummarySchema,
+  PrefixSummarySchema,
+  TagSummarySchema,
+  UserSummarySchema,
+  VlanGroupSummarySchema,
+  VlanSummarySchema,
+  VrfSummarySchema,
+  ZoneSummarySchema,
+} from './summaries';
+import { TagIdFilterSchema } from './tags';
 
 export const PrefixStatusSchema = zodEnumFromPrisma(PrefixStatus);
 export type { PrefixStatus };
@@ -41,6 +63,14 @@ export const VrfSchema = z.object({
   rd: z.string().nullable().describe('Route distinguisher uniquely identifying this VRF, or null if unset.'),
   description: z.string().nullable().describe('Optional free-text description of the VRF.'),
   organizationId: z.string().uuid().describe('Identifier of the organization that owns this VRF.'),
+  organization: OrganizationSummarySchema.describe('Organization that owns this VRF.'),
+  zoneId: z.string().uuid().nullable().describe('Identifier of the zone this VRF is scoped to, or null.'),
+  zone: ZoneSummarySchema.nullable().describe('Zone this VRF is scoped to, or null.'),
+  prefixCount: z.number().int().describe('Number of active prefixes in this VRF.'),
+  vlanCount: z.number().int().describe('Number of active VLANs in this VRF.'),
+  ipAddressCount: z.number().int().describe('Number of active IP addresses in this VRF.'),
+  ipRangeCount: z.number().int().describe('Number of active IP ranges in this VRF.'),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this VRF, ordered by name.'),
   createdAt: z.coerce.date().describe('Timestamp when the VRF was created.'),
   updatedAt: z.coerce.date().describe('Timestamp when the VRF was last updated.'),
   deletedAt: z.coerce
@@ -66,12 +96,10 @@ export const PrefixSchema = z.object({
   status: PrefixStatusSchema.describe(
     'Lifecycle status: CONTAINER (holds child prefixes), ACTIVE, RESERVED, or DEPRECATED.',
   ),
-  isPool: z
-    .boolean()
-    .describe('When true, the prefix is an allocation pool whose host addresses can be assigned individually.'),
   role: IpamRoleSchema.nullable().describe(
     'Functional role of the prefix (e.g. MANAGEMENT for out-of-band device management), or null if unset. A zone-scoped MANAGEMENT prefix is what the commissioning network scan enumerates.',
   ),
+  description: z.string().nullable().describe('Optional free-text description of the prefix.'),
   zoneId: z
     .string()
     .uuid()
@@ -102,6 +130,11 @@ export const PrefixSchema = z.object({
       "Identifier of the IP address advertised to the zone's bridges as this prefix's VRRP floating IP, or null if unset. " +
         'The per-bridge NIC to bind it on is set separately (see the VRRP bindings endpoints).',
     ),
+  associatedPrefixId: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe('Identifier of the prefix this one is paired with (e.g. the IPv6 twin of an IPv4 prefix), or null.'),
   prefixRoleId: z
     .string()
     .uuid()
@@ -124,6 +157,39 @@ export const PrefixSchema = z.object({
 });
 export type Prefix = z.infer<typeof PrefixSchema>;
 
+export const PrefixUtilizationSummarySchema = z.object({
+  used: z.number().int().describe('Number of active IP address records inside the prefix, in its VRF.'),
+  size: z
+    .string()
+    .nullable()
+    .describe(
+      'Usable addresses as a decimal string so IPv6 sizes stay exact (IPv4 excludes network and broadcast); null when unparseable.',
+    ),
+  percent: z
+    .number()
+    .nullable()
+    .describe('Share of the usable addresses in use, 0-100 with two decimals; null when the size is unknown or zero.'),
+});
+export type PrefixUtilizationSummary = z.infer<typeof PrefixUtilizationSummarySchema>;
+
+export const PrefixDetailSchema = PrefixSchema.extend({
+  vrf: VrfSummarySchema.nullable().describe('VRF the prefix belongs to, or null for the global table.'),
+  zone: ZoneSummarySchema.nullable().describe('Zone the prefix belongs to, or null if not zone-scoped.'),
+  vlan: VlanSummarySchema.nullable().describe('VLAN carrying the prefix, or null if none.'),
+  prefixRole: IpamRoleSummarySchema.nullable().describe('IPAM role linked to the prefix, or null if unset.'),
+  parent: PrefixSummarySchema.nullable().describe(
+    'Smallest other prefix in the same VRF that contains this one, or null when the prefix is top-level.',
+  ),
+  associatedPrefix: PrefixSummarySchema.nullable().describe('Prefix this one is paired with, or null.'),
+  gatewayIp: IpAddressSummarySchema.nullable().describe("IP address designated as the prefix's gateway, or null."),
+  vrrpVip: IpAddressSummarySchema.nullable().describe("IP address used as the prefix's VRRP floating IP, or null."),
+  utilization: PrefixUtilizationSummarySchema.describe('How much of the prefix is assigned to IP addresses.'),
+  childCount: z.number().int().describe('Number of active prefixes inside this one, in the same VRF.'),
+  ipRangeCount: z.number().int().describe('Number of active IP ranges carved from this prefix.'),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this prefix, ordered by name.'),
+});
+export type PrefixDetail = z.infer<typeof PrefixDetailSchema>;
+
 export const VrrpBindingSchema = z.object({
   bridgeId: z
     .string()
@@ -138,6 +204,11 @@ export const VrrpBindingSchema = z.object({
     ),
 });
 export type VrrpBinding = z.infer<typeof VrrpBindingSchema>;
+
+export const PrefixVrrpBindingSchema = VrrpBindingSchema.extend({
+  bridge: DeviceSummarySchema.describe('Bridge that binds the VIP.'),
+});
+export type PrefixVrrpBinding = z.infer<typeof PrefixVrrpBindingSchema>;
 
 export const VrrpBindingsSchema = z
   .array(VrrpBindingSchema)
@@ -194,12 +265,20 @@ export const VlanSchema = z.object({
   vid: z.number().int().describe(`802.1Q VLAN ID (${VLAN_VID_MIN}–${VLAN_VID_MAX}).`),
   description: z.string().nullable().describe('Optional free-text description of the VLAN.'),
   status: VlanStatusSchema.describe('Lifecycle status: ACTIVE, RESERVED, or DEPRECATED.'),
+  role: IpamRoleSchema.nullable().describe('Functional role of the VLAN, or null if unset.'),
   organizationId: z.string().uuid().describe('Identifier of the organization that owns this VLAN.'),
   vrfId: z
     .string()
     .uuid()
     .nullable()
     .describe('Identifier of the VRF this VLAN belongs to, or null for the global table.'),
+  vrf: VrfSummarySchema.nullable().describe('VRF this VLAN belongs to, or null for the global table.'),
+  zoneId: z.string().uuid().nullable().describe('Identifier of the zone this VLAN is scoped to, or null.'),
+  zone: ZoneSummarySchema.nullable().describe('Zone this VLAN is scoped to, or null.'),
+  vlanGroupId: z.string().uuid().nullable().describe('Identifier of the VLAN group this VLAN belongs to, or null.'),
+  vlanGroup: VlanGroupSummarySchema.nullable().describe('VLAN group this VLAN belongs to, or null.'),
+  prefixCount: z.number().int().describe('Number of active prefixes carried on this VLAN.'),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this VLAN, ordered by name.'),
   createdAt: z.coerce.date().describe('Timestamp when the VLAN was created.'),
   updatedAt: z.coerce.date().describe('Timestamp when the VLAN was last updated.'),
   deletedAt: z.coerce
@@ -222,6 +301,18 @@ export const IpRangeSchema = z.object({
     .uuid()
     .nullable()
     .describe('Identifier of the VRF this range belongs to, or null for the global table.'),
+  zoneId: z.string().uuid().nullable().describe('Identifier of the zone the range serves, or null when unscoped.'),
+  roleId: z.string().uuid().nullable().describe('Identifier of the IPAM role of the range, or null when unset.'),
+  prefix: PrefixSummarySchema.describe('Parent prefix that contains this range.'),
+  vrf: VrfSummarySchema.nullable().describe('VRF of the range, or null for the global table.'),
+  zone: ZoneSummarySchema.nullable().describe('Zone the range serves, or null when unscoped.'),
+  role: IpamRoleSummarySchema.nullable().describe('IPAM role of the range, or null when unset.'),
+  size: z
+    .string()
+    .nullable()
+    .describe('Number of addresses in the range, as a decimal string so IPv6 sizes stay exact; null when unparseable.'),
+  usedCount: z.number().int().describe('Number of active IP address records that fall inside the range.'),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this IP range, ordered by name.'),
   createdAt: z.coerce.date().describe('Timestamp when the IP range was created.'),
   updatedAt: z.coerce.date().describe('Timestamp when the IP range was last updated.'),
   deletedAt: z.coerce
@@ -235,6 +326,7 @@ export const CreateVrfRequestSchema = z.object({
   name: z.string().min(1).describe('Human-readable name for the new VRF.'),
   rd: z.string().trim().min(1).optional().describe('Optional route distinguisher uniquely identifying the VRF.'),
   description: z.string().trim().optional().describe('Optional free-text description of the VRF.'),
+  zoneId: z.string().uuid().nullable().optional().describe('Zone to scope the VRF to, or null for none.'),
 });
 export type CreateVrfRequest = z.infer<typeof CreateVrfRequestSchema>;
 
@@ -253,31 +345,30 @@ export const UpdateVrfRequestSchema = z.object({
     .nullable()
     .optional()
     .describe('New description, or null to clear it; omit to leave unchanged.'),
+  zoneId: z.string().uuid().nullable().optional().describe('New zone, or null to clear it; omit to leave unchanged.'),
 });
 export type UpdateVrfRequest = z.infer<typeof UpdateVrfRequestSchema>;
 
-export const VrfListQuerySchema = z.object({
-  search: z
-    .string()
-    .trim()
-    .optional()
-    .describe('Case-insensitive text filter matched against VRF name and route distinguisher.'),
+export const VrfListQuerySchema = PaginationQuerySchema.extend({
+  search: PaginationQuerySchema.shape.search.describe(
+    'Case-insensitive text filter matched against VRF name, route distinguisher and description.',
+  ),
+  zoneId: z.string().uuid().optional().describe('Only return VRFs scoped to this zone.'),
+  tagId: TagIdFilterSchema,
   includeArchived: BooleanQueryParamSchema.optional().describe(
     'Include soft-deleted (archived) records when true. Defaults to excluding them.',
   ),
 });
 export type VrfListQuery = z.infer<typeof VrfListQuerySchema>;
+export const VrfListResponseSchema = createPaginatedResponseSchema(VrfSchema);
 
 export const CreatePrefixRequestSchema = z.object({
   prefix: z.string().trim().min(1).describe('CIDR network block to create (e.g. "10.0.0.0/24").'),
   status: PrefixStatusSchema.optional().describe('Lifecycle status; defaults to ACTIVE if omitted.'),
-  isPool: z
-    .boolean()
-    .optional()
-    .describe('When true, mark the prefix as an allocation pool whose host addresses can be assigned.'),
   role: IpamRoleSchema.nullable()
     .optional()
     .describe('Functional role to assign (e.g. MANAGEMENT for commissioning scans), or null for none.'),
+  description: z.string().trim().nullable().optional().describe('Optional free-text description of the prefix.'),
   zoneId: z
     .string()
     .uuid()
@@ -309,10 +400,15 @@ export type CreatePrefixRequest = z.infer<typeof CreatePrefixRequestSchema>;
 
 export const UpdatePrefixRequestSchema = z.object({
   status: PrefixStatusSchema.optional().describe('New lifecycle status; omit to leave unchanged.'),
-  isPool: z.boolean().optional().describe('New allocation-pool flag; omit to leave unchanged.'),
   role: IpamRoleSchema.nullable()
     .optional()
     .describe('New functional role, or null to clear it; omit to leave unchanged.'),
+  description: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .describe('New description, or null to clear it; omit to leave unchanged.'),
   zoneId: z
     .string()
     .uuid()
@@ -356,17 +452,81 @@ export const UpdatePrefixRequestSchema = z.object({
 });
 export type UpdatePrefixRequest = z.infer<typeof UpdatePrefixRequestSchema>;
 
-export const PrefixListQuerySchema = z.object({
-  search: z.string().trim().optional().describe('Case-insensitive text filter matched against the prefix CIDR.'),
+export const PrefixListQuerySchema = PaginationQuerySchema.extend({
+  search: PaginationQuerySchema.shape.search.describe(
+    'Case-insensitive text filter matched against the prefix CIDR and description.',
+  ),
+  zoneId: z
+    .union([z.string().uuid(), z.literal('null')])
+    .optional()
+    .describe('Only return prefixes in this zone; the literal "null" returns prefixes with no zone.'),
+  contains: z.string().trim().ip().optional().describe('Only return prefixes that contain this IP address.'),
   vrfId: z.string().uuid().optional().describe('Only return prefixes belonging to this VRF.'),
   status: PrefixStatusSchema.optional().describe('Only return prefixes with this lifecycle status.'),
   parentId: z.string().uuid().optional().describe('Only return prefixes nested directly under this parent prefix.'),
   vlanId: z.string().uuid().optional().describe('Only return prefixes associated with this VLAN.'),
+  prefixRoleId: z.string().uuid().optional().describe('Only return prefixes with this IPAM role.'),
+  withinPrefixId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe("Only return prefixes strictly inside this prefix's network, in the same VRF (its child prefixes)."),
+  tagId: TagIdFilterSchema,
   includeArchived: BooleanQueryParamSchema.optional().describe(
     'Include soft-deleted (archived) records when true. Defaults to excluding them.',
   ),
 });
 export type PrefixListQuery = z.infer<typeof PrefixListQuerySchema>;
+export const PrefixListResponseSchema = createPaginatedResponseSchema(PrefixDetailSchema);
+
+const PREFIX_TREE_MAX_DEPTH = 6;
+
+export const PrefixTreeQuerySchema = z
+  .object({
+    vrfId: z.string().uuid().optional().describe('Only prefixes in this VRF.'),
+    zoneId: z.string().uuid().optional().describe('Only prefixes in this zone.'),
+    rootId: z
+      .string()
+      .uuid()
+      .optional()
+      .describe('Only this prefix and the prefixes inside it, in its VRF; used to expand a node lazily.'),
+    depth: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(PREFIX_TREE_MAX_DEPTH)
+      .default(3)
+      .describe('Levels to return; nodes at the last level carry childCount but no children.'),
+  })
+  .refine((query) => query.vrfId || query.zoneId || query.rootId, {
+    message: 'Pass vrfId, zoneId or rootId',
+  });
+export type PrefixTreeQuery = z.infer<typeof PrefixTreeQuerySchema>;
+
+const PrefixTreeNodeBaseSchema = z.object({
+  id: z.string().uuid().describe('Prefix UUID.'),
+  prefix: z.string().describe('Network in CIDR notation.'),
+  status: PrefixStatusSchema.describe('Prefix lifecycle status.'),
+  role: IpamRoleSchema.nullable().describe('Prefix role, or null if unset.'),
+  vrf: VrfSummarySchema.nullable().describe('VRF the prefix belongs to, or null for the global table.'),
+  zone: ZoneSummarySchema.nullable().describe('Zone the prefix belongs to, or null if not zone-scoped.'),
+  utilization: PrefixUtilizationSummarySchema.describe('IP addresses in use against the usable size.'),
+  depth: z.number().int().describe('Level in the returned tree, 1 for the roots.'),
+  childCount: z.number().int().describe('Prefixes directly inside this one, including those not returned.'),
+});
+
+export type PrefixTreeNode = z.infer<typeof PrefixTreeNodeBaseSchema> & { children?: PrefixTreeNode[] };
+
+export const PrefixTreeNodeSchema: z.ZodType<PrefixTreeNode> = PrefixTreeNodeBaseSchema.extend({
+  children: z
+    .lazy(() => z.array(PrefixTreeNodeSchema))
+    .optional()
+    .describe('Prefixes directly inside this one; omitted past the depth limit.'),
+});
+
+export const PrefixTreeResponseSchema = z
+  .array(PrefixTreeNodeSchema)
+  .describe('Top-level prefixes in scope, each with its nested children.');
 
 export const CreateIpAddressRequestSchema = z.object({
   address: z.string().trim().min(1).describe('IP address to create, optionally in CIDR notation (e.g. "10.0.0.5/24").'),
@@ -409,15 +569,23 @@ export const UpdateIpAddressRequestSchema = z.object({
 });
 export type UpdateIpAddressRequest = z.infer<typeof UpdateIpAddressRequestSchema>;
 
-export const IpAddressListQuerySchema = z.object({
-  search: z
-    .string()
-    .trim()
-    .optional()
-    .describe('Case-insensitive text filter matched against the address and DNS name.'),
+export const IpAddressListQuerySchema = PaginationQuerySchema.extend({
+  search: PaginationQuerySchema.shape.search.describe(
+    'Case-insensitive text filter matched against the address and DNS name.',
+  ),
   vrfId: z.string().uuid().optional().describe('Only return addresses belonging to this VRF.'),
   status: IpStatusSchema.optional().describe('Only return addresses with this lifecycle status.'),
   prefix: z.string().trim().optional().describe('Only return addresses that fall within this CIDR prefix.'),
+  ipRangeId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe("Only return addresses between this IP range's start and end, in the range's VRF."),
+  prefixId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe("Only return addresses inside this prefix's network, in the prefix's VRF."),
   assignedObjectType: AssignedObjectTypeSchema.optional().describe(
     'Only return addresses assigned to objects of this type (Interface, VirtualMachine, or Device).',
   ),
@@ -428,15 +596,9 @@ export const IpAddressListQuerySchema = z.object({
   includeArchived: BooleanQueryParamSchema.optional().describe(
     'Include soft-deleted (archived) records when true. Defaults to excluding them.',
   ),
-  pageSize: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(100)
-    .optional()
-    .describe('Maximum number of addresses to return (1–100). When omitted, all matching addresses are returned.'),
 });
 export type IpAddressListQuery = z.infer<typeof IpAddressListQuerySchema>;
+export const IpAddressListResponseSchema = createPaginatedResponseSchema(IpAddressSchema);
 
 export const DetectPrefixOverlapRequestSchema = z.object({
   prefix: z.string().trim().min(1).describe('Candidate CIDR network block to test for overlap.'),
@@ -481,7 +643,6 @@ export const PrefixUtilizationSchema = z.object({
   prefixId: z.string().uuid().describe('Identifier of the prefix these utilization figures describe.'),
   prefix: z.string().describe('CIDR network block of the prefix.'),
   family: z.number().int().describe('IP family of the prefix (4 for IPv4, 6 for IPv6).'),
-  isPool: z.boolean().describe('Whether the prefix is an allocation pool.'),
   assignedIps: z.number().int().describe('Count of host addresses currently assigned within the prefix.'),
   poolCapacity: z.number().int().describe('Total number of host addresses the prefix can hold.'),
   availableIps: z.number().int().describe('Count of host addresses still available for assignment.'),
@@ -494,19 +655,25 @@ export const AllocateNextPrefixRequestSchema = z.object({
   status: PrefixStatusSchema.optional().describe(
     'Lifecycle status for the allocated prefix; defaults to ACTIVE if omitted.',
   ),
-  isPool: z.boolean().optional().describe('When true, mark the allocated prefix as an allocation pool.'),
 });
 export type AllocateNextPrefixRequest = z.infer<typeof AllocateNextPrefixRequestSchema>;
 
-export const VlanListQuerySchema = z.object({
-  search: z.string().trim().optional().describe('Case-insensitive text filter matched against VLAN name and VLAN ID.'),
+export const VlanListQuerySchema = PaginationQuerySchema.extend({
+  search: PaginationQuerySchema.shape.search.describe(
+    'Case-insensitive text filter matched against VLAN name and description, or an exact VLAN ID.',
+  ),
   vrfId: z.string().uuid().optional().describe('Only return VLANs belonging to this VRF.'),
+  zoneId: z.string().uuid().optional().describe('Only return VLANs scoped to this zone.'),
+  vlanGroupId: z.string().uuid().optional().describe('Only return VLANs in this VLAN group.'),
+  role: IpamRoleSchema.optional().describe('Only return VLANs with this role.'),
   status: VlanStatusSchema.optional().describe('Only return VLANs with this lifecycle status.'),
+  tagId: TagIdFilterSchema,
   includeArchived: BooleanQueryParamSchema.optional().describe(
     'Include soft-deleted (archived) records when true. Defaults to excluding them.',
   ),
 });
 export type VlanListQuery = z.infer<typeof VlanListQuerySchema>;
+export const VlanListResponseSchema = createPaginatedResponseSchema(VlanSchema);
 
 export const CreateVlanRequestSchema = z.object({
   name: z.string().trim().min(1).describe('Human-readable name for the new VLAN.'),
@@ -519,6 +686,9 @@ export const CreateVlanRequestSchema = z.object({
   description: z.string().trim().optional().describe('Optional free-text description of the VLAN.'),
   status: VlanStatusSchema.optional().describe('Lifecycle status; defaults to ACTIVE if omitted.'),
   vrfId: z.string().uuid().nullable().optional().describe('VRF to assign the VLAN to, or null for the global table.'),
+  zoneId: z.string().uuid().nullable().optional().describe('Zone to scope the VLAN to, or null for none.'),
+  vlanGroupId: z.string().uuid().nullable().optional().describe('VLAN group to place the VLAN in, or null for none.'),
+  role: IpamRoleSchema.nullable().optional().describe('Functional role of the VLAN, or null for none.'),
 });
 export type CreateVlanRequest = z.infer<typeof CreateVlanRequestSchema>;
 
@@ -544,18 +714,33 @@ export const UpdateVlanRequestSchema = z.object({
     .nullable()
     .optional()
     .describe('New VRF assignment, or null for the global table; omit to leave unchanged.'),
+  zoneId: z.string().uuid().nullable().optional().describe('New zone, or null to clear it; omit to leave unchanged.'),
+  vlanGroupId: z
+    .string()
+    .uuid()
+    .nullable()
+    .optional()
+    .describe('New VLAN group, or null to clear it; omit to leave unchanged.'),
+  role: IpamRoleSchema.nullable().optional().describe('New role, or null to clear it; omit to leave unchanged.'),
 });
 export type UpdateVlanRequest = z.infer<typeof UpdateVlanRequestSchema>;
 
-export const IpRangeListQuerySchema = z.object({
+export const IpRangeListQuerySchema = PaginationQuerySchema.extend({
+  search: PaginationQuerySchema.shape.search.describe(
+    'Case-insensitive text filter matched against the start address, end address and purpose.',
+  ),
   prefixId: z.string().uuid().optional().describe('Only return ranges contained within this parent prefix.'),
   vrfId: z.string().uuid().optional().describe('Only return ranges belonging to this VRF.'),
   status: IpRangeStatusSchema.optional().describe('Only return ranges with this lifecycle status.'),
+  zoneId: z.string().uuid().optional().describe('Only return ranges serving this zone.'),
+  roleId: z.string().uuid().optional().describe('Only return ranges with this IPAM role.'),
+  tagId: TagIdFilterSchema,
   includeArchived: BooleanQueryParamSchema.optional().describe(
     'Include soft-deleted (archived) records when true. Defaults to excluding them.',
   ),
 });
 export type IpRangeListQuery = z.infer<typeof IpRangeListQuerySchema>;
+export const IpRangeListResponseSchema = createPaginatedResponseSchema(IpRangeSchema);
 
 export const CreateIpRangeRequestSchema = z.object({
   prefixId: z.string().uuid().describe('Identifier of the parent prefix that will contain the range.'),
@@ -564,6 +749,13 @@ export const CreateIpRangeRequestSchema = z.object({
   status: IpRangeStatusSchema.optional().describe('Lifecycle status; defaults to ACTIVE if omitted.'),
   purpose: z.string().trim().optional().describe('Optional free-text purpose for the range (e.g. "DHCP pool").'),
   vrfId: z.string().uuid().nullable().optional().describe('VRF to assign the range to, or null for the global table.'),
+  zoneId: z
+    .string()
+    .uuid()
+    .nullable()
+    .optional()
+    .describe("Zone the range serves; defaults to the parent prefix's zone when omitted."),
+  roleId: z.string().uuid().nullable().optional().describe('IPAM role of the range, or null for none.'),
 });
 export type CreateIpRangeRequest = z.infer<typeof CreateIpRangeRequestSchema>;
 
@@ -583,6 +775,13 @@ export const UpdateIpRangeRequestSchema = z.object({
     .nullable()
     .optional()
     .describe('New VRF assignment, or null for the global table; omit to leave unchanged.'),
+  zoneId: z.string().uuid().nullable().optional().describe('New zone, or null to unscope; omit to leave unchanged.'),
+  roleId: z
+    .string()
+    .uuid()
+    .nullable()
+    .optional()
+    .describe('New IPAM role, or null to clear it; omit to leave unchanged.'),
 });
 export type UpdateIpRangeRequest = z.infer<typeof UpdateIpRangeRequestSchema>;
 
@@ -622,26 +821,37 @@ export const IpRangeOverlapResultSchema = z.object({
 });
 export type IpRangeOverlapResult = z.infer<typeof IpRangeOverlapResultSchema>;
 
+export const IpamChangelogTableSchema = z
+  .enum(IPAM_CHANGELOG_TABLES)
+  .describe('IPAM table whose record changed (the Prisma model name, e.g. "Prefix").');
+
+const ChangelogValueSchema = z.unknown().describe('Field value as stored in the snapshot.');
+
 export const IpamChangelogEntrySchema = z.object({
   id: z.string().uuid().describe('Unique identifier of the change-log entry.'),
-  tableName: z.string().describe('Name of the IPAM table whose record changed (e.g. "Prefix").'),
+  tableName: IpamChangelogTableSchema,
   pk: z.string().uuid().describe('Primary key of the record that changed.'),
-  before: z.unknown().describe('Snapshot of the record before the change, or null for a create.'),
-  after: z.unknown().describe('Snapshot of the record after the change, or null for a delete.'),
-  diff: z.unknown().describe('Field-level diff between the before and after snapshots.'),
+  action: z
+    .enum(CHANGELOG_ACTIONS)
+    .describe('What happened to the record: create, update, or delete (archives count as deletes).'),
+  actor: UserSummarySchema.nullable().describe('User who made the change, or null for system and device writes.'),
+  actorType: EventActorTypeSchema.nullable().describe('Kind of caller that made the change, or null when unrecorded.'),
+  changes: z
+    .record(z.object({ before: ChangelogValueSchema, after: ChangelogValueSchema }))
+    .describe('Changed fields, each with its value before and after the change.'),
+  before: z.record(z.unknown()).nullable().describe('Snapshot of the record before the change, or null for a create.'),
+  after: z.record(z.unknown()).nullable().describe('Snapshot of the record after the change, or null for a delete.'),
   createdAt: z.coerce.date().describe('Timestamp when the change was recorded.'),
 });
 export type IpamChangelogEntry = z.infer<typeof IpamChangelogEntrySchema>;
 
-export const IpamChangelogQuerySchema = z.object({
-  tableName: z
-    .enum(['Vrf', 'Prefix', 'IpAddress', 'Vlan', 'IpRange'])
-    .optional()
-    .describe('Only return change-log entries for this IPAM table.'),
+export const IpamChangelogQuerySchema = PaginationQuerySchema.omit({ filters: true }).extend({
+  tableName: IpamChangelogTableSchema.optional().describe('Only return change-log entries for this IPAM table.'),
   pk: z.string().uuid().optional().describe('Only return change-log entries for the record with this primary key.'),
-  limit: z.coerce.number().int().min(1).max(200).optional().describe('Maximum number of entries to return (1–200).'),
 });
 export type IpamChangelogQuery = z.infer<typeof IpamChangelogQuerySchema>;
+
+export const IpamChangelogListResponseSchema = createPaginatedResponseSchema(IpamChangelogEntrySchema);
 
 // ── DHCP config schemas ────────────────────────────────────────────────
 

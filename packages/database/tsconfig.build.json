@@ -1,8 +1,13 @@
 {
-  "extends": "./tsconfig.json",
+  "//": "CommonJS for Nest's require(): Node 24's require() of the ESM source returns only the Prisma client re-export.",
+  "extends": "@repo/typescript-config/nestjs.json",
   "compilerOptions": {
     "outDir": "./dist",
-    "rootDir": "./src"
+    "rootDir": "./src",
+    "declaration": true,
+    "declarationMap": true,
+    "incremental": false
   },
-  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/__test__", "src/pagination/**", "src/extensions/**"]
+  "include": ["src"],
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/__test__"]
 }

@@ -498,6 +498,62 @@ describe('ConfigAtomWriter', () => {
     });
   });
 
+  describe('deleteKeysIfValue', () => {
+    it('makes no Redis call and returns 0 for an empty key list', async () => {
+      const deleted = await writer.deleteKeysIfValue(ZONE_ID, [], 'device-1');
+
+      expect(deleted).toBe(0);
+      expect(redis.eval).not.toHaveBeenCalled();
+    });
+
+    it('passes numkeys, the zone-prefixed keys and the expected value to one EVAL', async () => {
+      redis.eval.mockResolvedValueOnce(2);
+
+      await writer.deleteKeysIfValue(
+        ZONE_ID,
+        ['device:lookup:mac:aa-bb-cc-dd-ee-ff', 'device:lookup:serial:sn-100'],
+        'device-1',
+      );
+
+      expect(redis.eval).toHaveBeenCalledTimes(1);
+      expect(redis.eval).toHaveBeenCalledWith(
+        expect.stringContaining("redis.call('DEL', KEYS[i])"),
+        2,
+        `${ZONE_ID}:device:lookup:mac:aa-bb-cc-dd-ee-ff`,
+        `${ZONE_ID}:device:lookup:serial:sn-100`,
+        'device-1',
+      );
+    });
+
+    it('returns the number of keys the script deleted', async () => {
+      redis.eval.mockResolvedValueOnce(1);
+
+      const deleted = await writer.deleteKeysIfValue(
+        ZONE_ID,
+        ['device:lookup:mac:aa-bb-cc-dd-ee-ff', 'device:lookup:serial:sn-100'],
+        'device-1',
+      );
+
+      expect(deleted).toBe(1);
+    });
+
+    it('rejects when the script reply is not a non-negative integer', async () => {
+      redis.eval.mockResolvedValueOnce('OK');
+
+      await expect(writer.deleteKeysIfValue(ZONE_ID, ['device:lookup:serial:sn-100'], 'device-1')).rejects.toThrow(
+        /Unexpected compare-and-delete reply.*device:lookup:serial:sn-100/,
+      );
+    });
+
+    it('wraps Redis errors with the key count', async () => {
+      redis.eval.mockRejectedValueOnce(new Error('connection refused'));
+
+      await expect(writer.deleteKeysIfValue(ZONE_ID, ['device:lookup:serial:sn-100'], 'device-1')).rejects.toThrow(
+        /Failed to compare-and-delete 1 atom\(s\).*connection refused/,
+      );
+    });
+  });
+
   describe('setString (plain, non-envelope)', () => {
     it('writes the raw value (no envelope) under the zone prefix with a TTL', async () => {
       await writer.setString(ZONE_ID, 'device:42:rescue:ssh_pub_keys', 'ssh-ed25519 AAA\nssh-ed25519 BBB', 86400);

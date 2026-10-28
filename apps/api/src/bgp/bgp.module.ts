@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { IpamChangelogWriter } from 'src/ipam/changelog/changelog.writer';
 import { PrismaModule } from 'src/prisma';
 import { AsnController } from './asn/asn.controller';
 import { AsnService } from './asn/asn.service';
@@ -20,7 +21,14 @@ import { PrefixListService } from './prefix-list/prefix-list.service';
     PrefixListRuleController,
     BgpSessionController,
   ],
-  providers: [AsnService, BgpPeerGroupService, PrefixListService, PrefixListRuleService, BgpSessionService],
+  providers: [
+    IpamChangelogWriter,
+    AsnService,
+    BgpPeerGroupService,
+    PrefixListService,
+    PrefixListRuleService,
+    BgpSessionService,
+  ],
   exports: [AsnService, BgpPeerGroupService, PrefixListService, PrefixListRuleService, BgpSessionService],
 })
 export class BgpModule {}

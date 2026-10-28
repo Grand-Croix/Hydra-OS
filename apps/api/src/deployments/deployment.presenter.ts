@@ -1,18 +1,31 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
-import type { Deployment as DeploymentResponse } from '@repo/api-client';
+import { type AppliedLayer, AppliedLayerSchema, type Deployment as DeploymentResponse } from '@repo/api-client';
 import {
   AdminLifecycleRequest,
   AdminLifecycleRequestStatus,
   AdminLifecycleRequestType,
   DeploymentLifecycleActionType,
+  LayerKind,
   User,
 } from '@repo/database';
 import { serverPowerStatusToLegacy, ServerSpecHelper } from '@repo/device-domain';
 import { type CustomizationCatalog } from '@repo/layers';
-import { capitalizeFirstLetter, mapStatusToDeploymentStatus } from '@repo/utils';
+import {
+  capitalizeFirstLetter,
+  compareCustomizationLayers,
+  isLiveOsSlug,
+  mapStatusToDeploymentStatus,
+} from '@repo/utils';
 import { toJsonRecord } from 'src/common/json-utils';
-import { RESCUE_OS_SLUG } from 'src/provision/provision.types';
 import type { DeploymentAggregate } from './types/deployments.types';
+
+type AppliedLayerRow = DeploymentAggregate['deploymentLayers'][number]['layer'];
+
+const CUSTOMER_VISIBLE_LAYER_KINDS: ReadonlySet<string> = new Set(AppliedLayerSchema.shape.kind.options);
+
+function isCustomerVisibleLayer(layer: AppliedLayerRow): layer is AppliedLayerRow & { kind: AppliedLayer['kind'] } {
+  return CUSTOMER_VISIBLE_LAYER_KINDS.has(layer.kind);
+}
 
 export class DeploymentPresenter {
   static toResponse(aggregate: DeploymentAggregate, catalog?: CustomizationCatalog): DeploymentResponse {
@@ -60,7 +73,7 @@ export class DeploymentPresenter {
       specs: {
         operating_system: aggregate.baseLayer?.name,
         current_rescue_operating_system_name:
-          aggregate.rescueLayer?.slug === RESCUE_OS_SLUG ? aggregate.rescueLayer.name : undefined,
+          aggregate.rescueLayer && isLiveOsSlug(aggregate.rescueLayer.slug) ? aggregate.rescueLayer.name : undefined,
         cpu: specs.cpu,
         gpu: specs.gpu,
         memory: specs.memory,
@@ -68,6 +81,7 @@ export class DeploymentPresenter {
       },
       availableBaseLayers: catalog?.bases ?? [],
       availableComponentLayersByBase: catalog?.componentsByBase ?? {},
+      appliedLayers: this.appliedLayersToJSON(aggregate),
       storageLayouts: ServerSpecHelper.storageLayouts(device) as DeploymentResponse['storageLayouts'],
       defaultDiskLayouts: ServerSpecHelper.defaultDiskLayouts(device),
       isLocked: aggregate.isLocked,
@@ -98,13 +112,33 @@ export class DeploymentPresenter {
     };
   }
 
+  private static appliedLayersToJSON(aggregate: DeploymentAggregate): AppliedLayer[] {
+    // A custom-iPXE reprovision leaves the previous provision's DeploymentLayer rows in place.
+    if (aggregate.customIpxeScript) return [];
+    return aggregate.deploymentLayers
+      .map(({ layer }) => layer)
+      .filter(isCustomerVisibleLayer)
+      .sort(
+        (a, b) =>
+          Number(a.kind === LayerKind.COMPONENT) - Number(b.kind === LayerKind.COMPONENT) ||
+          compareCustomizationLayers({ slug: a.layerGroup.slug }, { slug: b.layerGroup.slug }) ||
+          a.name.localeCompare(b.name),
+      )
+      .map((layer) => ({
+        slug: layer.slug,
+        name: layer.name,
+        kind: layer.kind,
+        group: { slug: layer.layerGroup.slug, name: layer.layerGroup.name },
+      }));
+  }
+
   private static statusLabel(status: string): string {
     if (status === 'awaiting_approval') return 'Awaiting approval';
     return capitalizeFirstLetter(status);
   }
 
   // Rescue is settled-state only: mid-lifecycle it would clobber the transient brokkr-discovery boot override and derail the saga.
-  static readonly RESCUE_ELIGIBLE_STATUSES = ['provisioned', 'failed'] as const;
+  static readonly RESCUE_ELIGIBLE_STATUSES = ['provisioned', 'failed', 'offline'] as const;
 
   static isRescueModeEligible(aggregate: DeploymentAggregate): boolean {
     const eligible: readonly string[] = DeploymentPresenter.RESCUE_ELIGIBLE_STATUSES;

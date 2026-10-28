@@ -2,10 +2,14 @@ import type {
   AddressAutocompleteContribution,
   AppBannerSlotContribution,
   DashboardWidgetContribution,
+  DeploymentHeaderActionsContribution,
+  DeploymentOverviewCardsContribution,
+  DeploymentSlotProps,
   InventoryDeviceProvisionContribution,
   InventoryItemCtaContribution,
   InventoryItemCtaDevice,
   InventoryPageExtrasContribution,
+  OrganizationSettingsExtrasContribution,
   PublicNavbarContribution,
   ResolvedAddress,
   SidebarNavContribution,
@@ -21,13 +25,8 @@ import {
 import { Link, type LinkProps, useLocation, useRouter } from '@tanstack/react-router';
 import { useMemo } from 'react';
 
-import {
-  followInternalNavClick,
-  notifyNavPopupResult,
-  openNavPopup,
-  safeExternalHref,
-  safeInternalPath,
-} from '~/lib/nav';
+import { safeExternalHref, safeInternalPath } from '@repo/ui/lib/nav';
+import { followInternalNavClick, notifyNavPopupResult, openNavPopup } from '~/lib/nav';
 
 import { PluginErrorBoundary } from './plugin-error-boundary';
 import { usePluginRegistry } from './plugin-registry-provider';
@@ -58,7 +57,10 @@ type Props =
       pending: boolean;
       disabled: boolean;
     }
-  | { name: 'app-banner'; pathname: string; organizationId: string };
+  | { name: 'app-banner'; pathname: string; organizationId: string }
+  | ({ name: 'deployment-header-actions' } & DeploymentSlotProps)
+  | ({ name: 'deployment-overview-cards' } & DeploymentSlotProps)
+  | { name: 'organization-settings-extras'; organizationId: string };
 
 export function PluginSlot(props: Props) {
   const registry = usePluginRegistry();
@@ -174,19 +176,64 @@ export function PluginSlot(props: Props) {
     );
   }
 
-  return (
-    <>
-      {entries.map(({ pluginId, contribution }, index) => {
-        const c = contribution as DashboardWidgetContribution;
-        const Component = c.component;
-        return (
-          <PluginErrorBoundary key={`${pluginId}:${index}`} pluginId={pluginId}>
-            <Component pluginId={pluginId} />
-          </PluginErrorBoundary>
-        );
-      })}
-    </>
-  );
+  if (props.name === 'deployment-header-actions' || props.name === 'deployment-overview-cards') {
+    const { deploymentId, organizationId, deviceName, status } = props;
+    return (
+      <>
+        {entries.map(({ pluginId, contribution }, index) => {
+          const c = contribution as DeploymentHeaderActionsContribution | DeploymentOverviewCardsContribution;
+          const Component = c.component;
+          return (
+            <PluginErrorBoundary key={`${pluginId}:${index}`} pluginId={pluginId}>
+              <Component
+                deploymentId={deploymentId}
+                organizationId={organizationId}
+                deviceName={deviceName}
+                status={status}
+              />
+            </PluginErrorBoundary>
+          );
+        })}
+      </>
+    );
+  }
+
+  if (props.name === 'organization-settings-extras') {
+    const { organizationId } = props;
+    return (
+      <>
+        {entries.map(({ pluginId, contribution }, index) => {
+          const c = contribution as OrganizationSettingsExtrasContribution;
+          const Component = c.component;
+          return (
+            <PluginErrorBoundary key={`${pluginId}:${index}`} pluginId={pluginId}>
+              <Component organizationId={organizationId} />
+            </PluginErrorBoundary>
+          );
+        })}
+      </>
+    );
+  }
+
+  if (props.name === 'dashboard-widget') {
+    return (
+      <>
+        {entries.map(({ pluginId, contribution }, index) => {
+          const c = contribution as DashboardWidgetContribution;
+          const Component = c.component;
+          return (
+            <PluginErrorBoundary key={`${pluginId}:${index}`} pluginId={pluginId}>
+              <Component pluginId={pluginId} />
+            </PluginErrorBoundary>
+          );
+        })}
+      </>
+    );
+  }
+
+  // Compile error here means a Props member has no branch above.
+  const unhandled: never = props;
+  return unhandled;
 }
 
 function SidebarNavSlotRenderer({ entries }: { entries: SlotRegistryEntry[] }) {

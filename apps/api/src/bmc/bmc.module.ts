@@ -13,5 +13,6 @@ import { PhoneHomeService } from './phone-home/phone-home.service';
   imports: [BrokkrBridgeModule, DeviceTokensModule, JobLogWriterModule, LifecycleModule, PrismaModule],
   controllers: [PhoneHomeController],
   providers: [PhoneHomeService, PhoneHomeRepository, PhoneHomeGuard],
+  exports: [PhoneHomeService],
 })
 export class BmcModule {}

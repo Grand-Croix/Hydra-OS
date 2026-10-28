@@ -9,7 +9,7 @@
   "exports": {
     ".": {
       "types": "./src/index.ts",
-      "require": "./src/index.ts",
+      "require": "./dist/index.js",
       "import": "./src/index.ts"
     },
     "./pagination": {
@@ -29,7 +29,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.nest-exports.json && mkdir -p dist/pagination dist/extensions && echo '{\"type\":\"commonjs\"}' > dist/pagination/package.json && echo '{\"type\":\"commonjs\"}' > dist/extensions/package.json",
+    "build": "tsc -p tsconfig.build.json && echo '{\"type\":\"commonjs\"}' > dist/package.json",
     "db:init": "./scripts/init_db.sh",
     "db:generate": "prisma generate && tsc -p tsconfig.generated.json && echo '{\"type\":\"commonjs\"}' > generated/js/package.json",
     "db:push": "prisma db push",

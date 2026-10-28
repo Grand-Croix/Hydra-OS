@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { DispatchOptions } from '../../agent/dispatch/dispatcher.service.js';
+import type { DispatchOptions } from '@repo/agent-channel-server';
 
 import { PrefixedBridgeAgentDispatch } from '../bridge-plugin-dispatch.js';
 

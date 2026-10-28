@@ -251,7 +251,18 @@ export const ib_data = {
       .array(
         z.object({
           mlx5_name: z.string().describe('Mellanox driver-assigned device name (e.g. mlx5_0).'),
-          guid: z.string().nullable().describe('Port GUID; null when unreadable.'),
+          guid: z
+            .string()
+            .nullable()
+            .describe(
+              'Port GUID, the identifier UFM lists for the port: the low 64 bits of sysfs ports/1/gids/0, or the node GUID when that GID is unreadable; null when neither is.',
+            ),
+          node_guid: z
+            .string()
+            .nullable()
+            .describe(
+              'Node GUID from sysfs node_guid; equals the port GUID on mlx5 in InfiniBand mode by firmware policy.',
+            ),
           speed: z
             .string()
             .nullable()

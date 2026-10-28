@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import {
   DeviceSecretActorType,
   DeviceSecretAuditEventType,
@@ -201,7 +202,7 @@ describe('DeviceSecretService.sealEphemeral', () => {
     const line = logger.log.mock.calls[0][0];
     expect(line).toContain('zone zone-eph');
     expect(line).toContain('gen 7');
-    expect(line).toContain('plan synthetic-dev');
+    expect(line).toContain('(context synthetic-dev)');
     expect(line).toContain(DeviceSecretKind.USER);
     expect(line).toContain(DeviceSecretPurpose.BMC);
   });
@@ -296,5 +297,41 @@ describe('DeviceSecretService.write (caller-supplied tx join branch)', () => {
     expect(txDevice.findUnique).toHaveBeenCalledOnce();
     expect(prismaDevice.findUnique).not.toHaveBeenCalled();
     expect(findEnrollmentByZoneId).toHaveBeenCalledWith('zone-tx', tx);
+  });
+});
+
+describe('DeviceSecretService.write (persisted purposes)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([DeviceSecretPurpose.BROKKR_LIVE, DeviceSecretPurpose.DEPLOYMENT_OS])(
+    'refuses to store the ephemeral token purpose %s',
+    async (purpose) => {
+      const { service, prisma, txDeviceSecret, findEnrollmentByZoneId } = makeHarness();
+
+      await expect(
+        service.write('dev-1', purpose, DeviceSecretKind.TOKEN, { token: 't' }, 'user-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(findEnrollmentByZoneId).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(txDeviceSecret.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([DeviceSecretPurpose.BMC, DeviceSecretPurpose.CONSOLE])('stores the operator purpose %s', async (purpose) => {
+    const { service, txDeviceSecret } = makeHarness();
+    txDeviceSecret.findFirst.mockResolvedValueOnce(null);
+    txDeviceSecret.create.mockResolvedValueOnce({
+      version: 1,
+      purpose,
+      kind: DeviceSecretKind.USER,
+      createdAt: new Date(),
+      createdById: 'user-1',
+      invalidatedAt: null,
+    });
+
+    await expect(service.write('dev-1', purpose, DeviceSecretKind.USER, SECRET, 'user-1')).resolves.toMatchObject({
+      purpose,
+    });
+    expect(txDeviceSecret.create).toHaveBeenCalledOnce();
   });
 });

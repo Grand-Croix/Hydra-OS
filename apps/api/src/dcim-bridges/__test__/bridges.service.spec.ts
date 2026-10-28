@@ -28,6 +28,8 @@ describe('BridgesService', () => {
     status: 'ACTIVE',
     zoneId: 'zone-uuid-a',
     zone: { name: 'Zone A' },
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-01-02T00:00:00.000Z'),
     interfaces: [
       {
         name: 'eth0',
@@ -101,8 +103,13 @@ describe('BridgesService', () => {
               mgmt_only: false,
             },
           ],
+          primaryIp4: null,
+          primaryIp6: null,
+          oobIp: null,
           online: false,
           is_leader: false,
+          created_at: '2026-01-01T00:00:00.000Z',
+          updated_at: '2026-01-02T00:00:00.000Z',
           active_plugins: [],
         },
       ]);
@@ -175,7 +182,9 @@ describe('BridgesService', () => {
 
   describe('getBridgeById', () => {
     it('returns the bridge looked up by its device UUID', async () => {
-      mockPrismaClient.device.findUnique.mockResolvedValue(mockBridgeDevice({ id: 'device-uuid-5', name: 'Bridge-05' }));
+      mockPrismaClient.device.findUnique.mockResolvedValue(
+        mockBridgeDevice({ id: 'device-uuid-5', name: 'Bridge-05' }),
+      );
 
       const result = await service.getBridgeById('device-uuid-5');
 

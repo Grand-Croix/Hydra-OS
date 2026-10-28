@@ -6,8 +6,9 @@ import pytest
 import yaml
 from click.testing import CliRunner
 from local import host_os as host_os_mod
-from local import status
-from local.status import _ipmi_sim_status, _virsh_domstate, fleet_ready
+from local import progress, status
+from local.progress import Step
+from local.status import _ipmi_sim_status, _virsh_domstate, bringup_ready, fleet_ready
 
 _NETWORK = {"name": "brokkr-net", "cidr": "192.168.200.0/24", "domain": "sim.local", "bmc_cidr": "192.168.105.0/24"}
 _DEFAULTS = {"cpus": 2, "memory_mb": 4096, "disk_gb": 40, "arch": "x86_64"}
@@ -16,6 +17,14 @@ _VM_FLEET = {
     "network": _NETWORK,
     "defaults": _DEFAULTS,
     "nodes": [{"name": "gpu-1", "ipmi_mac": "52:54:00:bc:00:01", "data_mac": "52:54:00:da:00:01"}],
+}
+
+_MIXED_FLEET = {
+    **_VM_FLEET,
+    "nodes": [
+        *_VM_FLEET["nodes"],
+        {"name": "disc-1", "ipmi_mac": "52:54:00:bc:00:02", "data_mac": "52:54:00:da:00:02", "seed": "none"},
+    ],
 }
 
 _BM_FLEET = {
@@ -100,11 +109,83 @@ def test_bare_metal_only_fleet_prints_no_vm_table(run_status):
     assert "local fleet status" not in run_status(_BM_FLEET).output
 
 
-def test_two_plane_ready_check_needs_both_planes(run_status, monkeypatch):
+def test_two_plane_running_check_needs_both_planes(run_status, monkeypatch):
     monkeypatch.setattr(status, "bm_ready", lambda fleet, manifest: False)
-    assert run_status({**_BM_FLEET, "nodes": _VM_FLEET["nodes"]}, "--ready").exit_code == 1
+    assert run_status({**_BM_FLEET, "nodes": _VM_FLEET["nodes"]}, "--running").exit_code == 1
     monkeypatch.setattr(status, "bm_ready", lambda fleet, manifest: True)
-    assert run_status({**_BM_FLEET, "nodes": _VM_FLEET["nodes"]}, "--ready").exit_code == 0
+    assert run_status({**_BM_FLEET, "nodes": _VM_FLEET["nodes"]}, "--running").exit_code == 0
+
+
+def _domstate_off(*names: str):
+    return lambda name: "shut off" if name in names else "running"
+
+
+def test_ready_reads_the_bring_up_record_not_domain_power(run_status, monkeypatch):
+    monkeypatch.setattr(status, "_virsh_domstate", _domstate_off("disc-1"))
+    progress.set(Step.READY, total=2, started=True)
+
+    assert run_status(_MIXED_FLEET, "--ready").exit_code == 0
+
+
+def test_ready_ignores_a_seeded_node_that_is_off(run_status, monkeypatch):
+    monkeypatch.setattr(status, "_virsh_domstate", _domstate_off("gpu-1"))
+    progress.set(Step.READY, total=1, started=True)
+
+    assert run_status(_VM_FLEET, "--ready").exit_code == 0
+
+
+def test_not_ready_when_the_bring_up_recorded_an_error(run_status):
+    progress.set(Step.READY, total=1, started=True)
+    progress.error("fleet up failed: socket_vmnet owner exited")
+
+    assert run_status(_VM_FLEET, "--ready").exit_code == 1
+
+
+def test_not_ready_while_the_bring_up_is_still_powering_on(run_status):
+    progress.set(Step.POWER_ON, total=1, started=True)
+
+    assert run_status(_VM_FLEET, "--ready").exit_code == 1
+
+
+def test_not_ready_without_a_progress_record(run_status):
+    assert run_status(_VM_FLEET, "--ready").exit_code == 1
+
+
+def test_running_fails_with_a_seeded_node_off(run_status, monkeypatch):
+    monkeypatch.setattr(status, "_virsh_domstate", _domstate_off("gpu-1"))
+
+    assert run_status(_MIXED_FLEET, "--running").exit_code == 1
+
+
+def test_running_ignores_a_dormant_node_that_is_off(run_status, monkeypatch):
+    monkeypatch.setattr(status, "_virsh_domstate", _domstate_off("disc-1"))
+
+    assert run_status(_MIXED_FLEET, "--running").exit_code == 0
+
+
+def test_ready_and_running_together_need_both(run_status, monkeypatch):
+    monkeypatch.setattr(status, "_virsh_domstate", _domstate_off("gpu-1"))
+    progress.set(Step.READY, total=2, started=True)
+
+    assert run_status(_MIXED_FLEET, "--ready").exit_code == 0
+    assert run_status(_MIXED_FLEET, "--ready", "--running").exit_code == 1
+
+
+def test_bringup_ready_on_a_completed_record():
+    assert bringup_ready({"phase": "up", "step": "ready", "error": None}) is True
+
+
+def test_bringup_not_ready_on_an_error():
+    assert bringup_ready({"phase": "up", "step": "ready", "error": "boom"}) is False
+
+
+def test_bringup_not_ready_mid_bring_up_or_torn_down():
+    assert bringup_ready({"phase": "up", "step": "power-on", "error": None}) is False
+    assert bringup_ready({"phase": "down", "step": "idle", "error": None}) is False
+
+
+def test_bringup_not_ready_without_a_record():
+    assert bringup_ready(None) is False
 
 
 def _completed(returncode: int, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess:

@@ -52,6 +52,14 @@ function parseRawBodyForJobId(raw: string): string | null {
   return null;
 }
 
+// the chain script appends the booting machine's mac to the image urls; nothing else sends it
+export function extractMacFromRequest(req: FastifyRequest): string | null {
+  const query: unknown = req.query;
+  if (query === null || typeof query !== 'object') return null;
+  const value = firstQueryValue(Reflect.get(query, 'mac'));
+  return value !== null && value !== '' ? value : null;
+}
+
 export function extractJobIdFromRequest(req: FastifyRequest): string {
   const headerValue = firstHeaderValue(req.headers['x-brokkr-job-id']);
   if (typeof headerValue === 'string' && headerValue !== '') return headerValue;

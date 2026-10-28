@@ -1,4 +1,4 @@
-import { DiskSpecSchema } from '@repo/local-lab-contract';
+import { DiskSpecSchema, FleetNodeSeedSchema } from '@repo/local-lab-contract';
 import { z } from 'zod';
 
 const EffectiveBmcSchema = z.object({ username: z.string().optional(), password: z.string().optional() });
@@ -22,6 +22,7 @@ export const EffectiveNodeSchema = z
     bmc_ip: z.string().nullable().optional(),
     bmc: EffectiveBmcSchema.nullable().optional(),
     console_port: z.number().int().positive().nullish(),
+    seed: FleetNodeSeedSchema.optional(),
     seed_as_server: z.boolean().optional(),
   })
   .passthrough();

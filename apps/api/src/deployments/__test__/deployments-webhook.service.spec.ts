@@ -106,6 +106,7 @@ describe('DeploymentsService - Webhook Methods', () => {
 
       expect(mockWebhookRepo.findMany).toHaveBeenCalledWith({
         isActive: true,
+        deletedAt: null,
         events: { has: WebhookEventType.DEPLOYMENT_INTERRUPTED },
         organizationId: mockSupplyOrganization.id,
       });

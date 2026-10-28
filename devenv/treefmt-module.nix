@@ -37,7 +37,7 @@
     "apps/api/config/regions.json"
     "THIRD-PARTY-LICENSES.md"
     "packages/database/generated/**"
-    "apps/live-agent/src/gen/**"
+    "packages/agent-channel-client/src/gen/**"
     "**/sql-seed/_generated/**"
     # prisma-managed (migration SQL + migration_lock.toml)
     "packages/database/prisma/migrations/**"

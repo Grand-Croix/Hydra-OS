@@ -3,6 +3,7 @@ import { Box, Text } from 'ink';
 import React from 'react';
 import { getAuthenticatedClient } from '../../core/client.js';
 import {
+  deploymentAppliedLayerFields,
   deploymentComputeFields,
   deploymentDetailFields,
   deploymentListColumns,
@@ -101,6 +102,7 @@ async function showDeployment(deploymentId: string, json: boolean): Promise<void
   renderOnce(
     <DetailContent title={deployment.name} subtitle={deployment.id} fields={deploymentDetailFields(deployment)}>
       <SectionFields title="Compute" fields={deploymentComputeFields(deployment)} />
+      <SectionFields title="Applied OS Layers" fields={deploymentAppliedLayerFields(deployment)} />
       <SectionFields title="Storage" fields={deploymentStorageFields(deployment)} />
       <SectionFields title="Networking" fields={deploymentNetworkingFields(deployment)} />
       {deployment.sshKeys.length > 0 && (

@@ -1,17 +1,24 @@
 // Partial results are intentional: a failed/timed-out probe contributes nothing, so one dead sensor endpoint never zeroes out the rest of the device.
 
 import { Injectable } from '@nestjs/common';
-import { runWithConcurrency } from '@repo/utils';
 
+import {
+  CHASSIS_STATUS_MEASUREMENTS,
+  HostConcurrencyGovernor,
+  KIND_CDU,
+  KIND_SERVER,
+  chassisStatusPoints,
+} from '@repo/monitoring-common';
 import type { BmcCredentials } from '../../common/bmc.types';
 import { logDebug, logWarning } from '../../logger/logger.service';
 import { isLocalSimulationEnabled } from '../../redfish/redfish.config';
 import { buildCduScrapePlan, cduMeasurements } from '../common/cdu-scrape-plan.service';
-import { KIND_CDU, KIND_SERVER } from '../common/infra-targets';
 
 import type {
+  ChassisStatusReader,
   DeviceVendorHints,
   MeasurementPoints,
+  MonitoringGroup,
   RedfishProbeClient,
   ScrapePlanDeps,
   SensorPoint,
@@ -20,12 +27,16 @@ import type {
 
 const APP_CLASS_NAME = 'DeviceSensorsService';
 
-const DEFAULT_CONCURRENCY = 8;
+const DEFAULT_REDFISH_CONCURRENCY = 3;
+const DEFAULT_IPMI_CONCURRENCY = 1;
 const DEFAULT_PROBE_TIMEOUT_SECONDS = 8.0;
 
 export interface DeviceSensorsServiceOptions {
-  concurrency?: number;
   probeTimeoutSeconds?: number;
+  /** Per-host concurrency cap; a default governor is used when omitted. */
+  governor?: HostConcurrencyGovernor;
+  /** Absent in the CDU path and in tests that only exercise Redfish probes. */
+  chassisStatus?: ChassisStatusReader;
 }
 
 export type ProbeFactory = () => RedfishProbeClient;
@@ -35,8 +46,9 @@ export class DeviceSensorsService {
   private readonly vendorHints: DeviceVendorHints;
   private readonly probeFactory: ProbeFactory;
   private readonly scrapePlan: ScrapePlanDeps;
-  private readonly concurrency: number;
+  private readonly governor: HostConcurrencyGovernor;
   private readonly probeTimeoutSeconds: number;
+  private readonly chassisStatus: ChassisStatusReader | null;
   private readonly localSimulationEnabled: boolean;
   private lastAuthRejected = false;
 
@@ -49,8 +61,11 @@ export class DeviceSensorsService {
     this.vendorHints = vendorHints;
     this.probeFactory = typeof probeFactory === 'function' ? probeFactory : () => probeFactory;
     this.scrapePlan = scrapePlan;
-    this.concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
+    this.governor =
+      options.governor ??
+      new HostConcurrencyGovernor({ redfish: DEFAULT_REDFISH_CONCURRENCY, ipmi: DEFAULT_IPMI_CONCURRENCY });
     this.probeTimeoutSeconds = options.probeTimeoutSeconds ?? DEFAULT_PROBE_TIMEOUT_SECONDS;
+    this.chassisStatus = options.chassisStatus ?? null;
     this.localSimulationEnabled = isLocalSimulationEnabled();
   }
 
@@ -58,7 +73,12 @@ export class DeviceSensorsService {
     return this.lastAuthRejected;
   }
 
-  async collect(deviceId: string, creds: BmcCredentials, kind: string = KIND_SERVER): Promise<MeasurementPoints> {
+  async collect(
+    deviceId: string,
+    creds: BmcCredentials,
+    kind: string = KIND_SERVER,
+    group: MonitoringGroup = 'all',
+  ): Promise<MeasurementPoints> {
     const probe = this.probeFactory();
     probe.resetAuth();
     this.lastAuthRejected = false;
@@ -71,21 +91,16 @@ export class DeviceSensorsService {
       return emptyDoc(kind === KIND_CDU ? cduMeasurements().map(([name]) => name) : this.scrapePlan.allMeasurements);
     }
 
-    let plan: SensorProbe[];
-    let measurementNames: string[];
-    if (kind === KIND_CDU) {
-      plan = buildCduScrapePlan();
-      measurementNames = cduMeasurements().map(([name]) => name);
-    } else {
-      const hints = await this.vendorHints.get(deviceId, creds);
-      plan = this.scrapePlan.buildScrapePlan(hints);
-      measurementNames = [...this.scrapePlan.allMeasurements];
+    const selection = await this.selectProbes(deviceId, creds, kind, group);
+    const doc: MeasurementPoints = emptyDoc(selection.measurementNames);
+
+    const tasks: Promise<MeasurementPoints>[] = selection.probes.map((probeSpec) =>
+      this.governor.run(deviceId, 'redfish', this.runProbe(probe, probeSpec, deviceId, creds)),
+    );
+    if (selection.includeChassisStatus && this.chassisStatus !== null) {
+      tasks.push(this.governor.run(deviceId, 'ipmi', this.runChassisStatus(this.chassisStatus, deviceId, creds)));
     }
-
-    const doc: MeasurementPoints = emptyDoc(measurementNames);
-
-    const runs = plan.map((probeSpec) => this.runProbe(probe, probeSpec, deviceId, creds));
-    const results = await runWithConcurrency(runs, this.concurrency);
+    const results = await Promise.all(tasks);
 
     for (const result of results) {
       for (const [measurement, points] of Object.entries(result)) {
@@ -96,7 +111,7 @@ export class DeviceSensorsService {
       }
     }
 
-    if (kind === KIND_SERVER && !nonEmpty(doc.chassis_power_watts) && nonEmpty(doc.sensor_psu_watts)) {
+    if (selection.derivePsuSum && !nonEmpty(doc.chassis_power_watts) && nonEmpty(doc.sensor_psu_watts)) {
       let psuTotal = 0;
       for (const point of doc.sensor_psu_watts) {
         const value = point.value;
@@ -110,13 +125,84 @@ export class DeviceSensorsService {
       total += points.length;
     }
     if (total === 0) {
-      await logWarning(`device ${deviceId}: no sensor readings collected from ${plan.length} probes`, {
+      await logWarning(`device ${deviceId}: no sensor readings collected from ${tasks.length} probes`, {
         appClassName: APP_CLASS_NAME,
         jobId: deviceId,
       });
     }
     this.lastAuthRejected = probe.authRejected;
     return doc;
+  }
+
+  private async selectProbes(
+    deviceId: string,
+    creds: BmcCredentials,
+    kind: string,
+    group: MonitoringGroup,
+  ): Promise<{
+    probes: SensorProbe[];
+    measurementNames: string[];
+    includeChassisStatus: boolean;
+    derivePsuSum: boolean;
+  }> {
+    if (kind === KIND_CDU) {
+      const wantsCdu = group === 'all' || group === 'sensors';
+      return {
+        probes: wantsCdu ? buildCduScrapePlan() : [],
+        measurementNames: wantsCdu ? cduMeasurements().map(([name]) => name) : [],
+        includeChassisStatus: false,
+        derivePsuSum: false,
+      };
+    }
+
+    if (group === 'chassis_status') {
+      return {
+        probes: [],
+        measurementNames: [...CHASSIS_STATUS_MEASUREMENTS],
+        includeChassisStatus: true,
+        derivePsuSum: false,
+      };
+    }
+
+    const hints = await this.vendorHints.get(deviceId, creds);
+    if (group === 'all') {
+      return {
+        probes: this.scrapePlan.buildScrapePlan(hints),
+        measurementNames: [...this.scrapePlan.allMeasurements],
+        includeChassisStatus: this.chassisStatus !== null,
+        derivePsuSum: true,
+      };
+    }
+
+    const probes = this.scrapePlan.buildGroupedScrapePlan(hints)[group];
+    return {
+      probes,
+      measurementNames: measurementNamesOf(probes),
+      includeChassisStatus: false,
+      derivePsuSum: group === 'sensors',
+    };
+  }
+
+  /** Queued alongside the Redfish probes so the IPMI round trip overlaps them. */
+  private runChassisStatus(
+    reader: ChassisStatusReader,
+    deviceId: string,
+    creds: BmcCredentials,
+  ): () => Promise<MeasurementPoints> {
+    return async () => {
+      let stdout: string | null;
+      try {
+        stdout = await reader.read(deviceId, creds);
+      } catch (error) {
+        await logDebug(`chassis status probe failed (${errorTypeName(error)})`, {
+          appClassName: APP_CLASS_NAME,
+          jobId: deviceId,
+        });
+        return {};
+      }
+      if (stdout === null) return {};
+      return chassisStatusPoints(stdout);
+    };
   }
 
   private runProbe(
@@ -164,6 +250,16 @@ function emptyDoc(measurementNames: readonly string[]): MeasurementPoints {
 
 function nonEmpty(points: SensorPoint[] | undefined): points is SensorPoint[] {
   return Array.isArray(points) && points.length > 0;
+}
+
+function measurementNamesOf(probes: readonly SensorProbe[]): string[] {
+  const names = new Set<string>();
+  for (const probe of probes) {
+    for (const extract of probe.extracts) {
+      names.add(extract.measurement);
+    }
+  }
+  return [...names];
 }
 
 class TimeoutError extends Error {

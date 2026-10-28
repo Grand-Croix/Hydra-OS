@@ -13,11 +13,12 @@ erDiagram
         string internalName UK "Admin-only label; never shown to tenants"
         string serial
         enum status "PLANNED, STAGED, ACTIVE, MAINTENANCE (coarse, role-agnostic)"
-        enum role "Baremetal, Hypervisor, Bridge, etc."
+        enum role "Server, Bridge, Switch, Router, PDU, CDU, RackBrush, PatchPanel, NetworkSwitch"
         enum networkType "NAT, Public"
         string systemUuid UK "SMBIOS UUID from ghw_product"
         string productSku "Vendor SKU (e.g. 755258-B21)"
         string assetTag "Operator-assigned tag"
+        string description "nullable; free-text operator notes"
         string chassisSerial "From ghw_chassis"
         string baseboardSerial "From ghw_baseboard"
         bool secureBootEnabled
@@ -25,6 +26,9 @@ erDiagram
         bool iommuEnabled
         bool sriovEnabled
         string bootFilename "exact per-device DHCP option 67 filename (nullable; overrides Server.ipxeBuildTarget)"
+        uuid primaryIp4Id FK "nullable, unique among live devices"
+        uuid primaryIp6Id FK "nullable, unique among live devices"
+        uuid oobIpId FK "nullable, unique among live devices"
     }
 
     DeviceModel {
@@ -89,14 +93,13 @@ erDiagram
         enum ipxeBuildTarget "IPXE, SNP, SNPONLY (nullable; per-device PXE override)"
         string ipxeBuildVersion
         bool purgeTtys "wipe leftover tty entries on install"
+        string liveLayerId FK "Layer (kind=LIVE) — live OS; null = zone default"
         json storageLayouts "available disk-layout options"
         string netplanOverride "DC operator-supplied netplan YAML"
         enum netplanPopulation "Pins the netplan render family; null = derive from role + zone"
-        string kernelCmdline "observed /proc/cmdline"
         bool vpcCapable
         bool teeEnabled "host has TEE silicon enabled"
         bool ecoMode "reduced-power policy"
-        string configTemplateId FK "ConfigTemplate, SetNull on delete"
     }
 
     Cdu {
@@ -125,7 +128,6 @@ erDiagram
     }
 
     Device ||--o| Server : "deviceId"
-    Server }o--o| ConfigTemplate : "configTemplateId"
     Device ||--o| Cdu : "deviceId"
     Device ||--o| RackBrush : "deviceId"
     Device ||--o| PatchPanel : "deviceId"
@@ -325,6 +327,7 @@ erDiagram
         string macAddress
         int speed
         bool mgmtOnly
+        bool untagged "netplan skips VLAN tagging"
         enum mode "ACCESS, TAGGED"
         string description
         enum linkType "INFINIBAND, ETHERNET"
@@ -361,8 +364,10 @@ erDiagram
     Interface ||--o{ IpAddress : "interfaceId"
     Interface |o--o| Interface : "lagId (bond parent)"
     Interface |o--o| Interface : "parentId (sub-interface)"
-    Interface }o--o| Vlan : "untaggedVlanId"
     IpAddress }o--|| Organization : "organizationId"
+    Device |o--o| IpAddress : "primaryIp4Id (SetNull)"
+    Device |o--o| IpAddress : "primaryIp6Id (SetNull)"
+    Device |o--o| IpAddress : "oobIpId (SetNull)"
 ```
 
 Unique constraints on `Interface` (partial, active rows only — `WHERE "deletedAt" IS NULL`): `(deviceId, name)`, and `(deviceId, lower(macAddress))` where `macAddress IS NOT NULL`. Both are raw-SQL indexes Prisma cannot express, so the model carries no `@@unique`; `InterfaceRecord` pre-checks them for a readable 409.
@@ -376,13 +381,14 @@ erDiagram
         string name
         string rd "Route Distinguisher"
         string description
+        uuid zoneId FK "nullable"
     }
 
     Prefix {
         uuid id PK
         cidr prefix
         enum status "CONTAINER, ACTIVE, RESERVED, DEPRECATED"
-        bool isPool
+        string description "nullable"
         enum dhcpMode "AUTHORITATIVE, PROXY, OFF (nullable = not served)"
         int dhcpLeaseTtlSeconds "nullable; T1/T2 derive from this"
         json dhcpOptions "nullable; [{code:int, value:hex-string}]"
@@ -414,6 +420,8 @@ erDiagram
         inet end
         enum status "ACTIVE, RESERVED, DEPRECATED"
         string purpose
+        uuid zoneId FK "nullable"
+        uuid roleId FK "nullable, IpamPrefixVlanRole"
     }
 
     PrefixVrrpBinding {
@@ -432,6 +440,7 @@ erDiagram
     }
 
     Organization ||--o{ Vrf : "organizationId"
+    Zone |o--o{ Vrf : "zoneId"
     Organization ||--o{ Prefix : "organizationId"
     Organization ||--o{ IpAddress : "organizationId"
     Organization ||--o{ Vlan : "organizationId"
@@ -443,6 +452,8 @@ erDiagram
     Prefix |o--o| Prefix : "parentId (hierarchy)"
     Prefix }o--o| Vlan : "vlanId"
     Prefix ||--o{ IpRange : "prefixId"
+    Zone |o--o{ IpRange : "zoneId"
+    IpamPrefixVlanRole |o--o{ IpRange : "roleId"
     IpAddress }o--o| Prefix : "gatewayForPrefixes"
     IpAddress }o--o| Prefix : "vrrpForPrefixes (VRRP VIP)"
     Prefix ||--o{ PrefixVrrpBinding : "prefixId (per-bridge VIP iface)"
@@ -510,6 +521,7 @@ erDiagram
         string uuidSuffix UK "Last 5 of id; per-zone device-name suffix"
         string internalName "Admin-only label"
         string layerBuildId FK "Pin to a specific LayerBuild (nullable)"
+        string liveLayerId FK "Layer (kind=LIVE) — zone live OS default (nullable)"
         bool dnsEnabled "Hub-controlled DNS toggle (default false)"
         string_array dnsUpstreamResolvers "Forwarding resolvers"
         int dnsTtlSeconds "Default TTL for owned records (default 60)"
@@ -530,6 +542,8 @@ erDiagram
         int dhcpDeclineBackoffSeconds "DHCPDECLINE quarantine window (default 600)"
         int vrrpGarpCount "Gratuitous ARPs sent on VIP bind (default 5)"
         string colocationId FK "nullable — optional site above the zone (SetNull)"
+        enum eastWestNetworkType "ROCE | ETHERNET | INFINIBAND (nullable)"
+        enum infinibandPartitionManager "NETRIS | BROKKR (nullable); the single P_Key writer for an INFINIBAND zone"
     }
 
     Facility {
@@ -620,6 +634,40 @@ people who run a site (NOC, upstream, integrator, procurement) are recorded once
 facility or colocation instead of copied onto every zone. Every link is nullable — a
 zone with no colocation behaves exactly as before — and geography stays on
 `ZoneAddress`; neither new entity carries an address.
+
+## Spare Parts Inventory
+
+Zone-scoped spare hardware stock. Quantity only moves through audited writes: every change to a
+`SparePart` appends one `SparePartAdjustment` in the same transaction, so the running total is
+reconstructable from its history.
+
+```mermaid
+erDiagram
+    SparePart {
+        uuid id PK
+        uuid zoneId FK
+        string name
+        uuid manufacturerId FK "nullable"
+        int quantity "CHECK >= 0"
+        string notes
+        datetime deletedAt "soft delete"
+    }
+
+    SparePartAdjustment {
+        uuid id PK
+        uuid sparePartId FK
+        enum changeType "Created | Increased | Decreased | DetailsUpdated | Removed"
+        int quantityBefore
+        int quantityAfter
+        string reason
+        string createdBy "admin user id"
+        datetime createdAt
+    }
+
+    Zone ||--o{ SparePart : "zoneId"
+    Manufacturer |o--o{ SparePart : "manufacturerId"
+    SparePart ||--o{ SparePartAdjustment : "sparePartId (Restrict)"
+```
 
 ## Membership & RBAC
 
@@ -740,6 +788,36 @@ erDiagram
     }
 ```
 
+## Administrative Activity Log
+
+Administrative audit trail, kept separate from `EventLog` because the two have different
+retention and access rules. `organizationId` is a real indexed column rather than a blob field, so
+a restricted projection of this table is a filtered read; `internalDetail` is free-form and any
+such projection drops it whole rather than filtering inside it.
+
+Like `EventLog`, it has **no foreign keys**: a row must outlive the account and the organization it
+names. Refused actions are recorded alongside successful ones — a log of successes only would hide
+the access attempts an auditor most wants to see.
+
+```mermaid
+erDiagram
+    AdminActivityLog {
+        uuid id PK
+        string actorUserId "Acting user id (not an FK)"
+        string actorEmail "Acting user email as of the action"
+        string organizationId "Subject organization; null when unscoped (not an FK)"
+        string action "event-log.read, activity-log.read"
+        string targetType "organization, event-log, server"
+        string targetId "Object acted upon (not an FK)"
+        enum outcome "SUCCEEDED, DENIED"
+        string requestId "Correlates rows from one request"
+        string ipAddress
+        string userAgent
+        json internalDetail "Free-form; dropped whole by any restricted projection"
+        datetime createdAt
+    }
+```
+
 ## Tags (Generic)
 
 ```mermaid
@@ -754,7 +832,7 @@ erDiagram
 
     TagAssignment {
         uuid tagId PK
-        enum objectType PK "DEVICE, INTERFACE, PREFIX, VLAN, VRF, IP_ADDRESS, ZONE, CLUSTER"
+        enum objectType PK "DEVICE, INTERFACE, PREFIX, VLAN, VRF, IP_ADDRESS, ZONE, CLUSTER, CONSOLE_PORT, CONSOLE_SERVER_PORT, IP_RANGE, CABLE, POWER_PORT, POWER_OUTLET, FRONT_PORT, REAR_PORT, RACK, CIRCUIT"
         uuid objectId PK
     }
 
@@ -791,14 +869,6 @@ erDiagram
         string color
     }
 
-    ConfigTemplate {
-        uuid id PK
-        string name UK
-        string description
-        string templateCode "Jinja2 body"
-        json environmentParams
-    }
-
     Region ||--o{ Zone : "regionId"
 ```
 
@@ -807,6 +877,53 @@ erDiagram
 - `Manufacturer` is referenced by name on `DeviceModel.manufacturer` (string field, not yet a FK).
 - `Region.boundary`, centroid, and priority drive automatic geographic assignment.
 - `Zone.regionId` is the FK from a zone to its region (optional).
+
+## Racks
+
+```mermaid
+erDiagram
+    Rack {
+        uuid id PK
+        string name "unique per zone"
+        string facilityId "nullable, unique per zone"
+        enum status "ACTIVE, PLANNED, RESERVED, DEPRECATED"
+        int heightU
+        int startingUnit
+        string description "nullable"
+        string serial "nullable"
+        string assetTag "nullable"
+        string zoneId FK
+        string organizationId FK "nullable"
+        string roleId FK "nullable"
+    }
+
+    DcimRackRole {
+        uuid id PK
+        string name
+        string slug UK
+        string color "nullable"
+        string description "nullable"
+    }
+
+    DeviceRackAssignment {
+        uuid id PK
+        decimal position "nullable: not mounted at a unit"
+        enum face "FRONT, REAR"
+        int heightU
+        string deviceId FK "unique"
+        string rackId FK
+    }
+
+    Zone ||--o{ Rack : "zoneId"
+    Organization |o--o{ Rack : "organizationId"
+    DcimRackRole |o--o{ Rack : "roleId (SetNull)"
+    Rack ||--o{ DeviceRackAssignment : "rackId"
+    Device ||--o| DeviceRackAssignment : "deviceId"
+```
+
+`(rackId, position, face)` is unique. Postgres treats NULLs as distinct, so any number of unmounted devices share a rack face. A CHECK keeps 0U assignments (`heightU = 0`) unpositioned.
+
+`Rack.roleId` links the rack to the `DcimRackRole` catalog (NetBox `Rack.role`).
 
 ## Circuits
 
@@ -834,6 +951,15 @@ erDiagram
         string xconnectId "nullable"
         string circuitId FK
         string zoneId FK "nullable"
+        string providerNetworkId FK "nullable; at most one of zoneId, providerNetworkId"
+    }
+
+    ProviderNetwork {
+        uuid id PK
+        string name "unique per provider"
+        string description "nullable"
+        string comments "nullable"
+        string providerId FK
     }
 
     Provider ||--o{ Circuit : "providerId"
@@ -841,6 +967,8 @@ erDiagram
     Organization |o--o{ Circuit : "organizationId"
     Circuit ||--o{ CircuitTermination : "circuitId"
     Zone |o--o{ CircuitTermination : "zoneId"
+    Provider ||--o{ ProviderNetwork : "providerId"
+    ProviderNetwork |o--o{ CircuitTermination : "providerNetworkId (SetNull)"
 ```
 
 ## Reservations & Deployments
@@ -931,6 +1059,8 @@ erDiagram
         string operation "bridge step label; null when the row carries none"
         string eventType "stage_changed, job_completed, phase_change, etc."
         string status
+        json warning "{ code, message } from the bridge; null when the step raised none"
+        datetime deadlineAt "running wait step's deadline; null otherwise"
     }
 
     Organization ||--o{ Reservation : "customerId"
@@ -964,7 +1094,8 @@ erDiagram
         string brokkrWorkerVersion
         string brokkrLiveVersion
         string osImageVersion
-        datetime receivedAt
+        datetime firstSeenAt "Observation interval start"
+        datetime lastSeenAt "Observation interval end"
     }
 
     DeviceHealthCheck {
@@ -1003,10 +1134,25 @@ erDiagram
         string disabledBy "admin user ID"
     }
 
+    SanitizationReport {
+        uuid id PK
+        string serverId FK
+        string jobId
+        string actionType "deprovision, commission, provision"
+        string mode "full, selective"
+        string result "pass, fail"
+        datetime startedAt
+        datetime completedAt
+        float duration "seconds"
+        json report "NIST SP 800-88r2 sanitization report"
+        datetime createdAt
+    }
+
     Zone ||--o{ BridgeHeartbeat : "zoneId"
     Zone ||--o| ZoneStatus : "zoneId"
     DeviceHealthCheck }o--|| Device : "deviceId"
     DeviceMaintenance }o--|| Device : "deviceId"
+    SanitizationReport }o--|| Server : "serverId"
 ```
 
 ## Clusters (Vendor-Neutral East/West Networking)
@@ -1161,6 +1307,7 @@ erDiagram
     PlatformSettings {
         string id PK "always 'singleton'"
         string defaultLayerBuildId FK "nullable; global fallback build"
+        string defaultLiveLayerId FK "Layer (kind=LIVE) — platform live OS default (nullable)"
         string updatedById FK "nullable; User who last changed"
         datetime updatedAt
     }
@@ -1175,6 +1322,9 @@ erDiagram
     Deployment ||--o{ DeploymentLayer : "deploymentId"
     PlatformSettings }o--o| LayerBuild : "defaultLayerBuildId"
     Zone }o--o| LayerBuild : "layerBuildId"
+    Server }o--o| Layer : "liveLayerId"
+    Zone }o--o| Layer : "liveLayerId"
+    PlatformSettings }o--o| Layer : "defaultLiveLayerId"
 ```
 
 ## BGP Routing

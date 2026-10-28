@@ -1,15 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { SAGA_PLAN_STEP_NAME } from '@repo/utils';
 
 import { ShutdownRequested } from '../common/async/shutdown-signal';
 import { getErrorMessage } from '../common/error-utils';
 import { emitBridgePluginEvent } from '../plugin-host/bridge-plugin-event-holder';
 
-import { AgentNotConnected, AgentNotResponsive } from '../agent/dispatch/grpc.exceptions';
+import { AgentNotConnected, AgentNotResponsive } from '@repo/agent-channel-server';
 import { NotificationsService, SagaLoggerLike } from './notifications.service';
 import { PlanManagerService } from './plan-manager.service';
 import type { LifecyclePlan, LifecyclePlanStep } from './plan.types';
-import type { SagaContext, SagaDef, SagaStepDef } from './saga.types';
+import type { SagaContext, SagaDef, SagaStepDef, StepDeadline, StepWarning } from './saga.types';
 import { JobStatus, TERMINAL_STATUSES } from './state.types';
+import { buildPlanManifest } from './step-groups';
 import { pythonTruthy } from './truthiness';
 
 function defaultLogger(name: string): SagaLoggerLike {
@@ -34,6 +36,15 @@ export class NonRetryableSagaError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'NonRetryableSagaError';
+  }
+}
+
+// a long wait that read the plan and found the hub cancelled it; the runner marks the step CANCELLED so the
+// recomputed plan status stays cancelled instead of flipping back to running or failed
+export class PlanCancelled extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PlanCancelled';
   }
 }
 
@@ -162,6 +173,10 @@ export function findRunningStep(plan: LifecyclePlan): LifecyclePlanStep | null {
   return plan.steps.find((s) => s.status === JobStatus.RUNNING) ?? null;
 }
 
+export function isUnstartedPlan(plan: LifecyclePlan): boolean {
+  return plan.steps.every((s) => s.status === JobStatus.PENDING && s.attempt === 0);
+}
+
 export function isTruthyResult(result: unknown): boolean {
   return pythonTruthy(result);
 }
@@ -188,6 +203,18 @@ export class SagaRunnerService {
     this.logger = logger ?? defaultLogger(SagaRunnerService.name);
   }
 
+  // the step is still running: the local plan keeps the deadline as its running result, and a second RUNNING
+  // notification carries it beside the result, where the hub reads it
+  private async publishDeadline(plan: LifecyclePlan, step: LifecyclePlanStep, deadline: StepDeadline): Promise<void> {
+    await this.planManager.updateStepStatus({
+      planId: plan.plan_id,
+      stepName: step.step_name,
+      status: JobStatus.RUNNING,
+      result: deadline,
+    });
+    await this.fireNotification(plan, step.step_name, JobStatus.RUNNING, { attempt: step.attempt, deadline });
+  }
+
   private async fireNotification(
     plan: LifecyclePlan,
     stepName: string,
@@ -196,6 +223,8 @@ export class SagaRunnerService {
       error?: string | null;
       result?: unknown;
       attempt?: number;
+      deadline?: StepDeadline;
+      warning?: StepWarning;
     } = {},
   ): Promise<void> {
     // the plan manager writes '' for a step declared without a label
@@ -210,6 +239,8 @@ export class SagaRunnerService {
         error: opts.error ?? null,
         result: opts.result ?? null,
         attempt: opts.attempt ?? 0,
+        deadline: opts.deadline ?? null,
+        warning: opts.warning ?? null,
         metadata: plan.metadata,
       });
     } catch (error) {
@@ -290,6 +321,7 @@ export class SagaRunnerService {
         }
 
         const stepAbort = new AbortController();
+        const attached: { warning?: StepWarning } = {};
         const context: SagaContext = {
           planId: args.planId,
           stepName: step.step_name,
@@ -301,7 +333,19 @@ export class SagaRunnerService {
           stepResults: collectStepResults(current),
           signal: stepAbort.signal,
           workId: `${args.planId}:${step.step_name}:${step.attempt}`,
+          publishDeadline: (deadline) => this.publishDeadline(current, step, deadline),
+          attachWarning: (warning) => {
+            attached.warning = warning;
+          },
         };
+
+        // the plan's started_at clears whenever no step is running, so it cannot tell a first run from a resume.
+        // read runningStep, not findRunningStep(current): the crash reset above makes a resumed plan look unstarted
+        if (runningStep === null && isUnstartedPlan(current)) {
+          await this.fireNotification(current, SAGA_PLAN_STEP_NAME, JobStatus.RUNNING, {
+            result: buildPlanManifest(current, saga),
+          });
+        }
 
         hasRunStep = true;
         await this.planManager.updateStepStatus({
@@ -371,6 +415,20 @@ export class SagaRunnerService {
             throw error;
           }
 
+          // the hub cancelled the plan itself, so no step notification is owed; the step ends CANCELLED locally
+          if (error instanceof PlanCancelled) {
+            const errorMsg = getErrorMessage(error);
+            this.logger.warn(`Saga '${saga.name}' step '${step.step_name}' ended: ${errorMsg}`);
+            await this.planManager.updateStepStatus({
+              planId: args.planId,
+              stepName: step.step_name,
+              status: JobStatus.CANCELLED,
+              error: errorMsg,
+            });
+            plan = await this.planManager.getPlan(args.planId);
+            break;
+          }
+
           const errorMsg = getErrorMessage(error);
           this.logger.error(
             `Saga '${saga.name}' step '${step.step_name}' failed (attempt ${step.attempt + 1}): ${errorMsg}`,
@@ -409,6 +467,7 @@ export class SagaRunnerService {
         await this.fireNotification(current, step.step_name, JobStatus.COMPLETED, {
           result,
           attempt: step.attempt,
+          warning: attached.warning,
         });
         this.logger.info(`Saga '${saga.name}' step '${step.step_name}' completed`);
         emitBridgePluginEvent('bridge.saga.step.completed', {

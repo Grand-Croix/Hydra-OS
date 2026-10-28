@@ -1,12 +1,19 @@
 import {
+  type PluginBridgeSagaResult,
+  type PluginEnabledIds,
+  parsePluginSagaName,
+  PLUGIN_ENABLED_IDS,
+} from '@hydrahost/plugin-sdk';
+import {
   BadRequestException,
   forwardRef,
   Inject,
   Injectable,
   NotFoundException,
   NotImplementedException,
+  OnApplicationBootstrap,
   OnModuleDestroy,
-  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import {
   DeviceSecretActorType,
@@ -17,9 +24,9 @@ import {
   ServerPowerStatus,
 } from '@repo/database';
 import { powerWordToServerPowerStatus, statusSlugToServerLifecycle } from '@repo/device-domain';
-import { SYSTEM_JOB_SAGAS } from '@repo/lifecycle';
+import { LifecycleJobRecord, SYSTEM_JOB_SAGAS } from '@repo/lifecycle';
 import { type ObservableGaugeCallback, getBullMqTelemetry, getTelemetryMeter } from '@repo/telemetry';
-import { isRecord } from '@repo/utils';
+import { isLiveOsSlug, isRecord, isSagaPlanManifestRow } from '@repo/utils';
 import { type Job, Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { Buffer } from 'node:buffer';
@@ -37,6 +44,7 @@ import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.
 import { deriveStashKey, encryptStash } from 'src/device-secret/reveal-stash.crypto';
 import { DeviceTestRunsService } from 'src/device-test-runs/device-test-runs.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { DEVICE_HEALTH_RECORDED } from 'src/events/events.types';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound.service';
@@ -52,10 +60,11 @@ import { DeviceRecordPublisher } from '../device-record/device-record-publisher.
 import { DiscoveryIngressService } from '../discovery/discovery-ingress.service';
 import { discoveryCompleteDataSchema } from '../discovery/discovery.types';
 import { type JobLogLevel, isJobLogSuppressed, JobLogWriterService } from '../job-logs/job-log-writer.service';
-import { resolvePlanDeviceId } from '../job-logs/plan-device-id';
+import { SCAN_SAGA_FAILED_MESSAGE, SCAN_STEP_FAILED_MESSAGE } from '../lifecycle/network-scan.messages';
 import { BridgeNetworkScanService } from '../lifecycle/network-scan.service';
 import { QualifyOrchestrationService } from '../lifecycle/qualify-orchestration.service';
 import { isTeeRequested } from '../lifecycle/tee-requested';
+import { PluginBridgeResultRouter } from '../plugin-sagas/plugin-bridge-result-router';
 import { RenderRequestDispatcher } from '../render-request/render-request-dispatcher.service';
 import { renderRequestSchema } from '../types/render-request.types';
 import {
@@ -95,7 +104,7 @@ const HANDLER_SOFT_FAIL: unique symbol = Symbol('bridge-results:handler-soft-fai
 type PlanDeviceGate = 'proceed' | 'skip' | 'reject';
 
 @Injectable()
-export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
+export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDestroy {
   private worker: Worker | null = null;
   // Count-only handle for the same results queue the worker consumes — Worker
   // exposes no job-count reads, so the gauge needs its own Queue.
@@ -155,6 +164,12 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly deviceSecretAudit: DeviceSecretAuditService,
     @Logger(BridgeResultsConsumer.name) private readonly logger: LoggerService,
     private readonly jobLogWriter: JobLogWriterService,
+    @Optional()
+    @Inject(PluginBridgeResultRouter)
+    private readonly pluginResults: PluginBridgeResultRouter | null = null,
+    @Optional()
+    @Inject(PLUGIN_ENABLED_IDS)
+    private readonly enabledPluginIds: PluginEnabledIds | null = null,
   ) {
     // Pre-register the alerted-on series at zero: increase()/rate() can't see a series' birth, so
     // without this the first FAILED transition after a hub restart never fires the saga-failures alert.
@@ -162,7 +177,9 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     this.lifecycleTransitions.add(0, { to_status: ServerLifecycleStatus.FAILED, source: 'saga_completed' });
   }
 
-  onModuleInit() {
+  // Bootstrap, not module init: plugin result handlers subscribe in their onModuleInit, and a result drained before
+  // that would find no handler and be dropped.
+  onApplicationBootstrap() {
     this.worker = new Worker(RESULTS_QUEUE_NAME, async (job: Job) => this.processResult(job), {
       prefix: RESULTS_PREFIX,
       connection: { ...this.redisConfig },
@@ -398,6 +415,32 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
       data.plan_id,
     );
 
+    // the plan manifest is timeline data only: the engine stores it and no step side effect runs
+    if (isSagaPlanManifestRow(data.step_name, data.status)) {
+      if (!LIFECYCLE_ENGINE_SAGAS.has(data.action_type)) return;
+      const gate = await this.assertPlanMatchesDevice(data.plan_id, data.device_id);
+      if (gate !== 'proceed') return gate === 'reject' ? HANDLER_SOFT_FAIL : undefined;
+      await this.lifecycleInbound.applyStepResult(data);
+      return;
+    }
+
+    const plugin = parsePluginSagaName(data.action_type);
+    if (plugin !== null) {
+      return this.routePluginResult(data.action_type, {
+        kind: 'step',
+        planId: data.plan_id,
+        zoneId: data.zone_prefix,
+        saga: plugin.saga,
+        stepName: data.step_name,
+        status: data.status,
+        eventType: data.event_type,
+        attempt: data.attempt,
+        result: data.result ?? null,
+        error: data.error?.message ?? null,
+        metadata: data.metadata ?? null,
+      });
+    }
+
     if (data.event_type === 'job_failed') {
       await this.writeJobLog(
         data.plan_id,
@@ -417,6 +460,14 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     }
 
     if (data.event_type === 'job_blocked') return;
+
+    if (data.action_type === 'network_scan' && data.event_type === 'stage_changed' && data.status === 'running') {
+      await this.networkScanService.storeScanProgress(data.plan_id, {
+        runningAtMs: Date.now(),
+        deadlineAtMs: data.deadline_at_ms ?? undefined,
+        budgetMs: data.budget_ms ?? undefined,
+      });
+    }
 
     // C11 must gate the engine (it trusts validated input); applyStepResult returns false when no LifecycleJob exists, so the mutations below still run.
     let engineHandled = false;
@@ -438,7 +489,7 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
           data.plan_id,
           'failed',
           undefined,
-          data.error?.message ?? 'Scan step failed',
+          data.error?.message ?? SCAN_STEP_FAILED_MESSAGE,
         );
         return;
       }
@@ -603,10 +654,24 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
           data.plan_id,
           'failed',
           undefined,
-          data.error?.message ?? 'Network scan saga failed',
+          data.error?.message ?? SCAN_SAGA_FAILED_MESSAGE,
         );
       }
       return;
+    }
+
+    const plugin = parsePluginSagaName(data.saga_name);
+    if (plugin !== null) {
+      return this.routePluginResult(data.saga_name, {
+        kind: 'completed',
+        planId: data.plan_id,
+        zoneId: data.zone_prefix,
+        saga: plugin.saga,
+        status: data.status,
+        durationSeconds: data.duration_seconds ?? null,
+        error: data.error?.message ?? null,
+        metadata: data.metadata ?? null,
+      });
     }
 
     const device = await this.prisma.device.findUnique({
@@ -631,10 +696,11 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
 
     // system sagas write no device status, so the lifecycle row can settle after the device is gone
     if (!device) {
-      this.logger.warn(
-        `No live Device matches id ${data.device_id} for ${data.saga_name} saga (plan=${data.plan_id}); settled only the lifecycle job`,
-        data.plan_id,
-      );
+      const message = `No live Device matches id ${data.device_id} for ${data.saga_name} saga (plan=${data.plan_id}); settled only the lifecycle job`;
+      // a discovery saga's device slot carries the plan id (or the zone id), so no device is the design, not a loss
+      if (data.device_id === data.plan_id || data.device_id === data.zone_prefix)
+        this.logger.debug(message, data.plan_id);
+      else this.logger.warn(message, data.plan_id);
       return;
     }
 
@@ -642,10 +708,16 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
       case 'provision':
         if (data.status === 'complete') {
           await this.reconcileTeeEnabled(data.device_id, data.plan_id);
+          let awaitingPhoneHome = true;
           if (await this.qualifyOrchestration.isQualifyDevice(device.id)) {
-            await this.qualifyOrchestration.setPhoneHomeRunning(device.id, data.plan_id);
+            awaitingPhoneHome = await this.qualifyOrchestration.setPhoneHomeRunning(device.id, data.plan_id);
           }
-          this.logger.log(`Provision saga complete for device ${data.device_id} — awaiting phone-home`, data.plan_id);
+          this.logger.log(
+            awaitingPhoneHome
+              ? `Provision saga complete for device ${data.device_id} — awaiting phone-home`
+              : `Provision saga complete for device ${data.device_id} — phone_home step already recorded; the wait stays closed`,
+            data.plan_id,
+          );
         } else {
           if (!engineHandled)
             await this.updateServerLifecycle(data.device_id, 'failed', data.plan_id, 'saga_completed');
@@ -691,13 +763,15 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
             ServerLifecycleStatus.DEPROVISIONING,
             ServerLifecycleStatus.FAILED,
           ];
-          const { count } = await this.prisma.server.updateMany({
-            where: {
-              deviceId: device.id,
-              lifecycleStatus: { notIn: ADVANCED_STATUSES },
-            },
-            data: { lifecycleStatus: ServerLifecycleStatus.FAILED },
-          });
+          const { count } = await withTransitionCause({ jobId: data.plan_id }, () =>
+            this.prisma.server.updateMany({
+              where: {
+                deviceId: device.id,
+                lifecycleStatus: { notIn: ADVANCED_STATUSES },
+              },
+              data: { lifecycleStatus: ServerLifecycleStatus.FAILED },
+            }),
+          );
           if (count === 0) {
             const server = await this.prisma.server.findUnique({
               where: { deviceId: device.id },
@@ -731,6 +805,7 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
       case 'reboot':
         if (data.status === 'complete') {
           this.logger.log(`Reboot saga complete for device ${data.device_id}`, data.plan_id);
+          await this.settleLiveOsRescuePowerStatus(data.device_id, data.plan_id);
         } else if (!engineHandled) {
           await this.clearDevicePowerStatus(data.device_id, data.plan_id);
         }
@@ -773,6 +848,25 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
         where: { id: deployment.id },
         data: { rescueLayerId: null },
       });
+    }
+  }
+
+  // a renter rescue boots the live os without the agent token, so no phone-home moves the status off Starting
+  private async settleLiveOsRescuePowerStatus(deviceId: string, planId: string): Promise<void> {
+    try {
+      const deployment = await this.prisma.deployment.findFirst({
+        where: { server: { deviceId }, endDate: null },
+        orderBy: { startDate: 'desc' },
+        select: { rescueLayer: { select: { slug: true } } },
+      });
+      if (!isLiveOsSlug(deployment?.rescueLayer?.slug)) return;
+      const { count } = await this.prisma.server.updateMany({
+        where: { deviceId, device: { deletedAt: null }, powerStatus: ServerPowerStatus.PoweringOn },
+        data: { powerStatus: ServerPowerStatus.On },
+      });
+      if (count > 0) this.logger.log(`Device ${deviceId} powerStatus updated to Running (live OS rescue)`, planId);
+    } catch (error) {
+      this.logger.warn(`Failed to settle rescue power status of device ${deviceId}: ${getErrorMessage(error)}`, planId);
     }
   }
 
@@ -970,10 +1064,13 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     }
 
     let jobRecord: { deviceId: string | null } | null;
+    let lifecycleJob: LifecycleJobRecord | null = null;
     try {
-      jobRecord =
-        (await this.prisma.job.findUnique({ where: { id: planId }, select: { deviceId: true } })) ??
-        (await this.prisma.lifecycleJob.findUnique({ where: { id: planId }, select: { deviceId: true } }));
+      jobRecord = await this.prisma.job.findUnique({ where: { id: planId }, select: { deviceId: true } });
+      if (!jobRecord) {
+        lifecycleJob = await LifecycleJobRecord.findByIdUnscoped(planId);
+        jobRecord = lifecycleJob ? { deviceId: lifecycleJob.data.deviceId } : null;
+      }
     } catch (error) {
       this.logger.error(
         `Failed to look up Job for plan ${planId}: ${getErrorMessage(error)}; skipping mutation`,
@@ -989,8 +1086,18 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     }
 
     if (jobRecord.deviceId === null) {
-      // Job exists but isn't device-bound (e.g. zone-level scans). Allow.
-      return 'proceed';
+      // a legacy zone-level Job has no identity to correlate; a device-less lifecycle job names its zone
+      if (!lifecycleJob) return 'proceed';
+      const zone = this.systemZoneOf(lifecycleJob, deviceIdRaw);
+      if (zone.zoneId === null || zone.matches) return 'proceed';
+      this.resultsRejected.add(1, { reason: 'plan_device_mismatch' });
+      this.logger.error(
+        `Bridge result correlation mismatch: plan ${planId} is a system job for zone ${zone.zoneId}, ` +
+          `but message claims device_id=${deviceIdRaw}; refusing mutation`,
+        undefined,
+        planId,
+      );
+      return 'reject';
     }
 
     if (jobRecord.deviceId !== deviceIdRaw) {
@@ -1007,6 +1114,39 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     return 'proceed';
   }
 
+  // A plugin handler failure is isolated to that plugin: it soft-fails the message instead of retrying the shared inbox.
+  private async routePluginResult(
+    sagaName: string,
+    result: PluginBridgeSagaResult,
+  ): Promise<typeof HANDLER_SOFT_FAIL | undefined> {
+    const handler = this.pluginResults?.handlerFor(sagaName) ?? null;
+    if (handler === null) {
+      const pluginId = parsePluginSagaName(sagaName)?.pluginId ?? null;
+      if (pluginId !== null && this.enabledPluginIds?.has(pluginId)) {
+        // An enabled plugin that never subscribed is a bug; failing the job keeps the result instead of acking it away.
+        const message = `Plugin ${pluginId} is enabled but has no result handler for bridge saga ${sagaName} (plan=${result.planId}, zone=${result.zoneId})`;
+        this.logger.error(message, undefined, result.planId);
+        throw new Error(message);
+      }
+      this.logger.warn(
+        `No plugin handler for bridge saga ${sagaName} (plan=${result.planId}, zone=${result.zoneId}); dropping ${result.kind} result`,
+        result.planId,
+      );
+      return undefined;
+    }
+    try {
+      await handler(result);
+    } catch (error) {
+      this.logger.error(
+        `Plugin handler for bridge saga ${sagaName} failed (plan=${result.planId}): ${getErrorMessage(error)}`,
+        undefined,
+        result.planId,
+      );
+      return HANDLER_SOFT_FAIL;
+    }
+    return undefined;
+  }
+
   private async writeJobLog(
     planId: string,
     deviceId: string,
@@ -1017,16 +1157,37 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     if (isJobLogSuppressed(planId, sagaName)) return;
     let zoneId: string | null;
     try {
-      const planDeviceId = await resolvePlanDeviceId(this.prisma, planId);
-      if (!planDeviceId || planDeviceId !== deviceId) return;
-      const device = await this.prisma.device.findUnique({ where: { id: deviceId }, select: { zoneId: true } });
-      zoneId = device?.zoneId ?? null;
+      zoneId = await this.resolveJobLogZoneId(planId, deviceId);
     } catch (error) {
       this.logger.warn(`Skipping job log for plan ${planId}: ${getErrorMessage(error)}`, planId);
       return;
     }
     if (!zoneId) return;
     await this.jobLogWriter.write(zoneId, planId, level, message, 'BridgeResultsConsumer');
+  }
+
+  private async resolveJobLogZoneId(planId: string, deviceId: string): Promise<string | null> {
+    const job: LifecycleJobRecord | null = await LifecycleJobRecord.findByIdUnscoped(planId);
+    // a found lifecycle job decides on its own: a null deviceId means device-less, not missing
+    const planDeviceId =
+      job !== null
+        ? job.data.deviceId
+        : ((await this.prisma.job.findUnique({ where: { id: planId }, select: { deviceId: true } }))?.deviceId ?? null);
+    if (planDeviceId) {
+      if (planDeviceId !== deviceId) return null;
+      const device = await this.prisma.device.findUnique({ where: { id: deviceId }, select: { zoneId: true } });
+      return device?.zoneId ?? null;
+    }
+    const { zoneId, matches } = this.systemZoneOf(job, deviceId);
+    return matches ? zoneId : null;
+  }
+
+  // an enrichment job has no Device row: the bridge echoes the saga payload's device_id, which is the plan id,
+  // while the BullMQ job's device slot carries the zone id for the lab readers, so either one correlates
+  private systemZoneOf(job: LifecycleJobRecord | null, deviceId: string): { zoneId: string | null; matches: boolean } {
+    const zoneId = job?.systemZoneId() ?? null;
+    if (job === null || zoneId === null) return { zoneId: null, matches: false };
+    return { zoneId, matches: deviceId === job.data.id || deviceId === zoneId };
   }
 
   private mapPowerStepToStatus(stepName: string, status: string): string | null {
@@ -1068,7 +1229,7 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
   }
 
   // the observed BIOS state lands before the saga ends, so a plan that fails after this step still leaves the
-  // true state behind; reconcileTeeEnabled on job.completed stays as the backstop
+  // true state behind; reconcileTeeEnabled on job.completed only fills in when no observation landed for the job
   private async recordTeeConfigResult(data: JobResultData): Promise<typeof HANDLER_SOFT_FAIL | undefined> {
     const parsed = teeConfigStepResultSchema.safeParse(data.result);
     if (!parsed.success) {
@@ -1099,7 +1260,7 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
       // UPDATE-only: a step result must never CREATE the Server row (same rule as writeServerPowerStatus)
       const { count } = await this.prisma.server.updateMany({
         where: { deviceId, device: { deletedAt: null } },
-        data: { teeEnabled },
+        data: { teeEnabled, teeEnabledObservedAt: new Date() },
       });
       if (count > 0) this.logger.log(`Device ${deviceId} teeEnabled recorded from tee_config: ${teeEnabled}`, planId);
     } catch (error) {
@@ -1111,18 +1272,25 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // A tee_config observation from this job always wins over the requested state; the guard lives in the
+  // UPDATE's WHERE so a racing observation can't be clobbered.
   private async reconcileTeeEnabled(deviceId: string, planId: string): Promise<void> {
     try {
-      const teeRequested = await this.resolveTeeRequestedFromJob(planId);
-      if (teeRequested === null) {
+      const requested = await this.resolveTeeRequestedFromJob(planId);
+      if (requested === null) {
         this.logger.warn(
           `Cannot reconcile teeEnabled for device ${deviceId}: no job payload found for plan ${planId}`,
           planId,
         );
         return;
       }
+      const { teeRequested, jobCreatedAt } = requested;
       const { count } = await this.prisma.server.updateMany({
-        where: { deviceId, device: { deletedAt: null } },
+        where: {
+          deviceId,
+          device: { deletedAt: null },
+          OR: [{ teeEnabledObservedAt: null }, { teeEnabledObservedAt: { lt: jobCreatedAt } }],
+        },
         data: { teeEnabled: teeRequested },
       });
       if (count > 0) {
@@ -1137,20 +1305,24 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async resolveTeeRequestedFromJob(planId: string): Promise<boolean | null> {
+  // createdAt is the job's start marker: neither table stores a dispatch time, updatedAt moves on every phase
+  // transition, and createdAt always precedes dispatch, so any tee_config observation from this job is newer than it.
+  private async resolveTeeRequestedFromJob(
+    planId: string,
+  ): Promise<{ teeRequested: boolean; jobCreatedAt: Date } | null> {
     const lifecycleJob = await this.prisma.lifecycleJob.findUnique({
       where: { id: planId },
-      select: { payload: true },
+      select: { payload: true, createdAt: true },
     });
     if (lifecycleJob) {
-      return this.extractTeeFromPayload(lifecycleJob.payload);
+      return { teeRequested: this.extractTeeFromPayload(lifecycleJob.payload), jobCreatedAt: lifecycleJob.createdAt };
     }
     const legacyJob = await this.prisma.job.findUnique({
       where: { id: planId },
-      select: { job: true },
+      select: { job: true, createdAt: true },
     });
     if (legacyJob) {
-      return this.extractTeeFromPayload(legacyJob.job);
+      return { teeRequested: this.extractTeeFromPayload(legacyJob.job), jobCreatedAt: legacyJob.createdAt };
     }
     return null;
   }
@@ -1219,26 +1391,30 @@ export class BridgeResultsConsumer implements OnModuleInit, OnModuleDestroy {
       }
       // Atomic transition detection: unique deviceId lets one createMany win (no double-counted first write) and
       // the conditional updateMany counts 1 only on a real flip; the counter fires right after so no later write strands it.
-      const { count: created } = await this.prisma.server.createMany({
-        data: [{ deviceId, lifecycleStatus }],
-        skipDuplicates: true,
-      });
-      let transitioned = created === 1;
-      if (!transitioned) {
-        const { count } = await this.prisma.server.updateMany({
-          where: { deviceId, device: { deletedAt: null }, lifecycleStatus: { not: lifecycleStatus } },
-          data: { lifecycleStatus },
+      // Only a write that itself fails the server names this plan as the transition's cause (see withTransitionCause).
+      const cause = lifecycleStatus === ServerLifecycleStatus.FAILED ? { jobId } : null;
+      await withTransitionCause(cause, async () => {
+        const { count: created } = await this.prisma.server.createMany({
+          data: [{ deviceId, lifecycleStatus }],
+          skipDuplicates: true,
         });
-        transitioned = count === 1;
-      }
-      if (transitioned) {
-        this.lifecycleTransitions.add(1, { to_status: lifecycleStatus, source });
-      }
-      // lastJobId last: a failure here leaves it stale, which biases the
-      // superseded-check toward re-applying — the safe direction.
-      await this.prisma.device.update({
-        where: { id: deviceId, deletedAt: null },
-        data: { lastJobId: jobId },
+        let transitioned = created === 1;
+        if (!transitioned) {
+          const { count } = await this.prisma.server.updateMany({
+            where: { deviceId, device: { deletedAt: null }, lifecycleStatus: { not: lifecycleStatus } },
+            data: { lifecycleStatus },
+          });
+          transitioned = count === 1;
+        }
+        if (transitioned) {
+          this.lifecycleTransitions.add(1, { to_status: lifecycleStatus, source });
+        }
+        // lastJobId last: a failure here leaves it stale, which biases the
+        // superseded-check toward re-applying — the safe direction.
+        await this.prisma.device.update({
+          where: { id: deviceId, deletedAt: null },
+          data: { lastJobId: jobId },
+        });
       });
       this.logger.log(`Device ${deviceId} lifecycle status updated to ${status}`, jobId);
     } catch (error) {

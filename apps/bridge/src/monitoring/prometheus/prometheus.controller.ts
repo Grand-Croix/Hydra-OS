@@ -13,7 +13,7 @@ const APP_CLASS_NAME = 'routes-monitoring-prometheus';
 
 interface ReplyLike {
   status(code: number): ReplyLike;
-  setHeader(name: string, value: string): ReplyLike;
+  header(name: string, value: string): ReplyLike;
   send(body: Buffer): ReplyLike;
 }
 
@@ -47,7 +47,7 @@ export class PrometheusController {
         await logError(`Validation error: ${error.message}`, { jobId, appClassName: APP_CLASS_NAME });
         reply
           .status(400)
-          .setHeader('Content-Type', 'application/json')
+          .header('Content-Type', 'application/json')
           .send(jsonBody({ error: error.message }));
         return;
       }
@@ -78,6 +78,8 @@ export class PrometheusController {
           filterMetric: parsed.filter_metric ?? undefined,
           filterValue: parsed.filter_value,
           filterLabels: parsed.filter_labels ?? undefined,
+          dropSeriesWhere: parsed.drop_series_where?.map((c) => ({ label: c.label, value: c.value })),
+          dropLabels: parsed.drop_labels ?? undefined,
         });
 
         await logInfo(
@@ -85,7 +87,7 @@ export class PrometheusController {
           { jobId, appClassName: APP_CLASS_NAME },
         );
 
-        reply.status(200).setHeader('Content-Type', 'application/json').send(jsonBody(result));
+        reply.status(200).header('Content-Type', 'application/json').send(jsonBody(result));
         return;
       }
 
@@ -102,13 +104,13 @@ export class PrometheusController {
         appClassName: APP_CLASS_NAME,
       });
 
-      reply.status(200).setHeader('Content-Type', 'text/plain').send(Buffer.from(text, 'utf8'));
+      reply.status(200).header('Content-Type', 'text/plain').send(Buffer.from(text, 'utf8'));
     } catch (error) {
       if (error instanceof PrometheusMonitoringError) {
         await logError(`Prometheus service error: ${error.message}`, { jobId, appClassName: APP_CLASS_NAME });
         reply
           .status(400)
-          .setHeader('Content-Type', 'application/json')
+          .header('Content-Type', 'application/json')
           .send(jsonBody({ error: error.message }));
         return;
       }
@@ -116,7 +118,7 @@ export class PrometheusController {
       await logError(`Error processing Prometheus request: ${message}`, { jobId, appClassName: APP_CLASS_NAME });
       reply
         .status(500)
-        .setHeader('Content-Type', 'application/json')
+        .header('Content-Type', 'application/json')
         .send(jsonBody({ error: 'Internal server error' }));
     }
   }

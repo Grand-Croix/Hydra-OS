@@ -152,6 +152,32 @@ def test_diff_pre_dhcp_manifest_flags_real_enable():
     assert "dhcp" in d.network.fields
 
 
+def _reload_without_seed(m):
+    wire = m.model_dump_wire()
+    for rec in wire["nodes"]:
+        rec.pop("seed")
+    return m.model_copy(update={"nodes": [applied.AppliedNode.from_record(rec) for rec in wire["nodes"]]})
+
+
+def test_diff_pre_seed_manifest_no_false_drift():
+    d = applied.diff(_fleet(), _reload_without_seed(applied.manifest(_fleet())))
+    assert d.in_sync is True
+
+
+def test_diff_pre_seed_manifest_reads_the_mode_off_the_alias():
+    nodes = [{**VALID_FLEET["nodes"][0], "seed_as_server": False}, VALID_FLEET["nodes"][1]]
+    fleet = _fleet({**VALID_FLEET, "nodes": nodes})
+    d = applied.diff(fleet, _reload_without_seed(applied.manifest(fleet)))
+    assert d.in_sync is True
+
+
+def test_diff_pre_seed_manifest_flags_a_real_seed_change():
+    nodes = [{**VALID_FLEET["nodes"][0], "seed": "none"}, VALID_FLEET["nodes"][1]]
+    d = applied.diff(_fleet({**VALID_FLEET, "nodes": nodes}), _reload_without_seed(applied.manifest(_fleet())))
+    assert d.in_sync is False
+    assert [f.field for f in d.nodes.changed[0].fields] == ["seed", "seed_as_server"]
+
+
 def test_diff_dhcp_toggle_flagged():
     d = applied.diff(_dhcp_fleet(True), applied.manifest(_dhcp_fleet(False)))
     assert d.network.changed is True

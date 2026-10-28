@@ -169,6 +169,19 @@ def test_datastore_port_gate_runs_in_both_the_gate_and_the_doctor():
     assert guard.exists(), "devenv/lib/port-guard.sh must exist"
 
 
+def test_preflight_orphan_checks_test_supervision_not_init_parentage():
+    nix = _read(POLYREPO_NIX)
+    check = nix[nix.index("checkScript = ''") :]
+    assert 'devenv/lib/reap-stale.sh"' in check, "the preflight must source the reaper's matchers"
+    assert '[ "$ppid" = "1" ]' not in nix, (
+        "a --watch orphan's listener has the watch parent as its parent, so PPID 1 misses it"
+    )
+    assert '! pc_ancestored "$pid"' in check, "the port pass must reap only what no process-compose supervises"
+    assert 'pc_ancestored "$pid" && continue' in check, "the portless pass must skip supervised bridges"
+    assert check.count('kill_group "$pid"') == 2, "both passes must end the orphan's whole process group"
+    assert "reap_process" not in nix, "a single-pid kill re-orphans a --watch parent's bridge child"
+
+
 def test_installer_explains_a_failed_step_from_its_own_log_slice():
     installer = _read(REPO_ROOT / "install.sh")
     assert installer.count("  mark_step_log\n") == 2, "both step helpers must mark the log"

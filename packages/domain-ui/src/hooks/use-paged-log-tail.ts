@@ -2,7 +2,7 @@ import type { JobLogEntry } from '@repo/api-client';
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { isForbiddenError } from './api-errors';
-import { OPEN_JOB_POLL_MS } from './poll-intervals';
+import { LOG_TAIL_POLL_MS } from './poll-intervals';
 
 export const LOG_TAIL_PAGE_LIMIT = 500;
 // a stream is trimmed to ~10000 entries, so this many full pages is the whole retained log
@@ -107,7 +107,7 @@ export function usePagedLogTail<Cursor>({
       return run;
     },
     refetchInterval: (current) =>
-      shouldTail(current.state.status === 'error', current.state.data) ? OPEN_JOB_POLL_MS : false,
+      shouldTail(current.state.status === 'error', current.state.data) ? LOG_TAIL_POLL_MS : false,
   });
 
   const { refetch } = query;

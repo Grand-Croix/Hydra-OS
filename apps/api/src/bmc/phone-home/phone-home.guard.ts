@@ -1,9 +1,10 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
-import { DeviceTokenContext } from '@repo/database';
 import type { Request } from 'express';
 import { ContextService } from 'src/common/context/context.service';
-import { extractBearerToken, readHeaderValue } from 'src/device-tokens/bearer-token.utils';
+import { readHeaderValue } from 'src/device-tokens/bearer-token.utils';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+
+import { authenticatePhoneHomeBearer } from './phone-home-bearer';
 
 export interface PhoneHomeRequest extends Request {
   phoneHome: {
@@ -21,15 +22,11 @@ export class PhoneHomeGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<PhoneHomeRequest>();
 
-    const bearerToken = extractBearerToken(request.headers?.authorization);
-
-    const deviceIdentity = await this.deviceTokensService.verifyPlaintextToken({
-      plaintext: bearerToken,
-      allowedContexts: [DeviceTokenContext.BROKKR_LIVE, DeviceTokenContext.DEPLOYMENT_OS],
+    const deviceIdentity = await authenticatePhoneHomeBearer(this.deviceTokensService, this.contextService, {
+      authorization: request.headers?.authorization,
       ip: request.ip,
       userAgent: readHeaderValue(request.headers?.['user-agent']),
     });
-    this.contextService.deviceIdentity = deviceIdentity;
 
     request.phoneHome = {
       deviceId: deviceIdentity.deviceId,

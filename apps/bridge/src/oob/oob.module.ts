@@ -2,7 +2,9 @@ import { Module } from '@nestjs/common';
 
 import { BrokkrLiveReadinessServiceFactory } from '../brokkr-live/brokkr-live-readiness.service';
 import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
+import { LiveCauseDiagnosticFactory } from '../brokkr-live/live-cause.diagnostic';
 import { ContextLogger } from '../logger/logger.service';
+import { getPlanReader } from '../saga-framework/plan-manager-holder';
 
 import {
   disableOsBootOptions,
@@ -124,6 +126,7 @@ export function buildPowerManagementDeps(redis: RedisService, logger: ContextLog
     },
     clock: {
       monotonic: () => Number(process.hrtime.bigint()) / 1e9,
+      now: () => Date.now(),
     },
   };
 }
@@ -325,9 +328,12 @@ const lanplusRepair = {
     },
     {
       provide: PcWaitForOsStep,
-      useFactory: (factory: BrokkrLiveReadinessServiceFactory, logger: ContextLogger) =>
-        new PcWaitForOsStep(factory, logger),
-      inject: [BrokkrLiveReadinessServiceFactory, ContextLogger],
+      useFactory: (
+        factory: BrokkrLiveReadinessServiceFactory,
+        logger: ContextLogger,
+        causes: LiveCauseDiagnosticFactory,
+      ) => new PcWaitForOsStep(factory, logger, causes, getPlanReader),
+      inject: [BrokkrLiveReadinessServiceFactory, ContextLogger, LiveCauseDiagnosticFactory],
     },
     {
       provide: RedfishCommandStep,

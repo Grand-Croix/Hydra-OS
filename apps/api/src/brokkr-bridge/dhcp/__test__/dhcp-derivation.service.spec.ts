@@ -1,3 +1,4 @@
+import { createLoggerMock } from 'src/common/logger-test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import { DhcpAtomSchema } from '../dhcp-atom.schema';
 import { DhcpDerivationService } from '../dhcp-derivation.service';
@@ -14,6 +15,7 @@ function makePrefixRow(overrides: Record<string, unknown> = {}) {
     dhcpProxyPeerAuthoritative: false,
     ipxeBuildTarget: null,
     role: 'PRIMARY',
+    gatewayIpId: null,
     gatewayIp: null,
     dhcpRelayAgentIp: null,
     associatedPrefixId: null,
@@ -39,8 +41,7 @@ function makeReservation(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function createService(): DhcpDerivationService {
-  const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+function createService(logger = createLoggerMock()): DhcpDerivationService {
   const prisma = {} as never;
   return new DhcpDerivationService(prisma, logger as never);
 }
@@ -87,6 +88,29 @@ describe('DhcpDerivationService.buildAtom', () => {
     const atom = service.buildAtom(makePrefixRow({ gatewayIp: 'fe80::1' }), [], []);
     expect(atom.routers).toEqual([]);
     expect(() => DhcpAtomSchema.parse(atom)).not.toThrow();
+  });
+
+  it('warns once naming the prefix when its configured gateway address is soft-deleted', () => {
+    const logger = createLoggerMock();
+    const atom = createService(logger).buildAtom(makePrefixRow({ gatewayIpId: 'gw-ip-1', gatewayIp: null }), [], []);
+    expect(atom.routers).toEqual([]);
+    expect(() => DhcpAtomSchema.parse(atom)).not.toThrow();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('prefix-1'));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('gw-ip-1'));
+  });
+
+  it('does not warn when no gateway is configured at all', () => {
+    const logger = createLoggerMock();
+    createService(logger).buildAtom(makePrefixRow(), [], []);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('does not warn when the configured gateway address resolves', () => {
+    const logger = createLoggerMock();
+    const atom = createService(logger).buildAtom(makePrefixRow({ gatewayIpId: 'gw-ip-1', gatewayIp: '10.0.1.1' }), [], []);
+    expect(atom.routers).toEqual(['10.0.1.1']);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('omits a non-IPv4 relay agent IP instead of failing derivation', () => {

@@ -2,8 +2,9 @@
 # The running stack no longer reads a committed fleet.yml — devenv renders it from
 # modules/fleet-topology.nix and points LOCAL_FLEET_PATH at the result. But tests/conftest.py's
 # isolate_config fixture scrubs LOCAL_* for hermeticity, so generator tests pin this
-# representative 4-node fleet explicitly via LOCAL_FLEET_PATH. Must mirror the
-# modules/fleet-topology.nix config.fleet base (kept in sync by hand — no eval in unit tests).
+# representative fleet explicitly via LOCAL_FLEET_PATH. The four server nodes mirror the
+# modules/fleet-topology.nix config.fleet base (kept in sync by hand — no eval in unit tests); the
+# seed_as_server: false node exercises the commissioning path (sql-seed/51) beside them.
 network:
   name: brokkr-net
   cidr: 192.168.200.0/24
@@ -31,3 +32,7 @@ nodes:
   - name: cpu-4
     ipmi_mac: "52:54:00:bc:00:04"
     data_mac: "52:54:00:da:00:04"
+  - name: commission-1
+    ipmi_mac: "52:54:00:bc:00:05"
+    data_mac: "52:54:00:da:00:05"
+    seed_as_server: false

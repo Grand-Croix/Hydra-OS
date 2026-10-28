@@ -2,6 +2,13 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@repo/database';
 import { Client } from 'pg';
 import { z } from 'zod';
+import {
+  keepSlugsFor,
+  LIVE_OS_GROUP,
+  liveOsManifestMismatch,
+  manifestEntryToDbKind,
+  type DbLayerKind,
+} from './live-os-catalog';
 import { buildPrunableLayerFilter, buildReferencedLayerFilter } from './prune-filters';
 import { resolveImportAction } from './resolve-import-action';
 
@@ -108,7 +115,8 @@ const ManifestSchema = z
 
 type ManifestEntry = z.infer<typeof ManifestEntrySchema>;
 
-function familyForSlug(slug: string, kind: 'BASE' | 'LEGACY' | 'COMPONENT'): string {
+function familyForSlug(slug: string, kind: DbLayerKind): string {
+  if (kind === 'LIVE') return 'image';
   if (kind === 'BASE') return 'base';
   if (kind === 'LEGACY') return 'legacy';
   if (slug.startsWith('nvidia-driver-')) return 'driver';
@@ -120,10 +128,6 @@ function familyForSlug(slug: string, kind: 'BASE' | 'LEGACY' | 'COMPONENT'): str
   return 'application';
 }
 
-function manifestKindToDbKind(kind: 'base' | 'component' | 'legacy'): 'BASE' | 'COMPONENT' | 'LEGACY' {
-  return kind === 'base' ? 'BASE' : kind === 'legacy' ? 'LEGACY' : 'COMPONENT';
-}
-
 const SYSTEM_LAYERS: ReadonlyArray<{
   slug: string;
   name: string;
@@ -131,7 +135,6 @@ const SYSTEM_LAYERS: ReadonlyArray<{
   group: 'liveOS' | 'baseOS';
   family: string;
 }> = [
-  { slug: 'ubuntu-rescue-os', name: 'Ubuntu Rescue OS', kind: 'LIVE', group: 'liveOS', family: 'live' },
   { slug: 'brokkr-discovery', name: 'Brokkr Live (discovery)', kind: 'LIVE', group: 'liveOS', family: 'live' },
   { slug: 'ipxe-custom', name: 'iPXE Custom', kind: 'BASE', group: 'baseOS', family: 'base' },
 ];
@@ -273,8 +276,13 @@ async function main() {
     }
   }
   // System groups must resolve before layer reconciliation or entries referencing them fall through to baseImages.
-  if (!groupIdBySlug.has('liveOS')) {
-    groupIdBySlug.set('liveOS', await ensureLayerGroup('liveOS', 'Live & System Images'));
+  if (!groupIdBySlug.has(LIVE_OS_GROUP.slug)) {
+    const liveGroup = await prisma.layerGroup.upsert({
+      where: { slug: LIVE_OS_GROUP.slug },
+      update: {},
+      create: { slug: LIVE_OS_GROUP.slug, name: LIVE_OS_GROUP.name, selectionType: LIVE_OS_GROUP.selectionType },
+    });
+    groupIdBySlug.set(LIVE_OS_GROUP.slug, liveGroup.id);
   }
   if (!groupIdBySlug.has('baseOS')) {
     groupIdBySlug.set('baseOS', await ensureLayerGroup('baseOS', 'Base OS Images'));
@@ -304,7 +312,7 @@ async function main() {
 
   for (const [slug, entries] of layersByUid) {
     const sample = entries[0];
-    const dbKind = manifestKindToDbKind(sample.kind);
+    const dbKind = manifestEntryToDbKind({ kind: sample.kind, group: sample.group });
     const family = sample.family ?? familyForSlug(slug, dbKind);
     const prettyName = sample.display_name;
     const layerGroupId = groupIdBySlug.get(sample.group) ?? baseGroup.id;
@@ -336,6 +344,15 @@ async function main() {
   }
   const layersUnchanged = layersByUid.size - layersCreated - layersChanged;
   console.log(`  Done — ${layersCreated} created, ${layersChanged} changed, ${layersUnchanged} unchanged\n`);
+  const liveMismatch = liveOsManifestMismatch(
+    manifest.layers.filter((entry) => entry.group === LIVE_OS_GROUP.slug).map((entry) => entry.name),
+  );
+  if (liveMismatch.missingFromManifest.length > 0 || liveMismatch.unknownToHub.length > 0) {
+    console.error(
+      `  LIVE OS MISMATCH — missing from the manifest: [${liveMismatch.missingFromManifest.join(', ')}]; ` +
+        `unknown to the hub: [${liveMismatch.unknownToHub.join(', ')}]`,
+    );
+  }
 
   console.log('[Step 4b/8] Reconciling system (live + custom-iPXE) layers...');
   const liveGroupId = groupIdBySlug.get('liveOS')!;
@@ -375,7 +392,10 @@ async function main() {
   let layersInUse = 0;
   console.log('[Step 5/8] Pruning Layer rows not in manifest...');
   const manifestSlugs = new Set(manifest.layers.map((e) => e.name));
-  const keepSlugs = [...manifestSlugs, ...SYSTEM_LAYERS.map((l) => l.slug)];
+  const keepSlugs = keepSlugsFor(
+    manifestSlugs,
+    SYSTEM_LAYERS.map((l) => l.slug),
+  );
   const staleLayers = await prisma.layer.findMany({
     where: buildPrunableLayerFilter(keepSlugs),
     select: { id: true, slug: true },

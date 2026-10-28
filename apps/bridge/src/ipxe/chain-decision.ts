@@ -1,20 +1,23 @@
-import { isIpxeCustomOs } from '@repo/utils';
+import {
+  DEFAULT_LIVE_OS,
+  isIpxeCustomOs,
+  isLiveOsSlug,
+  LIVE_OS,
+  LIVE_OS_SOURCES,
+  type DiscoveryFlavor,
+  type DiscoveryFlavorReason,
+} from '@repo/utils';
 
+import { getErrorMessage } from '../common/error-utils';
+import { normalizeDiscoveryMac } from '../common/redis/redis-keys';
 import type { DeviceRecord } from '../device-record/device-record.schema';
 import { isPlaceholder } from '../device-record/device-record.schema';
-import type { DiscoveryFlavor } from '../download/discovery.config';
-import { logInfo } from '../logger/logger.service';
+import { logInfo, logWarning } from '../logger/logger.service';
 
 import { sanitizeChainJobId } from './chain.helpers';
-import { NIL_DEVICE_ID, RESCUE_OS_SLUG, type RendererCall, type RenderForRecordContext } from './chain.types';
+import { NIL_DEVICE_ID, NO_KERNEL_NETWORK, type RendererCall, type RenderForRecordContext } from './chain.types';
 import { IpxeDeployTokenUnavailableError, IpxeServiceError } from './ipxe-errors';
-import {
-  archSlug,
-  grubChainSupported,
-  needsPciReallocOff,
-  platformTypeFromTags,
-  type RenderRequest,
-} from './ipxe-renderer.helpers';
+import { archSlug, grubChainSupported, needsPciReallocOff, type RenderRequest } from './ipxe-renderer.helpers';
 
 // C0 control chars (incl. CR/LF) + DEL would break out of the rendered iPXE line; string-built to keep literal control bytes out of source.
 // eslint-disable-next-line no-control-regex -- deliberate: match C0 control chars + DEL
@@ -32,16 +35,45 @@ export function isSafeIpxeUrl(url: string): boolean {
 
 export const MAX_KNOWN_RECORD_MISSING_RETRIES = 5;
 
-export const DISCOVERY_LIGHT_TAG = 'discovery-light';
+export interface FlavorDecision {
+  flavor: DiscoveryFlavor;
+  flavorReason: DiscoveryFlavorReason;
+  // set only when the lone synced flavor is not the one the record's live OS asks for
+  wantedFlavor?: DiscoveryFlavor;
+}
 
-// a lone configured flavor is the only synced tree, so it boots every device regardless of tags;
-// with both, an operator tags a device discovery-light to pick the light image over the full one
-export function flavorForDevice(
-  platformTags: readonly string[] | null | undefined,
+// a hub that predates live_os_source sends none; the slug still decides and the reason reads 'default'
+function liveOsReason(source: string | null | undefined): DiscoveryFlavorReason {
+  return LIVE_OS_SOURCES.find((known) => known === source) ?? 'default';
+}
+
+// a lone configured flavor is the only synced tree, so it boots every device; with both, an enrich override and then
+// the record's live_os decide, and 'placeholder' names a boot the hub had no real record for
+export function decideFlavor(
+  liveOs: string | null | undefined,
+  liveOsSource: string | null | undefined,
   configured: readonly DiscoveryFlavor[],
-): DiscoveryFlavor {
-  if (configured.length === 1) return configured[0];
-  return platformTags?.includes(DISCOVERY_LIGHT_TAG) ? 'light' : 'full';
+  placeholder: boolean,
+  override: string | null = null,
+): FlavorDecision {
+  if (configured.length === 1) {
+    const served = configured[0];
+    const wanted = isLiveOsSlug(liveOs) ? LIVE_OS[liveOs].flavor : served;
+    return wanted === served
+      ? { flavor: served, flavorReason: 'single-flavor' }
+      : { flavor: served, flavorReason: 'single-flavor', wantedFlavor: wanted };
+  }
+  if (isLiveOsSlug(override)) return { flavor: LIVE_OS[override].flavor, flavorReason: 'enrich-override' };
+  if (isLiveOsSlug(liveOs)) return { flavor: LIVE_OS[liveOs].flavor, flavorReason: liveOsReason(liveOsSource) };
+  return { flavor: LIVE_OS[DEFAULT_LIVE_OS].flavor, flavorReason: placeholder ? 'placeholder' : 'default' };
+}
+
+// the converter writes `ip=<addr>::<gateway>:...`, so the address is the first colon-separated field
+export function kernelIpFromParams(params: readonly string[]): string | null {
+  const ipParam = params.find((param) => param.startsWith('ip='));
+  if (ipParam === undefined) return null;
+  const address = ipParam.slice('ip='.length).split(':')[0];
+  return address === undefined || address === '' ? null : address;
 }
 
 export async function renderForRecord(ctx: RenderForRecordContext): Promise<string> {
@@ -82,26 +114,49 @@ export async function renderForRecord(ctx: RenderForRecordContext): Promise<stri
   return generateScriptByStatus(record, request, arch, ctx);
 }
 
-function renderUnknownDiscovery(ctx: RenderForRecordContext, arch: string): Promise<string> {
+async function liveOsOverrideFor(ctx: RenderForRecordContext): Promise<string | null> {
+  const mac = ctx.request.mac_address;
+  if (!mac || !ctx.liveOsOverrideLookup) return null;
+  try {
+    return await ctx.liveOsOverrideLookup(normalizeDiscoveryMac(mac), ctx.jobId);
+  } catch (error) {
+    await logWarning(`enrich live OS lookup failed for ${mac}: ${getErrorMessage(error)}`, {
+      jobId: ctx.jobId,
+      appClassName: 'ipxe-chain',
+    });
+    return null;
+  }
+}
+
+async function renderUnknownDiscovery(ctx: RenderForRecordContext, arch: string): Promise<string> {
   const { request, jobId, renderer, events } = ctx;
   const pendingRegistered = ctx.pendingRegistered ?? false;
   const hasMac = Boolean(request.mac_address);
   const perMacBuildable = pendingRegistered && hasMac;
+  const decision = decideFlavor(null, null, ctx.discoveryFlavors, true, await liveOsOverrideFor(ctx));
   const kwargs = {
     arch,
     platform: request.platform,
-    platform_type: 'inventory',
     device_id: NIL_DEVICE_ID,
     serial_port: null,
     serial_baud: null,
     job_id: jobId,
     kernel_network: [] as string[],
     pci_realloc_off: false,
-    flavor: flavorForDevice(null, ctx.discoveryFlavors),
+    flavor: decision.flavor,
     mac: perMacBuildable ? request.mac_address : undefined,
     is_placeholder_device: perMacBuildable,
   };
-  return recordCall(events, () => renderer.render_discovery(kwargs), 'render_discovery', kwargs, null, jobId);
+  const script = await recordCall(
+    events,
+    () => renderer.render_discovery(kwargs),
+    'render_discovery',
+    kwargs,
+    null,
+    jobId,
+  );
+  ctx.onHandoff?.({ ...decision, kernelNetwork: 'dhcp', kernelIp: null, casperParams: 0, jobId: jobId || null });
+  return script;
 }
 
 async function maybeRenderCustomIpxe(ctx: RenderForRecordContext): Promise<string | null> {
@@ -180,28 +235,36 @@ async function generateScriptByStatus(
   const serialBaud = record.serial_baud_recommended ?? null;
   const placeholder = isPlaceholder(record);
   const effectiveJobId = sanitizeChainJobId(jobId || (record.last_job_id ?? ''));
-  const discoverySlugs = new Set<string>([discoveryPlatformSlug, RESCUE_OS_SLUG]);
-  const platformType = platformTypeFromTags(record.platform_tags);
-  const flavor = flavorForDevice(record.platform_tags, ctx.discoveryFlavors);
+  const discoverySlugs = new Set<string>([discoveryPlatformSlug]);
+  const decision = decideFlavor(
+    record.live_os,
+    record.live_os_source,
+    ctx.discoveryFlavors,
+    placeholder,
+    await liveOsOverrideFor(ctx),
+  );
   const pciReallocOff = needsPciReallocOff(record.device_type);
+  // a hub-driven saga keeps its own job id in the marker; a chain that arrived without one names the plan it triggered
+  let inventoryPlanId: string | null = null;
 
   const dispatchDiscovery = async (): Promise<string> => {
-    const kernelNetwork = ctx.getKernelNetworkParams ? await ctx.getKernelNetworkParams(record, effectiveJobId) : [];
+    const network = ctx.getKernelNetworkParams
+      ? await ctx.getKernelNetworkParams(record, effectiveJobId)
+      : NO_KERNEL_NETWORK;
     const kwargs: Record<string, unknown> = {
       arch,
       platform: request.platform,
-      platform_type: platformType,
       device_id: deviceId,
       serial_port: serialPort,
       serial_baud: serialBaud,
       job_id: effectiveJobId,
-      kernel_network: kernelNetwork,
+      kernel_network: network.params,
       pci_realloc_off: pciReallocOff,
-      flavor,
+      flavor: decision.flavor,
       mac: request.mac_address,
       is_placeholder_device: placeholder,
     };
-    return recordCall(
+    const script = await recordCall(
       events,
       () => renderer.render_discovery(kwargs),
       'render_discovery',
@@ -209,13 +272,21 @@ async function generateScriptByStatus(
       deviceId,
       effectiveJobId,
     );
+    ctx.onHandoff?.({
+      ...decision,
+      kernelNetwork: network.mode,
+      kernelIp: kernelIpFromParams(network.params),
+      casperParams: network.params.length,
+      jobId: effectiveJobId || inventoryPlanId || null,
+    });
+    return script;
   };
 
   if (rescueOs != null || placeholder) {
     return dispatchDiscovery();
   }
   if (installedOs == null) {
-    await triggerInventory(ctx, deviceId, effectiveJobId);
+    inventoryPlanId = await triggerInventory(ctx, deviceId, effectiveJobId);
     return dispatchDiscovery();
   }
   if (discoverySlugs.has(installedOs)) {
@@ -231,22 +302,21 @@ async function generateScriptByStatus(
   return recordCall(events, () => renderer.render_disk(kwargs), 'render_disk', kwargs, deviceId, effectiveJobId);
 }
 
-async function triggerInventory(ctx: RenderForRecordContext, deviceId: string, jobId: string): Promise<void> {
+async function triggerInventory(ctx: RenderForRecordContext, deviceId: string, jobId: string): Promise<string | null> {
   if (ctx.events) {
     ctx.events.push({ method: 'inventory_trigger', kwargs: { device_id: deviceId, job_id: jobId } });
   }
-  if (ctx.triggerInventoryCollection) {
-    try {
-      await ctx.triggerInventoryCollection(deviceId, jobId);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (ctx.inventoryTriggerLogger) {
-        await ctx.inventoryTriggerLogger.warn(`Failed to trigger inventory_collection (non-fatal): ${message}`, {
-          jobId,
-          deviceId,
-        });
-      }
+  if (!ctx.triggerInventoryCollection) return null;
+  try {
+    return await ctx.triggerInventoryCollection(deviceId, jobId);
+  } catch (error) {
+    if (ctx.inventoryTriggerLogger) {
+      await ctx.inventoryTriggerLogger.warn(
+        `Failed to trigger inventory_collection (non-fatal): ${getErrorMessage(error)}`,
+        { jobId, deviceId },
+      );
     }
+    return null;
   }
 }
 

@@ -14,6 +14,7 @@ import uuid
 from local.config import get_settings
 from local.derived import sim_device_uuid
 from local.schema import require_fleet
+from local.seed.interfaces import data_nic_ref, data_nic_where
 from local.seed.tags import emit_tag, emit_tag_assign
 from local.sqlemit import emit_upsert, header, logs_to_stderr, q, qe, wrap_list
 from local.zones import zone_uuid
@@ -69,6 +70,8 @@ MODELS = [
     ("Motivair", "ChilledDoor CDU-40", "0U", 0, 2000, "Rack-mount coolant distribution unit, 40kW"),
     ("Juniper", "MX204", "1U", 1, 400, "Compact edge/aggregation router"),
     ("Generic", "1U Cable Brush Panel", "1U", 1, None, "1U rack cable-management brush panel"),
+    ("Generic", "2U Cable Brush Panel", "2U", 2, None, "2U rack cable-management brush panel"),
+    ("Generic", "MPO-24 Breakout Panel", "1U", 1, None, "2x MPO-12 trunk to 24x LC breakout panel"),
 ]
 SERVER_MODEL = ("Brokkr", "Sim Virtual Server")
 
@@ -77,6 +80,7 @@ RACK_ROLES = [
     ("Compute", "compute", "3b82f6"),
     ("Network", "network", "06b6d4"),
     ("Power", "power", "64748b"),
+    ("Mixed", "mixed", "a855f7"),
 ]
 
 RACK_NAME = "SIM-R1"
@@ -92,12 +96,17 @@ PEERS = [
     (SWITCH, "NVIDIA", "SN2201"),
     (PDU, "Eaton", "9001-22313"),
     (CONSERVER, "Opengear", "IM7248"),
-    (PATCH, "Generic", "LC-24 Patch Panel"),
 ]
 # Fixed, clear of the swp1..swpN node range: a node and a patch cable sharing one port collide on
 # CableTermination's (terminationType, terminationId) unique index.
 PATCH_FRONT_SWP = 47
 PATCH_REAR_SWP = 48
+# Switch ports the role patch panels' front ports are cabled to, above every other fixed swp.
+PATCH_PANEL_SWPS = (51, 52, 53)
+# A 400G uplink the first server's BMC is mis-cabled to, so the cables list has a type-mismatch row.
+UPLINK_400G_SWP = 49
+# Cabled to the A side of the transit circuit, so a cable can land on a circuit termination.
+CIRCUIT_SWP = 50
 
 # Per-role facility devices (own DeviceRole + MTI child row) → per-role DCIM pages; distinct from PEERS above.
 # (name, manufacturer, model, outletCount, ratedAmperage, voltageType, powerStatus)
@@ -128,13 +137,37 @@ ROLE_ROUTERS = [
 ROLE_RACK_BRUSHES = [
     ("sim-rackbrush-a", "Generic", "1U Cable Brush Panel", "nylon", 1),
     ("sim-rackbrush-b", "Generic", "1U Cable Brush Panel", "polypropylene", 1),
+    ("sim-rackbrush-c", "Generic", "2U Cable Brush Panel", "nylon", 2),
+    ("sim-rackbrush-old", "Generic", "1U Cable Brush Panel", "nylon", 1),
 ]
 
 # (name, manufacturer, model, panelType, portCount, rackUnitHeight) — passive hardware, no powerStatus.
 ROLE_PATCH_PANELS = [
+    (PATCH, "Generic", "LC-24 Patch Panel", "fiber", 24, 1),
     ("sim-patchpanel-a", "Generic", "LC-24 Patch Panel", "fiber", 24, 1),
     ("sim-patchpanel-b", "Generic", "Cat6A-48 Patch Panel", "copper", 48, 1),
+    ("sim-patchpanel-c", "Generic", "MPO-24 Breakout Panel", "fiber", 24, 1),
+    ("sim-patchpanel-old", "Generic", "Cat6A-48 Patch Panel", "copper", 48, 1),
 ]
+
+# Role patch panels with ports: (name, rear type, rear count, positions per rear, front type).
+# Fronts map onto rear positions in order, so the MPO panel breaks each trunk out to 12 LC fronts.
+PATCH_PANEL_PORTS = [
+    ("sim-patchpanel-a", "LC", 24, 1, "LC"),
+    ("sim-patchpanel-b", "RJ45", 48, 1, "RJ45"),
+    ("sim-patchpanel-c", "MPO", 2, 12, "LC"),
+]
+
+# Rear-face Us under the peers. sim-rackbrush-c stays unracked for the "unracked" filter.
+PASSIVE_RACK_UNITS = {
+    "sim-patchpanel-a": RACK_HEIGHT_U - 4,
+    "sim-patchpanel-b": RACK_HEIGHT_U - 5,
+    "sim-patchpanel-c": RACK_HEIGHT_U - 6,
+    "sim-rackbrush-a": RACK_HEIGHT_U - 7,
+    "sim-rackbrush-b": RACK_HEIGHT_U - 8,
+}
+
+DECOMMISSIONED = ("sim-patchpanel-old", "sim-rackbrush-old")
 
 # (name, color) — org-scoped tags.
 TAGS = [
@@ -143,6 +176,7 @@ TAGS = [
     ("Networking", "06b6d4"),
     ("Power", "64748b"),
     ("OOB", "78716c"),
+    ("Cabling", "f59e0b"),
 ]
 
 
@@ -154,19 +188,18 @@ def _model_ref(mfr: str, model: str) -> str:
     return f'(SELECT id FROM "DeviceModel" WHERE manufacturer = {q(mfr)} AND model = {q(model)})'
 
 
-def _eth0_ref(i: int) -> str:
-    """terminationId for a server's primary NIC (50-devices minted its id randomly)."""
+def _nic_ref(i: int, name: str) -> str:
+    """terminationId for a server NIC by name (50-devices minted its id randomly)."""
     return (
         f'(SELECT id FROM "Interface" WHERE "deviceId" = {q(sim_device_uuid(i))} '
-        f"AND name = 'eth0' AND \"deletedAt\" IS NULL)"
+        f'AND name = {q(name)} AND "deletedAt" IS NULL)'
     )
 
 
-def _eth0_ip_ref(i: int) -> str:
+def _data_nic_ip_ref(i: int, mac: str) -> str:
     return (
         f'(SELECT a.id FROM "IpAddress" a JOIN "Interface" iface ON iface.id = a."interfaceId" '
-        f"WHERE iface.\"deviceId\" = {q(sim_device_uuid(i))} AND iface.name = 'eth0' "
-        f'AND iface."deletedAt" IS NULL LIMIT 1)'
+        f"WHERE {data_nic_where(sim_device_uuid(i), mac, alias='iface')} LIMIT 1)"
     )
 
 
@@ -195,8 +228,10 @@ def _device(out: list[str], name: str, role: str, mfr: str, model: str, zone: st
 
 
 def _peer_device(out: list[str], name: str, mfr: str, model: str, zone_id: str, org_id: str) -> None:
+    """A role=Server peer plus its empty `Server` row: the hub's server reads parse that row as required."""
     refresh = "name zoneId supplierId deviceModelId"
-    _device(out, name, "Baremetal", mfr, model, zone_id, org_id, refresh)
+    _device(out, name, "Server", mfr, model, zone_id, org_id, refresh)
+    _extension(out, "Server", name, "", [])
 
 
 def _role_device(out: list[str], name: str, role: str, mfr: str, model: str, zone_id: str, org_id: str) -> None:
@@ -252,11 +287,11 @@ def _power_port(pid: str, name: str, ptype: str, maxdraw: int, alloc: int, devic
     )
 
 
-def _power_outlet(pid: str, name: str, device_sql: str) -> str:
+def _power_outlet(pid: str, name: str, device_sql: str, power_port_id: str) -> str:
     return emit_upsert(
         "PowerOutlet",
-        "id name type feedLegPhase deviceId",
-        [q(pid), q(name), qe("IEC_C13", "PowerOutletType"), qe("A", "FeedLegPhase"), device_sql],
+        "id name type feedLegPhase deviceId powerPortId",
+        [q(pid), q(name), qe("IEC_C13", "PowerOutletType"), qe("A", "FeedLegPhase"), device_sql, q(power_port_id)],
         "deviceId name",
     )
 
@@ -272,27 +307,29 @@ def _interface(pid: str, name: str, itype: str, device_sql: str, mgmt_only: bool
     )
 
 
-def _rear_port(pid: str, name: str, device_sql: str) -> str:
+def _rear_port(pid: str, name: str, device_sql: str, ptype: str = "LC", positions: int = 1) -> str:
     return emit_upsert(
         "RearPort",
         "id name type positions deviceId",
-        [q(pid), q(name), qe("LC", "PortType"), 1, device_sql],
+        [q(pid), q(name), qe(ptype, "PortType"), positions, device_sql],
         "deviceId name",
     )
 
 
-def _front_port(pid: str, name: str, rear_pid: str, device_sql: str) -> str:
+def _front_port(pid: str, name: str, rear_pid: str, device_sql: str, ptype: str = "LC", position: int = 1) -> str:
     return emit_upsert(
         "FrontPort",
         "id name type rearPortId rearPortPosition deviceId",
-        [q(pid), q(name), qe("LC", "PortType"), q(rear_pid), 1, device_sql],
+        [q(pid), q(name), qe(ptype, "PortType"), q(rear_pid), position, device_sql],
         "deviceId name",
-        update="type rearPortId",
+        update="type rearPortId rearPortPosition",
     )
 
 
-def _cable(out: list[str], label: str, ctype: str, a_type: str, a_id: str, b_type: str, b_id: str, clabel: str) -> str:
-    """Emit one Cable + its two terminations into `out`; returns the cable id.
+def _cable(
+    out: list[str], label: str, ctype: str, a_type: str, a_id: str, b_type: str | None, b_id: str | None, clabel: str
+) -> str:
+    """Emit one Cable + its terminations into `out`; returns the cable id. No B side = a one-ended cable.
 
     Callers need the id set to build the port-release DELETE (`_release_switch_ports`) that has
     to run before these inserts.
@@ -306,7 +343,8 @@ def _cable(out: list[str], label: str, ctype: str, a_type: str, a_id: str, b_typ
             "id",
         )
     )
-    for side, ttype, tid in (("A", a_type, a_id), ("B", b_type, b_id)):
+    ends = [("A", a_type, a_id)] + ([("B", b_type, b_id)] if b_type and b_id else [])
+    for side, ttype, tid in ends:
         term = [qe(side, "CableSide"), qe(ttype, "CableTerminationType"), tid, q(cid)]
         out.append(
             emit_upsert(
@@ -361,7 +399,7 @@ def generate() -> str:
     fleet = require_fleet()
     if not fleet.has_vm:
         return header("55-dcim.py") + "-- no VM nodes: no sim VM DCIM decoration.\n"
-    servers = [(i, n.name) for i, n in enumerate(fleet.nodes) if n.seed_as_server]
+    servers = [(i, n.name) for i, n in enumerate(fleet.nodes) if n.seed == "server"]
 
     out: list[str] = [header("55-dcim.py"), "BEGIN;\n"]
 
@@ -440,12 +478,13 @@ WHERE id IN ({server_ids});"""
     out.append(
         emit_upsert(
             "Rack",
-            "id name status role heightU zoneId organizationId description",
+            "id name status roleId heightU zoneId organizationId description",
             [
                 q(RACK_ID),
                 q(RACK_NAME),
                 qe("ACTIVE", "RackStatus"),
-                qe("MIXED", "RackRole"),
+                # By slug: an existing catalog row keeps its own id on the upsert above.
+                """(SELECT id FROM "DcimRackRole" WHERE slug = 'mixed')""",
                 RACK_HEIGHT_U,
                 q(zone_id),
                 q(org_id),
@@ -456,7 +495,7 @@ WHERE id IN ({server_ids});"""
     )
 
     # ── Peer infrastructure devices ─────────────────────────────────────────────
-    out.append("\n-- Peer infra devices (role=Baremetal + model, no MTI child rows — matches the app seed)")
+    out.append("\n-- Peer infra devices (role=Server + model + empty Server child row)")
     for name, mfr, model in PEERS:
         _peer_device(out, name, mfr, model, zone_id, org_id)
 
@@ -501,10 +540,19 @@ WHERE id IN ({server_ids});"""
         _extension(out, "RackBrush", name, "brushMaterial rackUnitHeight", [q(material), height_u])
 
     out.append("\n-- PatchPanel-role devices (Device.role=PatchPanel + PatchPanel child row) for /dcim/patch-panels")
+    # A DB seeded before sim-patch-1 became a PatchPanel still holds its Server child row.
+    out.append(f'DELETE FROM "Server" WHERE "deviceId" = {peer_ref(PATCH)};')
     for name, mfr, model, panel_type, port_count, height_u in ROLE_PATCH_PANELS:
         _role_device(out, name, "PatchPanel", mfr, model, zone_id, org_id)
         child = [q(panel_type), port_count, height_u]
         _extension(out, "PatchPanel", name, "panelType portCount rackUnitHeight", child)
+
+    out.append("\n-- Decommissioned passive devices for the Decommissioned tabs")
+    for name in DECOMMISSIONED:
+        out.append(
+            f'UPDATE "Device" SET "deletedAt" = COALESCE("deletedAt", NOW()), '
+            f"status = 'MAINTENANCE'::\"DeviceStatus\" WHERE id = {peer_ref(name)};"
+        )
 
     # Rack elevation: servers stack from the bottom on the FRONT face (2U each, odd Us 1,3,5,…);
     # peers hang off the REAR face at fixed top-of-rack Us, so they never collide on (position, face).
@@ -515,6 +563,8 @@ WHERE id IN ({server_ids});"""
     _rack_assign(out, peer_ref(SWITCH), "tor", RACK_HEIGHT_U - 1, "REAR", 1)
     _rack_assign(out, peer_ref(CONSERVER), "conserver", RACK_HEIGHT_U - 2, "REAR", 1)
     _rack_assign(out, peer_ref(PATCH), "patch", RACK_HEIGHT_U - 3, "REAR", 1)
+    for name, unit in PASSIVE_RACK_UNITS.items():
+        _rack_assign(out, peer_ref(name), name, unit, "REAR", 1)
 
     # ── Ports: servers (console + power), then each peer's ports ────────────────
     out.append("\n-- Server console + power ports")
@@ -524,7 +574,7 @@ WHERE id IN ({server_ids});"""
         out.append(_power_port(did(f"pport:srv:{i}"), "PSU1", "IEC_C14", 800, 400, sid))
 
     # One swp per fleet node, keyed by node index (not server position) so a node keeps its port
-    # when a sibling flips seed_as_server. The patch-panel uplinks sit on fixed ports above it.
+    # when a sibling changes its seed mode. The patch-panel uplinks sit on fixed ports above it.
     node_swp_count = len(fleet.nodes)
     if node_swp_count >= PATCH_FRONT_SWP:
         # Overrunning the uplinks would put a node and a patch cable on one port, which the
@@ -533,15 +583,27 @@ WHERE id IN ({server_ids});"""
             f"fleet has {node_swp_count} nodes but {SWITCH} ({PATCH_FRONT_SWP - 1} usable ports + "
             f"swp{PATCH_FRONT_SWP}/swp{PATCH_REAR_SWP} uplinks) cannot host them all"
         )
-    out.append(f"\n-- Switch interfaces (mgmt0 + swp1..swp{node_swp_count} + swp{PATCH_FRONT_SWP}/swp{PATCH_REAR_SWP})")
+    out.append(
+        f"\n-- Switch interfaces (mgmt0 + swp1..swp{node_swp_count} + swp{PATCH_FRONT_SWP}/swp{PATCH_REAR_SWP}"
+        f" + swp{UPLINK_400G_SWP} + swp{CIRCUIT_SWP})"
+    )
     out.append(_interface(did("if:tor:mgmt0"), "mgmt0", "ETHERNET_1G", peer_ref(SWITCH), mgmt_only=True, speed=1000))
-    for p in [*range(1, node_swp_count + 1), PATCH_FRONT_SWP, PATCH_REAR_SWP]:
+    for p in [*range(1, node_swp_count + 1), PATCH_FRONT_SWP, PATCH_REAR_SWP, CIRCUIT_SWP, *PATCH_PANEL_SWPS]:
         out.append(_interface(did(f"if:tor:swp{p}"), f"swp{p}", "ETHERNET_25G", peer_ref(SWITCH), speed=25000))
+    out.append(
+        _interface(
+            did(f"if:tor:swp{UPLINK_400G_SWP}"),
+            f"swp{UPLINK_400G_SWP}",
+            "ETHERNET_400G",
+            peer_ref(SWITCH),
+            speed=400000,
+        )
+    )
 
     out.append("\n-- PDU input port + outlets")
     out.append(_power_port(did("pport:pdu:input"), "INPUT", "IEC_C20", 17000, 0, peer_ref(PDU)))
     for i, _ in servers:
-        out.append(_power_outlet(did(f"poutlet:{i}"), f"Outlet-{i + 1}", peer_ref(PDU)))
+        out.append(_power_outlet(did(f"poutlet:{i}"), f"Outlet-{i + 1}", peer_ref(PDU), did("pport:pdu:input")))
 
     out.append("\n-- Console-server mgmt + aggregator ports")
     out.append(_interface(did("if:cs:mgmt0"), "mgmt0", "ETHERNET_1G", peer_ref(CONSERVER), mgmt_only=True, speed=1000))
@@ -552,12 +614,27 @@ WHERE id IN ({server_ids});"""
     for n in (1, 2):
         out.append(_rear_port(did(f"rport:{n}"), f"RP-{n:02d}", peer_ref(PATCH)))
         out.append(_front_port(did(f"fport:{n}"), f"FP-{n:02d}", did(f"rport:{n}"), peer_ref(PATCH)))
+    for name, rear_type, rear_count, positions, front_type in PATCH_PANEL_PORTS:
+        for r in range(1, rear_count + 1):
+            out.append(_rear_port(did(f"rport:{name}:{r}"), f"RP-{r:02d}", peer_ref(name), rear_type, positions))
+        for f in range(rear_count * positions):
+            rear, position = divmod(f, positions)
+            out.append(
+                _front_port(
+                    did(f"fport:{name}:{f + 1}"),
+                    f"FP-{f + 1:02d}",
+                    did(f"rport:{name}:{rear + 1}"),
+                    peer_ref(name),
+                    front_type,
+                    position + 1,
+                )
+            )
 
     # ── Cables: wire it together (exercises every CableTermination type) ────────
     cables: list[str] = []
     cable_ids: list[str] = []
 
-    def wire(label: str, ctype: str, a_type: str, a_id: str, b_type: str, b_id: str, clabel: str) -> None:
+    def wire(label: str, ctype: str, a_type: str, a_id: str, b_type: str | None, b_id: str | None, clabel: str) -> None:
         """Buffer one cable, remembering its id for the port-release DELETE that precedes them."""
         cable_ids.append(_cable(cables, label, ctype, a_type, a_id, b_type, b_id, clabel))
 
@@ -566,7 +643,7 @@ WHERE id IN ({server_ids});"""
             f"net:{i}",
             "DAC",
             "INTERFACE",
-            _eth0_ref(i),
+            data_nic_ref(sim_device_uuid(i), fleet.nodes[i].data_mac),
             "INTERFACE",
             q(did(f"if:tor:swp{i + 1}")),
             f"{name} eth0 → {SWITCH} swp{i + 1}",
@@ -607,6 +684,89 @@ WHERE id IN ({server_ids});"""
         q(did(f"if:tor:swp{PATCH_REAR_SWP}")),
         f"{PATCH} RP-02 → {SWITCH} swp{PATCH_REAR_SWP}",
     )
+    # Data-quality fixtures for the cables list: two one-ended cables and a 1G BMC on a 400G port.
+    wire("patch-dangling-front", "SMF_OS2", "FRONT_PORT", q(did("fport:2")), None, None, f"{PATCH} FP-02 (one-ended)")
+    wire("patch-dangling-rear", "SMF_OS2", "REAR_PORT", q(did("rport:1")), None, None, f"{PATCH} RP-01 (one-ended)")
+    if servers:
+        i, name = servers[0]
+        wire(
+            "ipmi-mismatch",
+            "CAT6",
+            "INTERFACE",
+            _nic_ref(i, "IPMI"),
+            "INTERFACE",
+            q(did(f"if:tor:swp{UPLINK_400G_SWP}")),
+            f"{name} IPMI → {SWITCH} swp{UPLINK_400G_SWP}",
+        )
+    swp_a1, swp_a2, swp_c1 = PATCH_PANEL_SWPS
+    for label, ctype, a_type, a_id, b_type, b_id, clabel in [
+        (
+            "pp-trunk",
+            "SMF_OS2",
+            "REAR_PORT",
+            "rport:sim-patchpanel-a:1",
+            "REAR_PORT",
+            "rport:sim-patchpanel-c:1",
+            "sim-patchpanel-a RP-01 → sim-patchpanel-c RP-01 (trunk)",
+        ),
+        (
+            "pp-a-fp1",
+            "SMF_OS2",
+            "FRONT_PORT",
+            "fport:sim-patchpanel-a:1",
+            "INTERFACE",
+            f"if:tor:swp{swp_a1}",
+            f"sim-patchpanel-a FP-01 → {SWITCH} swp{swp_a1}",
+        ),
+        (
+            "pp-a-fp2",
+            "SMF_OS2",
+            "FRONT_PORT",
+            "fport:sim-patchpanel-a:2",
+            "INTERFACE",
+            f"if:tor:swp{swp_a2}",
+            f"sim-patchpanel-a FP-02 → {SWITCH} swp{swp_a2}",
+        ),
+        (
+            "pp-c-fp1",
+            "SMF_OS2",
+            "FRONT_PORT",
+            "fport:sim-patchpanel-c:1",
+            "INTERFACE",
+            f"if:tor:swp{swp_c1}",
+            f"sim-patchpanel-c FP-01 → {SWITCH} swp{swp_c1}",
+        ),
+        (
+            "pp-b-mgmt",
+            "CAT6",
+            "FRONT_PORT",
+            "fport:sim-patchpanel-b:1",
+            "INTERFACE",
+            "if:tor:mgmt0",
+            f"sim-patchpanel-b FP-01 → {SWITCH} mgmt0",
+        ),
+    ]:
+        wire(label, ctype, a_type, q(did(a_id)), b_type, q(did(b_id)), clabel)
+    if len(servers) > 1:
+        i, name = servers[1]
+        wire(
+            "pp-b-ipmi",
+            "CAT6",
+            "FRONT_PORT",
+            q(did("fport:sim-patchpanel-b:2")),
+            "INTERFACE",
+            _nic_ref(i, "IPMI"),
+            f"sim-patchpanel-b FP-02 → {name} IPMI",
+        )
+    wire(
+        "circuit-a",
+        "SMF_OS2",
+        "INTERFACE",
+        q(did(f"if:tor:swp{CIRCUIT_SWP}")),
+        "CIRCUIT_TERMINATION",
+        q(did("cterm:001:A")),
+        f"{SWITCH} swp{CIRCUIT_SWP} → circuit SIM-XC-001 side A",
+    )
     out.append("\n-- Cables")
     out.append(_release_switch_ports(peer_ref(SWITCH), cable_ids))
     out.extend(cables)
@@ -621,6 +781,8 @@ WHERE id IN ({server_ids});"""
     out.append(_tag_assign("Networking", "DEVICE", peer_ref(SWITCH)))
     out.append(_tag_assign("Power", "DEVICE", peer_ref(PDU)))
     out.append(_tag_assign("OOB", "DEVICE", peer_ref(CONSERVER)))
+    for name, *_ in [*ROLE_PATCH_PANELS, *ROLE_RACK_BRUSHES]:
+        out.append(_tag_assign("Cabling", "DEVICE", peer_ref(name)))
     out.append(_tag_assign("Managed", "ZONE", q(zone_id)))
 
     # ── BGP: ASNs, peer group, prefix list + rules, sessions ────────────────────
@@ -707,7 +869,7 @@ WHERE id IN ({server_ids});"""
                     q(did("asn:64512")),
                     q(did("pg:transit")),
                     q(did("pl:out")),
-                    _eth0_ip_ref(first_i),
+                    _data_nic_ip_ref(first_i, fleet.nodes[first_i].data_mac),
                     q(org_id),
                 ],
                 "id",

@@ -1,8 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { CreateIpAddressRequest, IpAddress, IpAddressListQuery, UpdateIpAddressRequest } from '@repo/api-client';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { describeReleasedSlots } from '@repo/device-domain';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { ContextService } from 'src/common/context/context.service';
+import { Logger } from 'src/common/decorators/logger.decorator';
+import { LoggerService } from 'src/logger/logger.service';
 import { IpAddressEntity } from './ip-address.entity';
 import { IpAddressRepository } from './ip-address.repository';
 
@@ -13,6 +17,7 @@ export class IpAddressService {
     private readonly contextService: ContextService,
     private readonly dhcpPublisher: DhcpConfigPublisherService,
     private readonly netplanLive: NetplanLiveInvalidatorService,
+    @Logger(IpAddressService.name) private readonly logger: LoggerService,
   ) {}
 
   async findById(id: string): Promise<IpAddress> {
@@ -20,7 +25,7 @@ export class IpAddressService {
     return this.ipaddressRepository.restore(id);
   }
 
-  async listIpAddresses(query: IpAddressListQuery): Promise<IpAddress[]> {
+  async listIpAddresses(query: IpAddressListQuery): Promise<PaginatedResult<IpAddress>> {
     this.contextService.requirePermission('ipam', 'read');
     return this.ipaddressRepository.listIpAddresses(query);
   }
@@ -45,6 +50,12 @@ export class IpAddressService {
     // Cross-org ownership guard for an interface assign; null/absent (clear or no-op) skip it.
     if (input.interfaceId != null) await this.ipaddressRepository.assertInterfaceInOrg(input.interfaceId);
     const before = await this.ipaddressRepository.restore(id);
+    const reassignError = await this.ipaddressRepository.primaryIpReassignError(
+      id,
+      before.interfaceId,
+      input.interfaceId,
+    );
+    if (reassignError) throw new BadRequestException(reassignError);
     const previousVrfId = before.vrfId;
     const entity = IpAddressEntity.restore(before);
     entity.applyUpdate(input);
@@ -78,7 +89,13 @@ export class IpAddressService {
     const entity = IpAddressEntity.restore(before);
     entity.archive();
     // archiveUnderLock (not a bare save) re-asserts the check in-tx — TOCTOU close vs a concurrent setPrefixVrrpVip.
-    const archived = await this.ipaddressRepository.archiveUnderLock(entity, before);
+    const { archived, releasedDeviceIds } = await this.ipaddressRepository.archiveUnderLock(entity, before);
+    if (releasedDeviceIds.length > 0) {
+      const audit = this.contextService.buildAuditPayload();
+      this.logger.log(
+        `IP ${archived.address} archived${describeReleasedSlots(releasedDeviceIds)} | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
+      );
+    }
     await this.dhcpPublisher.republishForIpAddress(archived.id);
     await this.netplanLive.forInterface(archived.interfaceId);
     return archived;

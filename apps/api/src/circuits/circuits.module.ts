@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
+import { ConnectedEndpointService } from 'src/dcim/connected-endpoint/connected-endpoint.service';
 import { PrismaModule } from 'src/prisma';
+import { TagModule } from 'src/tags/tag.module';
 import { CircuitTerminationController } from './circuit-termination/circuit-termination.controller';
 import { CircuitTerminationService } from './circuit-termination/circuit-termination.service';
 import { CircuitTypeController } from './circuit-type/circuit-type.controller';
@@ -12,7 +14,7 @@ import { ProviderController } from './provider/provider.controller';
 import { ProviderService } from './provider/provider.service';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, TagModule],
   controllers: [
     ProviderController,
     ProviderNetworkController,
@@ -20,7 +22,14 @@ import { ProviderService } from './provider/provider.service';
     CircuitController,
     CircuitTerminationController,
   ],
-  providers: [ProviderService, ProviderNetworkService, CircuitTypeService, CircuitService, CircuitTerminationService],
+  providers: [
+    ProviderService,
+    ProviderNetworkService,
+    CircuitTypeService,
+    CircuitService,
+    CircuitTerminationService,
+    ConnectedEndpointService,
+  ],
   exports: [ProviderService, ProviderNetworkService, CircuitTypeService, CircuitService, CircuitTerminationService],
 })
 export class CircuitsModule {}

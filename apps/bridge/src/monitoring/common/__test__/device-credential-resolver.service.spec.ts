@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { bmcCredentials, type BmcCredentials } from '../../../common/bmc.types';
+import type { ActiveDevicesCache } from '../active-devices.service';
 import {
   DeviceCredentialResolver,
   configureDeviceCredentialResolver,
@@ -44,13 +45,27 @@ describe('DeviceCredentialResolver', () => {
     expect(await resolver.resolve('42')).toEqual(creds());
   });
 
-  it('caches indefinitely after first resolve', async () => {
+  it('caches within the ttl window', async () => {
     const lookup = new CountingLookup({ '42': creds() });
     const resolver = new DeviceCredentialResolver(lookup);
     await resolver.resolve('42');
     await resolver.resolve('42');
     await resolver.resolve('42');
     expect(lookup.calls).toEqual(['42']);
+  });
+
+  it('re-resolves after the ttl expires so a rotated secret propagates without invalidate', async () => {
+    const table: Record<string, BmcCredentials> = { '42': creds() };
+    let t = 1000;
+    const lookup = new CountingLookup(table);
+    const resolver = new DeviceCredentialResolver(lookup, null, { ttlMs: 5000, now: () => t });
+    expect((await resolver.resolve('42'))?.password).toBe('p');
+    table['42'] = bmcCredentials('10.0.0.1', 'u', 'rotated');
+    t += 4000;
+    expect((await resolver.resolve('42'))?.password).toBe('p');
+    t += 2000;
+    expect((await resolver.resolve('42'))?.password).toBe('rotated');
+    expect(lookup.calls).toEqual(['42', '42']);
   });
 
   it('miss is not cached', async () => {
@@ -211,5 +226,71 @@ describe('resolveMetricsTarget', () => {
     configureDeviceCredentialResolver(() => new DeviceCredentialResolver(lookup));
     const out = await resolveMetricsTarget({ deviceId: '42' });
     expect(out).toEqual({ ip: null, username: null, password: null, usedResolver: false });
+  });
+});
+
+class BlobCache implements ActiveDevicesCache {
+  constructor(private readonly blobs: Record<string, unknown>) {}
+  async scan(): Promise<string[]> {
+    return Object.keys(this.blobs).map((id) => `device:${id}:data`);
+  }
+  async get(key: string): Promise<string | null> {
+    const id = key.split(':')[1];
+    const blob = this.blobs[id];
+    return blob === undefined ? null : JSON.stringify(blob);
+  }
+}
+
+const DEVICE_BLOB = {
+  interfaces: [
+    { mgmt_only: true, ip_addresses: [{ address: '10.9.9.9/24' }] },
+    { mgmt_only: false, ip_addresses: [{ address: '172.16.32.10/24' }] },
+    { mgmt_only: false, ip_addresses: [{ address: '8.8.8.8/24' }] },
+  ],
+};
+
+describe('DeviceCredentialResolver.resolveAddress', () => {
+  afterEach(() => {
+    resetDeviceCredentialResolverForTests();
+  });
+
+  it('routes the ipmi family through the credential chain, not the blob', async () => {
+    const lookup = new CountingLookup({ '42': creds('10.0.0.1') });
+    const resolver = new DeviceCredentialResolver(lookup, new BlobCache({ '42': DEVICE_BLOB }));
+    expect(await resolver.resolveAddress('42', 'ipmi')).toBe('10.0.0.1');
+    expect(lookup.calls).toEqual(['42']);
+  });
+
+  it('returns the first non-mgmt private address', async () => {
+    const resolver = new DeviceCredentialResolver(new CountingLookup({}), new BlobCache({ '42': DEVICE_BLOB }));
+    expect(await resolver.resolveAddress('42', 'private')).toBe('172.16.32.10');
+  });
+
+  it('returns the first non-mgmt globally routable address', async () => {
+    const resolver = new DeviceCredentialResolver(new CountingLookup({}), new BlobCache({ '42': DEVICE_BLOB }));
+    expect(await resolver.resolveAddress('42', 'public')).toBe('8.8.8.8');
+  });
+
+  it('never returns a mgmt_only address for private or public', async () => {
+    const mgmtOnly = { interfaces: [{ mgmt_only: true, ip_addresses: [{ address: '10.9.9.9/24' }] }] };
+    const resolver = new DeviceCredentialResolver(new CountingLookup({}), new BlobCache({ '42': mgmtOnly }));
+    expect(await resolver.resolveAddress('42', 'private')).toBeNull();
+    expect(await resolver.resolveAddress('42', 'public')).toBeNull();
+  });
+
+  it('returns null for non-ipmi families when no device-data cache is wired', async () => {
+    const resolver = new DeviceCredentialResolver(new CountingLookup({ '42': creds('10.0.0.1') }));
+    expect(await resolver.resolveAddress('42', 'private')).toBeNull();
+    expect(await resolver.resolveAddress('42', 'public')).toBeNull();
+  });
+
+  it('returns null for an unknown family', async () => {
+    const resolver = new DeviceCredentialResolver(new CountingLookup({}), new BlobCache({ '42': DEVICE_BLOB }));
+    expect(await resolver.resolveAddress('42', 'mgmt')).toBeNull();
+  });
+
+  it('returns null when the device has no cached blob', async () => {
+    const resolver = new DeviceCredentialResolver(new CountingLookup({}), new BlobCache({}));
+    expect(await resolver.resolveAddress('42', 'private')).toBeNull();
   });
 });

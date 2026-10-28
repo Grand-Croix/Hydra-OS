@@ -53,6 +53,7 @@ describe('PrefixService DHCP config', () => {
     dhcpDerivation as unknown as DhcpDerivationService,
     dnsConfigPublisher as unknown as DnsConfigPublisherService,
     logger as unknown as LoggerService,
+    {} as never,
   );
 
   beforeEach(() => {

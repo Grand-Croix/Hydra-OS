@@ -55,6 +55,7 @@ export function buildRedisModuleOptions(env: NodeJS.ProcessEnv = process.env): R
       socketConnectTimeout: 5,
       retryOnError: true,
       maxConnections: 50,
+      scanCount: 1000,
       // Read the key from env, not '': a hardcoded empty key would falsely fail closed (or run unencrypted) when the key is set.
       encryptionKey: env.BRIDGE_AT_REST_KEY ?? '',
       ttls: {

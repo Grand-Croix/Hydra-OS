@@ -1,18 +1,37 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  PrometheusMonitoringError,
   PrometheusMonitoringService,
   createPrometheusMonitoringService,
+  parsePrometheusText,
   type DnsLookup,
   type PrometheusFetcher,
   type SnappyCompressor,
 } from '../prometheus.service';
+import { encodeVarint } from '../protobuf-utils';
 
 const SCRAPE_TEXT = `# HELP up Was the last scrape successful.
 # TYPE up gauge
 up{job="x"} 1
 node_load1 0.42
 `;
+
+const UFM_TEXT =
+  'node_guid{hostname="UFM-1",node_guid="0x1111",port_guid="0xaaaa",' +
+  'sys_image_guid="0xdead"} 1\n' +
+  'node_guid{hostname="UFM-1",node_guid="0x0000000000000000",' +
+  'port_guid="0x0000000000000000",sys_image_guid="0x0"} 1\n';
+
+function countOccurrences(haystack: Buffer, needle: Buffer): number {
+  let count = 0;
+  let from = haystack.indexOf(needle);
+  while (from !== -1) {
+    count += 1;
+    from = haystack.indexOf(needle, from + 1);
+  }
+  return count;
+}
 
 function makeFetcher(opts: {
   get?: (url: string, t: number) => Promise<{ status: number; text: () => Promise<string> }>;
@@ -104,6 +123,109 @@ describe('scrapeMetrics', () => {
   it('empty body returns empty string', async () => {
     const fetcher = makeFetcher({ get: async () => ({ status: 200, text: async () => '' }) });
     expect(await build(fetcher).scrapeMetrics({ targetIp: '10.0.0.1', port: 9100, metricsPath: '/metrics' })).toBe('');
+  });
+
+  it('wraps a failure while reading the scrape body as a PrometheusMonitoringError so the route answers 400 not 500', async () => {
+    const fetcher = makeFetcher({
+      get: async () => ({ status: 200, text: () => Promise.reject(new Error('kaboom')) }),
+    });
+    const error = await build(fetcher)
+      .scrapeMetrics({ targetIp: '10.0.0.1', port: 9100, metricsPath: '/metrics' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PrometheusMonitoringError);
+    expect(error).toHaveProperty(
+      'message',
+      expect.stringMatching(/^Unexpected error scraping http:\/\/10\.0\.0\.1:9100\/metrics: kaboom/),
+    );
+  });
+
+  it('wraps a failure while reading a non-200 error body as a PrometheusMonitoringError', async () => {
+    const fetcher = makeFetcher({
+      get: async () => ({ status: 502, text: () => Promise.reject(new Error('stream reset')) }),
+    });
+    const error = await build(fetcher)
+      .scrapeMetrics({ targetIp: '10.0.0.1', port: 9100, metricsPath: '/metrics' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PrometheusMonitoringError);
+    expect(error).toHaveProperty('message', expect.stringMatching(/^Unexpected error scraping .*: stream reset/));
+  });
+});
+
+describe('parsePrometheusText drop filters', () => {
+  it('drops only the zero-guid UFM series so placeholder ports never reach Thanos', () => {
+    const result = parsePrometheusText(UFM_TEXT, {
+      dropSeriesWhere: [{ label: 'node_guid', value: '0x0000000000000000' }],
+    });
+    expect(result).toHaveLength(1);
+    expect(result[0].labels.node_guid).toBe('0x1111');
+  });
+
+  it('keeps every series when no drop condition matches', () => {
+    const result = parsePrometheusText(UFM_TEXT, {
+      dropSeriesWhere: [{ label: 'node_guid', value: '0xdoesnotexist' }],
+    });
+    expect(result).toHaveLength(2);
+  });
+
+  it('drops a series when any one drop condition matches', () => {
+    const result = parsePrometheusText(UFM_TEXT, {
+      dropSeriesWhere: [
+        { label: 'node_guid', value: '0xnomatch' },
+        { label: 'port_guid', value: '0x0000000000000000' },
+      ],
+    });
+    expect(result).toHaveLength(1);
+    expect(result[0].labels.port_guid).toBe('0xaaaa');
+  });
+
+  it('strips a dropped label from every series and keeps the rest', () => {
+    const result = parsePrometheusText(UFM_TEXT, { dropLabels: ['sys_image_guid'] });
+    expect(result).toHaveLength(2);
+    for (const s of result) {
+      expect(s.labels).not.toHaveProperty('sys_image_guid');
+      expect(s.labels).toHaveProperty('node_guid');
+    }
+  });
+
+  it('never strips __name__ even when asked, while still stripping hostname', () => {
+    const result = parsePrometheusText(UFM_TEXT, { dropLabels: ['__name__', 'hostname'] });
+    expect(result).toHaveLength(2);
+    for (const s of result) {
+      expect(s.labels.__name__).toBe('node_guid');
+      expect(s.name).toBe('node_guid');
+      expect(s.labels).not.toHaveProperty('hostname');
+    }
+  });
+
+  it('applies drop_series_where after the cross-metric filter', () => {
+    const text =
+      'logical_state{hostname="UFM-1",node_description="sw1",port="1",node_guid="0xaaa"} 4\n' +
+      'logical_state{hostname="UFM-1",node_description="sw1",port="2",node_guid="0x0000000000000000"} 4\n' +
+      'logical_state{hostname="UFM-1",node_description="sw1",port="3",node_guid="0xccc"} 1\n';
+    const result = parsePrometheusText(text, {
+      filterMetric: 'logical_state',
+      filterValue: 4,
+      filterLabels: ['node_description', 'port'],
+      dropSeriesWhere: [{ label: 'node_guid', value: '0x0000000000000000' }],
+    });
+    expect(result).toHaveLength(1);
+    expect(result[0].labels.port).toBe('1');
+  });
+
+  it('returns the full result unchanged when no drop params are given', () => {
+    const result = parsePrometheusText(UFM_TEXT);
+    expect(result).toHaveLength(2);
+    expect(result.every((s) => 'sys_image_guid' in s.labels)).toBe(true);
+  });
+
+  it('evaluates drop_series_where before drop_labels strips the matched label', () => {
+    const result = parsePrometheusText(UFM_TEXT, {
+      dropSeriesWhere: [{ label: 'sys_image_guid', value: '0x0' }],
+      dropLabels: ['sys_image_guid'],
+    });
+    expect(result).toHaveLength(1);
+    expect(result[0].labels.node_guid).toBe('0x1111');
+    expect(result[0].labels).not.toHaveProperty('sys_image_guid');
   });
 });
 
@@ -324,5 +446,86 @@ describe('scrapeAndPush', () => {
       }),
     ).rejects.toThrow(/private\/reserved/);
     expect(postCount).toBe(0);
+  });
+  it('scrapeAndPush forwards drop filters so dropped series and labels never reach the remote-write body', async () => {
+    const posted: Uint8Array[] = [];
+    const fetcher: PrometheusFetcher = {
+      get: async () => ({ status: 200, text: async () => UFM_TEXT }),
+      post: async (_url, body) => {
+        posted.push(body);
+        return { status: 204, text: async () => '' };
+      },
+    };
+    const svc = build(fetcher, dnsTo('8.8.8.8'), identitySnappy);
+    const result = await svc.scrapeAndPush({
+      targetIp: '10.0.0.1',
+      port: 9100,
+      metricsPath: '/metrics',
+      protocol: 'http',
+      timeout: 15,
+      remoteWriteUrl: 'https://thanos.example/api/v1/write',
+      dropSeriesWhere: [{ label: 'node_guid', value: '0x0000000000000000' }],
+      dropLabels: ['sys_image_guid'],
+    });
+    expect(result.metrics_pushed).toBe(1);
+    expect(posted).toHaveLength(1);
+    const body = Buffer.from(posted[0]);
+    expect(body.includes('sys_image_guid')).toBe(false);
+    expect(body.includes('0x0000000000000000')).toBe(false);
+    expect(body.includes('0x1111')).toBe(true);
+  });
+
+  it('drop_labels can strip the injected hostname label', async () => {
+    const posted: Uint8Array[] = [];
+    const fetcher: PrometheusFetcher = {
+      get: async () => ({ status: 200, text: async () => SCRAPE_TEXT }),
+      post: async (_url, body) => {
+        posted.push(body);
+        return { status: 204, text: async () => '' };
+      },
+    };
+    const svc = build(fetcher, dnsTo('8.8.8.8'), identitySnappy);
+    const result = await svc.scrapeAndPush({
+      targetIp: '10.0.0.1',
+      port: 9100,
+      metricsPath: '/metrics',
+      protocol: 'http',
+      timeout: 15,
+      remoteWriteUrl: 'https://thanos.example/api/v1/write',
+      hostName: 'SW-42',
+      dropLabels: ['hostname'],
+    });
+    expect(result.metrics_pushed).toBe(2);
+    expect(result.host_name).toBe('SW-42');
+    const body = Buffer.from(posted[0]);
+    expect(body.includes('hostname')).toBe(false);
+    expect(body.includes('SW-42')).toBe(false);
+  });
+
+  it('stamps every pushed sample with the single Date.now() read so samples carry the push time', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_700_000_000_123);
+    try {
+      const posted: Uint8Array[] = [];
+      const fetcher: PrometheusFetcher = {
+        get: async () => ({ status: 200, text: async () => SCRAPE_TEXT }),
+        post: async (_url, body) => {
+          posted.push(body);
+          return { status: 204, text: async () => '' };
+        },
+      };
+      const svc = build(fetcher, dnsTo('8.8.8.8'), identitySnappy);
+      await svc.scrapeAndPush({
+        targetIp: '10.0.0.1',
+        port: 9100,
+        metricsPath: '/metrics',
+        protocol: 'http',
+        timeout: 15,
+        remoteWriteUrl: 'https://thanos.example/api/v1/write',
+      });
+      expect(countOccurrences(Buffer.from(posted[0]), Buffer.from(encodeVarint(1_700_000_000_123n)))).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

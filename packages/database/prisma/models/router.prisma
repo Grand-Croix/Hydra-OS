@@ -16,7 +16,7 @@ model Router {
   // edge | core | border | internal (placeholder; promote to enum later)
   routerType String?
   // BGP autonomous system number this router announces from.
-  bgpAsn     Int?
+  bgpAsn     BigInt?
 
   // Observed power state. Null = unknown (never reported by the bridge/BMC).
   powerStatus RouterPowerStatus?

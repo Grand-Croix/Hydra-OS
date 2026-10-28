@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 
+import { keepPreviousData } from '@tanstack/react-query';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { tsr } from '~/lib/api';
 
@@ -72,7 +73,6 @@ const columns: ServerColumnDef<Gateway>[] = [
 ];
 
 export const Route = createFileRoute('/_app/ipam/gateways/')({
-  staticData: { breadcrumb: 'Gateways' },
   component: GatewaysPage,
 });
 
@@ -82,11 +82,13 @@ function GatewaysPage() {
   const table = useServerTable<Gateway>({ name: 'gateways', columns });
 
   const gatewaysQuery = tsr.listGateways.useQuery({
-    queryKey: ['gateways'],
-    queryData: { query: {} },
+    queryKey: ['gateways', table.query],
+    queryData: { query: table.query },
+    placeholderData: keepPreviousData,
   });
 
-  const rows = gatewaysQuery.data?.status === 200 ? gatewaysQuery.data.body : [];
+  const rows = gatewaysQuery.data?.status === 200 ? gatewaysQuery.data.body.data : [];
+  const meta = gatewaysQuery.data?.status === 200 ? gatewaysQuery.data.body.meta : undefined;
 
   return (
     <div className="space-y-6">
@@ -106,9 +108,12 @@ function GatewaysPage() {
           <ServerDataTable
             table={table}
             data={rows}
+            meta={meta}
             isPending={gatewaysQuery.isPending}
+            isFetching={gatewaysQuery.isFetching && !gatewaysQuery.isLoading}
             searchPlaceholder="Search gateways..."
             searchLabel="Search gateways"
+            searchableFields={['VRF']}
             emptyMessage="No gateways found"
             onRowClick={(row) => {
               void navigate({

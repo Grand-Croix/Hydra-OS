@@ -1,10 +1,15 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import type { BootCode } from '@repo/utils';
 
-import { ConnectionRegistry } from '../agent/connection-registry/connection-registry.service';
+import { ConnectionRegistry } from '@repo/agent-channel-server';
 import { getBullmqConfig } from '../bullmq/bullmq.config';
 import { sleep } from '../common/async/abortable';
 import { getShutdownSignal, ShutdownRequested } from '../common/async/shutdown-signal';
+import { getErrorMessage } from '../common/error-utils';
 import { getLogger } from '../logger/logger.service';
+import type { StepResultCarrier } from '../saga-framework/saga-runner.service';
+import type { StepDeadline } from '../saga-framework/saga.types';
+import { publishStepDeadline } from '../saga-framework/step-deadline';
 
 export interface BrokkrLiveReadinessLogger {
   info(message: string, context?: { jobId?: string }): Promise<void>;
@@ -21,9 +26,44 @@ export const BROKKR_LIVE_READINESS_LOGGER = Symbol('BrokkrLiveReadinessLogger');
 export interface WaitForBrokkrLiveOptions {
   initialDelay?: number;
   diagnosticCheck?: BrokkrLiveDiagnosticCheck;
+  publishDeadline?: (deadline: StepDeadline) => Promise<void>;
+  // runs at the top of every poll; whatever it throws ends the wait, which is how a cancelled plan stops it
+  beforePoll?: () => Promise<void>;
 }
 
 export type BrokkrLiveDiagnosticCheck = () => Promise<BrokkrLiveReadinessDiagnostic | null | undefined>;
+
+export type LiveCauseStage = 'chain' | 'network' | 'image' | 'agent';
+
+// the named cause of a boot that never reached the agent; the hub timeline shows the code and the stage
+export interface LiveCause {
+  code: BootCode;
+  stage: LiveCauseStage | null;
+  detail: string;
+}
+
+export function formatLiveCause(cause: LiveCause): string {
+  const stage = cause.stage === null ? '' : ` (${cause.stage})`;
+  return `${cause.code}${stage}: ${cause.detail}`;
+}
+
+export class BrokkrLiveNotReadyError extends Error implements StepResultCarrier {
+  readonly stepResult: { os_ready: false; reason: LiveCause | null };
+
+  constructor(
+    message: string,
+    readonly cause: LiveCause | null,
+  ) {
+    super(message);
+    this.name = 'BrokkrLiveNotReadyError';
+    this.stepResult = { os_ready: false, reason: cause };
+  }
+}
+
+export function brokkrLiveNotReady(cause: LiveCause | null): BrokkrLiveNotReadyError {
+  const suffix = cause === null ? '' : `: ${formatLiveCause(cause)}`;
+  return new BrokkrLiveNotReadyError(`Brokkr Live OS did not become ready${suffix}`, cause);
+}
 
 const POLL_INTERVAL_S = 5;
 const LOG_INTERVAL_S = 30;
@@ -44,6 +84,8 @@ export interface BrokkrLiveReadinessTiming {
   initialDelaySeconds: number;
   maxWaitSeconds: number;
   now?: () => number;
+  // wall clock for the published deadline; `now` is monotonic and only measures the wait
+  wallClockNow?: () => number;
   sleep?: (seconds: number, signal?: AbortSignal) => Promise<void>;
   pollIntervalSeconds?: number;
   logIntervalSeconds?: number;
@@ -54,12 +96,13 @@ export interface BrokkrLiveReadinessTiming {
 
 export interface BrokkrLiveReadinessDiagnostic {
   ok: boolean;
-  reason?: string;
+  reason?: LiveCause;
   inconclusive?: boolean;
 }
 
 export class BrokkrLiveReadinessService {
   private readonly now: () => number;
+  private readonly wallClockNow: () => number;
   private readonly sleep: (seconds: number, signal?: AbortSignal) => Promise<void>;
   private readonly initialDelaySeconds: number;
   private readonly maxWaitSeconds: number;
@@ -77,6 +120,7 @@ export class BrokkrLiveReadinessService {
     private readonly shutdownSignal: () => AbortSignal | undefined = getShutdownSignal,
   ) {
     this.now = timing.now ?? monotonicSec;
+    this.wallClockNow = timing.wallClockNow ?? Date.now;
     this.sleep = timing.sleep ?? sleepSec;
     this.initialDelaySeconds = timing.initialDelaySeconds;
     this.maxWaitSeconds = timing.maxWaitSeconds;
@@ -96,6 +140,8 @@ export class BrokkrLiveReadinessService {
       jobId: this.jobId,
     });
 
+    await this.publishDeadline(deviceId, initialDelay, opts.publishDeadline);
+
     if (initialDelay > 0) {
       await this.logger.info(`Waiting ${initialDelay}s for machine to boot before first check`, { jobId: this.jobId });
       await this.waitOrAbort(initialDelay, deviceId, signal);
@@ -108,6 +154,7 @@ export class BrokkrLiveReadinessService {
     let loggedLongerThanExpected = false;
 
     while (this.now() - start < this.maxWaitSeconds) {
+      await opts.beforePoll?.();
       if (this.registry.isConnected(String(deviceId))) {
         const elapsed = Math.trunc(this.now() - start);
         await this.logger.info(`Brokkr Live agent connected for device ${deviceId} (${elapsed}s elapsed)`, {
@@ -145,16 +192,20 @@ export class BrokkrLiveReadinessService {
           consecutiveDiagnosticFailures = 0;
         } else if (diagnostic?.ok === false && !diagnostic.inconclusive) {
           consecutiveDiagnosticFailures += 1;
-          const reason = diagnostic.reason ?? 'diagnostic check failed';
+          const reason =
+            diagnostic.reason === undefined ? 'diagnostic check failed' : formatLiveCause(diagnostic.reason);
           await this.logger.info(
             `Brokkr Live readiness diagnostic failed for device ${deviceId} (${consecutiveDiagnosticFailures}/${this.diagnosticFailuresToFail}): ${reason}`,
             { jobId: this.jobId },
           );
           if (consecutiveDiagnosticFailures >= this.diagnosticFailuresToFail) {
-            throw new Error(`Brokkr Live readiness failed early for device ${deviceId}: ${reason}`);
+            throw new BrokkrLiveNotReadyError(
+              `Brokkr Live readiness failed early for device ${deviceId}: ${reason}`,
+              diagnostic.reason ?? null,
+            );
           }
         } else {
-          const reason = diagnostic?.reason ?? 'no result';
+          const reason = diagnostic?.reason === undefined ? 'no result' : formatLiveCause(diagnostic.reason);
           await this.logger.info(`Brokkr Live readiness diagnostic inconclusive for device ${deviceId}: ${reason}`, {
             jobId: this.jobId,
           });
@@ -169,6 +220,21 @@ export class BrokkrLiveReadinessService {
       jobId: this.jobId,
     });
     return false;
+  }
+
+  // the budget covers the boot delay and the poll cap; a failed publish is logged and never ends the wait
+  private async publishDeadline(
+    deviceId: string,
+    initialDelay: number,
+    publish: WaitForBrokkrLiveOptions['publishDeadline'],
+  ): Promise<void> {
+    const budgetMs = Math.round((initialDelay + this.maxWaitSeconds) * 1000);
+    await publishStepDeadline(publish, budgetMs, this.wallClockNow, (error) =>
+      this.logger.error(
+        `Brokkr Live readiness deadline publish failed for device ${deviceId}: ${getErrorMessage(error)}`,
+        { jobId: this.jobId },
+      ),
+    );
   }
 
   private async waitOrAbort(seconds: number, deviceId: string, signal: AbortSignal | undefined): Promise<void> {

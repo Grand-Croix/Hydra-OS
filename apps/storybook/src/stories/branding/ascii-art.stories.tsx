@@ -19,7 +19,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 function AsciiBlock({ art }: { art: string }) {
-  return <pre className="text-accent font-mono text-xs leading-none">{art}</pre>;
+  return <pre className="text-accent font-ascii text-xs leading-none">{art}</pre>;
 }
 
 export const LogoGallery: Story = {

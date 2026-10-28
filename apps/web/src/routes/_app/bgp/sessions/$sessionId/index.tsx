@@ -1,90 +1,76 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Skeleton } from '@repo/ui/components/skeleton';
-import { createFileRoute } from '@tanstack/react-router';
-import { tsr } from '~/lib/api';
+import { BgpSessionStatusBadge } from '@repo/domain-ui/components/bgp-badges';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { createFileRoute, getRouteApi } from '@tanstack/react-router';
+import { ArrowDownToLine, ArrowUpFromLine, ShieldCheck } from 'lucide-react';
+import { entityIcon } from '~/components/entity-chip';
+import { FactCard } from '~/components/fact-card';
+import { AddressChip, AsnChip, DeviceChip, SummaryChip } from '~/components/summary-chips';
+
+const parentRoute = getRouteApi('/_app/bgp/sessions/$sessionId');
+
+const SessionIcon = entityIcon('bgpSession');
 
 export const Route = createFileRoute('/_app/bgp/sessions/$sessionId/')({
   component: BgpSessionOverview,
 });
 
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="border-border-dim flex justify-between border-b py-1.5 last:border-b-0">
-      <span className="text-muted-foreground text-sm">{label}</span>
-      <span className="text-sm font-medium">{value ?? <span className="text-muted-foreground">--</span>}</span>
-    </div>
-  );
-}
-
 function BgpSessionOverview() {
-  const { sessionId } = Route.useParams();
-
-  const { data, isPending } = tsr.getBgpSession.useQuery({
-    queryKey: ['bgp-session', sessionId],
-    queryData: { params: { id: sessionId } },
-  });
-
-  if (isPending) {
-    return (
-      <div className="grid gap-6 md:grid-cols-2">
-        {[1, 2].map((i) => (
-          <Card key={i}>
-            <CardContent className="space-y-3 pt-6">
-              {[1, 2, 3].map((j) => (
-                <Skeleton key={j} className="h-4 w-full" />
-              ))}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    );
-  }
-
-  if (!data || data.status !== 200) {
-    return null;
-  }
-
-  const session = data.body;
+  const session = parentRoute.useLoaderData();
 
   return (
-    <div className="grid gap-6 md:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>Details</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Name" value={session.name} />
-          <InfoRow label="Status" value={session.status} />
-          <InfoRow label="Description" value={session.description} />
-          <InfoRow label="Device ID" value={session.deviceId} />
-          <InfoRow label="Local ASN ID" value={session.localAsnId} />
-          <InfoRow label="Remote ASN ID" value={session.remoteAsnId} />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Routing</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Local Address ID" value={session.localAddressId} />
-          <InfoRow label="Remote Address ID" value={session.remoteAddressId} />
-          <InfoRow label="Peer Group ID" value={session.peerGroupId} />
-          <InfoRow label="Prefix List In ID" value={session.prefixListInId} />
-          <InfoRow label="Prefix List Out ID" value={session.prefixListOutId} />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Metadata</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="ID" value={session.id} />
-          <InfoRow label="Created" value={new Date(session.createdAt).toLocaleDateString()} />
-          <InfoRow label="Updated" value={new Date(session.updatedAt).toLocaleDateString()} />
-        </CardContent>
-      </Card>
+    <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FactCard icon={SessionIcon} title="Session" description="Peering identity and the device that runs it.">
+          <SummaryRow label="Name">{session.name}</SummaryRow>
+          <SummaryRow label="Status">
+            <BgpSessionStatusBadge status={session.status} />
+          </SummaryRow>
+          <SummaryRow label="Device">
+            <DeviceChip summary={session.device} />
+          </SummaryRow>
+          <SummaryRow label="Description">{session.description}</SummaryRow>
+          <SummaryRow label="Organization">
+            <SummaryChip kind="organization" summary={session.organization} />
+          </SummaryRow>
+        </FactCard>
+        <FactCard
+          icon={ShieldCheck}
+          title="Policy"
+          description="Shared template and the route filters on each direction."
+        >
+          <SummaryRow label="Peer group">
+            <SummaryChip kind="peerGroup" summary={session.peerGroup} />
+          </SummaryRow>
+          <SummaryRow label="Prefix list in">
+            <SummaryChip kind="prefixList" summary={session.prefixListIn} />
+          </SummaryRow>
+          <SummaryRow label="Prefix list out">
+            <SummaryChip kind="prefixList" summary={session.prefixListOut} />
+          </SummaryRow>
+        </FactCard>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FactCard
+          icon={ArrowUpFromLine}
+          title="Local side"
+          description="Our ASN and the address the session is sourced from."
+        >
+          <SummaryRow label="ASN">
+            <AsnChip summary={session.localAsn} />
+          </SummaryRow>
+          <SummaryRow label="Address">
+            <AddressChip summary={session.localAddress} />
+          </SummaryRow>
+        </FactCard>
+        <FactCard icon={ArrowDownToLine} title="Remote side" description="The peer's ASN and address.">
+          <SummaryRow label="ASN">
+            <AsnChip summary={session.remoteAsn} />
+          </SummaryRow>
+          <SummaryRow label="Address">
+            <AddressChip summary={session.remoteAddress} />
+          </SummaryRow>
+        </FactCard>
+      </div>
     </div>
   );
 }

@@ -78,8 +78,19 @@ export class DeviceResolverService {
 
   private async bySerial(serial: string | undefined): Promise<ResolvedDeviceRow | null> {
     if (!serial) return null;
+    // Commissioning and admin create write only systemSerial; the legacy serial is backfilled later by discovery.
     return this.findFirstActive(
-      { AND: [deviceActiveFilter, { serial: { equals: serial, mode: 'insensitive' } }] },
+      {
+        AND: [
+          deviceActiveFilter,
+          {
+            OR: [
+              { systemSerial: { equals: serial, mode: 'insensitive' } },
+              { serial: { equals: serial, mode: 'insensitive' } },
+            ],
+          },
+        ],
+      },
       `serial=${serial}`,
     );
   }

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { rawPage } from '@repo/active-record';
 import {
   DetectIpRangeOverlapRequest,
   IpamPrefix,
@@ -6,12 +7,50 @@ import {
   IpRangeListQuery,
   IpRangeOverlapResult,
 } from '@repo/api-client';
-import { Prisma } from '@repo/database';
+import { ADDRESS_IN_RANGE, Prisma, TagObjectType } from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { taggedObjectIds } from '@repo/tags';
+import { ipRangeSize } from '@repo/utils';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { BaseIpamRepository } from '../shared/base-ipam.repository';
-import { IpRangeOverlapRow, IpRangeRow } from '../shared/ipam.types';
-import { IpRangeEntity } from './ip-range.entity';
+import { IpRangeOverlapRow, IpRangeReadRow, IpRangeRow } from '../shared/ipam.types';
+import { IpRangeEntity, type IpRangeState } from './ip-range.entity';
+import { ipRangePaginationConfig, ipRangeRelationAliases } from './ip-range.pagination';
+
+const COLUMNS = Prisma.sql`
+  r.id,
+  r.start::text AS start,
+  r."end"::text AS "end",
+  r.status,
+  r.purpose,
+  r."organizationId",
+  r."prefixId",
+  r."vrfId",
+  r."zoneId",
+  r."roleId",
+  r."createdAt",
+  r."updatedAt",
+  r."deletedAt"`;
+
+const READ_SELECT = Prisma.sql`
+  SELECT ${COLUMNS},
+    p.prefix::text AS prefix,
+    v.name AS "vrfName",
+    z.name AS "zoneName",
+    role.name AS "roleName",
+    (
+      SELECT count(*)::int FROM "IpAddress" ip WHERE ip."deletedAt" IS NULL AND ${ADDRESS_IN_RANGE}
+    ) AS "usedCount"`;
+
+const READ_FROM = Prisma.sql`
+  FROM "IpRange" r
+  LEFT JOIN "Prefix" p ON p.id = r."prefixId"
+  LEFT JOIN "Vrf" v ON v.id = r."vrfId"
+  LEFT JOIN "Zone" z ON z.id = r."zoneId"
+  LEFT JOIN "IpamPrefixVlanRole" role ON role.id = r."roleId"`;
+
+export type IpRangeWithoutTags = Omit<IpRange, 'tags'>;
 
 @Injectable()
 export class IpRangeRepository extends BaseIpamRepository {
@@ -19,46 +58,48 @@ export class IpRangeRepository extends BaseIpamRepository {
     super(prisma, contextService);
   }
 
-  async listIpRanges(query: IpRangeListQuery): Promise<IpRange[]> {
-    const clauses: Prisma.Sql[] = [Prisma.sql`r."organizationId" = ${this.contextService.organizationId}`];
-    if (!query.includeArchived) {
-      clauses.push(Prisma.sql`r."deletedAt" IS NULL`);
+  async listIpRanges(query: IpRangeListQuery): Promise<PaginatedResult<IpRangeWithoutTags>> {
+    const scope = [Prisma.sql`r."organizationId" = ${this.contextService.organizationId}`];
+    if (!query.includeArchived) scope.push(Prisma.sql`r."deletedAt" IS NULL`);
+
+    if (query.tagId?.length) {
+      scope.push(Prisma.sql`r.id IN (${taggedObjectIds(TagObjectType.IP_RANGE, query.tagId)})`);
     }
-    if (query.prefixId) {
-      clauses.push(Prisma.sql`r."prefixId" = ${query.prefixId}`);
-    }
-    if (query.vrfId) {
-      clauses.push(Prisma.sql`r."vrfId" = ${query.vrfId}`);
-    }
-    if (query.status) {
-      clauses.push(Prisma.sql`r.status = ${query.status}::"IpRangeStatus"`);
-    }
-    const rows = await this.queryRaw<IpRangeRow[]>`
-      SELECT
-        r.id,
-        r.start::text AS start,
-        r."end"::text AS "end",
-        r.status,
-        r.purpose,
-        r."organizationId",
-        r."prefixId",
-        r."vrfId",
-        r."createdAt",
-        r."updatedAt",
-        r."deletedAt"
-      FROM "IpRange" r
-      WHERE ${Prisma.join(clauses, ' AND ')}
-      ORDER BY r."prefixId" ASC, r.start::text ASC
-    `;
-    return rows.map((row) => this.toIpRange(row));
+
+    return rawPage<IpRangeReadRow, IpRangeWithoutTags>(
+      this.prisma,
+      { select: READ_SELECT, from: READ_FROM, alias: 'r', scope, relationAliases: ipRangeRelationAliases },
+      query,
+      ipRangePaginationConfig,
+      (row) => this.toIpRange(row),
+    );
   }
 
   async loadPrefix(prefixId: string): Promise<IpamPrefix> {
     return this.requirePrefix(prefixId);
   }
 
-  async restore(id: string): Promise<IpRange> {
-    return this.requireIpRange(id);
+  async findById(id: string): Promise<IpRangeWithoutTags> {
+    return this.findIpRange(id, false);
+  }
+
+  async restore(id: string): Promise<IpRangeState> {
+    const rows = await this.queryRaw<IpRangeRow[]>`
+      SELECT ${COLUMNS} FROM "IpRange" r
+      WHERE r.id = ${id} AND r."organizationId" = ${this.contextService.organizationId} AND r."deletedAt" IS NULL
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException('IP range not found');
+    }
+    return rows[0];
+  }
+
+  async ensureZone(zoneId: string | null): Promise<void> {
+    if (zoneId !== null) await this.requireZone(zoneId);
+  }
+
+  async ensureRole(roleId: string | null): Promise<void> {
+    if (roleId !== null) await this.requirePrefixRole(roleId);
   }
 
   async normalizeBounds(entity: IpRangeEntity): Promise<void> {
@@ -105,10 +146,10 @@ export class IpRangeRepository extends BaseIpamRepository {
     }
   }
 
-  async save(entity: IpRangeEntity): Promise<IpRange> {
+  async save(entity: IpRangeEntity): Promise<IpRangeWithoutTags> {
     if (entity.isNew) {
       const rows = await this.queryRaw<IpRangeRow[]>`
-        INSERT INTO "IpRange" (
+        INSERT INTO "IpRange" AS r (
           id,
           start,
           "end",
@@ -117,6 +158,8 @@ export class IpRangeRepository extends BaseIpamRepository {
           "organizationId",
           "prefixId",
           "vrfId",
+          "zoneId",
+          "roleId",
           "createdAt",
           "updatedAt"
         )
@@ -129,27 +172,19 @@ export class IpRangeRepository extends BaseIpamRepository {
           ${entity.state.organizationId},
           ${entity.state.prefixId},
           ${entity.state.vrfId},
+          ${entity.state.zoneId},
+          ${entity.state.roleId},
           now(),
           now()
         )
-        RETURNING
-          id,
-          start::text AS start,
-          "end"::text AS "end",
-          status,
-          purpose,
-          "organizationId",
-          "prefixId",
-          "vrfId",
-          "createdAt",
-          "updatedAt",
-          "deletedAt"
+        RETURNING ${COLUMNS}
       `;
       const created = rows[0];
       await this.writeAudit('IpRange', created.id, null, this.toJsonObject(created));
-      return this.toIpRange(created);
+      return this.findIpRange(created.id, true);
     }
 
+    const before = await this.findLiveRow(entity.state.id);
     if (entity.isArchived) {
       const rows = await this.queryRaw<IpRangeRow[]>`
         UPDATE "IpRange" r
@@ -157,25 +192,14 @@ export class IpRangeRepository extends BaseIpamRepository {
         WHERE r.id = ${entity.state.id}
           AND r."organizationId" = ${this.contextService.organizationId}
           AND r."deletedAt" IS NULL
-        RETURNING
-          id,
-          start::text AS start,
-          "end"::text AS "end",
-          status,
-          purpose,
-          "organizationId",
-          "prefixId",
-          "vrfId",
-          "createdAt",
-          "updatedAt",
-          "deletedAt"
+        RETURNING ${COLUMNS}
       `;
       if (rows.length === 0) {
         throw new NotFoundException('IP range not found');
       }
       const archived = rows[0];
-      await this.writeAudit('IpRange', archived.id, null, this.toJsonObject(archived));
-      return this.toIpRange(archived);
+      await this.writeAudit('IpRange', archived.id, before, this.toJsonObject(archived));
+      return this.findIpRange(archived.id, true);
     }
 
     const rows = await this.queryRaw<IpRangeRow[]>`
@@ -198,29 +222,28 @@ export class IpRangeRepository extends BaseIpamRepository {
           THEN ${entity.state.vrfId}
           ELSE r."vrfId"
         END,
+        "zoneId" = CASE WHEN ${entity.changes.zoneId} THEN ${entity.state.zoneId} ELSE r."zoneId" END,
+        "roleId" = CASE WHEN ${entity.changes.roleId} THEN ${entity.state.roleId} ELSE r."roleId" END,
         "updatedAt" = now()
       WHERE r.id = ${entity.state.id}
         AND r."organizationId" = ${this.contextService.organizationId}
         AND r."deletedAt" IS NULL
-      RETURNING
-        id,
-        start::text AS start,
-        "end"::text AS "end",
-        status,
-        purpose,
-        "organizationId",
-        "prefixId",
-        "vrfId",
-        "createdAt",
-        "updatedAt",
-        "deletedAt"
+      RETURNING ${COLUMNS}
     `;
     if (rows.length === 0) {
       throw new NotFoundException('IP range not found');
     }
     const updated = rows[0];
-    await this.writeAudit('IpRange', updated.id, null, this.toJsonObject(updated));
-    return this.toIpRange(updated);
+    await this.writeAudit('IpRange', updated.id, before, this.toJsonObject(updated));
+    return this.findIpRange(updated.id, true);
+  }
+
+  private async findLiveRow(id: string) {
+    const [row] = await this.queryRaw<IpRangeRow[]>`
+      SELECT ${COLUMNS} FROM "IpRange" r
+      WHERE r.id = ${id} AND r."organizationId" = ${this.contextService.organizationId} AND r."deletedAt" IS NULL
+    `;
+    return row ? this.toJsonObject(row) : null;
   }
 
   async detectIpRangeOverlap(input: DetectIpRangeOverlapRequest): Promise<IpRangeOverlapResult> {
@@ -260,6 +283,43 @@ export class IpRangeRepository extends BaseIpamRepository {
       conflictingRangeId: overlap.id,
       conflictingStart: overlap.start,
       conflictingEnd: overlap.end,
+    };
+  }
+
+  private async findIpRange(id: string, includeArchived: boolean): Promise<IpRangeWithoutTags> {
+    const archived = includeArchived ? Prisma.empty : Prisma.sql`AND r."deletedAt" IS NULL`;
+    const rows = await this.queryRaw<IpRangeReadRow[]>`
+      ${READ_SELECT} ${READ_FROM}
+      WHERE r.id = ${id} AND r."organizationId" = ${this.contextService.organizationId} ${archived}
+      LIMIT 1
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException('IP range not found');
+    }
+    return this.toIpRange(rows[0]);
+  }
+
+  private toIpRange(row: IpRangeReadRow): IpRangeWithoutTags {
+    return {
+      id: row.id,
+      start: row.start,
+      end: row.end,
+      status: row.status,
+      purpose: row.purpose,
+      organizationId: row.organizationId,
+      prefixId: row.prefixId,
+      vrfId: row.vrfId,
+      zoneId: row.zoneId,
+      roleId: row.roleId,
+      prefix: { id: row.prefixId, prefix: row.prefix },
+      vrf: row.vrfId ? { id: row.vrfId, name: row.vrfName } : null,
+      zone: row.zoneId ? { id: row.zoneId, name: row.zoneName } : null,
+      role: row.roleId ? { id: row.roleId, name: row.roleName } : null,
+      size: ipRangeSize(row.start, row.end),
+      usedCount: row.usedCount,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      deletedAt: row.deletedAt,
     };
   }
 

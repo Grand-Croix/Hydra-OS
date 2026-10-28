@@ -14,16 +14,16 @@ A plugin can observe lifecycle events, veto or defer provisioning jobs, and act 
 
 Inject `PLUGIN_EVENT_BUS` to receive a `PluginEventBus` with `emit`, `on`, and `off`. Event names and payloads are typed through the `BrokkrEventMap` interface, which the host augments with events from the [lifecycle engine](/deployments/lifecycle):
 
-| Event                                                          | Fires when                                                                                                                                          |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lifecycle.dispatched`                                         | A job passed its gates and was sent to the Bridge                                                                                                   |
-| `lifecycle.deferred`                                           | A gate deferred a job (payload carries the reason)                                                                                                  |
-| `provision.completed` / `provision.failed`                     | Provision outcomes. `provision.failed` also fires when a reprovision fails; there is no `reprovision.failed`. An aborted reprovision emits no event |
-| `provision.started`                                            | An interruptible-capacity takeover provision dispatched (ordinary provisions emit `lifecycle.dispatched` only)                                      |
-| `reprovision.completed`                                        | A reprovision succeeded                                                                                                                             |
-| `deprovision.completed` / `deprovision.failed`                 | Deprovision outcomes                                                                                                                                |
-| `deployment.interruption.scheduled` / `.queued` / `.completed` | Interruptible-capacity takeover stages                                                                                                              |
-| `cluster.attached` / `cluster.detached`                        | A deployment joined or left a cluster network                                                                                                       |
+| Event                                                          | Fires when                                                                                                                                                |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lifecycle.dispatched`                                         | A job passed its gates and was sent to the Bridge                                                                                                         |
+| `lifecycle.deferred`                                           | A job was parked: a gate deferred it (`cause: 'gate'`) or an east-west fabric write has yet to verify (`cause: 'fabric'`); the payload carries the reason |
+| `provision.completed` / `provision.failed`                     | Provision outcomes. `provision.failed` also fires when a reprovision fails; there is no `reprovision.failed`. An aborted reprovision emits no event       |
+| `provision.started`                                            | An interruptible-capacity takeover provision dispatched (ordinary provisions emit `lifecycle.dispatched` only)                                            |
+| `reprovision.completed`                                        | A reprovision succeeded                                                                                                                                   |
+| `deprovision.completed` / `deprovision.failed`                 | Deprovision outcomes                                                                                                                                      |
+| `deployment.interruption.scheduled` / `.queued` / `.completed` | Interruptible-capacity takeover stages                                                                                                                    |
+| `cluster.attached` / `cluster.detached`                        | A deployment joined or left a cluster network                                                                                                             |
 
 Events are fire-and-forget. The host wraps every handler. A throw or rejected promise is logged against your plugin id and does not reach other handlers or the emitter. Subscribe in `onApplicationBootstrap`, keep the unsubscribe function that `on()` returns, and call it on shutdown:
 
@@ -43,11 +43,11 @@ Events report outcomes and cannot change them. To block or defer an operation be
 
 A gate is a handler that the lifecycle engine awaits before it performs the irreversible action. Two gates exist: `provision.authorize` and `deprovision.authorize`. Your manifest must list each gate it uses in `allowedGates`. Registering an unlisted gate throws `GateRegistrationDeniedError`. Handlers run in ascending `priority` order, and each handler has three possible outcomes:
 
-| Outcome | How                            | Effect                                                                                                                                                                                                 |
-| ------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Approve | Return normally                | The next handler runs; after all pass, the job dispatches                                                                                                                                              |
-| Veto    | Throw `LifecycleGateRejection` | The job aborts with your reason and the engine compensates (a provision's reservation is ended)                                                                                                        |
-| Defer   | Throw `LifecycleGateDeferral`  | A provision parks in the `DEFERRED` phase and `lifecycle.deferred` fires; your plugin resumes or aborts it later. Deferring a deprovision aborts it; the engine converts the deferral into a rejection |
+| Outcome | How                            | Effect                                                                                                                                                                                                                                                                               |
+| ------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Approve | Return normally                | The next handler runs; after all pass, the job dispatches                                                                                                                                                                                                                            |
+| Veto    | Throw `LifecycleGateRejection` | The job aborts with your reason and the engine compensates (a provision's reservation is ended)                                                                                                                                                                                      |
+| Defer   | Throw `LifecycleGateDeferral`  | A provision parks in the `DEFERRED` phase and `lifecycle.deferred` fires with `cause: 'gate'`; your plugin resumes or aborts it later. Approval-style handlers should ignore any other `cause`. Deferring a deprovision aborts it; the engine converts the deferral into a rejection |
 
 <Note>
   The host may re-run a gate that already passed. Write handlers to be idempotent and free of irreversible side effects.

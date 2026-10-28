@@ -367,6 +367,25 @@ describe('deployOs', () => {
     });
     expect('custom_user_data_yaml' in cloudInit).toBe(false);
     expect(record['infiniband']).toEqual({ enabled: true, node_desc: 'gpu-7' });
+
+    const hostnameCases: Array<[unknown, string]> = [
+      ['POC 2', 'poc-2'],
+      [undefined, 'brokkr-host'],
+      [null, 'brokkr-host'],
+      ['', 'brokkr-host'],
+      ['!!!', 'brokkr-host'],
+      [42, 'brokkr-host'],
+    ];
+    for (const [hostname, expected] of hostnameCases) {
+      const hostnameCalls: DispatchCall[] = [];
+      await makeService({ 'deploy.deployOS': { deployed: true } }, hostnameCalls).deployOs({
+        deviceId: 'dev-1',
+        osPayload: osPayload({ hostname }),
+        storage: storage(),
+        deviceNetplan: 'network: {}',
+      });
+      expect((hostnameCalls[0]?.input as Record<string, unknown>)['hostname']).toBe(expected);
+    }
   });
 
   it('mixed new+preserved encryption: rekey targets ONLY new volumes (data-loss guard)', async () => {

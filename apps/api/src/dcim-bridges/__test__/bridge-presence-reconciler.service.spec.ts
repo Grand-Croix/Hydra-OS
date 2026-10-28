@@ -20,8 +20,48 @@ interface DbIface {
   type: InterfaceType | null;
   enabled: boolean;
   markConnected: boolean;
-  ipAddresses: Array<{ id: string; address: string }>;
+  ipAddresses: Array<{
+    id: string;
+    address: string;
+    _count: { gatewayForPrefixes: number; gateways: number; vrrpForPrefixes: number };
+  }>;
 }
+
+const noRefs = { gatewayForPrefixes: 0, gateways: 0, vrrpForPrefixes: 0 };
+const gatewayRefs = { gatewayForPrefixes: 1, gateways: 1, vrrpForPrefixes: 0 };
+const vipRefs = { gatewayForPrefixes: 0, gateways: 0, vrrpForPrefixes: 1 };
+
+const dbIface = (overrides: Partial<DbIface> & Pick<DbIface, 'id' | 'name'>): DbIface => ({
+  macAddress: null,
+  type: null,
+  enabled: true,
+  markConnected: true,
+  ipAddresses: [],
+  ...overrides,
+});
+
+const bond0Live = { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' };
+const bond0Db = dbIface({ id: 'if-1', name: 'bond0', macAddress: 'aa:bb:cc:dd:ee:01' });
+const eth9Live = { iface: 'eth9', mac: 'aa:bb:cc:dd:ee:99', subnet: '192.168.9.0/24', ip: '192.168.9.9' };
+const eth9Db = dbIface({
+  id: 'if-gone',
+  name: 'eth9',
+  macAddress: 'aa:bb:cc:dd:ee:99',
+  ipAddresses: [{ id: 'ip-gone', address: '192.168.9.9/24', _count: noRefs }],
+});
+const bridge100Live = { iface: 'bridge100', mac: 'aa:bb:cc:dd:ee:b1', subnet: '192.168.200.0/24', ip: '192.168.200.1' };
+const bridge100Db = dbIface({
+  id: 'if-bridge',
+  name: 'bridge100',
+  macAddress: 'aa:bb:cc:dd:ee:b1',
+  ipAddresses: [{ id: 'ip-gw', address: '192.168.200.1/24', _count: gatewayRefs }],
+});
+const vipDb = dbIface({
+  id: 'if-vip',
+  name: 'eth2',
+  macAddress: 'aa:bb:cc:dd:ee:c2',
+  ipAddresses: [{ id: 'ip-vip', address: '192.168.200.250/24', _count: vipRefs }],
+});
 
 function buildService(
   hash: Record<string, string>,
@@ -46,10 +86,12 @@ function buildService(
     ipAddress: {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       create: vi.fn().mockImplementation(() => Promise.resolve({ id: `new-ip-${++ipCreated}` })),
+      findMany: vi.fn().mockResolvedValue([]),
     },
     gateway: {
       create: vi.fn().mockResolvedValue({ id: 'gw-1' }),
       findFirst: vi.fn().mockResolvedValue(null),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     prefix: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     $executeRaw: vi.fn().mockResolvedValue(0),
@@ -62,7 +104,7 @@ function buildService(
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as LoggerService;
 
   const service = new BridgePresenceReconcilerService(prisma, redis, logger);
-  return { service, upsert, findMany, hgetall, logger, tx };
+  return { service, upsert, findMany, hgetall, logger, tx, $transaction };
 }
 
 const ifaceJson = (
@@ -94,7 +136,6 @@ describe('BridgePresenceReconcilerService', () => {
       zoneId: ZONE,
     });
     expect(arg.create.bridge.create).toMatchObject({
-      redisQueuePrefix: ZONE,
       bridgeVersion: '1.2.3',
       brokkrLiveVersion: '0.9.1',
     });
@@ -195,7 +236,7 @@ describe('BridgePresenceReconcilerService', () => {
             type: null,
             enabled: true,
             markConnected: true,
-            ipAddresses: [{ id: 'ip-1', address: '10.0.0.5/24' }],
+            ipAddresses: [{ id: 'ip-1', address: '10.0.0.5/24', _count: noRefs }],
           },
         ],
       );
@@ -226,7 +267,7 @@ describe('BridgePresenceReconcilerService', () => {
             type: null,
             enabled: true,
             markConnected: true,
-            ipAddresses: [{ id: 'ip-1', address: '10.0.0.5/24' }],
+            ipAddresses: [{ id: 'ip-1', address: '10.0.0.5/24', _count: noRefs }],
           },
         ],
       );
@@ -316,37 +357,16 @@ describe('BridgePresenceReconcilerService', () => {
       );
     });
 
-    it('disables a NIC absent from the live set and retires its IPs', async () => {
-      const { service, tx } = buildService(
-        {
-          instance_id: 'spoke-1',
-          interfaces_json: ifaceJson([
-            { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
-          ]),
-        },
-        undefined,
-        [
-          {
-            id: 'if-1',
-            name: 'bond0',
-            macAddress: 'aa:bb:cc:dd:ee:01',
-            type: null,
-            enabled: true,
-            markConnected: true,
-            ipAddresses: [],
-          },
-          {
-            id: 'if-gone',
-            name: 'eth9',
-            macAddress: 'aa:bb:cc:dd:ee:99',
-            type: null,
-            enabled: true,
-            markConnected: true,
-            ipAddresses: [{ id: 'ip-gone', address: '192.168.9.9/24' }],
-          },
-        ],
-      );
+    const teardownsOf = (tx: ReturnType<typeof buildService>['tx'], id: string) =>
+      tx.interface.update.mock.calls.filter((call) => call[0].where.id === id && call[0].data.deletedAt !== undefined);
 
+    it('disables a NIC absent from two consecutive snapshots and retires its IPs', async () => {
+      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) }, undefined, [
+        bond0Db,
+        eth9Db,
+      ]);
+
+      await service.handleCron();
       await service.handleCron();
 
       expect(tx.interface.update).toHaveBeenCalledWith({
@@ -359,6 +379,145 @@ describe('BridgePresenceReconcilerService', () => {
           data: expect.objectContaining({ deletedAt: expect.any(Date) }),
         }),
       );
+    });
+
+    it('keeps a NIC missing from a single snapshot and re-reads the snapshot next tick', async () => {
+      const { service, tx, upsert } = buildService(
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        undefined,
+        [bond0Db, eth9Db],
+      );
+
+      await service.handleCron();
+      expect(teardownsOf(tx, 'if-gone')).toHaveLength(0);
+      expect(tx.ipAddress.updateMany).not.toHaveBeenCalled();
+      expect(upsert).toHaveBeenCalledTimes(1);
+
+      await service.handleCron();
+      expect(teardownsOf(tx, 'if-gone')).toHaveLength(1);
+      expect(upsert).toHaveBeenCalledTimes(2);
+
+      await service.handleCron();
+      expect(teardownsOf(tx, 'if-gone')).toHaveLength(1);
+      expect(upsert).toHaveBeenCalledTimes(2);
+    });
+
+    it('restarts the grace when the NIC reappears between two misses', async () => {
+      const { service, tx, hgetall } = buildService(
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        undefined,
+        [bond0Db, eth9Db],
+      );
+
+      await service.handleCron();
+      hgetall.mockResolvedValueOnce({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live, eth9Live]) });
+      await service.handleCron();
+      await service.handleCron();
+
+      expect(teardownsOf(tx, 'if-gone')).toHaveLength(0);
+      expect(tx.ipAddress.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps the one-tick grace when the deferring transaction rolls back', async () => {
+      const { service, tx, $transaction, logger } = buildService(
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        undefined,
+        [bond0Db, eth9Db],
+      );
+      $transaction.mockImplementationOnce(async (cb) => {
+        await cb(tx);
+        throw new Error('could not serialize access');
+      });
+
+      await service.handleCron();
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('could not serialize access'));
+      expect(teardownsOf(tx, 'if-gone')).toHaveLength(0);
+
+      await service.handleCron();
+      expect(teardownsOf(tx, 'if-gone')).toHaveLength(0);
+
+      await service.handleCron();
+      expect(teardownsOf(tx, 'if-gone')).toHaveLength(1);
+    });
+
+    it('detaches a gateway address from a NIC missing from two snapshots instead of soft-deleting it', async () => {
+      const { service, tx } = buildService(
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        undefined,
+        [bond0Db, bridge100Db],
+      );
+
+      await service.handleCron();
+      await service.handleCron();
+
+      expect(teardownsOf(tx, 'if-bridge')).toHaveLength(1);
+      expect(tx.ipAddress.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.ipAddress.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ip-gw', interfaceId: 'if-bridge', deletedAt: null },
+        data: { interfaceId: null, assignedObjectType: null, assignedObjectId: null },
+      });
+      expect(tx.prefix.updateMany).not.toHaveBeenCalled();
+      expect(tx.gateway.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('detaches a vrrp vip address from a NIC missing from two snapshots instead of soft-deleting it', async () => {
+      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) }, undefined, [
+        bond0Db,
+        vipDb,
+      ]);
+
+      await service.handleCron();
+      await service.handleCron();
+
+      expect(teardownsOf(tx, 'if-vip')).toHaveLength(1);
+      expect(tx.ipAddress.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.ipAddress.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ip-vip', interfaceId: 'if-vip', deletedAt: null },
+        data: { interfaceId: null, assignedObjectType: null, assignedObjectId: null },
+      });
+      expect(tx.prefix.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('detaches a gateway address that vanished from a still-present NIC', async () => {
+      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) }, undefined, [
+        dbIface({
+          id: 'if-1',
+          name: 'bond0',
+          macAddress: 'aa:bb:cc:dd:ee:01',
+          ipAddresses: [
+            { id: 'ip-keep', address: '10.0.0.5/24', _count: noRefs },
+            { id: 'ip-gw', address: '10.0.0.1/24', _count: gatewayRefs },
+          ],
+        }),
+      ]);
+
+      await service.handleCron();
+
+      expect(tx.ipAddress.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.ipAddress.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ip-gw', interfaceId: 'if-1', deletedAt: null },
+        data: { interfaceId: null, assignedObjectType: null, assignedObjectId: null },
+      });
+    });
+
+    it('re-attaches a returning NIC through address adoption without creating rows', async () => {
+      const { service, tx, hgetall } = buildService(
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        undefined,
+        [bond0Db, bridge100Db],
+      );
+
+      await service.handleCron();
+      await service.handleCron();
+      hgetall.mockResolvedValueOnce({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live, bridge100Live]) });
+      await service.handleCron();
+
+      expect(ensureIpAddress).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ address: '192.168.200.1/24', interfaceId: 'if-bridge', organizationId: ORG }),
+      );
+      expect(tx.interface.create).not.toHaveBeenCalled();
+      expect(tx.ipAddress.create).not.toHaveBeenCalled();
     });
 
     it('renames two NICs that swap names via a temp name (no partial-unique collision)', async () => {
@@ -489,7 +648,7 @@ describe('BridgePresenceReconcilerService', () => {
             type: null,
             enabled: true,
             markConnected: true,
-            ipAddresses: [{ id: 'ip-gone', address: '192.168.9.9/24' }],
+            ipAddresses: [{ id: 'ip-gone', address: '192.168.9.9/24', _count: noRefs }],
           },
         ],
       );
@@ -511,7 +670,7 @@ describe('BridgePresenceReconcilerService', () => {
           type: null,
           enabled: true,
           markConnected: true,
-          ipAddresses: [{ id: 'ip-1', address: '10.0.0.5/24' }],
+          ipAddresses: [{ id: 'ip-1', address: '10.0.0.5/24', _count: noRefs }],
         },
       ]);
 
@@ -553,7 +712,7 @@ describe('BridgePresenceReconcilerService', () => {
             type: null,
             enabled: true,
             markConnected: true,
-            ipAddresses: [{ id: 'ip-1', address: '10.0.0.5/24' }],
+            ipAddresses: [{ id: 'ip-1', address: '10.0.0.5/24', _count: noRefs }],
           },
         ],
       );
@@ -582,8 +741,8 @@ describe('BridgePresenceReconcilerService', () => {
             enabled: true,
             markConnected: true,
             ipAddresses: [
-              { id: 'ip-keep', address: '10.0.0.5/24' },
-              { id: 'ip-drop', address: '10.0.0.9/24' },
+              { id: 'ip-keep', address: '10.0.0.5/24', _count: noRefs },
+              { id: 'ip-drop', address: '10.0.0.9/24', _count: noRefs },
             ],
           },
         ],
@@ -1102,6 +1261,133 @@ describe('BridgePresenceReconcilerService', () => {
 
       expect(tx.gateway.create).not.toHaveBeenCalled();
       expect(tx.gateway.findFirst).not.toHaveBeenCalled();
+    });
+
+    const gatewayLive = { ...bridge100Live, gateway: '192.168.200.1' };
+    const gatewayLockOrder = (tx: ReturnType<typeof buildService>['tx']) => {
+      const idx = tx.$executeRaw.mock.calls.findIndex((call) =>
+        call[0].values.some((value: unknown) => String(value).includes('ipam:gateway:')),
+      );
+      expect(idx).not.toBe(-1);
+      return tx.$executeRaw.mock.invocationCallOrder[idx];
+    };
+
+    it('re-points a prefix and its gateway row from a soft-deleted address to the live duplicate, once', async () => {
+      const { service, tx, hgetall, logger } = buildService({
+        instance_id: 'spoke-1',
+        interfaces_json: ifaceJson([gatewayLive]),
+      });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: null }])
+        .mockResolvedValueOnce([{ id: 'ip-live' }]);
+      tx.ipAddress.findMany.mockResolvedValueOnce([{ id: 'ip-dead', address: '192.168.200.1/24' }]);
+
+      await service.handleCron();
+
+      expect(tx.ipAddress.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { deletedAt: { not: null }, OR: [{ gateways: { some: { prefixId: 'prefix-1' } } }, { id: 'ip-dead' }] },
+        }),
+      );
+      expect(tx.prefix.updateMany).toHaveBeenCalledWith({
+        where: { id: 'prefix-1', gatewayIpId: 'ip-dead' },
+        data: { gatewayIpId: 'ip-live' },
+      });
+      expect(tx.gateway.updateMany).toHaveBeenCalledWith({
+        where: { prefixId: 'prefix-1', gatewayIpId: 'ip-dead' },
+        data: { gatewayIpId: 'ip-live' },
+      });
+      expect(gatewayLockOrder(tx)).toBeLessThan(tx.prefix.updateMany.mock.invocationCallOrder[0]);
+      expect(tx.gateway.create).not.toHaveBeenCalled();
+      expect(tx.ipAddress.updateMany).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('prefix-1'));
+
+      hgetall.mockResolvedValueOnce({
+        instance_id: 'spoke-1',
+        brokkr_worker_version: '1.0.1',
+        interfaces_json: ifaceJson([gatewayLive]),
+      });
+      tx.$queryRaw.mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-live', vrfId: null }]);
+
+      await service.handleCron();
+
+      expect(tx.prefix.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.gateway.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('restores a soft-deleted gateway address when no live duplicate exists', async () => {
+      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([gatewayLive]) });
+      tx.$queryRaw.mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: null }]).mockResolvedValueOnce([]);
+      tx.ipAddress.findMany.mockResolvedValueOnce([{ id: 'ip-dead', address: '192.168.200.1' }]);
+
+      await service.handleCron();
+
+      expect(tx.ipAddress.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ip-dead' },
+        data: { deletedAt: null, interfaceId: null, assignedObjectType: null, assignedObjectId: null },
+      });
+      expect(gatewayLockOrder(tx)).toBeLessThan(tx.ipAddress.updateMany.mock.invocationCallOrder[0]);
+      expect(tx.prefix.updateMany).not.toHaveBeenCalled();
+      expect(tx.gateway.updateMany).not.toHaveBeenCalled();
+      expect(tx.gateway.create).not.toHaveBeenCalled();
+    });
+
+    it('does not re-point at a live duplicate that sits in another vrf', async () => {
+      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([gatewayLive]) });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: 'vrf-a' }])
+        .mockResolvedValueOnce([]);
+      tx.ipAddress.findMany.mockResolvedValueOnce([{ id: 'ip-dead', address: '192.168.200.1/24' }]);
+
+      await service.handleCron();
+
+      const liveLookup = tx.$queryRaw.mock.calls[1][0];
+      expect(liveLookup.sql).toContain('host(address) = host(');
+      expect(liveLookup.sql).toContain('"vrfId" IS NOT DISTINCT FROM');
+      expect(liveLookup.values).toContain('vrf-a');
+      expect(tx.prefix.updateMany).not.toHaveBeenCalled();
+      expect(tx.gateway.updateMany).not.toHaveBeenCalled();
+      expect(tx.ipAddress.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ip-dead' },
+        data: { deletedAt: null, interfaceId: null, assignedObjectType: null, assignedObjectId: null },
+      });
+    });
+
+    it('re-points a dangling vrrpVipId at the live duplicate in one tick', async () => {
+      const { service, tx, hgetall } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([gatewayLive]) });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-gw-live', vrrpVipId: 'ip-vip-dead', vrfId: null }])
+        .mockResolvedValueOnce([{ id: 'ip-vip-live' }]);
+      tx.ipAddress.findMany.mockResolvedValueOnce([{ id: 'ip-vip-dead', address: '192.168.200.250/24' }]);
+
+      await service.handleCron();
+
+      expect(tx.ipAddress.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ OR: expect.arrayContaining([{ id: 'ip-vip-dead' }]) }),
+        }),
+      );
+      expect(tx.prefix.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.prefix.updateMany).toHaveBeenCalledWith({
+        where: { id: 'prefix-1', vrrpVipId: 'ip-vip-dead' },
+        data: { vrrpVipId: 'ip-vip-live' },
+      });
+      expect(gatewayLockOrder(tx)).toBeLessThan(tx.prefix.updateMany.mock.invocationCallOrder[0]);
+      expect(tx.ipAddress.updateMany).not.toHaveBeenCalled();
+      expect(tx.gateway.create).not.toHaveBeenCalled();
+
+      hgetall.mockResolvedValueOnce({
+        instance_id: 'spoke-1',
+        brokkr_worker_version: '1.0.1',
+        interfaces_json: ifaceJson([gatewayLive]),
+      });
+      tx.$queryRaw.mockResolvedValueOnce([
+        { id: 'prefix-1', gatewayIpId: 'ip-gw-live', vrrpVipId: 'ip-vip-live', vrfId: null },
+      ]);
+
+      await service.handleCron();
+
+      expect(tx.prefix.updateMany).toHaveBeenCalledTimes(1);
     });
   });
 });

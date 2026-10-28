@@ -9,7 +9,7 @@ import local.config as cfg
 import pytest
 from local.derived import sim_device_uuid
 from local.sqlemit import emit_upsert, ident, q
-from local.zones import bridge_device_uuid
+from local.zones import bridge_device_uuid, zone_uuid
 from pydantic import ValidationError
 
 _SQL_SEED = Path(__file__).resolve().parents[1] / "sql-seed"
@@ -23,6 +23,13 @@ def _load(filename: str):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _seeded_server_count(fleet_path: Path) -> int:
+    import yaml
+
+    nodes = yaml.safe_load(fleet_path.read_text())["nodes"]
+    return sum(1 for n in nodes if n.get("seed_as_server", True))
 
 
 @pytest.fixture
@@ -93,10 +100,7 @@ def test_operator_api_key_generator_honors_env_override(monkeypatch):
 
 
 def test_devices_generator_emits_one_device_per_node_idempotently(fixture_fleet):
-    import yaml
-
-    fleet = yaml.safe_load(fixture_fleet.read_text())
-    expected = len(fleet["nodes"])
+    expected = _seeded_server_count(fixture_fleet)
     sql = _load("50-devices.py").generate()
     assert sql.count('INSERT INTO "Device"') == expected
     assert "ON CONFLICT (id)" in sql
@@ -110,10 +114,7 @@ def test_devices_generator_emits_one_device_per_node_idempotently(fixture_fleet)
 
 
 def test_devices_generator_seeds_sol_config_for_serial_console(fixture_fleet):
-    import yaml
-
-    fleet = yaml.safe_load(fixture_fleet.read_text())
-    expected = len(fleet["nodes"])
+    expected = _seeded_server_count(fixture_fleet)
     expected_port = "ttyAMA0" if cfg.get_settings().sim.host_arch == "arm64" else "ttyS0"
     sql = _load("50-devices.py").generate()
     assert sql.count('INSERT INTO "DeviceSolConfig"') == expected
@@ -126,17 +127,18 @@ def test_devices_generator_seeds_hardware_inventory(fixture_fleet):
     import yaml
 
     fleet = yaml.safe_load(fixture_fleet.read_text())
-    expected = len(fleet["nodes"])
+    expected = _seeded_server_count(fixture_fleet)
     cpus_per = int(fleet["defaults"]["cpus"])
     sql = _load("50-devices.py").generate()
     assert sql.count('INSERT INTO "Cpu"') == expected * cpus_per
     assert sql.count('INSERT INTO "MemoryConfig"') == expected
     assert sql.count('INSERT INTO "DeviceFirmware"') == expected
-    assert sql.count('INSERT INTO "Gpu"') == expected
+    assert sql.count('DELETE FROM "Gpu"') == expected
+    assert sql.count('INSERT INTO "Gpu"') == expected * 8
     assert '"systemSerial"' in sql and '"chassisSerial"' in sql
     assert "serial = EXCLUDED.serial" in sql
     assert '"baseboardSerial" = EXCLUDED."baseboardSerial"' in sql
-    assert "'NVIDIA GeForce RTX 4090'" in sql
+    assert "'NVIDIA B300 SXM6 AC'" in sql
     assert "'BIOS'::\"FirmwareType\"" in sql and "'BMC'::\"FirmwareType\"" in sql
     assert "'ib0'" in sql and "'INFINIBAND'::\"InterfaceLinkType\"" in sql
     assert "virtio_net" in sql and "speed" in sql
@@ -149,22 +151,45 @@ def test_devices_generator_serial_wwn_derive_from_ipmi_mac(fixture_fleet):
     assert "SIM_SSD_40GB" in sql
 
 
-def test_devices_generator_tags_every_vm_device_with_the_discovery_light_tag(fixture_fleet):
+def test_devices_generator_sets_every_vm_server_to_the_light_live_os(fixture_fleet):
     import yaml
 
     fleet = yaml.safe_load(fixture_fleet.read_text())
+    servers = sum(1 for n in fleet["nodes"] if n.get("seed_as_server", True))
     sql = _load("50-devices.py").generate()
-    assert sql.count('INSERT INTO "Tag"') == 1
-    assert "'discovery-light', 'discovery-light'" in sql
-    assert sql.count('INSERT INTO "TagAssignment"') == len(fleet["nodes"])
-    assert sql.count("'DEVICE'::\"TagObjectType\"") == len(fleet["nodes"])
-    assert sql.index('INSERT INTO "Tag"') < sql.index('INSERT INTO "TagAssignment"')
+    assert 'INSERT INTO "Tag"' not in sql
+    assert 'INSERT INTO "TagAssignment"' not in sql
+    live = """UPDATE "Server" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = 'brokkr-live-light')"""
+    assert sql.count(live) == servers
+
+
+def test_device_generators_set_the_zone_live_os_light_and_tag_nothing(fixture_fleet):
+    servers = _load("50-devices.py").generate()
+    commissioning = _load("51-commissioning-devices.py").generate()
+    assert 'INSERT INTO "Tag"' not in servers + commissioning
+    assert 'INSERT INTO "TagAssignment"' not in servers + commissioning
+    assert f"""WHERE id = '{zone_uuid(0)}' AND "liveLayerId" IS NULL;""" in servers
+    assert """UPDATE "Zone" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = 'brokkr-live-light')""" in servers
+    assert commissioning.count('INSERT INTO "Device"') > 0
+
+
+def test_devices_generator_sets_every_zone_live_os_light(fixture_fleet_multi):
+    import yaml
+
+    zones = yaml.safe_load(fixture_fleet_multi.read_text())["zones"]
+    sql = _load("50-devices.py").generate()
+    assert len(zones) > 1
+    for z in zones:
+        assert f"""WHERE id = '{zone_uuid(z["index"])}' AND "liveLayerId" IS NULL;""" in sql
 
 
 def test_devices_generator_attaches_reachable_ip_to_data_nic(fixture_fleet):
+    from local.seed.interfaces import data_nic_where
+
     sql = _load("50-devices.py").generate()
     assert "'192.168.200.10/24'::inet" in sql
-    assert "name = 'eth0'" in sql
+    assert "name = 'eth0'" not in sql
+    assert f'FROM "Interface" WHERE {data_nic_where(sim_device_uuid(0), "52:54:00:da:00:01")};' in sql
 
 
 def test_devices_generator_frees_the_address_before_reattaching_it(fixture_fleet):
@@ -253,6 +278,46 @@ def test_commissioning_generator_honors_bmc_ip_override(tmp_path, monkeypatch):
     sql = _load("51-commissioning-devices.py").generate()
     assert "'192.168.105.66'::inet" in sql
     assert "192.168.105.10" not in sql
+
+
+_SEED_MODES_FLEET = (
+    "network: {name: t, cidr: 192.168.200.0/24, domain: t.local, bmc_cidr: 192.168.105.0/24}\n"
+    "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
+    "nodes:\n"
+    '  - {name: cpu-1, ipmi_mac: "52:54:00:bc:00:01", data_mac: "52:54:00:da:00:01"}\n'
+    '  - {name: onb-1, ipmi_mac: "52:54:00:bc:00:02", data_mac: "52:54:00:da:00:02", seed: commissioning}\n'
+    '  - {name: disc-1, ipmi_mac: "52:54:00:bc:00:03", data_mac: "52:54:00:da:00:03", seed: none}\n'
+)
+
+
+def test_device_generators_select_nodes_by_seed_mode(tmp_path, monkeypatch):
+    _pin_fleet(tmp_path, monkeypatch, _SEED_MODES_FLEET)
+    servers = _load("50-devices.py").generate()
+    commissioning = _load("51-commissioning-devices.py").generate()
+    dcim = _load("55-dcim.py").generate()
+
+    assert "'cpu-1'" in servers
+    assert "'onb-1'" not in servers
+    assert "'onb-1'" in commissioning
+    assert "'cpu-1'" not in commissioning
+    for sql in (servers, commissioning, dcim):
+        assert "'disc-1'" not in sql
+        assert sim_device_uuid(2) not in sql
+    assert "'swp3'" in dcim
+
+
+def test_seed_alias_emits_the_same_sql_as_the_seed_mode(tmp_path, monkeypatch):
+    def generate(node_tail: str) -> str:
+        fleet = (
+            "network: {name: t, cidr: 192.168.200.0/24, domain: t.local, bmc_cidr: 192.168.105.0/24}\n"
+            "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
+            "nodes:\n"
+            f'  - {{name: onb-1, ipmi_mac: "52:54:00:bc:00:01", data_mac: "52:54:00:da:00:01", {node_tail}}}\n'
+        )
+        _pin_fleet(tmp_path, monkeypatch, fleet)
+        return _load("51-commissioning-devices.py").generate()
+
+    assert generate("seed_as_server: false") == generate("seed: commissioning")
 
 
 _BM_NET_DEFAULTS = (
@@ -364,6 +429,44 @@ def test_commissioning_generator_deletes_filter_soft_deleted_interfaces(tmp_path
         assert '"deletedAt" IS NULL' in ins
 
 
+_DHCP_COMMISSIONING_FLEET = (
+    "network: {name: t, cidr: 192.168.200.0/24, domain: t.local, bmc_cidr: 192.168.105.0/24, dhcp: true}\n"
+    "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
+    "nodes:\n"
+    '  - {name: cpu-1, ipmi_mac: "52:54:00:bc:00:01", data_mac: "52:54:00:da:00:01"}\n'
+    '  - {name: commission-1, ipmi_mac: "52:54:00:bc:00:02", data_mac: "52:54:00:da:00:02",\n'
+    "     seed_as_server: false}\n"
+)
+
+
+def test_commissioning_generator_static_mode_seeds_the_node_address_on_eth0(tmp_path, monkeypatch):
+    from local.seed.interfaces import emit_ip_on_data_nic
+    from local.zones import zone_uuid
+
+    _pin_fleet(tmp_path, monkeypatch, _OVERRIDES_FLEET)
+    sql = _load("51-commissioning-devices.py").generate()
+    commission = sim_device_uuid(2)
+    org = f'(SELECT "organizationId" FROM "Zone" WHERE id = \'{zone_uuid(0)}\')'
+
+    for statement in emit_ip_on_data_nic(commission, "52:54:00:da:00:03", "192.168.200.99/24", org):
+        assert statement in sql
+    assert sql.count('INSERT INTO "IpAddress"') == 2
+    assert "(role=null commissioning, static) ipmi=192.168.105.12 eth0=192.168.200.99/24" in sql
+
+
+def test_commissioning_generator_dhcp_mode_leaves_eth0_mac_only(tmp_path, monkeypatch):
+    from local.seed.interfaces import emit_data_nic_ip_delete
+
+    _pin_fleet(tmp_path, monkeypatch, _DHCP_COMMISSIONING_FLEET)
+    sql = _load("51-commissioning-devices.py").generate()
+    commission = sim_device_uuid(1)
+
+    assert emit_data_nic_ip_delete(commission, "52:54:00:da:00:02") in sql
+    assert sql.count('INSERT INTO "IpAddress"') == 1
+    assert "192.168.200.11" not in sql
+    assert "(role=null commissioning, dhcp) ipmi=192.168.105.11\n" in sql
+
+
 def test_unassigned_devices_generator_emits_two_role_null_planned(fixture_fleet):
     """Static picker devices for admin Create Switch/Server — role=NULL, PLANNED,
     zone 0 + hydra org, and ON CONFLICT only refreshes while still unassigned."""
@@ -412,9 +515,7 @@ def test_devices_generator_assigns_per_node_zone(fixture_fleet_multi):
 
 
 def test_dcim_generator_decorates_servers_and_peers(fixture_fleet):
-    import yaml
-
-    n = len(yaml.safe_load(fixture_fleet.read_text())["nodes"])
+    n = _seeded_server_count(fixture_fleet)
     sql = _load("55-dcim.py").generate()
 
     assert sql.lstrip().startswith("-- GENERATED")
@@ -422,7 +523,7 @@ def test_dcim_generator_decorates_servers_and_peers(fixture_fleet):
     assert "ON CONFLICT" in sql
 
     assert sql.count('INSERT INTO "Rack"') == 1
-    assert sql.count('INSERT INTO "DeviceRackAssignment"') == n + 4
+    assert sql.count('INSERT INTO "DeviceRackAssignment"') == n + 9
     assert sim_device_uuid(0) in sql
     assert 'UPDATE "Device" SET "deviceModelId"' in sql
     for peer in ("sim-tor-1", "sim-pdu-1", "sim-conserver-1", "sim-patch-1"):
@@ -436,15 +537,38 @@ def test_dcim_generator_decorates_servers_and_peers(fixture_fleet):
         "CONSOLE_SERVER_PORT",
         "FRONT_PORT",
         "REAR_PORT",
+        "CIRCUIT_TERMINATION",
     ):
         assert f"'{term}'::\"CableTerminationType\"" in sql
-    assert sql.count('INSERT INTO "Cable"') == n * 3 + 2
+    assert sql.count('INSERT INTO "Cable"') == n * 3 + 11 + (1 if n > 1 else 0)
 
     assert 'INSERT INTO "Tag"' in sql
     assert 'INSERT INTO "BgpSession"' in sql
     assert 'INSERT INTO "Circuit"' in sql
     assert "00000000-0000-0000-0000-000000000000" in sql
     assert "00000000-0000-0000-0000-111111111111" in sql
+
+
+def test_dcim_generator_seeds_one_ended_and_type_mismatched_cables(fixture_fleet):
+    dcim = _load("55-dcim.py")
+    sql = dcim.generate()
+
+    for label in ("patch-dangling-front", "patch-dangling-rear"):
+        assert dcim.did(f"cterm:{label}:A") in sql
+        assert dcim.did(f"cterm:{label}:B") not in sql
+    assert "'ETHERNET_400G'::\"InterfaceType\"" in sql
+    assert "AND name = 'IPMI'" in sql
+    assert re.search(r"'[^']+ IPMI → sim-tor-1 swp49'", sql)
+
+
+def test_dcim_generator_pairs_each_server_role_peer_with_a_server_row(fixture_fleet):
+    gen = _load("55-dcim.py")
+    sql = gen.generate()
+
+    server_rows = [stmt for stmt in sql.split(";") if 'INSERT INTO "Server"' in stmt]
+    assert len(server_rows) == len(gen.PEERS)
+    for name, _mfr, _model in gen.PEERS:
+        assert any(gen.did(f"device:{name}") in row for row in server_rows)
 
 
 def test_dcim_generator_seeds_manufacturer_contacts(fixture_fleet):
@@ -513,9 +637,9 @@ def test_dcim_generator_seeds_router_role_devices_with_child_rows(fixture_fleet)
 def test_dcim_generator_seeds_rack_brush_role_devices_with_child_rows(fixture_fleet):
     sql = _load("55-dcim.py").generate()
 
-    for name in ("sim-rackbrush-a", "sim-rackbrush-b"):
+    for name in ("sim-rackbrush-a", "sim-rackbrush-b", "sim-rackbrush-c", "sim-rackbrush-old"):
         assert f"'{name}'" in sql
-    assert sql.count('INSERT INTO "RackBrush"') == 2
+    assert sql.count('INSERT INTO "RackBrush"') == 4
     assert "'RackBrush'::\"DeviceRole\"" in sql
     assert "'nylon'" in sql
     assert "'polypropylene'" in sql
@@ -524,9 +648,9 @@ def test_dcim_generator_seeds_rack_brush_role_devices_with_child_rows(fixture_fl
 def test_dcim_generator_seeds_patch_panel_role_devices_with_child_rows(fixture_fleet):
     sql = _load("55-dcim.py").generate()
 
-    for name in ("sim-patchpanel-a", "sim-patchpanel-b"):
+    for name in ("sim-patch-1", "sim-patchpanel-a", "sim-patchpanel-b", "sim-patchpanel-c", "sim-patchpanel-old"):
         assert f"'{name}'" in sql
-    assert sql.count('INSERT INTO "PatchPanel"') == 2
+    assert sql.count('INSERT INTO "PatchPanel"') == 5
     assert "'PatchPanel'::\"DeviceRole\"" in sql
     assert "'fiber'" in sql
     assert "'copper'" in sql
@@ -616,6 +740,18 @@ def test_dcim_generator_pins_each_node_to_one_switch_port(tmp_path, monkeypatch)
     assert "cpu-2 eth0" not in _switch_port_by_cable(gapped)
 
 
+def test_dcim_generator_wires_the_server_uplink_to_the_nic_by_mac(tmp_path, monkeypatch):
+    from local.seed.interfaces import data_nic_ref, data_nic_where
+
+    sql = _dcim_sql(tmp_path, monkeypatch, ["cpu-1", "cpu-2", "cpu-3"], non_server="cpu-2")
+    assert data_nic_ref(sim_device_uuid(0), "52:54:00:da:00:01") in sql
+    assert data_nic_ref(sim_device_uuid(2), "52:54:00:da:00:03") in sql
+    local_address = data_nic_where(sim_device_uuid(0), "52:54:00:da:00:01", alias="iface")
+    assert f'JOIN "Interface" iface ON iface.id = a."interfaceId" WHERE {local_address} LIMIT 1)' in sql
+    assert "name = 'eth0'" not in sql
+    assert "iface.name" not in sql
+
+
 def test_dcim_generator_refuses_a_fleet_that_overruns_the_patch_uplinks(tmp_path, monkeypatch):
     names = [f"cpu-{i}" for i in range(1, 48)]
     with pytest.raises(ValueError, match="cannot host them all"):
@@ -677,7 +813,7 @@ def test_dcim_generator_rack_positions_never_collide(tmp_path, monkeypatch):
             re.S,
         )
     ]
-    assert len(keys) == 12 + 4
+    assert len(keys) == 12 + 9
     assert len(keys) == len(set(keys)), f"duplicate (position, face): {keys}"
 
 
@@ -711,7 +847,7 @@ def test_dcim_generator_peers_stay_within_rack_height(tmp_path, monkeypatch):
     ]
     assert positions, "no rack assignments emitted"
     assert max(positions) <= dcim.RACK_HEIGHT_U, f"assignment past rack top: {max(positions)}"
-    assert f'"RackRole", {dcim.RACK_HEIGHT_U},' in sql
+    assert f"""(SELECT id FROM "DcimRackRole" WHERE slug = 'mixed'), {dcim.RACK_HEIGHT_U},""" in sql
 
 
 def test_prefixes_generator_emits_primary_and_management(fixture_fleet):
@@ -733,7 +869,7 @@ def test_prefixes_generator_idempotent_output(fixture_fleet):
 def test_prefixes_generator_emits_each_subnet_once_not_once_per_zone(fixture_fleet_multi):
     sql = _load("46-prefixes.py").generate()
     assert sql.count('INSERT INTO "Prefix"') == 2
-    assert sql.count('INSERT INTO "Gateway"') == 1
+    assert sql.count('INSERT INTO "Gateway"') == 2
     assert "00000000-0000-0000-0000-111111111111" in sql
     assert "00000000-0000-0000-0000-111111111112" not in sql
 
@@ -1003,11 +1139,12 @@ def os_catalog_with_legacy(monkeypatch):
 def test_os_catalog_emits_system_layers(os_catalog):
     sql = os_catalog(1)
     assert "'liveOS'" in sql
-    assert "'Live & System Images'" in sql
+    assert "'Live OS Image'" in sql
     for slug, kind in [
-        ("ubuntu-rescue-os", "LIVE"),
         ("brokkr-discovery", "LIVE"),
         ("ipxe-custom", "BASE"),
+        ("brokkr-live", "LIVE"),
+        ("brokkr-live-light", "LIVE"),
     ]:
         block = re.search(
             rf"INSERT INTO \"Layer\"[^;]*'{re.escape(slug)}'[^;]*ON CONFLICT",
@@ -1074,10 +1211,44 @@ def test_os_catalog_degrades_to_system_layers_when_manifest_unreachable(monkeypa
     assert sql.count("BEGIN;") == 1
     assert sql.rstrip().endswith("COMMIT;")
     assert 'INSERT INTO "LayerBuild"' in sql
-    for slug in ("ubuntu-rescue-os", "brokkr-discovery", "ipxe-custom"):
+    for slug in ("brokkr-discovery", "ipxe-custom", "brokkr-live", "brokkr-live-light"):
         assert f"'{slug}'" in sql
     assert 'INSERT INTO "LayerArtifact"' not in sql
     assert "'ubuntu-2404'" not in sql
+
+
+def _os_manifest_with_live(pipeline_id):
+    base = _os_manifest(pipeline_id)
+    base["groups"].append({"slug": "liveOS", "name": "Live OS Image", "selection_type": "MULTI_SELECT"})
+    base["layers"].append(
+        {
+            "name": "brokkr-live",
+            "group": "liveOS",
+            "kind": "component",
+            "display_name": "Brokkr Live OS Bundle",
+            "version": "1.2.3",
+            "family": "image",
+            "os_distro": "ubuntu",
+            "os_codename": "noble",
+            "os_version": "24.04",
+            "arch": "amd64",
+            "sha256": "c" * 64,
+            "url": "https://example.test/live",
+            "size": 789,
+            "built_at": "2026-01-01T00:00:00Z",
+            "built_by_pipeline_id": pipeline_id,
+        }
+    )
+    return base
+
+
+def test_os_catalog_seeds_manifest_live_os_entries_as_live(monkeypatch):
+    sql = _run_os_catalog(monkeypatch, _os_manifest_with_live)(1)
+    rows = re.findall(r"INSERT INTO \"Layer\"[^;]*?VALUES \(gen_random_uuid\(\), 'brokkr-live',[^;]*;", sql, re.S)
+    assert len(rows) == 1
+    assert "'LIVE'::\"LayerKind\"" in rows[0]
+    assert "'Live & System Images'" not in sql
+    assert re.search(r"'liveOS', 'Live OS Image', 'MULTI_SELECT'[^;]*ON CONFLICT \(slug\) DO NOTHING", sql)
 
 
 _BAREMETAL_FLEET = (
@@ -1137,6 +1308,33 @@ def test_prune_generator_scopes_to_the_sim_org(tmp_path, monkeypatch):
     sql = _load("49-device-prune.py").generate()
 
     assert '"supplierId" = ' in sql
+
+
+def test_prune_generator_retires_the_position_of_a_seed_none_node(tmp_path, monkeypatch):
+    _pin_fleet(tmp_path, monkeypatch, _DISCOVERABLE_FLEET)
+    sql = _load("49-device-prune.py").generate()
+
+    assert "(right(id, 12)::bigint > 4 OR right(id, 12)::bigint IN (2))" in sql
+
+
+def test_prune_generator_names_no_position_without_a_seed_none_node(tmp_path, monkeypatch):
+    _pin_fleet(tmp_path, monkeypatch, _SHRUNK_FLEET)
+    sql = _load("49-device-prune.py").generate()
+
+    assert "::bigint IN (" not in sql
+    assert "AND right(id, 12)::bigint > 4\n" in sql
+
+
+def test_prune_generator_retires_the_nics_and_addresses_with_the_device(tmp_path, monkeypatch):
+    _pin_fleet(tmp_path, monkeypatch, _DISCOVERABLE_FLEET)
+    sql = _load("49-device-prune.py").generate()
+
+    assert 'UPDATE "Interface" SET "deletedAt" = NOW(), "updatedAt" = NOW()' in sql
+    assert '"deviceId" IN (SELECT id FROM retired)' in sql
+    assert 'UPDATE "IpAddress" SET "deletedAt" = NOW(), "updatedAt" = NOW()' in sql
+    assert '"interfaceId" IN (SELECT id FROM nics)' in sql
+    assert 'DELETE FROM "Interface"' not in sql
+    assert 'DELETE FROM "IpAddress"' not in sql
 
 
 def test_devices_generator_frees_the_name_a_shifted_id_needs(tmp_path, monkeypatch):
@@ -1268,6 +1466,15 @@ def test_seeds_bare_metal_devices_whenever_the_roster_carries_a_machine(tmp_path
     assert sql.count('INSERT INTO "Device"') == 1
     assert "'bench-1'" in sql
     assert "cpu-1" not in sql
+
+
+def test_baremetal_generator_sets_every_machine_to_the_full_live_os(tmp_path, monkeypatch):
+    _pin_fleet(tmp_path, monkeypatch, _BAREMETAL_FLEET)
+    sql = _load("52-baremetal-devices.py").generate()
+    assert 'INSERT INTO "Tag"' not in sql
+    full = """SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = 'brokkr-live')"""
+    assert sql.count(full) == sql.count('INSERT INTO "Device"') == 2
+    assert "brokkr-live-light" not in sql
 
 
 def test_baremetal_generator_seeds_server_active_shape(tmp_path, monkeypatch):
@@ -1492,26 +1699,126 @@ def test_devices_generator_dhcp_mode_uses_dhcp4_netplan(fixture_fleet_dhcp):
     assert "52:54:00:da:00:01" in sql
 
 
-def test_prefixes_generator_dhcp_off_leaves_primary_plain_and_seeds_gateway_fixture(fixture_fleet):
+def test_prefixes_generator_dhcp_off_leaves_primary_undhcp_and_seeds_a_gateway_per_prefix(fixture_fleet):
     sql = _load("46-prefixes.py").generate()
+    primary_gw_ip_id = "5c1929f2-2ff2-5f08-9523-0f429d5d08b1"
+    primary_gateway_id = "49cd4036-9b19-5700-afee-a92921301b45"
+    primary_prefix_id = "51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9"
     fixture_ip_id = "fb2f4b4b-131a-52c5-bf31-7c04fd138436"
     gateway_id = "ac094463-5e6a-5975-b582-ea3ad3413a6a"
     prefix_id = "50c42ad4-7cb0-5926-9a47-b1ed7fd8afec"
     assert "AUTHORITATIVE" not in sql
     assert 'INSERT INTO "IpRange"' not in sql
-    assert sql.count('INSERT INTO "Gateway"') == 1
+    assert sql.count('INSERT INTO "Gateway"') == 2
+    assert sql.count("'192.168.200.1/24'::inet") == 1
+    assert (
+        f"VALUES ('{primary_gateway_id}', 100, NULL, '{primary_gw_ip_id}', '{primary_prefix_id}', NOW(), NOW())"
+    ) in sql
+    assert sql.index(f"VALUES ('{primary_gw_ip_id}',") < sql.index(f"'{primary_prefix_id}', '192.168.200.0/24'::cidr")
+    assert sql.count("    NULL, NULL,\n    NOW(), NOW()") == 2
     assert f"VALUES ('{gateway_id}', 100, NULL, '{fixture_ip_id}', '{prefix_id}', NOW(), NOW())" in sql
     assert f"'{fixture_ip_id}'," in sql and "'192.168.105.1/24'::inet" in sql
-    assert "192.168.200.1/24" not in sql
     assert '"dhcpMode" = EXCLUDED."dhcpMode"' in sql
 
 
-def test_prefixes_generator_dhcp_on_configures_primary_and_seeds_management_gateway(fixture_fleet_dhcp):
+_LEGACY_GATEWAY_DELETE = (
+    "DELETE FROM \"Gateway\" WHERE id = '49cd4036-9b19-5700-afee-a92921301b45'"
+    " AND \"gatewayIpId\" = '238c474a-69c4-542d-8bca-b21589b67805';"
+)
+_LEGACY_GATEWAY_IP_DELETE = "DELETE FROM \"IpAddress\" WHERE id = '238c474a-69c4-542d-8bca-b21589b67805';"
+_PRIMARY_GATEWAY_IP_INSERT = "VALUES ('5c1929f2-2ff2-5f08-9523-0f429d5d08b1', '192.168.200.1/24'::inet"
+
+
+def test_prefixes_generator_converges_the_mode_gated_gateway_before_the_primary_insert(fixture_fleet):
     sql = _load("46-prefixes.py").generate()
+    assert sql.count('DELETE FROM "Gateway"') == 1
+    assert sql.count('DELETE FROM "IpAddress"') == 1
+    assert sql.count(_LEGACY_GATEWAY_DELETE) == 1
+    assert sql.count(_LEGACY_GATEWAY_IP_DELETE) == 1
+    assert sql.index(_LEGACY_GATEWAY_DELETE) < sql.index(_LEGACY_GATEWAY_IP_DELETE)
+    assert sql.index(_LEGACY_GATEWAY_IP_DELETE) < sql.index(_PRIMARY_GATEWAY_IP_INSERT)
+
+
+_PRIMARY_GATEWAY_ROW_INSERT = (
+    "VALUES ('49cd4036-9b19-5700-afee-a92921301b45', 100, NULL, '5c1929f2-2ff2-5f08-9523-0f429d5d08b1',"
+    " '51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9', NOW(), NOW())"
+)
+_LIVE_TWIN_RE = (
+    r'SELECT id FROM "IpAddress" twin\s+WHERE twin\."organizationId" = \(SELECT "organizationId" FROM "Zone"'
+    r" WHERE id = '00000000-0000-0000-0000-111111111111'\)\s+AND host\(twin\.address\) = '192\.168\.200\.1'"
+    r' AND twin\."deletedAt" IS NULL\s+ORDER BY twin\."createdAt" LIMIT 1'
+)
+_GATEWAY_REVIVE_RE = re.compile(
+    r'UPDATE "IpAddress" SET "deletedAt" = NULL, "interfaceId" = NULL,\s+'
+    r'"assignedObjectType" = NULL, "assignedObjectId" = NULL, "updatedAt" = NOW\(\)\s+'
+    r"WHERE id = '5c1929f2-2ff2-5f08-9523-0f429d5d08b1' AND \"deletedAt\" IS NOT NULL\s+"
+    r"AND NOT EXISTS \(" + _LIVE_TWIN_RE + r"\);"
+)
+_GATEWAY_REPOINT_RE = re.compile(
+    r'UPDATE "Gateway" AS g SET "gatewayIpId" = twin\.id, "updatedAt" = NOW\(\)\s+'
+    r"FROM \(" + _LIVE_TWIN_RE + r"\) AS twin\s+"
+    r"WHERE g\.id = '49cd4036-9b19-5700-afee-a92921301b45'\s+"
+    r'AND EXISTS \(SELECT 1 FROM "IpAddress" dead WHERE dead\.id = g\."gatewayIpId" '
+    r'AND dead\."deletedAt" IS NOT NULL\);'
+)
+_PREFIX_REPOINT_RE = re.compile(
+    r'UPDATE "Prefix" AS p SET "gatewayIpId" = twin\.id, "updatedAt" = NOW\(\)\s+'
+    r"FROM \(" + _LIVE_TWIN_RE + r"\) AS twin\s+"
+    r"WHERE p\.id = '51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9'\s+"
+    r'AND EXISTS \(SELECT 1 FROM "IpAddress" dead WHERE dead\.id = p\."gatewayIpId" '
+    r'AND dead\."deletedAt" IS NOT NULL\);'
+)
+
+
+def _assert_primary_gateway_heals_after_the_gateway_row(sql: str, *, prefix_pointer: bool) -> None:
+    revive = _GATEWAY_REVIVE_RE.search(sql)
+    gateway = _GATEWAY_REPOINT_RE.search(sql)
+    prefix = _PREFIX_REPOINT_RE.search(sql)
+    assert revive and gateway
+    assert bool(prefix) is prefix_pointer
+    repoints = [match for match in (gateway, prefix) if match]
+    assert len(_GATEWAY_REVIVE_RE.findall(sql)) == 1
+    assert len(re.findall(_LIVE_TWIN_RE, sql)) == 1 + len(repoints)
+    assert sql.index(_PRIMARY_GATEWAY_ROW_INSERT) < revive.start() < gateway.start() <= repoints[-1].start()
+    assert repoints[-1].start() < sql.index("COMMIT;")
+    assert sql.count('DELETE FROM "IpAddress"') == 1
+    assert sql.count('DELETE FROM "Gateway"') == 1
+    assert 'DELETE FROM "Prefix"' not in sql
+    for match in repoints:
+        assert "'5c1929f2-2ff2-5f08-9523-0f429d5d08b1'" not in match.group(0)
+        assert "'192.168.200.1/24'" not in match.group(0)
+
+
+def test_prefixes_generator_dhcp_off_repoints_only_the_gateway_row_at_the_live_twin(fixture_fleet):
+    sql = _load("46-prefixes.py").generate()
+    _assert_primary_gateway_heals_after_the_gateway_row(sql, prefix_pointer=False)
+    assert 'UPDATE "Prefix"' not in sql
+    assert sql.count("    NULL, NULL,\n    NOW(), NOW()") == 2
+
+
+def test_prefixes_generator_dhcp_on_repoints_the_gateway_row_and_the_prefix_at_the_live_twin(fixture_fleet_dhcp):
+    sql = _load("46-prefixes.py").generate()
+    _assert_primary_gateway_heals_after_the_gateway_row(sql, prefix_pointer=True)
+    assert _PREFIX_REPOINT_RE.search(sql).start() < sql.index('INSERT INTO "IpRange"')
+
+
+def test_prefixes_generator_heals_only_the_primary_gateway(fixture_fleet_dhcp):
+    sql = _load("46-prefixes.py").generate()
+    assert sql.count('UPDATE "Gateway" AS g') == 1
+    assert sql.count('UPDATE "Prefix" AS p') == 1
+    assert "'fb2f4b4b-131a-52c5-bf31-7c04fd138436' AND \"deletedAt\" IS NOT NULL" not in sql
+    assert "host(twin.address) = '192.168.105.1'" not in sql
+
+
+def test_prefixes_generator_dhcp_on_configures_primary_and_seeds_a_gateway_per_prefix(fixture_fleet_dhcp):
+    sql = _load("46-prefixes.py").generate()
+    assert sql.index(_LEGACY_GATEWAY_DELETE) < sql.index(_LEGACY_GATEWAY_IP_DELETE)
+    assert sql.index(_LEGACY_GATEWAY_IP_DELETE) < sql.index(_PRIMARY_GATEWAY_IP_INSERT)
     assert sql.count("'AUTHORITATIVE'::\"DhcpMode\"") == 1
     assert sql.count("'192.168.200.1/24'::inet") == 1
     assert sql.count("'192.168.105.1/24'::inet") == 1
-    assert sql.count('INSERT INTO "Gateway"') == 1
+    assert sql.count('INSERT INTO "Gateway"') == 2
+    assert "'AUTHORITATIVE'::\"DhcpMode\", '5c1929f2-2ff2-5f08-9523-0f429d5d08b1'," in sql
     assert 'INSERT INTO "IpRange"' in sql
     assert "'192.168.200.200'::inet" in sql and "'192.168.200.250'::inet" in sql
     assert '"macAddress"' not in sql
@@ -1697,7 +2004,13 @@ def test_ip_emitter_clears_the_nic_and_the_address_before_it_inserts():
 
 
 def test_device_generators_emit_the_shared_ip_sql(tmp_path, monkeypatch):
-    from local.seed.interfaces import DATA_NIC, IPMI_NIC, emit_interface, emit_ip_delete, emit_ip_on_interface
+    from local.seed.interfaces import (
+        IPMI_NIC,
+        emit_data_nic,
+        emit_interface,
+        emit_ip_on_data_nic,
+        emit_ip_on_interface,
+    )
     from local.zones import zone_uuid
 
     monkeypatch.setenv("SIM_HOST_ARCH", "amd64")
@@ -1708,14 +2021,16 @@ def test_device_generators_emit_the_shared_ip_sql(tmp_path, monkeypatch):
     server = sim_device_uuid(0)
     for statement in emit_ip_on_interface(server, IPMI_NIC, "192.168.105.10", org):
         assert statement in devices
-    for statement in emit_ip_on_interface(server, DATA_NIC, "192.168.200.10/24", org):
+    for statement in emit_ip_on_data_nic(server, "52:54:00:da:00:01", "192.168.200.10/24", org):
         assert statement in devices
 
     commissioning = _load("51-commissioning-devices.py").generate()
     commission = sim_device_uuid(1)
-    assert emit_interface(commission, DATA_NIC, "52:54:00:da:00:02") in commissioning
+    for statement in emit_data_nic(commission, "52:54:00:da:00:02"):
+        assert statement in commissioning
     assert emit_interface(commission, IPMI_NIC, "52:54:00:bc:00:02") in commissioning
-    assert emit_ip_delete(commission, DATA_NIC) in commissioning
+    for statement in emit_ip_on_data_nic(commission, "52:54:00:da:00:02", "192.168.200.11/24", org):
+        assert statement in commissioning
     for statement in emit_ip_on_interface(commission, IPMI_NIC, "192.168.105.11", org):
         assert statement in commissioning
 
@@ -1733,6 +2048,89 @@ def test_devices_generator_keeps_its_wide_interface_columns_inline(tmp_path, mon
     assert "'ETHERNET'::\"InterfaceLinkType\"" in devices
     assert "'INFINIBAND_HDR'::\"InterfaceType\"" in devices
     assert '"markConnected"' in devices
+
+
+def test_data_nic_predicate_matches_the_mac_index_expression():
+    from local.seed.interfaces import data_nic_where
+
+    assert data_nic_where("dev-1", "52:54:00:DA:00:01") == (
+        '"deviceId" = \'dev-1\' AND lower("macAddress") = \'52:54:00:da:00:01\' AND "deletedAt" IS NULL'
+    )
+    assert data_nic_where("dev-1", "52:54:00:da:00:01", alias="i") == (
+        'i."deviceId" = \'dev-1\' AND lower(i."macAddress") = \'52:54:00:da:00:01\' AND i."deletedAt" IS NULL'
+    )
+
+
+def test_data_nic_emitter_updates_by_mac_then_inserts_eth0_only_when_no_row_carries_it():
+    from local.seed.interfaces import data_nic_where, emit_data_nic
+
+    pred = data_nic_where("dev-1", "52:54:00:da:00:01")
+    statements = emit_data_nic("dev-1", "52:54:00:da:00:01")
+    assert len(statements) == 2
+    update, insert = statements
+
+    assert update.startswith('UPDATE "Interface" SET\n')
+    assert update.endswith(f"\nWHERE {pred};")
+    assert "type = 'ETHERNET_1G'::\"InterfaceType\"" in update
+    assert '"mgmtOnly" = false' in update
+    assert "description = 'Primary data NIC'" in update
+    assert '"updatedAt" = NOW()' in update
+    assert "name =" not in update
+    assert '"macAddress" =' not in update
+
+    guard = f'\nWHERE NOT EXISTS (SELECT 1 FROM "Interface" WHERE {pred})\n'
+    conflict = 'ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET'
+    assert insert.startswith('INSERT INTO "Interface"')
+    assert "VALUES" not in insert
+    assert "'eth0'" in insert
+    assert guard in insert
+    assert insert.index(guard) < insert.index(conflict)
+    assert '"macAddress" = EXCLUDED."macAddress"' in insert.split(conflict)[1]
+
+
+def test_data_nic_emitter_writes_its_extra_columns_on_both_paths():
+    from local.seed.interfaces import emit_data_nic
+
+    update, insert = emit_data_nic("dev-1", "52:54:00:da:00:01", {"mtu": "9000", "linkOperUp": "true"})
+    assert "mtu = 9000" in update
+    assert '"linkOperUp" = true' in update
+    columns, rest = insert.split("\nSELECT ", 1)
+    assert "mtu" in columns and '"linkOperUp"' in columns
+    assert "'Primary data NIC', 9000, true, NOW()" in rest
+    assert "mtu = EXCLUDED.mtu" in rest
+    assert '"linkOperUp" = EXCLUDED."linkOperUp"' in rest
+
+
+def test_devices_generator_keys_the_nat_inside_lookup_on_the_mac(tmp_path, monkeypatch):
+    from local.seed.interfaces import data_nic_where
+
+    _pin_fleet(tmp_path, monkeypatch, _OVERRIDES_FLEET)
+    sql = _load("50-devices.py").generate()
+    nat = re.findall(r'INSERT INTO "IpAddress" \(id, address, status, "organizationId", "natInsideId"[^;]*;', sql)
+    assert len(nat) == 1
+    assert f"\nWHERE {data_nic_where(sim_device_uuid(0), '52:54:00:da:00:01', alias='i')}\nLIMIT 1;" in nat[0]
+    assert "i.name" not in nat[0]
+
+
+def test_commissioning_generator_keys_the_data_nic_on_the_mac(tmp_path, monkeypatch):
+    from local.seed.interfaces import data_nic_where
+
+    _pin_fleet(tmp_path, monkeypatch, _SHARED_NIC_FLEET)
+    sql = _load("51-commissioning-devices.py").generate()
+    pred = data_nic_where(sim_device_uuid(1), "52:54:00:da:00:02")
+    assert f"\nWHERE {pred};" in sql
+    assert f'WHERE NOT EXISTS (SELECT 1 FROM "Interface" WHERE {pred})' in sql
+    assert f'DELETE FROM "IpAddress" WHERE "interfaceId" IN\n    (SELECT id FROM "Interface" WHERE {pred});' in sql
+    assert "name = 'eth0'" not in sql
+    assert "name = 'IPMI'" in sql
+
+
+def test_zone_generator_keeps_bridge_nics_name_keyed(fixture_fleet):
+    sql = _load("45-zone.py").generate()
+    assert 'lower("macAddress")' not in sql
+    assert "NOT EXISTS" not in sql
+    assert "name = 'eth0'" in sql
+    assert "name = 'vip0'" in sql
 
 
 def test_ident_quotes_mixed_case_and_leaves_lowercase_bare():
@@ -1775,6 +2173,19 @@ def test_emit_upsert_partial_index_conflict_target_carries_the_predicate():
         where='"deletedAt" IS NULL',
     )
     assert 'ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET' in sql
+
+
+def test_emit_upsert_only_if_selects_the_values_under_the_guard():
+    sql = emit_upsert(
+        "Tag", "id name slug", [q("i"), q("n"), q("s")], "name", only_if='NOT EXISTS (SELECT 1 FROM "Tag")'
+    )
+    assert sql == (
+        'INSERT INTO "Tag" (id, name, slug, "updatedAt")\n'
+        "SELECT 'i', 'n', 's', NOW()\n"
+        'WHERE NOT EXISTS (SELECT 1 FROM "Tag")\n'
+        "ON CONFLICT (name) DO UPDATE SET\n"
+        '    slug = EXCLUDED.slug, "updatedAt" = NOW();'
+    )
 
 
 def test_emit_upsert_do_nothing_skips_the_refresh_clause():
@@ -1884,6 +2295,17 @@ _SHRUNK_FLEET = (
 )
 
 
+_DISCOVERABLE_FLEET = (
+    "network: {name: t, cidr: 192.168.200.0/24, domain: t.local, bmc_cidr: 192.168.105.0/24}\n"
+    "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
+    "zones:\n"
+    "  - {index: 0, name: sim-zone, bridges: 1}\n"
+    "nodes:\n"
+    '  - {name: cpu-1, ipmi_mac: "52:54:00:bc:00:01", data_mac: "52:54:00:da:00:01"}\n'
+    '  - {name: disc-1, ipmi_mac: "52:54:00:bc:00:02", data_mac: "52:54:00:da:00:02", seed: none}\n'
+    '  - {name: cpu-3, ipmi_mac: "52:54:00:bc:00:03", data_mac: "52:54:00:da:00:03"}\n'
+    '  - {name: cpu-4, ipmi_mac: "52:54:00:bc:00:04", data_mac: "52:54:00:da:00:04"}\n'
+)
 _SHRUNK_FLEET_MIXED = (
     "network: {name: t, cidr: 192.168.200.0/24, domain: t.local, bmc_cidr: 192.168.105.0/24}\n"
     "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
@@ -1924,3 +2346,29 @@ def test_generated_sql_matches_golden(tmp_path, monkeypatch, gen, fleet_yaml, go
     monkeypatch.setenv("SIM_HOST_ARCH", "amd64")
     _pin_fleet(tmp_path, monkeypatch, fleet_yaml)
     _assert_golden(golden, _load(gen).generate())
+
+
+def test_dcim_generator_seeds_every_passive_device_variant(fixture_fleet):
+    gen = _load("55-dcim.py")
+    sql = gen.generate()
+
+    assert f'DELETE FROM "Server" WHERE "deviceId" = \'{gen.did("device:sim-patch-1")}\'' in sql
+    for port_type in ("LC", "RJ45", "MPO"):
+        assert f"'{port_type}'::\"PortType\"" in sql
+    assert sql.count('INSERT INTO "FrontPort"') == 2 + 24 + 48 + 24
+    assert sql.count('INSERT INTO "RearPort"') == 2 + 24 + 48 + 2
+    mpo_last_front = gen.did("fport:sim-patchpanel-c:24")
+    assert re.search(
+        rf"'{mpo_last_front}',\s*'FP-24',\s*'LC'::\"PortType\",\s*'{gen.did('rport:sim-patchpanel-c:2')}',\s*12,", sql
+    )
+
+    units = list(gen.PASSIVE_RACK_UNITS.values()) + [gen.RACK_HEIGHT_U - k for k in range(4)]
+    assert len(units) == len(set(units))
+    assert "sim-rackbrush-c" not in gen.PASSIVE_RACK_UNITS
+
+    for name in gen.DECOMMISSIONED:
+        assert re.search(
+            rf'UPDATE "Device" SET "deletedAt" = COALESCE.*WHERE id = \'{gen.did(f"device:{name}")}\';', sql
+        )
+    assert gen.did("cable:pp-trunk") in sql
+    assert sql.count(gen.did("tag:Cabling")) >= len(gen.ROLE_PATCH_PANELS) + len(gen.ROLE_RACK_BRUSHES)

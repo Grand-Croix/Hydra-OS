@@ -1,5 +1,16 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type { IpamPrefixVlanRole } from '@repo/database';
+import { type PaginationQuery, paginateQuery } from '@repo/database/pagination';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { ipamRolePaginationConfig } from './ipam-role.pagination';
+
+export type IpamRoleWithCounts = IpamPrefixVlanRole & { _count: { prefixes: number; ipRanges: number } };
+
+/** Roles are a global catalog, but their prefixes and ranges belong to tenants: count only the caller's live rows. */
+function usageCounts(organizationId: string) {
+  const owned = { organizationId, deletedAt: null };
+  return { _count: { select: { prefixes: { where: owned }, ipRanges: { where: owned } } } };
+}
 
 export interface CreateIpamRoleInput {
   name: string;
@@ -19,22 +30,21 @@ export interface UpdateIpamRoleInput {
 export class IpamRoleRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async list(search?: string) {
-    return this.prisma.ipamPrefixVlanRole.findMany({
-      where: search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { slug: { contains: search, mode: 'insensitive' } },
-            ],
-          }
-        : undefined,
-      orderBy: { name: 'asc' },
+  async list() {
+    return this.prisma.ipamPrefixVlanRole.findMany({ orderBy: { name: 'asc' } });
+  }
+
+  async listPage(query: PaginationQuery, organizationId: string) {
+    return paginateQuery<IpamRoleWithCounts>(this.prisma.ipamPrefixVlanRole, query, ipamRolePaginationConfig, {
+      include: usageCounts(organizationId),
     });
   }
 
-  async findById(id: string) {
-    const role = await this.prisma.ipamPrefixVlanRole.findUnique({ where: { id } });
+  async findById(id: string, organizationId: string) {
+    const role = await this.prisma.ipamPrefixVlanRole.findUnique({
+      where: { id },
+      include: usageCounts(organizationId),
+    });
     if (!role) {
       throw new NotFoundException('IPAM role not found');
     }

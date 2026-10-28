@@ -3,6 +3,8 @@ import { ServerLifecycleStatus } from '@repo/database';
 import { LayerRecord } from '@repo/layers';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
+import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
+import { rescueSshKeys } from 'src/common/redis/redis-keys';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { DeviceRecordPublisher } from '../device-record/device-record-publisher.service';
@@ -14,6 +16,7 @@ export class LifecyclePreparationService {
     private readonly prisma: PrismaClient,
     private readonly netplanWriter: NetplanRedisWriterService,
     private readonly deviceRecordPublisher: DeviceRecordPublisher,
+    private readonly configAtomWriter: ConfigAtomWriter,
     @Logger(LifecyclePreparationService.name)
     private readonly logger: LoggerService,
   ) {}
@@ -23,7 +26,7 @@ export class LifecyclePreparationService {
 
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId },
-      select: { id: true, server: { select: { lifecycleStatus: true } } },
+      select: { id: true, zoneId: true, server: { select: { lifecycleStatus: true } } },
     });
 
     if (!device) {
@@ -44,6 +47,7 @@ export class LifecyclePreparationService {
     });
 
     await this.setDeploymentRescueOs(device.id, 'brokkr-discovery', jobId);
+    await this.dropRescueKeys(device.id, device.zoneId, jobId);
 
     try {
       const result = await this.deviceRecordPublisher.writeForDevice(device.id, { requestId: jobId });
@@ -92,6 +96,7 @@ export class LifecyclePreparationService {
     }
 
     await this.setDeploymentRescueOs(device.id, 'brokkr-discovery', jobId);
+    await this.dropRescueKeys(device.id, zoneUuid, jobId);
     try {
       const result = await this.deviceRecordPublisher.writeForDevice(device.id, { requestId: jobId });
       DeviceRecordPublisher.warnIfPublishSkipped(this.logger, result, 'prepareForDeprovision', device.id, jobId);
@@ -127,5 +132,17 @@ export class LifecyclePreparationService {
       where: { id: deployment.id },
       data: { rescueLayerId },
     });
+  }
+
+  // the renter's keys outlive the rental by up to 24 h, so a lifecycle boot drops them even with no active deployment left
+  private async dropRescueKeys(deviceId: string, zoneId: string | null, jobId: string): Promise<void> {
+    if (!zoneId) {
+      return;
+    }
+    try {
+      await this.configAtomWriter.delKey(zoneId, rescueSshKeys(deviceId));
+    } catch (error) {
+      this.logger.warn(`Failed to delete rescue ssh_pub_keys for ${deviceId}: ${getErrorMessage(error)}`, jobId);
+    }
   }
 }

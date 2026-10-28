@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConnectionRegistry } from '../../agent/connection-registry/connection-registry.service';
+import type { ConnectionRegistry } from '@repo/agent-channel-server';
 import { resetBullmqConfigForTests } from '../../bullmq/bullmq.config';
 import { ShutdownRequested } from '../../common/async/shutdown-signal';
+import type { StepDeadline } from '../../saga-framework/saga.types';
 import {
+  BrokkrLiveNotReadyError,
   BrokkrLiveReadinessService,
   BrokkrLiveReadinessServiceFactory,
+  brokkrLiveNotReady,
+  formatLiveCause,
   type BrokkrLiveReadinessLogger,
   type BrokkrLiveReadinessTiming,
+  type LiveCause,
 } from '../brokkr-live-readiness.service';
 
 function mockRegistry(impl: Partial<ConnectionRegistry> = {}): ConnectionRegistry {
@@ -49,6 +54,31 @@ afterEach(() => {
   resetBullmqConfigForTests();
 });
 
+describe('brokkrLiveNotReady', () => {
+  it('names the cause in the message and carries it as the step result', () => {
+    const cause: LiveCause = { code: 'PXE-118', stage: 'agent', detail: 'no agent session followed' };
+
+    const error = brokkrLiveNotReady(cause);
+
+    expect(error).toBeInstanceOf(BrokkrLiveNotReadyError);
+    expect(error.message).toBe('Brokkr Live OS did not become ready: PXE-118 (agent): no agent session followed');
+    expect(error.stepResult).toEqual({ os_ready: false, reason: cause });
+  });
+
+  it('keeps the bare message when no cause could be named', () => {
+    const error = brokkrLiveNotReady(null);
+
+    expect(error.message).toBe('Brokkr Live OS did not become ready');
+    expect(error.stepResult).toEqual({ os_ready: false, reason: null });
+  });
+
+  it('formats a stageless cause without parentheses', () => {
+    expect(formatLiveCause({ code: 'PXE-107', stage: null, detail: 'markers unreadable' })).toBe(
+      'PXE-107: markers unreadable',
+    );
+  });
+});
+
 describe('BrokkrLiveReadinessService.waitForBrokkrLive', () => {
   it('returns true when connectivity arrives on the Nth poll', async () => {
     let calls = 0;
@@ -66,6 +96,24 @@ describe('BrokkrLiveReadinessService.waitForBrokkrLive', () => {
     expect(result).toBe(true);
     expect(registry.isConnected).toHaveBeenCalledTimes(3);
     expect(infoMessages(info).some((m) => m.includes('connected'))).toBe(true);
+  });
+
+  it('runs beforePoll at the top of every poll and ends the wait with whatever it throws', async () => {
+    const registry = mockRegistry({ isConnected: vi.fn().mockReturnValue(false) });
+    const { logger } = captureLogger();
+    const service = new BrokkrLiveReadinessService('job-1', registry, logger, fakeTiming({ pollIntervalSeconds: 5 }));
+    let polls = 0;
+    const beforePoll = vi.fn(async () => {
+      polls += 1;
+      if (polls === 3) throw new Error('plan plan-1 is cancelled');
+    });
+
+    await expect(service.waitForBrokkrLive('device-1', { initialDelay: 0, beforePoll })).rejects.toThrow(
+      'plan plan-1 is cancelled',
+    );
+
+    expect(beforePoll).toHaveBeenCalledTimes(3);
+    expect(registry.isConnected).toHaveBeenCalledTimes(2);
   });
 
   it('returns false after the configured cap when connectivity never arrives', async () => {
@@ -86,9 +134,10 @@ describe('BrokkrLiveReadinessService.waitForBrokkrLive', () => {
     expect(String(error.mock.calls[0][0])).toContain('did not connect');
   });
 
-  it('fails early after repeated diagnostic failures', async () => {
+  it('fails early after repeated diagnostic failures and carries the cause on the error', async () => {
     const registry = mockRegistry({ isConnected: vi.fn().mockReturnValue(false) });
-    const diagnosticCheck = vi.fn(async () => ({ ok: false, reason: 'BMC power-on verification failed' }));
+    const cause: LiveCause = { code: 'PXE-110', stage: 'chain', detail: 'the mac is not in the proxy allowlist' };
+    const diagnosticCheck = vi.fn(async () => ({ ok: false, reason: cause }));
     const { logger, info, error } = captureLogger();
     const service = new BrokkrLiveReadinessService(
       'job-diagnostic',
@@ -102,15 +151,17 @@ describe('BrokkrLiveReadinessService.waitForBrokkrLive', () => {
       }),
     );
 
-    await expect(
-      service.waitForBrokkrLive('device-diagnostic', {
-        initialDelay: 0,
-        diagnosticCheck,
-      }),
-    ).rejects.toThrow(
-      'Brokkr Live readiness failed early for device device-diagnostic: BMC power-on verification failed',
-    );
+    const failure = await service
+      .waitForBrokkrLive('device-diagnostic', { initialDelay: 0, diagnosticCheck })
+      .then(() => null)
+      .catch((thrown: unknown) => thrown);
 
+    expect(failure).toBeInstanceOf(BrokkrLiveNotReadyError);
+    if (!(failure instanceof BrokkrLiveNotReadyError)) throw new Error('unexpected');
+    expect(failure.message).toBe(
+      'Brokkr Live readiness failed early for device device-diagnostic: PXE-110 (chain): the mac is not in the proxy allowlist',
+    );
+    expect(failure.stepResult).toEqual({ os_ready: false, reason: cause });
     expect(diagnosticCheck).toHaveBeenCalledTimes(2);
     expect(error).not.toHaveBeenCalled();
     expect(infoMessages(info).filter((m) => m.includes('readiness diagnostic failed'))).toHaveLength(2);
@@ -124,7 +175,9 @@ describe('BrokkrLiveReadinessService.waitForBrokkrLive', () => {
         return polls >= 4;
       }),
     });
-    const results = [{ ok: false, reason: 'first' }, { ok: true }, { ok: false, reason: 'second' }];
+    const first: LiveCause = { code: 'PXE-111', stage: 'chain', detail: 'first' };
+    const second: LiveCause = { code: 'PXE-111', stage: 'chain', detail: 'second' };
+    const results = [{ ok: false, reason: first }, { ok: true }, { ok: false, reason: second }];
     let call = 0;
     const diagnosticCheck = vi.fn(async () => results[Math.min(call++, results.length - 1)]);
     const { logger, error } = captureLogger();
@@ -154,7 +207,8 @@ describe('BrokkrLiveReadinessService.waitForBrokkrLive', () => {
         return polls >= 6;
       }),
     });
-    const diagnosticCheck = vi.fn(async () => ({ ok: false, inconclusive: true, reason: 'BMC briefly unreachable' }));
+    const reason: LiveCause = { code: 'PXE-117', stage: 'network', detail: 'the kernel booted with ip=dhcp' };
+    const diagnosticCheck = vi.fn(async () => ({ ok: false, inconclusive: true, reason }));
     const { logger, info, error } = captureLogger();
     const service = new BrokkrLiveReadinessService(
       'job-inconclusive',
@@ -176,6 +230,74 @@ describe('BrokkrLiveReadinessService.waitForBrokkrLive', () => {
     const breadcrumbs = infoMessages(info).filter((m) => m.includes('diagnostic inconclusive'));
     expect(breadcrumbs.length).toBeGreaterThanOrEqual(1);
     expect(breadcrumbs[0]).toContain('device-inconclusive');
+    expect(breadcrumbs[0]).toContain('PXE-117 (network): the kernel booted with ip=dhcp');
+  });
+
+  it('publishes the deadline once, before the boot delay, as wall clock plus the whole budget', async () => {
+    const registry = mockRegistry({ isConnected: vi.fn().mockReturnValue(true) });
+    const publishDeadline = vi.fn(async (_deadline: StepDeadline) => {});
+    const { logger, error } = captureLogger();
+    const service = new BrokkrLiveReadinessService(
+      'job-deadline',
+      registry,
+      logger,
+      fakeTiming({ initialDelaySeconds: 90, maxWaitSeconds: 1800, wallClockNow: () => 1_000_000 }),
+    );
+
+    const result = await service.waitForBrokkrLive('device-deadline', { publishDeadline });
+
+    expect(result).toBe(true);
+    expect(publishDeadline).toHaveBeenCalledTimes(1);
+    expect(publishDeadline).toHaveBeenCalledWith({ deadline_at_ms: 1_000_000 + 1_890_000, budget_ms: 1_890_000 });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('honors an overridden initial delay in the published budget', async () => {
+    const registry = mockRegistry({ isConnected: vi.fn().mockReturnValue(true) });
+    const publishDeadline = vi.fn(async (_deadline: StepDeadline) => {});
+    const { logger } = captureLogger();
+    const service = new BrokkrLiveReadinessService(
+      'job-deadline-override',
+      registry,
+      logger,
+      fakeTiming({ initialDelaySeconds: 90, maxWaitSeconds: 60, wallClockNow: () => 5_000 }),
+    );
+
+    await service.waitForBrokkrLive('device-deadline-override', { initialDelay: 0, publishDeadline });
+
+    expect(publishDeadline).toHaveBeenCalledWith({ deadline_at_ms: 65_000, budget_ms: 60_000 });
+  });
+
+  it('logs and keeps waiting when the deadline publish rejects', async () => {
+    let polls = 0;
+    const registry = mockRegistry({
+      isConnected: vi.fn(() => {
+        polls += 1;
+        return polls >= 2;
+      }),
+    });
+    const publishDeadline = vi.fn(async () => {
+      throw new Error('results queue down');
+    });
+    const { logger, error } = captureLogger();
+    const service = new BrokkrLiveReadinessService('job-deadline-fail', registry, logger, fakeTiming());
+
+    const result = await service.waitForBrokkrLive('device-deadline-fail', { initialDelay: 0, publishDeadline });
+
+    expect(result).toBe(true);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0][0])).toContain('deadline publish failed');
+    expect(String(error.mock.calls[0][0])).toContain('results queue down');
+  });
+
+  it('publishes nothing when no deadline sink is given', async () => {
+    const registry = mockRegistry({ isConnected: vi.fn().mockReturnValue(true) });
+    const { logger, info } = captureLogger();
+    const service = new BrokkrLiveReadinessService('job-no-sink', registry, logger, fakeTiming());
+
+    await service.waitForBrokkrLive('device-no-sink', { initialDelay: 0 });
+
+    expect(infoMessages(info).some((m) => m.includes('deadline'))).toBe(false);
   });
 
   it('emits a progress log at the log interval while waiting', async () => {

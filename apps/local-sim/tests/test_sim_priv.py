@@ -83,6 +83,8 @@ def test_noop_verb_rejects_arguments():
         ("ipmi-purge",),
         ("svc-start",),
         ("lo-add",),
+        ("bmc-route-add",),
+        ("bmc-route-del", "192.168.105.0/24", "extra"),
         ("bootptab-section-install", "brokkr-slot-0"),
         ("dropin-current",),
         ("dropin-current", "brokkr-sim-aaaaaaaaaaaa"),
@@ -138,6 +140,25 @@ def test_invalid_ipv4_refused(ip):
     p = _run("lo-add", ip)
     assert p.returncode != 0
     assert "invalid IPv4" in p.stderr
+
+
+@pytest.mark.parametrize("verb", ["bmc-route-add", "bmc-route-del"])
+@pytest.mark.parametrize(
+    "cidr",
+    [
+        "192.168.105.0",
+        "999.1.1.1/24",
+        "192.168.105.0/0",
+        "192.168.105.0/33",
+        "192.168.105.0/x",
+        "192.168.105.0/24/1",
+        "",
+    ],
+)
+def test_bmc_route_invalid_cidr_refused(verb, cidr):
+    p = _run(verb, cidr)
+    assert p.returncode != 0
+    assert "invalid IPv4 CIDR" in p.stderr
 
 
 def test_svc_start_allowlist():

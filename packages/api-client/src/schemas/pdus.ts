@@ -1,8 +1,11 @@
 import { PduPowerStatus } from '@repo/database/enums';
 import { z } from 'zod';
 import { BooleanQueryParamSchema } from './common';
+import { DcimFeedSideSchema } from './dcim';
+import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
+import { PowerPortSummarySchema } from './summaries';
 
 export const PduPowerStatusSchema = zodEnumFromPrisma(PduPowerStatus);
 export type { PduPowerStatus };
@@ -11,15 +14,11 @@ export const PduSchema = z.object({
   deviceId: z.string().uuid().describe('Device UUID — the identifier for the PDU-role device.'),
   name: z.string().describe('Device hostname.'),
   nickname: z.string().nullable().describe('Operator-supplied display nickname.'),
-  status: z.string().describe('Coarse device lifecycle status (e.g. ACTIVE, MAINTENANCE).'),
   powerStatus: PduPowerStatusSchema.nullable().describe('Observed power state; null when never reported.'),
   outletCount: z.number().int().nullable().describe('Total switched outlets on the unit.'),
   ratedAmperage: z.number().int().nullable().describe('Total rated amperage at the inlet.'),
   voltageType: z.string().nullable().describe('Nominal voltage class (e.g. 120V, 208V, 240V, 400V).'),
-  zoneId: z.string().uuid().nullable().describe('Zone (data center) UUID the PDU sits in.'),
-  zoneName: z.string().nullable().describe('Zone (data center) display name.'),
-  supplierId: z.string().uuid().nullable().describe('Owning supplier organization UUID (tenant scope).'),
-  supplierName: z.string().nullable().describe('Owning supplier organization name.'),
+  ...DeviceCoreSchema.shape,
   deletedAt: z.coerce
     .date()
     .nullable()
@@ -31,6 +30,7 @@ export type Pdu = z.infer<typeof PduSchema>;
 
 export const UpdatePduRequestSchema = z.object({
   nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
+  description: DeviceDescriptionUpdateSchema,
   outletCount: z.number().int().min(0).nullable().optional().describe('Total switched outlets on the unit.'),
   ratedAmperage: z.number().int().min(0).nullable().optional().describe('Total rated amperage at the inlet.'),
   voltageType: z.string().trim().nullable().optional().describe('Nominal voltage class (e.g. 120V, 208V).'),
@@ -38,8 +38,7 @@ export const UpdatePduRequestSchema = z.object({
 });
 export type UpdatePduRequest = z.infer<typeof UpdatePduRequestSchema>;
 
-export const PdusQuerySchema = PaginationQuerySchema.extend({
-  zoneId: z.string().uuid().optional().describe('Filter by zone (data center) UUID.'),
+export const PdusQuerySchema = PaginationQuerySchema.merge(DeviceListFiltersSchema).extend({
   decommissioned: BooleanQueryParamSchema.optional().describe(
     'When true, list decommissioned (soft-deleted) PDUs instead.',
   ),
@@ -48,3 +47,27 @@ export type PdusQuery = z.infer<typeof PdusQuerySchema>;
 
 export const PduListResponseSchema = createPaginatedResponseSchema(PduSchema);
 export type PduListResponse = z.infer<typeof PduListResponseSchema>;
+
+export const PduInletUtilizationSchema = z.object({
+  powerPort: PowerPortSummarySchema.describe('Inlet power port of the PDU'),
+  feedSide: DcimFeedSideSchema.nullable().describe('Feed side parsed from the inlet label; null when unlabeled'),
+  outletsFed: z.number().int().describe('Outlets this inlet feeds'),
+  allocatedW: z.number().int().describe('Sum of allocated draw on the power ports cabled to those outlets, in watts'),
+  maximumW: z.number().int().nullable().describe('Maximum draw of the inlet in watts; null when unknown'),
+  availableW: z
+    .number()
+    .int()
+    .nullable()
+    .describe('Maximum minus allocated, in watts; null when the maximum is unknown'),
+  utilizationPct: z
+    .number()
+    .nullable()
+    .describe('Allocated as a percentage of maximum; null when the maximum is unknown'),
+});
+export type PduInletUtilization = z.infer<typeof PduInletUtilizationSchema>;
+
+export const PduPowerUtilizationResponseSchema = z.object({
+  data: z.array(PduInletUtilizationSchema).describe('One row per inlet power port, by name'),
+  unattributedOutlets: z.number().int().describe('Outlets with no power port recorded as feeding them'),
+});
+export type PduPowerUtilizationResponse = z.infer<typeof PduPowerUtilizationResponseSchema>;

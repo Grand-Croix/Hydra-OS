@@ -15,7 +15,8 @@ export const JOB_INVALIDATION_DEBOUNCE_MS = 500;
 export type DeviceMetadataUpdatedFrame = Extract<DeviceEventFrame, { type: typeof DEVICE_METADATA_UPDATED }>;
 
 export interface DeviceEventInvalidationOptions {
-  deviceId?: string;
+  /** One device, or the set of devices a list page shows. */
+  deviceId?: string | ReadonlySet<string>;
   deploymentId?: string;
   onMetadata?: (frame: DeviceMetadataUpdatedFrame) => void;
 }
@@ -27,8 +28,13 @@ function unhandledEvent(frame: never): void {
   console.warn('Unhandled device event', frame);
 }
 
+function inDeviceScope(frameDeviceId: string, deviceId: DeviceEventInvalidationOptions['deviceId']): boolean {
+  if (deviceId === undefined) return true;
+  return typeof deviceId === 'string' ? frameDeviceId === deviceId : deviceId.has(frameDeviceId);
+}
+
 function inScope(frame: DeviceEventFrame, { deviceId, deploymentId }: DeviceEventInvalidationOptions): boolean {
-  if (deviceId !== undefined && frame.deviceId !== deviceId) return false;
+  if (!inDeviceScope(frame.deviceId, deviceId)) return false;
   if (deploymentId === undefined) return true;
   return 'deploymentId' in frame && frame.deploymentId === deploymentId;
 }

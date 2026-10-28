@@ -1,3 +1,4 @@
+import { EMPTY_BOOT_HANDOFF } from '@repo/api-client';
 import { JobType, LifecycleJobPhase, ServerLifecycleStatus } from '@repo/database';
 import { BaremetalRecord } from 'src/devices/baremetal.record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -84,6 +85,7 @@ describe('BootTrailService.read', () => {
       chainAtMs: 1789560139000,
       chainDeviceMismatch: false,
       readError: null,
+      handoff: EMPTY_BOOT_HANDOFF,
     });
   });
 
@@ -96,6 +98,7 @@ describe('BootTrailService.read', () => {
       chainAtMs: null,
       chainDeviceMismatch: false,
       readError: null,
+      handoff: EMPTY_BOOT_HANDOFF,
     });
   });
 
@@ -147,7 +150,7 @@ describe('BootTrailService.read', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           deviceId: DEVICE,
-          jobType: { in: [JobType.Provision, JobType.Reprovision, JobType.Deprovision] },
+          jobType: { in: [JobType.Provision, JobType.Reprovision, JobType.Deprovision, JobType.Enrichment] },
           phase: { notIn: [LifecycleJobPhase.COMPLETED, LifecycleJobPhase.FAILED, LifecycleJobPhase.ABORTED] },
         }),
       }),

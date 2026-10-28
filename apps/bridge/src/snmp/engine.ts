@@ -1,3 +1,4 @@
+import { AsyncSemaphore } from '@repo/utils';
 import * as snmp from 'net-snmp';
 
 import { NIL_JOB_ID } from '../logger/context/logging-context.constants.js';
@@ -16,35 +17,6 @@ function parseStrictInt(name: string, value: string): number {
     throw new Error(`${name} must be an integer, got ${JSON.stringify(value)}`);
   }
   return Number.parseInt(value.replace(/_/g, ''), 10);
-}
-
-class AsyncSemaphore {
-  private permits: number;
-  private readonly waiters: Array<() => void> = [];
-
-  constructor(permits: number) {
-    if (!Number.isInteger(permits) || permits < 0) {
-      throw new Error('Semaphore initial value must be >= 0');
-    }
-    this.permits = permits;
-  }
-
-  async acquire(): Promise<void> {
-    if (this.permits > 0) {
-      this.permits -= 1;
-      return;
-    }
-    await new Promise<void>((resolve) => this.waiters.push(resolve));
-  }
-
-  release(): void {
-    const next = this.waiters.shift();
-    if (next !== undefined) {
-      next();
-      return;
-    }
-    this.permits += 1;
-  }
 }
 
 export class SnmpEngine {
@@ -66,12 +38,7 @@ export class SnmpEngine {
   }
 
   async acquire<T>(fn: () => Promise<T>): Promise<T> {
-    await this.operationSemaphore.acquire();
-    try {
-      return await fn();
-    } finally {
-      this.operationSemaphore.release();
-    }
+    return this.operationSemaphore.run(fn);
   }
 
   createSession(target: string, port: number, authData: AuthData, options: SessionOptions): snmp.Session {

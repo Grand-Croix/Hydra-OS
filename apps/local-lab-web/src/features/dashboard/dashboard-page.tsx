@@ -9,7 +9,7 @@ import { FLEET_HEALTH_UI, healthUi } from '@/components/status/health-ui';
 import { InitDagStrip } from '@/components/status/init-dag';
 import { StatusDot } from '@/components/status/status-card';
 import { SummaryRow } from '@/components/status/summary-row';
-import { initFocusTask, type FleetStatus, type InitTask, type Run, type Status } from '@/contract';
+import { dormantSuffix, initFocusTask, type FleetStatus, type InitTask, type Run, type Status } from '@/contract';
 import { ErrorBanner, errText } from '@/features/datastore/shared/error-banner';
 import { tsr } from '@/lib/api';
 import { fmtAgo } from '@/lib/format';
@@ -100,6 +100,8 @@ const FLEET_HEALTH_DETAIL_REDUNDANT: ReadonlySet<FleetStatus['health']> = new Se
 function FleetHealthLine({ fleetHealth }: { fleetHealth: FleetStatus }) {
   const ui = FLEET_HEALTH_UI[fleetHealth.health];
   const failed = fleetHealth.health === 'failed';
+  // the detail line carries the dormant count itself, so the ratio shows it only while the detail is hidden
+  const detailShown = !FLEET_HEALTH_DETAIL_REDUNDANT.has(fleetHealth.health);
   return (
     <div className="mb-2">
       <div className="flex items-center gap-2 text-[11px]">
@@ -107,10 +109,11 @@ function FleetHealthLine({ fleetHealth }: { fleetHealth: FleetStatus }) {
         <span className={ui.text}>{ui.note}</span>
         <span className="text-text-dim shrink-0">
           {fleetHealth.machinesRunning}/{fleetHealth.machinesExpected} VMs on
+          {detailShown ? '' : dormantSuffix(fleetHealth)}
         </span>
         <AccelChip fleet={fleetHealth} />
       </div>
-      {!FLEET_HEALTH_DETAIL_REDUNDANT.has(fleetHealth.health) && (
+      {detailShown && (
         <div
           className={`mt-0.5 truncate text-[11px] ${failed ? 'text-status-offline/90' : 'text-text-dim'}`}
           title={fleetHealth.detail}

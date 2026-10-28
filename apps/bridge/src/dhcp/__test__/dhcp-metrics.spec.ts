@@ -13,6 +13,7 @@ import { DhcpServerService } from '../dhcp-manager.service.js';
 import { DHCPDISCOVER, DHCPREQUEST, encodeIp, OPT_REQUESTED_IP, OPT_SERVER_ID } from '../dhcp-options.js';
 import { DhcpEngine } from '../dhcp-server.js';
 import { InMemoryLeaseStore } from '../lease-store/in-memory-lease-store.js';
+import { BOOTREQUEST, buildReply } from '../protocol.js';
 import { Subnet, type SubnetConfig } from '../subnet.js';
 import {
   iface,
@@ -225,6 +226,49 @@ describe('DhcpServerService rebuild + gauge telemetry', () => {
     ]);
     expect(await telemetryFake.collect(LEASES_ACTIVE)).toEqual([]);
     expect(await telemetryFake.collect(POOL_SIZE)).toEqual([]);
+
+    service.stop('job-1');
+    await expect(start).resolves.toBeUndefined();
+  });
+
+  it('counts a packet the hot standby drops as dropped_standby and never hands it to the engine', async () => {
+    vi.useFakeTimers();
+    telemetryFake.reset();
+    const interfaces = [iface('eth0', '10.0.1.5')];
+    const sockets: ReturnType<typeof makeFakeSocket>[] = [];
+    const service = new DhcpServerService({
+      config: makeRuntimeConfig(),
+      resolvePrimary: resolverFrom(interfaces),
+      resolveInterfaces: () => selfInterfaces({ clientFacingOnly: false }, () => interfaces),
+      isLeader: () => false,
+      createSocket: () => {
+        const socket = makeFakeSocket();
+        sockets.push(socket);
+        return socket as unknown as dgram.Socket;
+      },
+      createReplySocket: () => makeFakeSocket() as unknown as dgram.Socket,
+      createPacketSocket: () => ({ kind: 'addon-unavailable' as const, reason: 'test' }),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      leaseStore: new InMemoryLeaseStore(),
+      readAtoms: vi.fn().mockResolvedValue(new Map([['prefix-1', makeAtom()]])),
+    });
+
+    const start = service.start('job-1');
+    await flush();
+
+    const onMessage = sockets[0]?.on.mock.calls.find(([event]) => event === 'message')?.[1];
+    expect(onMessage).toBeTypeOf('function');
+    const wire = buildReply(request(DHCPDISCOVER), {
+      messageType: DHCPDISCOVER,
+      yiaddr: '0.0.0.0',
+      serverId: '10.0.1.1',
+      options: [],
+    });
+    wire[0] = BOOTREQUEST;
+    onMessage(wire, { address: '10.0.1.100', port: 68, family: 'IPv4', size: wire.length });
+
+    expect(telemetryFake.counters[MESSAGES]).toEqual([{ value: 1, attrs: { type: 'dropped_standby' } }]);
+    expect(sockets.every((socket) => socket.send.mock.calls.length === 0)).toBe(true);
 
     service.stop('job-1');
     await expect(start).resolves.toBeUndefined();

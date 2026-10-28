@@ -1,0 +1,51 @@
+model SparePart {
+  id String @id @default(uuid())
+
+  zoneId String
+  zone   Zone   @relation(fields: [zoneId], references: [id])
+
+  name           String
+  manufacturerId String?
+  manufacturer   Manufacturer? @relation(fields: [manufacturerId], references: [id])
+
+  // Backed by the SparePart_quantity_non_negative CHECK in the migration.
+  quantity Int     @default(0)
+  notes    String?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  // Soft delete keeps the adjustment history reachable.
+  deletedAt DateTime?
+
+  adjustments SparePartAdjustment[]
+
+  @@index([zoneId, deletedAt])
+  @@index([manufacturerId])
+}
+
+// Append-only: one row per write to the parent SparePart, so its running total is reconstructable.
+model SparePartAdjustment {
+  id          String    @id @default(uuid())
+  sparePartId String
+  // Restrict rejects an accidental hard delete instead of wiping the audit trail.
+  sparePart   SparePart @relation(fields: [sparePartId], references: [id], onDelete: Restrict)
+
+  changeType     SparePartChangeType
+  quantityBefore Int
+  quantityAfter  Int
+  reason         String
+  createdAt      DateTime            @default(now())
+  createdBy      String // admin user id
+
+  @@index([sparePartId, createdAt])
+  // Zone history sorts across parts, which the composite index above cannot serve.
+  @@index([createdAt])
+}
+
+enum SparePartChangeType {
+  Created
+  Increased
+  Decreased
+  DetailsUpdated
+  Removed
+}

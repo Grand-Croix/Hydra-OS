@@ -147,5 +147,6 @@ function adaptTftpContextServerToSession(context: TftpContextServer): TftpSessio
     cycle: () => context.cycle(),
     checkTimeout: (now) => context.checkTimeout(now),
     end: () => context.end(),
+    toString: () => context.toString(),
   };
 }

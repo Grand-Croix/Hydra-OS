@@ -13,7 +13,7 @@ import { ipxeChainBaseUrl } from '../common/ipxe-chain-url';
 import type { StackOp } from '../contract';
 import { FleetResetService } from '../fleet/fleet-reset.service';
 import { FleetStatusService } from '../fleet/fleet-status.service';
-import { FleetTopologyService } from '../fleet/fleet-topology.service';
+import { ADDABLE_NODE_KINDS, FleetTopologyService, type AddableNodeSeed } from '../fleet/fleet-topology.service';
 import { UplinkPrefixService } from '../fleet/uplink-prefix.service';
 import { resolvePgUrl } from '../ports';
 import { runBacklog, RunnerService, type RunState } from '../runner/runner.service';
@@ -475,34 +475,33 @@ export class StackService implements OnApplicationBootstrap {
     }
   }
 
-  private async fleetAddCommissioning(run: RunState): Promise<number | null> {
-    this.runner.emit(run, '\n[commissioning] adding commissioning-candidate nodes to the fleet config\n\n');
+  private async fleetAddNodes(run: RunState, seed: AddableNodeSeed): Promise<number | null> {
+    const kind = ADDABLE_NODE_KINDS[seed];
+    const tag = `[${kind.label}]`;
+    this.runner.emit(run, `\n${tag} adding ${kind.label} nodes to the fleet config\n\n`);
     // fleetApply refuses while a plane flip is pending; guard here too so the operator gets an
-    // commissioning-context message instead of a mid-stream '[fleet] apply blocked' from the delegate.
+    // in-context message instead of a mid-stream '[fleet] apply blocked' from the delegate.
     if (this.fleet.planesChangePending()) {
       this.runner.emit(
         run,
-        '[commissioning] blocked: a fleet plane change is pending — apply it via Fleet → Apply (fleet-planes-apply) first, then add commissioning nodes\n',
+        `${tag} blocked: a fleet plane change is pending — apply it via Fleet → Apply (fleet-planes-apply) first, then add ${kind.label} nodes\n`,
       );
       return 1;
     }
     let saved: { added: string[]; existing: number };
     try {
-      saved = await this.fleet.addCommissioningNodesConfig(2);
+      saved = await this.fleet.addSeededNodesConfig(seed, 2);
     } catch (e) {
-      this.runner.emit(run, `[commissioning] could not update the fleet config: ${getErrorMessage(e)}\n`);
+      this.runner.emit(run, `${tag} could not update the fleet config: ${getErrorMessage(e)}\n`);
       return 1;
     }
     if (saved.added.length === 0) {
       this.runner.emit(
         run,
-        `[commissioning] fleet already has ${saved.existing} commissioning node(s) — nothing to add; applying to reconcile\n`,
+        `${tag} fleet already has ${saved.existing} ${kind.label} node(s) — nothing to add; applying to reconcile\n`,
       );
     } else {
-      this.runner.emit(
-        run,
-        `[commissioning] added ${saved.added.join(', ')} (seed_as_server=false) — applying to seed + boot them\n`,
-      );
+      this.runner.emit(run, `${tag} added ${saved.added.join(', ')} (seed=${seed}) — applying to ${kind.outcome}\n`);
     }
     return this.fleetApply(run, false);
   }
@@ -1187,7 +1186,8 @@ export class StackService implements OnApplicationBootstrap {
     if (id === 'fleet-rebuild') return this.fleetRebuild(run).then(done);
     if (id === 'fleet-apply') return this.fleetApply(run, allowDataLoss).then(done);
     if (id === 'fleet-planes-apply') return this.fleetPlanesApply(run, force).then(done);
-    if (id === 'fleet-add-commissioning') return this.fleetAddCommissioning(run).then(done);
+    if (id === 'fleet-add-commissioning') return this.fleetAddNodes(run, 'commissioning').then(done);
+    if (id === 'fleet-add-discoverable') return this.fleetAddNodes(run, 'none').then(done);
     if (id === 'baremetal-uplink-prefix')
       return this.uplinkPrefix.configure(run, (text) => this.runner.emit(run, text)).then(done);
     this.runner.finalize(run, 1);

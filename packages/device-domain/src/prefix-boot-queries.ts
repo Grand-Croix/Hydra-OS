@@ -1,5 +1,5 @@
 import { type DhcpMode, type IpxeBuildTarget, type PrefixDhcpConfig, PrefixDhcpConfigSchema } from '@repo/api-client';
-import { Prisma, type PrismaClient } from '@repo/database';
+import { type IpamRole, Prisma, type PrismaClient } from '@repo/database';
 import { mergeProxyAllowlist } from '@repo/utils';
 
 export type BootQueryClient = Pick<PrismaClient, '$queryRaw'>;
@@ -163,7 +163,16 @@ export async function findBootPrefixForDevice(
   const contained = containing[0];
   if (contained) return { id: contained.id, selection: 'containing' };
 
-  const primary = await client.$queryRaw<Array<{ id: string }>>`
+  const primary = await findPrimaryBootPrefix(client, { zoneId, organizationId });
+  return primary === null ? null : { id: primary.id, selection: 'primary' };
+}
+
+/** The zone's PRIMARY prefix, the one a machine with no data address is expected to PXE-boot on. */
+export async function findPrimaryBootPrefix(
+  client: BootQueryClient,
+  { zoneId, organizationId }: { zoneId: string; organizationId?: string },
+): Promise<{ id: string } | null> {
+  const rows = await client.$queryRaw<Array<{ id: string }>>`
     SELECT p.id
     FROM "Prefix" p
     WHERE p."deletedAt" IS NULL
@@ -173,6 +182,54 @@ export async function findBootPrefixForDevice(
     ORDER BY p."createdAt" ASC
     LIMIT 1
   `;
-  const first = primary[0];
-  return first ? { id: first.id, selection: 'primary' } : null;
+  return rows[0] ?? null;
+}
+
+export interface ZoneServingPrefix {
+  id: string;
+  cidr: string;
+  role: IpamRole | null;
+  config: PrefixDhcpConfig;
+}
+
+type ZoneServingPrefixRow = DhcpConfigRow & { id: string; cidr: string; role: IpamRole | null };
+
+/** The zone's prefixes a network boot can land on: every PRIMARY prefix plus every prefix with a DHCP mode other than OFF. */
+export async function listZoneServingPrefixes(
+  client: BootQueryClient,
+  { zoneId, organizationId }: { zoneId: string; organizationId?: string },
+): Promise<ZoneServingPrefix[]> {
+  const rows = await client.$queryRaw<ZoneServingPrefixRow[]>`
+    SELECT p.id, p.prefix::text AS cidr, p.role, ${DHCP_CONFIG_COLUMNS}
+    FROM "Prefix" p
+    WHERE p."deletedAt" IS NULL
+      ${organizationFence('p."organizationId"', organizationId)}
+      AND p."zoneId" = ${zoneId}
+      AND (p.role = 'PRIMARY'::"IpamRole" OR (p."dhcpMode" IS NOT NULL AND p."dhcpMode" <> 'OFF'::"DhcpMode"))
+    ORDER BY (p.role = 'PRIMARY'::"IpamRole") DESC, p.prefix ASC
+  `;
+  return rows.map((row) => ({ id: row.id, cidr: row.cidr, role: row.role, config: toDhcpConfig(row) }));
+}
+
+export interface PrefixGateway {
+  address: string;
+  routingPriority: number | null;
+}
+
+/** The gateway row the netplan renders as the default route; null is the fact PXE-117 reports. */
+export async function readPrefixGateway(
+  client: BootQueryClient,
+  { prefixId, organizationId }: { prefixId: string; organizationId?: string },
+): Promise<PrefixGateway | null> {
+  const rows = await client.$queryRaw<PrefixGateway[]>`
+    SELECT host(ip.address) AS address, g."routingPriority"
+    FROM "Gateway" g
+    JOIN "Prefix" p ON p.id = g."prefixId" AND p."deletedAt" IS NULL
+    JOIN "IpAddress" ip ON ip.id = g."gatewayIpId" AND ip."deletedAt" IS NULL
+    WHERE g."prefixId" = ${prefixId}
+      ${organizationFence('p."organizationId"', organizationId)}
+    ORDER BY g."routingPriority" ASC NULLS LAST
+    LIMIT 1
+  `;
+  return rows[0] ?? null;
 }

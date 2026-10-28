@@ -1,20 +1,134 @@
-import { PXE_OUTCOMES } from '@repo/utils';
+import {
+  DISCOVERY_FLAVOR_REASONS,
+  DISCOVERY_FLAVORS,
+  isPxeOutcome,
+  KERNEL_NETWORK_MODES,
+  TRAIL_PXE_OUTCOMES,
+  type TrailPxeOutcome,
+  UNRECOGNIZED_PXE_OUTCOME,
+} from '@repo/utils';
 import { z } from 'zod';
+import { DhcpModeSchema } from './ipam';
 
 export const PxeOutcomeSchema = z
-  .enum(PXE_OUTCOMES)
-  .describe('Last proxy-DHCP decision the bridge recorded for the PXE MAC');
-export type PxeOutcome = z.infer<typeof PxeOutcomeSchema>;
+  .enum(TRAIL_PXE_OUTCOMES)
+  .describe(
+    "Last DHCP decision the bridge recorded for the PXE MAC; 'unrecognized' when it wrote a value this hub does not know",
+  );
+export type { TrailPxeOutcome };
 
 export const PxeDecisionHashSchema = z.object({
-  outcome: PxeOutcomeSchema,
+  // a newer bridge's outcome must read as unrecognized, never as a request that did not happen
+  outcome: z
+    .string()
+    .transform((value): TrailPxeOutcome => (isPxeOutcome(value) ? value : UNRECOGNIZED_PXE_OUTCOME))
+    .describe('The decision as the bridge wrote it, mapped to unrecognized when this hub does not know it'),
   at: z.string().regex(/^\d+$/).describe('Epoch milliseconds as a string, the form the bridge HSETs'),
+  mode: DhcpModeSchema.exclude(['OFF'])
+    .optional()
+    .describe('DHCP mode of the subnet that decided; absent from a bridge that predates the field'),
 });
 
 export const ChainHitValueSchema = z.object({
   atMs: z.number().int().nonnegative().describe('Epoch milliseconds when the machine fetched the iPXE chain script'),
   deviceId: z.string().nullable().describe('Device the bridge matched the MAC to; null when it knew none'),
+  flavor: z
+    .enum(DISCOVERY_FLAVORS)
+    .optional()
+    .describe('Discovery image flavor the chain script booted; absent from a bridge that predates the handoff record'),
+  flavorReason: z
+    .enum(DISCOVERY_FLAVOR_REASONS)
+    .optional()
+    .describe(
+      "Why that flavor: the live OS setting that chose it ('server', 'commission', 'zone', 'platform' or 'default'), 'placeholder' for a device the bridge did not know, 'single-flavor' when the bridge syncs one image, 'enrich-override' for an enrich boot; 'tag' and 'zone-tag' come from a bridge that predates live OS",
+    ),
+  kernelNetwork: z
+    .enum(KERNEL_NETWORK_MODES)
+    .optional()
+    .describe(
+      "How the kernel command line configured the network: 'static' from IPAM, 'dhcp-fallback' when the prefix had no gateway, 'dhcp' when the prefix serves DHCP",
+    ),
+  kernelIp: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Address the kernel command line assigned; null when the kernel used DHCP'),
+  casperParams: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe('Count of casper network parameters the chain script passed'),
+  jobId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Lifecycle job the chain script was rendered for; null when the boot was not job-driven'),
 });
+
+const markerAtMs = z.number().int().nonnegative();
+const markerAtMsNullable = markerAtMs.nullable();
+
+export const IpxeGiveUpValueSchema = z.object({
+  atMs: markerAtMs.describe('Epoch milliseconds when iPXE stopped retrying the chain fetch'),
+  attempts: z.number().int().nonnegative().describe('Chain fetch attempts iPXE reported before giving up'),
+});
+
+export const DiscoveryFetchValueSchema = z.object({
+  atMs: markerAtMs.describe('Epoch milliseconds of the first kernel or initrd download for the MAC'),
+  file: z.string().describe('The boot file that download asked for'),
+});
+
+/** The ISO and live-contact markers carry only a time. */
+export const MarkerAtValueSchema = z.object({
+  atMs: markerAtMs.describe('Epoch milliseconds when the bridge recorded the event'),
+});
+
+export const BootHandoffSchema = z.object({
+  flavor: z
+    .enum(DISCOVERY_FLAVORS)
+    .nullable()
+    .describe('Discovery image flavor the chain script booted; null until the chain marker carries it'),
+  flavorReason: z
+    .enum(DISCOVERY_FLAVOR_REASONS)
+    .nullable()
+    .describe('Why that flavor was chosen; null until the chain marker carries it'),
+  kernelNetwork: z
+    .enum(KERNEL_NETWORK_MODES)
+    .nullable()
+    .describe("How the kernel command line configured the network; 'dhcp-fallback' names a prefix with no gateway"),
+  kernelIp: z
+    .string()
+    .nullable()
+    .describe(
+      'Address the kernel command line assigned; null when the kernel used DHCP or the marker predates the field',
+    ),
+  imagesFetchedAt: markerAtMsNullable.describe(
+    'Epoch milliseconds of the first kernel or initrd download for the PXE MAC; null when none in 24 hours',
+  ),
+  isoFetchedAt: markerAtMsNullable.describe(
+    'Epoch milliseconds of the first discovery ISO download for the device; null when none in 24 hours',
+  ),
+  liveContactAt: markerAtMsNullable.describe(
+    'Epoch milliseconds when the live OS first reached the bridge from the kernel address; null when never',
+  ),
+  chainGaveUpAt: markerAtMsNullable.describe(
+    'Epoch milliseconds when iPXE gave up fetching the chain script; null when it never gave up',
+  ),
+});
+export type BootHandoff = z.infer<typeof BootHandoffSchema>;
+
+/** The handoff of a trail that recorded nothing past the chain, or could not be read. */
+export const EMPTY_BOOT_HANDOFF: BootHandoff = {
+  flavor: null,
+  flavorReason: null,
+  kernelNetwork: null,
+  kernelIp: null,
+  imagesFetchedAt: null,
+  isoFetchedAt: null,
+  liveContactAt: null,
+  chainGaveUpAt: null,
+};
 
 export const BootTrailSchema = z.object({
   pxe: z
@@ -38,7 +152,12 @@ export const BootTrailSchema = z.object({
   readError: z
     .string()
     .nullable()
-    .describe('Set when Redis could not be read; chainReached and pxe are then unknown, not false'),
+    .describe(
+      'Set when Redis could not be read or the PXE decision hash did not parse; chainReached and pxe are then unknown, not false',
+    ),
+  handoff: BootHandoffSchema.describe(
+    'What the bridge recorded after the chain fetch; every field is null when the marker is absent or unreadable',
+  ),
 });
 export type BootTrail = z.infer<typeof BootTrailSchema>;
 

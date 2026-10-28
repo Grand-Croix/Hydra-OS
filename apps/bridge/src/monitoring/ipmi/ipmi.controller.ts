@@ -3,6 +3,7 @@ import { Body, Controller, HttpStatus, Inject, Post, Res } from '@nestjs/common'
 import { JobIdService } from '../../common/job-id.service';
 import { logDebug, logError } from '../../logger/logger.service';
 import { resolveMetricsTarget } from '../common/device-credential-resolver.service';
+import { getMonitoringTierTracker } from '../common/monitoring-tier';
 import {
   ipmiBatchMetricsRequestSchema,
   ipmiBatchMetricsResponseSchema,
@@ -44,6 +45,7 @@ export class MonitoringIpmiController {
   @Post('metrics')
   async ipmiMetrics(@Body() body: unknown, @Res() reply: ReplyLike): Promise<void> {
     const jobId = this.jobIdService.current();
+    let deviceId: string | null = null;
 
     try {
       const parsed = ipmiMetricsRequestSchema.safeParse(body ?? {});
@@ -53,6 +55,7 @@ export class MonitoringIpmiController {
         return;
       }
       const req = parsed.data;
+      deviceId = req.device_id ?? null;
 
       const resolved = await resolveMetricsTarget({
         deviceId: req.device_id ?? null,
@@ -89,8 +92,12 @@ export class MonitoringIpmiController {
       }
       const resp = respParsed.data;
       const status = resp.result === 'success' ? HttpStatus.OK : HttpStatus.BAD_REQUEST;
+      if (deviceId !== null) {
+        getMonitoringTierTracker().record(deviceId, resp.result === 'success' ? 'success' : 'unreachable', Date.now());
+      }
       await reply.status(status).send(excludeNone(resp as unknown as Record<string, unknown>));
     } catch (error) {
+      if (deviceId !== null) getMonitoringTierTracker().record(deviceId, 'unreachable', Date.now());
       if (error instanceof IPMIMonitoringError) {
         await logError(`IPMI monitoring service error: ${error.message}`, { jobId, appClassName: APP_CLASS_NAME });
         await reply.status(HttpStatus.BAD_REQUEST).send(errorBody(error.message));

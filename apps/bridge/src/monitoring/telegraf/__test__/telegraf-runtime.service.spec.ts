@@ -6,7 +6,6 @@ import {
   readTelegrafRuntimeConfigFromEnv,
   TelegrafRuntimeService,
   type TelegrafBmcCredentialsLookupLike,
-  type TelegrafConfigWriterLike,
   type TelegrafPartitionerLike,
   type TelegrafRuntimeConfig,
 } from '../telegraf-runtime.service';
@@ -32,6 +31,14 @@ function defaultConfig(): TelegrafRuntimeConfig {
       bridgeApiUrl: 'http://127.0.0.1:80',
       pollInterval: '30s',
       timeout: '10s',
+      intervals: {
+        icmp: '60s',
+        chassis_status: '120s',
+        sensors: '300s',
+        health: '600s',
+        inventory: '3600s',
+        pdu_snmp: '300s',
+      },
     },
     debounceSeconds: 30,
     pollIntervalSeconds: 10,
@@ -39,21 +46,11 @@ function defaultConfig(): TelegrafRuntimeConfig {
 }
 
 describe('TelegrafRuntimeService', () => {
-  it('installs partitioner, logs start, then runs partitioner and writer in parallel', async () => {
-    const events: string[] = [];
+  it('installs the partitioner, logs start, and runs it', async () => {
     const partStart = makeDeferred();
-    const writerStart = makeDeferred();
     const partitioner: TelegrafPartitionerLike = {
       start: vi.fn().mockImplementation(async () => {
-        events.push('partitioner.start');
         await partStart.promise;
-      }),
-      stop: vi.fn().mockResolvedValue(undefined),
-    };
-    const writer: TelegrafConfigWriterLike = {
-      start: vi.fn().mockImplementation(async () => {
-        events.push('writer.start');
-        await writerStart.promise;
       }),
       stop: vi.fn().mockResolvedValue(undefined),
     };
@@ -70,7 +67,6 @@ describe('TelegrafRuntimeService', () => {
 
     const service = new TelegrafRuntimeService(
       partitioner,
-      writer,
       credsLookup,
       defaultConfig(),
       'job-1',
@@ -87,10 +83,8 @@ describe('TelegrafRuntimeService', () => {
       jobId: 'job-1',
     });
     expect(partitioner.start).toHaveBeenCalled();
-    expect(writer.start).toHaveBeenCalled();
 
     partStart.resolve();
-    writerStart.resolve();
     await service.onApplicationShutdown();
 
     expect(credsLookup.close).toHaveBeenCalledTimes(1);
@@ -98,17 +92,10 @@ describe('TelegrafRuntimeService', () => {
 
   it('closes creds lookup once on combined error+shutdown path', async () => {
     const partStart = makeDeferred();
-    const writerStart = makeDeferred();
     const partitioner: TelegrafPartitionerLike = {
       start: vi.fn().mockImplementation(async () => {
         await partStart.promise;
-      }),
-      stop: vi.fn().mockResolvedValue(undefined),
-    };
-    const writer: TelegrafConfigWriterLike = {
-      start: vi.fn().mockImplementation(async () => {
-        await writerStart.promise;
-        throw new Error('writer boom');
+        throw new Error('partitioner boom');
       }),
       stop: vi.fn().mockResolvedValue(undefined),
     };
@@ -116,14 +103,13 @@ describe('TelegrafRuntimeService', () => {
       close: vi.fn().mockResolvedValue(undefined),
     };
 
-    const service = new TelegrafRuntimeService(partitioner, writer, credsLookup, defaultConfig());
+    const service = new TelegrafRuntimeService(partitioner, credsLookup, defaultConfig());
 
     await service.onApplicationBootstrap();
-    writerStart.resolve();
+    partStart.resolve();
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
 
-    partStart.resolve();
     await service.onApplicationShutdown();
 
     expect(credsLookup.close).toHaveBeenCalledTimes(1);
@@ -134,13 +120,9 @@ describe('TelegrafRuntimeService', () => {
       start: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn().mockResolvedValue(undefined),
     };
-    const writer: TelegrafConfigWriterLike = {
-      start: vi.fn().mockResolvedValue(undefined),
-      stop: vi.fn().mockResolvedValue(undefined),
-    };
     const credsLookup: TelegrafBmcCredentialsLookupLike = {};
 
-    const service = new TelegrafRuntimeService(partitioner, writer, credsLookup, defaultConfig());
+    const service = new TelegrafRuntimeService(partitioner, credsLookup, defaultConfig());
 
     await service.onApplicationBootstrap();
     await service.onApplicationShutdown();
@@ -183,6 +165,31 @@ describe('readTelegrafRuntimeConfigFromEnv', () => {
     expect(cfg.renderConfig.timeout).toBe('10s');
     expect(cfg.debounceSeconds).toBe(30);
     expect(cfg.pollIntervalSeconds).toBe(10);
+  });
+
+  it('defaults each interval tier and appends the telegraf duration suffix', () => {
+    const cfg = readTelegrafRuntimeConfigFromEnv({});
+    expect(cfg.renderConfig.intervals).toEqual({
+      icmp: '60s',
+      chassis_status: '120s',
+      sensors: '300s',
+      health: '600s',
+      inventory: '3600s',
+      pdu_snmp: '300s',
+    });
+  });
+
+  it('overrides a single tier from TELEGRAF_INTERVAL_<TIER> integer seconds', () => {
+    const cfg = readTelegrafRuntimeConfigFromEnv({ TELEGRAF_INTERVAL_SENSORS: '900', TELEGRAF_INTERVAL_ICMP: '30' });
+    expect(cfg.renderConfig.intervals.sensors).toBe('900s');
+    expect(cfg.renderConfig.intervals.icmp).toBe('30s');
+    expect(cfg.renderConfig.intervals.health).toBe('600s');
+  });
+
+  it('rejects a non-integer interval', () => {
+    expect(() => readTelegrafRuntimeConfigFromEnv({ TELEGRAF_INTERVAL_SENSORS: '5m' })).toThrow(
+      /TELEGRAF_INTERVAL_SENSORS/,
+    );
   });
 
   it('reads from env overrides', () => {

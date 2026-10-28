@@ -36,7 +36,23 @@ vi.mock('@repo/ui/components/select', () => ({
   SelectTrigger: () => null,
 }));
 
-import { NO_SOL_LOG_MESSAGE } from '@repo/domain-ui/components/sol-log-viewer';
+vi.mock('@repo/domain-ui/components/serial-terminal', () => ({
+  SerialTerminal: ({
+    entries,
+    ariaLabel,
+  }: {
+    entries: ReadonlyArray<{ id: string; message: string }>;
+    ariaLabel: string;
+  }) => (
+    <div role="log" aria-label={ariaLabel}>
+      {entries.map((entry) => (
+        <div key={entry.id}>{entry.message}</div>
+      ))}
+    </div>
+  ),
+}));
+
+import { NO_SOL_LOG_MESSAGE } from '@repo/domain-ui/components/serial-console';
 import { DeploymentSerialLogCard } from './deployment-serial-log-card';
 
 function response(lines: string[], complete = false): GetLogsResult {

@@ -1,13 +1,18 @@
+import {
+  GrpcConnectionManager,
+  initAgentTelemetry,
+  refreshHostsFile,
+  shutdownAgentTelemetry,
+} from '@repo/agent-runtime';
 import { runCollectCli } from './cli/collect';
 import { loadConfig } from './config';
-import { GrpcConnectionManager } from './connection/grpc-manager';
+import { deviceOperations } from './dispatch/registry';
 import { startLockscreen } from './lockscreen/index';
 import { makeLogger, setLevel } from './logger';
 import { registerCoreOperations } from './operations/index';
-import { cancelPhoneHomeRetry } from './phone-home';
+import { cancelPhoneHomeRetry, firePhoneHomeOverGrpc } from './phone-home';
 import { registerAgentPlugins } from './plugin-host/register-plugins';
 import agentPluginsConfig from './plugins.config';
-import { initAgentTelemetry, shutdownAgentTelemetry } from './telemetry/init';
 import { AGENT_VERSION } from './version';
 const logger = makeLogger('startup');
 
@@ -57,9 +62,20 @@ async function main(): Promise<void> {
 
   await registerAgentPlugins(agentPluginsConfig);
 
-  const manager = new GrpcConnectionManager(config);
+  const manager = new GrpcConnectionManager(config, {
+    agentVersion: AGENT_VERSION,
+    registry: deviceOperations,
+    onSessionAccepted: (liveClient) => {
+      void firePhoneHomeOverGrpc(liveClient, config);
+    },
+    onHostsEntries: (hostsEntries) => {
+      void refreshHostsFile(hostsEntries);
+    },
+  });
   initAgentTelemetry({
     enabled: config.telemetry.traces_enabled,
+    serviceName: 'brokkr-agent',
+    serviceVersion: AGENT_VERSION,
     deviceId: config.device_id,
     zoneId: config.zone_id,
     sender: manager.traceSender,

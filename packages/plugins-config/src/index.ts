@@ -4,8 +4,16 @@ import { Logger, type Provider } from '@nestjs/common';
 import { createRequire } from 'node:module';
 import type { z } from 'zod';
 
-// Must precede the loadOptionalPluginEntries() module-eval call below — a later `const` would hit the TDZ and throw on import.
-const MODULE_ABSENT_CODES = new Set(['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND']);
+import { appendUnclaimedLocalPlugins } from './assemble-plugins.js';
+import { errnoCode, MODULE_ABSENT_CODES } from './module-errors.js';
+
+// webvm-terminal is a static import, so it never passes through loadOptionalManifest.
+const explicitPluginPackages = new Set<string>(['@hydrahost/plugin-webvm-terminal']);
+let activeClaimedPackages = explicitPluginPackages;
+
+function claimRegistryPackage(specifier: string): void {
+  activeClaimedPackages.add(specifier);
+}
 
 type RequireFn = (specifier: string) => unknown;
 
@@ -63,6 +71,13 @@ const pylonEnvironment = process.env.HH_ENV ?? 'dev';
 const pylonOpsContactEmail =
   process.env.PYLON_OPS_CONTACT_EMAIL || process.env.HYDRAHOST_OPS_CONTACT_EMAIL || 'ops@example.com';
 const pylonBrokkrHostTemplate = process.env.PYLON_BROKKR_HOST_TEMPLATE ?? 'brokkr.{env}.example.com';
+// Undefined leaves the plugin config schema's own default; set PYLON_ADMIN_HOST_TEMPLATE to override.
+const pylonAdminHostTemplate = process.env.PYLON_ADMIN_HOST_TEMPLATE?.trim() || undefined;
+const pylonBaseUrl = process.env.PYLON_BASE_URL ?? 'https://api.usepylon.com';
+// Comma-separated; undefined leaves the plugin config schema's own default set. Empty string disables all classes.
+const pylonAutoTicketClasses = process.env.PYLON_AUTO_TICKET_CLASSES?.split(',')
+  .map((c) => c.trim())
+  .filter((c) => c !== '');
 
 // Commerce enables on credentials alone: both the origin and the platform API key must be set.
 const commerceApiBaseUrl = process.env.COMMERCE_API_BASE_URL ?? '';
@@ -75,9 +90,64 @@ const clickhouseUser = process.env.CLICKHOUSE_USER ?? '';
 const clickhousePassword = process.env.CLICKHOUSE_PASSWORD ?? '';
 const clickhouseConfigured = clickhouseHost !== '' && clickhouseUser !== '' && clickhousePassword !== '';
 
+const netbirdApiToken = process.env.NETBIRD_API_TOKEN ?? '';
+const netbirdConfigured = netbirdApiToken !== '';
+
+const redisCloudApiKey = process.env.REDISCLOUD_API_KEY ?? '';
+const redisCloudApiSecret = process.env.REDISCLOUD_API_SECRET ?? '';
+const redisCloudSubscription = process.env.REDISCLOUD_SUBSCRIPTION_NAME ?? '';
+const redisCloudDatabase = process.env.REDISCLOUD_DATABASE_NAME ?? '';
+const redisCloudKek = process.env.REDISCLOUD_ZONE_ACL_KEK ?? '';
+const redisCloudConfigured =
+  redisCloudApiKey !== '' &&
+  redisCloudApiSecret !== '' &&
+  redisCloudSubscription !== '' &&
+  redisCloudDatabase !== '' &&
+  redisCloudKek !== '';
+
+// UFM is opt-in via UFM_PLUGIN_ENABLED, parsed like the bridge's BRIDGE_PLUGIN_UFM_ENABLED so one spelling enables
+// both hosts. The hub holds no UFM credential: only the zone's bridges talk to UFM.
+const ufmPluginEnabled = (process.env.UFM_PLUGIN_ENABLED ?? '').trim().toLowerCase() === 'true';
+
+// UFM_PKEY_RANGES is "<zone id>=0x1000-0x1fff,*=0x2000-0x2fff"; a malformed entry is kept so the schema rejects it,
+// and a zone named twice is refused rather than silently taking the last range.
+export function parseUfmPkeyRanges(raw: string | undefined): Record<string, string> {
+  const ranges: Record<string, string> = {};
+  for (const entry of (raw ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '')) {
+    const separator = entry.indexOf('=');
+    const [zone, range] =
+      separator === -1 ? ['', entry] : [entry.slice(0, separator).trim(), entry.slice(separator + 1).trim()];
+    if (zone in ranges) throw new Error(`UFM_PKEY_RANGES names zone "${zone}" twice; each zone takes one range`);
+    ranges[zone] = range;
+  }
+  return ranges;
+}
+
+const ufmPkeyRanges = parseUfmPkeyRanges(process.env.UFM_PKEY_RANGES);
+// Left to the schema default when unset; a non-number is passed through so the schema names the bad value.
+const ufmPkeyQuarantineDaysRaw = (process.env.UFM_PKEY_QUARANTINE_DAYS ?? '').trim();
+const ufmPkeyQuarantineDays = ufmPkeyQuarantineDaysRaw === '' ? undefined : Number(ufmPkeyQuarantineDaysRaw);
+
 type OptionalEntry = PluginConfigEntry<PluginManifest<z.ZodTypeAny>>;
 
-export function loadOptionalPluginEntries(requireFn: RequireFn = createRequire(import.meta.url)): OptionalEntry[] {
+export function loadOptionalPluginEntries(
+  requireFn: RequireFn = createRequire(import.meta.url),
+  claimedPackages: Set<string> = explicitPluginPackages,
+): OptionalEntry[] {
+  const previousClaimedPackages = activeClaimedPackages;
+  activeClaimedPackages = claimedPackages;
+  try {
+    return collectOptionalPluginEntries(requireFn);
+  } finally {
+    // A caller-supplied set must not stay installed as the registry's claim set.
+    activeClaimedPackages = previousClaimedPackages;
+  }
+}
+
+function collectOptionalPluginEntries(requireFn: RequireFn): OptionalEntry[] {
   const entries: OptionalEntry[] = [];
   // Slot-sharing precedence keys on the winner being present, not merely configured; each pair's
   // winner is loaded before its runner-up below, so these flags are set by the time they are read.
@@ -91,11 +161,14 @@ export function loadOptionalPluginEntries(requireFn: RequireFn = createRequire(i
       settings: {
         apiToken: pylonApiToken,
         accountId: pylonAccountId,
+        baseUrl: pylonBaseUrl,
         environment: pylonEnvironment,
         brokkrHostTemplate: pylonBrokkrHostTemplate,
+        adminHostTemplate: pylonAdminHostTemplate,
         hydraHostOrganizationId: pylonHydrahostOrgId,
         opsContactEmail: pylonOpsContactEmail,
         enableSystemTickets: pylonEnvironment === 'prod',
+        autoTicketClasses: pylonAutoTicketClasses,
       },
     });
   });
@@ -111,6 +184,9 @@ export function loadOptionalPluginEntries(requireFn: RequireFn = createRequire(i
         adminOrganizationId: process.env.BROKKR_ADMIN_ORG_ID ?? '',
       },
     });
+  });
+  loadOptionalManifest(requireFn, '@hydrahost/plugin-legacy-phone-home', 'legacyPhoneHomeManifest', (plugin) => {
+    entries.push({ plugin, enabled: true, settings: {} });
   });
   // Operator lifecycle API: always enabled when present — access is gated by the plugin's own guard
   // (instance-operator designation OR the admin org below), not by this flag.
@@ -192,6 +268,9 @@ export function loadOptionalPluginEntries(requireFn: RequireFn = createRequire(i
   });
   // Managed edition: known-account inventory self-serve gate (and other proprietary providers).
   // BOSS-only: instance-operator panel and provision.authorize gate.
+  claimRegistryPackage('@hydrahost/managed-edition');
+  claimRegistryPackage('@hydrahost/plugin-operator-hub');
+  // Both stay claimed so a local entry cannot replace the package this branch skips.
   if (isManagedEditionActive(requireFn)) {
     loadOptionalManifest(requireFn, '@hydrahost/managed-edition', 'managedEditionManifest', (plugin) => {
       entries.push({ plugin, enabled: true, settings: {} });
@@ -209,6 +288,48 @@ export function loadOptionalPluginEntries(requireFn: RequireFn = createRequire(i
         apiBaseUrl: commerceApiBaseUrl,
         apiKey: commerceApiKey,
         ...(commerceWebBaseUrl !== undefined ? { webBaseUrl: commerceWebBaseUrl } : {}),
+      },
+    });
+  });
+  // NetBird is auto-enabled from NETBIRD_API_TOKEN; disabled short-circuits
+  // configSchema so the remaining empty settings don't throw where env is unset.
+  loadOptionalManifest(requireFn, '@hydrahost/plugin-netbird-zone-access', 'netbirdZoneAccessManifest', (plugin) => {
+    entries.push({
+      plugin,
+      enabled: netbirdConfigured,
+      settings: {
+        apiBaseUrl: process.env.NETBIRD_API_URL || 'https://api.netbird.io',
+        apiToken: netbirdApiToken,
+        sharedGroupBridges: process.env.NETBIRD_GROUP_BRIDGES || 'Brokkr Bridges',
+        sharedGroupSupport: process.env.NETBIRD_GROUP_SUPPORT || 'Support Agents',
+        sharedGroupHosts: process.env.NETBIRD_GROUP_HOSTS || 'Marketplace Hosts',
+        sharedGroupHydraAdmins: process.env.NETBIRD_GROUP_HYDRA_ADMINS || 'Hydra-Admins',
+      },
+    });
+  });
+  loadOptionalManifest(requireFn, '@hydrahost/plugin-rediscloud-zone-acl', 'rediscloudZoneAclManifest', (plugin) => {
+    entries.push({
+      plugin,
+      enabled: redisCloudConfigured,
+      settings: {
+        apiKey: redisCloudApiKey,
+        apiSecret: redisCloudApiSecret,
+        apiBaseUrl: process.env.REDISCLOUD_API_BASE_URL || 'https://api.redislabs.com/v1',
+        subscriptionName: redisCloudSubscription,
+        databaseName: redisCloudDatabase,
+        kek: redisCloudKek,
+      },
+    });
+  });
+  loadOptionalManifest(requireFn, '@hydrahost/plugin-ufm', 'ufmManifest', (plugin) => {
+    entries.push({
+      plugin,
+      enabled: ufmPluginEnabled,
+      settings: {
+        hub: {
+          pkeyRanges: ufmPkeyRanges,
+          ...(ufmPkeyQuarantineDays === undefined ? {} : { pkeyQuarantineDays: ufmPkeyQuarantineDays }),
+        },
       },
     });
   });
@@ -310,7 +431,8 @@ const publicPluginsConfig = definePluginsConfig([
   },
 ]);
 
-const pluginsConfig = [...loadOptionalPluginEntries(), ...publicPluginsConfig];
+const registryEntries = [...loadOptionalPluginEntries(), ...publicPluginsConfig];
+const pluginsConfig = appendUnclaimedLocalPlugins(registryEntries, explicitPluginPackages);
 
 export default pluginsConfig;
 
@@ -357,11 +479,6 @@ export function loadManagedEditionOverrides(requireFn: RequireFn = createRequire
   }
 }
 
-function errnoCode(err: unknown): string | undefined {
-  if (typeof err !== 'object' || err === null || !('code' in err)) return undefined;
-  return typeof err.code === 'string' ? err.code : undefined;
-}
-
 function errorMessage(err: unknown): string | undefined {
   return err instanceof Error ? err.message : undefined;
 }
@@ -372,6 +489,7 @@ function loadOptionalManifest(
   manifestExport: string,
   onPresent: (plugin: PluginManifest<z.ZodTypeAny>) => void,
 ): void {
+  claimRegistryPackage(specifier);
   let mod: Record<string, unknown>;
   try {
     mod = requireFn(specifier) as Record<string, unknown>;

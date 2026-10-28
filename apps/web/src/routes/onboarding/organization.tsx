@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import type { InvitationWithOrganization } from '@repo/api-client';
+import { OrganizationNameSchema, type InvitationWithOrganization } from '@repo/api-client';
 import { useSession } from '@repo/auth/client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
@@ -31,10 +31,7 @@ export const Route = createFileRoute('/onboarding/organization')({
 });
 
 const createOrganizationSchema = z.object({
-  organizationName: z
-    .string()
-    .min(1, 'Organization name is required')
-    .max(100, 'Organization name must be less than 100 characters'),
+  organizationName: OrganizationNameSchema,
   accountType: z.enum(['demand', 'supply']),
 });
 

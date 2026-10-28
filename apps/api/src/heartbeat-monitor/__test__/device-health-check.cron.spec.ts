@@ -21,6 +21,7 @@ function buildCron(opts?: {
   enqueueRejectsFor?: string;
   resolveRejectsFor?: string;
   enabled?: string;
+  unenrolledZones?: string[];
 }) {
   const devices = opts?.devices ?? [{ id: 'dev-1', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] }];
 
@@ -32,7 +33,8 @@ function buildCron(opts?: {
       if (opts?.enqueueRejectsFor === deviceId) throw new Error('enqueue failed');
     },
   );
-  const bridgeQueueService = { enqueueSagaJob } as unknown as BridgeQueueService;
+  const isZoneEnrolled = vi.fn(async (zoneId: string) => !opts?.unenrolledZones?.includes(zoneId));
+  const bridgeQueueService = { enqueueSagaJob, isZoneEnrolled } as unknown as BridgeQueueService;
 
   const resolveFromDevice = vi.fn(async (device: { id: string }) => {
     if (opts?.resolveRejectsFor === device.id) throw new Error('no creds');
@@ -64,12 +66,12 @@ describe('DeviceHealthCheckCron.process', () => {
     expect(enqueueSagaJob).toHaveBeenCalledOnce();
   });
 
-  it('scans both role values, since canonical rows are Server and only legacy imports are Baremetal', async () => {
+  it('scans only Server-role devices', async () => {
     const { cron, findMany } = buildCron();
 
     await cron.process(JOB);
 
-    expect(findMany.mock.calls[0][0].where.role).toEqual({ in: [DeviceRole.Baremetal, DeviceRole.Server] });
+    expect(findMany.mock.calls[0][0].where.role).toEqual({ in: [DeviceRole.Server] });
   });
 
   it('throws without scanning when disabled so the tick fails instead of being silently acked', async () => {
@@ -123,5 +125,27 @@ describe('DeviceHealthCheckCron.process', () => {
     await cron.process(JOB);
 
     expect(logger.warn).toHaveBeenCalledOnce();
+  });
+
+  // Un-enrolled zones can't receive sealed transport; sweeping them would
+  // throw ZoneNotEnrolledError per device. Skip the whole zone with one warn.
+  it('skips an un-enrolled zone with a single warn and keeps sweeping enrolled zones', async () => {
+    const { cron, enqueueSagaJob, logger } = buildCron({
+      devices: [
+        { id: 'dev-1', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
+        { id: 'dev-2', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
+        { id: 'dev-3', zoneId: 'zone-2', networkType: 'STANDARD', interfaces: [] },
+      ],
+      unenrolledZones: ['zone-1'],
+    });
+
+    await cron.process(JOB);
+
+    expect(enqueueSagaJob).toHaveBeenCalledOnce();
+    expect(enqueueSagaJob.mock.calls[0][0]).toBe('zone-2');
+    expect(logger.warn).toHaveBeenCalledOnce();
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Skipping 2 devices in zone zone-1: zone not enrolled for sealed transport',
+    );
   });
 });

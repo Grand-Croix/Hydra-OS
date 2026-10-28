@@ -1,8 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CreateDeviceDiagnosticsRequest } from '@repo/api-client';
 import { DeviceTokenContext, ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
 import { serverLifecycleToSlug, statusSlugToServerLifecycle } from '@repo/device-domain';
 import { getTelemetryMeter } from '@repo/telemetry';
+import { isRecord } from '@repo/utils';
 import { JobLogWriterService } from 'src/brokkr-bridge/job-logs/job-log-writer.service';
 import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
 import { QualifyOrchestrationService } from 'src/brokkr-bridge/lifecycle/qualify-orchestration.service';
@@ -23,6 +26,7 @@ export class PhoneHomeService {
     description: 'Phone-home callbacks processed, by token context and resulting status',
   });
   private readonly lifecycleTransitions = createDeviceLifecycleTransitionsCounter();
+  private readonly hydraHostEnv: string;
 
   constructor(
     @Logger(PhoneHomeService.name) private readonly logger: LoggerService,
@@ -32,7 +36,12 @@ export class PhoneHomeService {
     private readonly lifecycleInbound: LifecycleInboundService,
     private readonly contextService: ContextService,
     private readonly jobLogWriter: JobLogWriterService,
+    private readonly configService: ConfigService,
+    @Inject(PLUGIN_EVENT_BUS)
+    private readonly eventBus: PluginEventBus,
   ) {
+    // HH_ENV is unset on self-hosted BOSS; non-'prod' skips managed failure-class emissions.
+    this.hydraHostEnv = this.configService.get<string>('HH_ENV') ?? 'local';
     // Pre-register the alerted-on series at zero: increase()/rate() can't see a series' birth, so
     // without this the first FAILED transition after a hub restart never fires the saga-failures alert.
     this.lifecycleTransitions.add(0, { to_status: ServerLifecycleStatus.FAILED, source: 'phone_home' });
@@ -44,10 +53,64 @@ export class PhoneHomeService {
       throw new NotFoundException(`Device with ID ${deviceId} not found`);
     }
 
-    return this.phoneHomeRepository.createDeviceDiagnostics(deviceId, data);
+    const created = await this.phoneHomeRepository.createDeviceDiagnostics(deviceId, data);
+
+    await this.emitDiagnosticsFailed(deviceId, device.name, created.id, created.deploymentId, data);
+
+    return created;
   }
 
-  async execute(deviceId: string) {
+  private async emitDiagnosticsFailed(
+    deviceId: string,
+    deviceName: string,
+    diagnosticsId: string,
+    deploymentId: string,
+    data: CreateDeviceDiagnosticsRequest,
+  ): Promise<void> {
+    if (this.hydraHostEnv !== 'prod') {
+      return;
+    }
+
+    const payload = data.data;
+    if (!isRecord(payload) || !Array.isArray(payload.errors) || payload.errors.length === 0) {
+      return;
+    }
+
+    try {
+      const deployment = await this.phoneHomeRepository.getDeploymentFailureContext(deploymentId);
+      if (!deployment) {
+        return;
+      }
+
+      const errors = payload.errors
+        .slice(0, 5)
+        .map((error) => (typeof error === 'string' ? error : JSON.stringify(error)).slice(0, 200));
+
+      this.eventBus.emit('device.diagnostics.failed', {
+        deviceId,
+        deviceName,
+        episodeKey: diagnosticsId,
+        type: data.type,
+        errors,
+        deployment: {
+          id: deployment.id,
+          customerOrganizationId: deployment.customerId,
+          operatingSystemName: deployment.baseLayer?.name ?? null,
+          deployer: {
+            email: deployment.deployer.email,
+            firstName: deployment.deployer.firstName,
+            lastName: deployment.deployer.lastName,
+          },
+        },
+      });
+
+      this.logger.log(`Emitted device.diagnostics.failed for device ${deviceId} (${errors.length} errors)`);
+    } catch (error) {
+      this.logger.error(`Failed to emit device.diagnostics.failed for device ${deviceId}`, getErrorMessage(error));
+    }
+  }
+
+  async execute(deviceId: string, tokenContext?: DeviceTokenContext) {
     this.logger.log(`Processing phone home for device ${deviceId}`);
 
     const device = await this.phoneHomeRepository.getDeviceByUuid(deviceId);
@@ -55,7 +118,9 @@ export class PhoneHomeService {
       throw new NotFoundException('Device not found');
     }
 
-    const updatedDeviceStatus = await this.parseDeviceStatusUpdate(device);
+    const effectiveContext = tokenContext ?? this.contextService.deviceIdentity?.context ?? null;
+
+    const updatedDeviceStatus = await this.parseDeviceStatusUpdate(device, effectiveContext);
     // Phone-home proves the device is running regardless of bridge-reported power. The conditional write
     // reports whether the status actually changed, so concurrent/same-status re-phones don't double-count.
     const { transitioned } = await this.phoneHomeRepository.updateDevice(
@@ -70,7 +135,7 @@ export class PhoneHomeService {
       this.lifecycleTransitions.add(1, { to_status: writtenLifecycleStatus, source: 'phone_home' });
     }
     this.phoneHomesProcessed.add(1, {
-      token_context: this.contextService.deviceIdentity?.context ?? 'unknown',
+      token_context: effectiveContext ?? 'unknown',
       resulting_status: updatedDeviceStatus,
     });
 
@@ -121,8 +186,7 @@ export class PhoneHomeService {
     }
   }
 
-  private async parseDeviceStatusUpdate(device: DeviceAggregate) {
-    const tokenContext = this.contextService.deviceIdentity?.context ?? null;
+  private async parseDeviceStatusUpdate(device: DeviceAggregate, tokenContext: DeviceTokenContext | null) {
     const lifecycle = device.server?.lifecycleStatus ?? null;
     switch (lifecycle) {
       case ServerLifecycleStatus.PROVISIONING:

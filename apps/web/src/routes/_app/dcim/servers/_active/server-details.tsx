@@ -1,15 +1,16 @@
 import type { Server } from '@repo/api-client';
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link } from '@tanstack/react-router';
 import { Cpu, ExternalLink, HardDrive, MemoryStick, Network, Power, Server as ServerIcon, Zap } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { z } from 'zod';
 
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
+import { DetailSection } from '@repo/ui/components/detail-section';
+import { DetailSheetSkeleton } from '@repo/ui/components/detail-sheet-skeleton';
 import { Separator } from '@repo/ui/components/separator';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@repo/ui/components/sheet';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { useDetailSheet } from '@repo/ui/hooks/use-detail-sheet';
 import { formatPriceFromCentsToDollars, formatSize, perDriveSizeGb } from '@repo/utils';
 import { tsr } from '~/lib/api';
 
@@ -38,30 +39,9 @@ function formatStorage(count: number | null | undefined, size: number | null | u
   return `${count}x ${formatSize(perDrive, 'GB', 2) ?? `${perDrive} GB`} ${type}`;
 }
 
-const ANIMATION_DURATION = 300;
-
 function ServerDetailsSheet() {
   const { deviceId } = Route.useSearch();
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    setOpen(true);
-  }, []);
-
-  const closeSheet = () => {
-    setOpen(false);
-    setTimeout(
-      () =>
-        (navigate as (opts: Record<string, unknown>) => void)({
-          to: '/dcim/servers',
-          search: (prev: Record<string, unknown>) => {
-            return Object.fromEntries(Object.entries(prev).filter(([k]) => k !== 'deviceId'));
-          },
-        }),
-      ANIMATION_DURATION,
-    );
-  };
+  const { open, closeSheet } = useDetailSheet({ to: '/dcim/servers', searchKey: 'deviceId' });
 
   const { data, isPending } = tsr.getServerById.useQuery({
     queryKey: ['server', deviceId],
@@ -79,7 +59,7 @@ function ServerDetailsSheet() {
     >
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-[50vw]">
         {isPending ? (
-          <ServerDetailsSkeleton />
+          <DetailSheetSkeleton />
         ) : device ? (
           <ServerDetailsContent device={device} />
         ) : (
@@ -103,22 +83,6 @@ function ServerDetailsSheet() {
         </SheetFooter>
       </SheetContent>
     </Sheet>
-  );
-}
-
-function ServerDetailsSkeleton() {
-  return (
-    <>
-      <SheetHeader>
-        <Skeleton className="h-7 w-48" />
-        <Skeleton className="h-5 w-64" />
-      </SheetHeader>
-      <div className="mt-6 space-y-4">
-        <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
-      </div>
-    </>
   );
 }
 
@@ -160,44 +124,44 @@ function ServerDetailsContent({ device }: { device: Server }) {
 
       <div className="mt-6 space-y-5">
         {device.zoneName && (
-          <Section icon={ServerIcon} title="Data Center">
+          <DetailSection icon={ServerIcon} title="Data Center">
             <SpecRow label="Data Center" value={device.zoneName || undefined} />
-          </Section>
+          </DetailSection>
         )}
 
         {gpu.model && (
-          <Section icon={Zap} title="GPU">
+          <DetailSection icon={Zap} title="GPU">
             <SpecRow label="Model" value={gpu.model} />
             <SpecRow label="Count" value={gpu.count} />
-          </Section>
+          </DetailSection>
         )}
 
         {cpu.model && (
-          <Section icon={Cpu} title="CPU">
+          <DetailSection icon={Cpu} title="CPU">
             <SpecRow label="Model" value={cpu.model} />
             <SpecRow label="Physical CPUs" value={cpu.count} />
             <SpecRow label="Total Cores" value={cpu.totalCores} />
             <SpecRow label="Total Threads" value={cpu.totalThreads} />
-          </Section>
+          </DetailSection>
         )}
 
         {memory.total && (
-          <Section icon={MemoryStick} title="Memory">
+          <DetailSection icon={MemoryStick} title="Memory">
             <SpecRow label="Total" value={formatSize(memory.total, 'GB', 2)} />
-          </Section>
+          </DetailSection>
         )}
 
         {(storageLines.length > 0 || totalStorage) && (
-          <Section icon={HardDrive} title={`Storage${totalStorage ? ` (${totalStorage})` : ''}`}>
+          <DetailSection icon={HardDrive} title={`Storage${totalStorage ? ` (${totalStorage})` : ''}`}>
             {storageLines.map((line, i) => (
               <div key={i} className="flex items-center justify-between py-1">
                 <span className="text-sm">{line}</span>
               </div>
             ))}
-          </Section>
+          </DetailSection>
         )}
 
-        <Section icon={Network} title="Networking">
+        <DetailSection icon={Network} title="Networking">
           <SpecRow label="IPv4" value={networking.ipv4 || undefined} />
           <SpecRow label="IPv6" value={networking.ipv6 || undefined} />
           <SpecRow label="MAC Address" value={networking.mac || undefined} />
@@ -210,9 +174,9 @@ function ServerDetailsContent({ device }: { device: Server }) {
               </Badge>
             </div>
           )}
-        </Section>
+        </DetailSection>
 
-        <Section icon={Zap} title="Pricing & Listing">
+        <DetailSection icon={Zap} title="Pricing & Listing">
           <div className="flex items-center justify-between py-1">
             <span className="text-muted-foreground text-sm">Status</span>
             <Badge variant={listing.isActive ? 'default' : 'outline'}>{listing.isActive ? 'Listed' : 'Unlisted'}</Badge>
@@ -239,9 +203,9 @@ function ServerDetailsContent({ device }: { device: Server }) {
               </span>
             </div>
           ) : null}
-        </Section>
+        </DetailSection>
 
-        <Section icon={Zap} title="Deployment">
+        <DetailSection icon={Zap} title="Deployment">
           {device.deployment ? (
             <>
               <SpecRow label="Deployer" value={device.deployment.deployerEmail || undefined} />
@@ -262,7 +226,7 @@ function ServerDetailsContent({ device }: { device: Server }) {
           ) : (
             <p className="text-muted-foreground py-1 text-sm">No active deployment.</p>
           )}
-        </Section>
+        </DetailSection>
 
         {device.availableBaseLayers.length > 0 && (
           <>
@@ -279,29 +243,6 @@ function ServerDetailsContent({ device }: { device: Server }) {
             </div>
           </>
         )}
-      </div>
-    </>
-  );
-}
-
-function Section({
-  icon: Icon,
-  title,
-  children,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <>
-      <Separator className="bg-border-dim" />
-      <div>
-        <div className="mb-1 flex items-center gap-2">
-          <Icon className="text-muted-foreground h-3.5 w-3.5" />
-          <h4 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">{title}</h4>
-        </div>
-        {children}
       </div>
     </>
   );

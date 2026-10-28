@@ -1,16 +1,16 @@
 import type { Device } from '@repo/database';
-import { TeeCapability } from '@repo/database';
+import { TeeCapability, ZoneEastWestNetworkType } from '@repo/database';
 import type { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { CollectorRegistry } from '../collectors/collector.registry';
-import type { CollectorHandler, DeviceMutation } from '../collectors/collector.types';
+import type { CollectorContext, CollectorHandler, DeviceMutation } from '../collectors/collector.types';
 import { ComposerRegistry } from '../composers/composer.registry';
 import type { Composer } from '../composers/composer.types';
 import type { DiscoveryEventsService } from '../discovery-events.service';
 import { DiscoveryOrchestratorService } from '../discovery-orchestrator.service';
-import type { DiscoveryS3UploadService } from '../discovery-s3-upload.service';
 import type { DiscoveryRunIssueRecorder } from '../discovery-run-issue.recorder';
+import type { DiscoveryS3UploadService } from '../discovery-s3-upload.service';
 import { DiscoveryEvent } from '../discovery.events';
 
 const fakeLogger: any = { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -39,13 +39,16 @@ const makeHarness = ({
   transactionThrows = false,
   serverUpdateCount = 1,
   issuesBySeverity = [],
+  interfaceFindFirst = vi.fn().mockResolvedValue(null),
 }: {
   deviceFound?: boolean;
   transactionThrows?: boolean;
   serverUpdateCount?: number;
   issuesBySeverity?: Array<{ severity: 'INFO' | 'WARN' | 'ERROR'; _count: { _all: number } }>;
+  interfaceFindFirst?: ReturnType<typeof vi.fn>;
 } = {}): Harness => {
   const deviceUpdate = vi.fn().mockResolvedValue(fakeDevice);
+  let interfaceSeq = 0;
   const prisma = {
     device: {
       findUnique: vi.fn().mockResolvedValue(deviceFound ? fakeDevice : null),
@@ -70,7 +73,11 @@ const makeHarness = ({
         cpu: { upsert: vi.fn() },
         storageDrive: { upsert: vi.fn() },
         memoryConfig: { upsert: vi.fn() },
-        interface: { upsert: vi.fn() },
+        interface: {
+          findFirst: interfaceFindFirst,
+          update: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })),
+          create: vi.fn(async () => ({ id: `iface-${++interfaceSeq}` })),
+        },
         deviceFirmware: { upsert: vi.fn() },
         pciDevice: { upsert: vi.fn() },
         uefiBootEntry: { upsert: vi.fn() },
@@ -140,6 +147,63 @@ describe('DiscoveryOrchestratorService', () => {
     expect(fakeLogger.warn).toHaveBeenCalledWith(expect.stringMatching(/unknown device id/i), 'job-1');
   });
 
+  describe('zone east-west type in the collector context', () => {
+    const captureCtx = async (zone: { eastWestNetworkType: ZoneEastWestNetworkType | null } | null) => {
+      const { orchestrator, prisma, registry } = makeHarness();
+      prisma.device.findUnique.mockResolvedValue({ ...fakeDevice, zone });
+      let captured: CollectorContext | undefined;
+      registry.register({
+        name: 'architecture',
+        schema: z.unknown() as any,
+        handle: vi.fn(async (_input: unknown, ctx: CollectorContext) => {
+          captured = ctx;
+          return {};
+        }),
+      });
+      await orchestrator.runDiscovery({
+        deviceId: 'dev-uuid-1',
+        zonePrefix: 'zp',
+        jobId: 'job-1',
+        bundle: { architecture: {} },
+        collectorCount: 1,
+      });
+      return captured;
+    };
+
+    it('passes the device zone east-west type to handlers', async () => {
+      const ctx = await captureCtx({ eastWestNetworkType: ZoneEastWestNetworkType.INFINIBAND });
+
+      expect(ctx?.zoneEastWestNetworkType).toBe(ZoneEastWestNetworkType.INFINIBAND);
+      expect(ctx?.device).not.toHaveProperty('zone');
+    });
+
+    it('selects the zone east-west type with the device', async () => {
+      const { orchestrator, prisma, registry } = makeHarness();
+      prisma.device.findUnique.mockResolvedValue({ ...fakeDevice, zone: null });
+      registry.register(okHandler('architecture'));
+
+      await orchestrator.runDiscovery({
+        deviceId: 'dev-uuid-1',
+        zonePrefix: 'zp',
+        jobId: 'job-1',
+        bundle: { architecture: {} },
+        collectorCount: 1,
+      });
+
+      expect(prisma.device.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({ zone: { select: { eastWestNetworkType: true } } }),
+        }),
+      );
+    });
+
+    it('passes null when the device has no zone', async () => {
+      const ctx = await captureCtx(null);
+
+      expect(ctx?.zoneEastWestNetworkType).toBeNull();
+    });
+  });
+
   it('creates a DiscoveryRun row, uploads every collector to S3, and emits RunStarted', async () => {
     const { orchestrator, prisma, s3, eventEmit, registry } = makeHarness();
     registry.register(okHandler('architecture', { architecture: 'x86_64' }));
@@ -166,6 +230,45 @@ describe('DiscoveryOrchestratorService', () => {
     );
     expect(s3.uploadCollectorPayload).toHaveBeenCalledTimes(2);
     expect(eventEmit).toHaveBeenCalledWith(DiscoveryEvent.RunStarted, expect.any(Object));
+  });
+
+  it('records a WARN INTERFACE_MAC_CLASH issue when two unrelated interface names report one MAC', async () => {
+    const interfaceFindFirst = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'iface-1', name: 'bond0' });
+    const { orchestrator, recorderRecord, registry } = makeHarness({ interfaceFindFirst });
+    registry.register({
+      name: 'ghw_net',
+      schema: z.unknown(),
+      handle: vi.fn(async () => ({
+        upserts: {
+          interfaces: [
+            { name: 'bond0', macAddress: 'aa:bb:cc:dd:ee:01' },
+            { name: 'eth0', macAddress: 'aa:bb:cc:dd:ee:01' },
+          ],
+        },
+      })),
+    });
+
+    await orchestrator.runDiscovery({
+      deviceId: 'dev-uuid-1',
+      zonePrefix: 'zp',
+      jobId: 'j',
+      bundle: { ghw_net: {} },
+      collectorCount: 1,
+    });
+
+    expect(recorderRecord).toHaveBeenCalledWith({
+      runId: expect.any(String),
+      deviceId: 'dev-uuid-1',
+      phase: 'COMMIT',
+      code: 'INTERFACE_MAC_CLASH',
+      severity: 'WARN',
+      detail: { owner: 'bond0', twin: 'eth0', macAddress: 'aa:bb:cc:dd:ee:01' },
+    });
   });
 
   it('marks unknown collectors NO_HANDLER but still uploads them', async () => {
@@ -318,6 +421,28 @@ describe('DiscoveryOrchestratorService', () => {
 
     expect(recorderRecord).toHaveBeenCalledWith(
       expect.objectContaining({ phase: 'COMMIT', code: 'SERVER_ROW_ABSENT', severity: 'INFO' }),
+    );
+  });
+
+  it('emits RunCompleted with the run server mutation', async () => {
+    const { orchestrator, eventEmit, registry, composerRegistry } = makeHarness({ serverUpdateCount: 0 });
+    registry.register(okHandler('architecture', { architecture: 'x86_64' }));
+    composerRegistry.register({
+      name: 'tee',
+      compose: vi.fn(async () => ({ serverUpdate: { teeCapable: TeeCapability.TRUE } })),
+    });
+
+    await orchestrator.runDiscovery({
+      deviceId: 'dev-uuid-1',
+      zonePrefix: 'zp',
+      jobId: 'j',
+      bundle: { architecture: { machine: 'x86_64' } },
+      collectorCount: 1,
+    });
+
+    expect(eventEmit).toHaveBeenCalledWith(
+      DiscoveryEvent.RunCompleted,
+      expect.objectContaining({ serverUpdate: { teeCapable: TeeCapability.TRUE } }),
     );
   });
 

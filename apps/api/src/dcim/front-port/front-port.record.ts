@@ -1,20 +1,28 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import { PortType } from '@repo/database';
-import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
-import { paginateQuery } from '@repo/database/pagination';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { DeviceRoleSummaryRowSchema, deviceRoleSummarySelect } from 'src/common/summary-select';
 import { z } from 'zod';
+import { FRONT_PORT_TABLE, listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
 import { RearPortRecord } from '../rear-port/rear-port.record';
 import { frontPortPaginationConfig } from './front-port.pagination';
 
+const frontPortInclude = {
+  device: { select: deviceRoleSummarySelect },
+  rearPort: { select: { id: true, name: true, positions: true } },
+} as const;
+
 export const FrontPortPersistenceSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.string(),
+  type: z.nativeEnum(PortType),
   rearPortPosition: z.number(),
   description: z.string().nullable(),
   deviceId: z.string(),
+  device: DeviceRoleSummaryRowSchema.optional(),
+  rearPort: z.object({ id: z.string(), name: z.string(), positions: z.number() }).optional(),
   rearPortId: z.string(),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -38,19 +46,14 @@ export interface UpdateFrontPortInput {
 
 export class FrontPortRecord extends createActiveRecord(FrontPortPersistenceSchema, 'frontPort', {
   tenantField: 'device.supplierId',
+  include: frontPortInclude,
   actions: { read: 'dcim:read', create: 'dcim:create', update: 'dcim:update', delete: 'dcim:delete' },
 }) {
-  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<FrontPortRecord>> {
+  static async listPaginated(query: PortListQuery): Promise<PaginatedResult<FrontPortRecord>> {
     this.requireAction('read');
-    const result = await paginateQuery<z.infer<typeof FrontPortPersistenceSchema>>(
-      this._delegate(),
-      query,
-      frontPortPaginationConfig,
+    return listPortRecords(FRONT_PORT_TABLE, query, frontPortPaginationConfig, (ids) =>
+      this.findMany({ where: { id: { in: ids } } }),
     );
-    return {
-      ...result,
-      data: result.data.map((row) => this.fromRow(row)),
-    };
   }
 
   static async findByIdOrThrow(id: string): Promise<FrontPortRecord> {
@@ -86,6 +89,7 @@ export class FrontPortRecord extends createActiveRecord(FrontPortPersistenceSche
         rearPortPosition: position,
         description: input.description ?? undefined,
       },
+      include: frontPortInclude,
     });
     return new this(created, 'persisted');
   }

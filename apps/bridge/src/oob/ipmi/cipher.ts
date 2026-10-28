@@ -14,6 +14,8 @@ import { run as transportRun } from './transport.js';
 
 const logger = new Logger('adapter-ipmi-cipher');
 const CIPHER_NONE = '__none__';
+// Negative-cache sentinel: cipher detection failed recently, back off instead of re-probing.
+const CIPHER_FAILED = '__failed__';
 const PROBE_TIMEOUT = 15;
 
 export interface CipherResolution {
@@ -24,6 +26,12 @@ export interface CipherResolution {
 interface CacheRead {
   hit: boolean;
   cipher: string | null;
+  failed?: boolean;
+}
+
+function interpretCacheValue(value: string): CacheRead {
+  if (value === CIPHER_FAILED) return { hit: true, cipher: null, failed: true };
+  return { hit: true, cipher: cacheValueToCipher(value) };
 }
 
 function cacheValueToCipher(value: string | null): string | null {
@@ -41,12 +49,12 @@ async function readRedisCache(
     if (deviceId) {
       const value = await redis.get(deviceBmcCipher(deviceId), jobId);
       if (value !== null) {
-        return { hit: true, cipher: cacheValueToCipher(value) };
+        return interpretCacheValue(value);
       }
     }
     const value = await redis.get(deviceBmcCipherByIp(ip), jobId);
     if (value !== null) {
-      return { hit: true, cipher: cacheValueToCipher(value) };
+      return interpretCacheValue(value);
     }
   } catch (e) {
     logger.debug(`cipher cache read failed for ${ip}: ${getErrorMessage(e)}`, jobId);
@@ -96,6 +104,26 @@ async function writeCache(
   }
 }
 
+async function writeNegativeCache(
+  redis: RedisClient,
+  ip: string,
+  deviceId: string | null,
+  jobId: string,
+): Promise<void> {
+  try {
+    const cfg = getIpmiConfig();
+    const ttl = ttlOrNone(cfg.ttlBmcCipherFailure);
+    const key = deviceId ? deviceBmcCipher(deviceId) : deviceBmcCipherByIp(ip);
+    await redis.set(key, CIPHER_FAILED, ttl, jobId);
+    logger.log(
+      `all cipher probes failed for ${ip}; negative-cached ${cfg.ttlBmcCipherFailure}s to back off re-probing`,
+      jobId,
+    );
+  } catch (e) {
+    logger.debug(`failed to negative-cache cipher for ${ip}: ${getErrorMessage(e)}`, jobId);
+  }
+}
+
 async function probeCipher(device: IPMIDevice, cipher: string | null): Promise<boolean> {
   const probeDevice = withCipher(device, cipher);
   const command = [...buildBaseCommand(probeDevice), 'power', 'status'];
@@ -132,6 +160,10 @@ export async function resolveCipher(
 ): Promise<CipherResolution> {
   const cached = await readRedisCache(redis, device.ip, deviceId, device.jobId);
   if (cached.hit) {
+    if (cached.failed) {
+      logger.debug(`redis cipher negative-cache hit for ${device.ip}; backing off (no re-probe)`, device.jobId);
+      return { found: false, cipher: null };
+    }
     logger.debug(`redis cipher cache hit for ${device.ip}: ${cached.cipher}`, device.jobId);
     return { found: true, cipher: cached.cipher };
   }
@@ -147,7 +179,7 @@ export async function resolveCipher(
   if (detected.found) {
     await writeCache(redis, device.ip, detected.cipher, deviceId, device.jobId);
   } else {
-    logger.log(`all cipher probes failed for ${device.ip}; NOT caching (will retry on next call)`, device.jobId);
+    await writeNegativeCache(redis, device.ip, deviceId, device.jobId);
   }
   return detected;
 }

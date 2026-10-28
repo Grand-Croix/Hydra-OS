@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  deploymentAppliedLayerFields,
   deploymentComputeFields,
   deploymentDetailFields,
   deploymentNetworkingFields,
   deploymentSshKeyFields,
   deploymentStorageFields,
 } from '../columns.js';
-import type { DeploymentDetail } from '../deployments.js';
+import { type DeploymentDetail } from '../deployments.js';
 
 const deployment: DeploymentDetail = {
   id: 'deployment-1',
@@ -28,6 +29,7 @@ const deployment: DeploymentDetail = {
   networking: { ipv4: null, ipv6: null, mac: null, sshCommand: null },
   sshKeys: [],
   lifecycleActions: [],
+  appliedLayers: [],
   availableBaseLayers: [],
   availableComponentLayersByBase: {},
   defaultDiskLayouts: [],
@@ -111,5 +113,37 @@ describe('deploymentSshKeyFields', () => {
         sshKeys: [{ name: 'workstation', user: 'ubuntu' }],
       }),
     ).toEqual([{ label: 'workstation', value: 'ubuntu' }]);
+  });
+});
+
+describe('deploymentAppliedLayerFields', () => {
+  it('labels the base OS and each component by its group name', () => {
+    const fields = deploymentAppliedLayerFields({
+      ...deployment,
+      appliedLayers: [
+        { slug: 'ubuntu-noble', name: 'Ubuntu 24.04', kind: 'BASE', group: { slug: 'baseOS', name: 'Base OS Images' } },
+        { slug: 'docker', name: 'Docker', kind: 'COMPONENT', group: { slug: 'miscSoftware', name: 'Misc Software' } },
+      ],
+    });
+
+    expect(fields).toEqual([
+      { label: 'Base OS', value: 'Ubuntu 24.04' },
+      { label: 'Misc Software', value: 'Docker' },
+    ]);
+  });
+
+  it('labels a legacy image as the base OS', () => {
+    const fields = deploymentAppliedLayerFields({
+      ...deployment,
+      appliedLayers: [
+        { slug: 'ubuntu-jammy', name: 'Ubuntu 22.04', kind: 'LEGACY', group: { slug: 'legacy', name: 'Legacy' } },
+      ],
+    });
+
+    expect(fields).toEqual([{ label: 'Base OS', value: 'Ubuntu 22.04' }]);
+  });
+
+  it('returns no fields so the section is hidden when nothing was applied', () => {
+    expect(deploymentAppliedLayerFields(deployment)).toEqual([]);
   });
 });

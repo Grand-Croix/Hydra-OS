@@ -101,6 +101,24 @@ describe('OsNetworkInterfaceEnumerator.enumerate', () => {
     ]);
   });
 
+  it('skips loopback aliases on lo0 by the internal flag but keeps the same aliases on a NIC', async () => {
+    const bmcPlane = (internal: boolean) => [
+      ipv4({ address: '192.168.105.14', netmask: '255.255.255.255', internal }),
+      ipv4({ address: '192.168.105.15', netmask: '255.255.255.255', internal }),
+    ];
+    const enumerator = new OsNetworkInterfaceEnumerator(() => ({
+      lo0: [ipv4({ address: '127.0.0.1', netmask: '255.0.0.0', internal: true }), ...bmcPlane(true)],
+      en0: bmcPlane(false),
+    }));
+
+    const entries = await enumerator.enumerate();
+
+    expect(entries).toEqual([
+      { iface: 'en0', mac: 'aa:bb:cc:dd:ee:ff', subnet: '192.168.105.14/32', ip: '192.168.105.14' },
+      { iface: 'en0', mac: 'aa:bb:cc:dd:ee:ff', subnet: '192.168.105.15/32', ip: '192.168.105.15' },
+    ]);
+  });
+
   it('drops addresses whose netmask is non-contiguous', async () => {
     const enumerator = new OsNetworkInterfaceEnumerator(() => ({
       eth0: [ipv4({ address: '10.0.0.5', netmask: '255.0.255.0' })],

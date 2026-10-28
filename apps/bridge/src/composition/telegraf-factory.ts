@@ -1,3 +1,4 @@
+import { classifyRole, extractRole } from '@repo/monitoring-common';
 import {
   getCachedDeviceData,
   iterActiveDeviceIds,
@@ -9,20 +10,20 @@ import {
   type BmcCredentialsLookup,
   type BmcSecretSource,
 } from '../monitoring/common/bmc-credentials-lookup.service.js';
-import { classifyRole, extractRole } from '../monitoring/common/infra-targets.js';
 import {
   BridgePartitioner,
   installPartitioner as installPartitionerSingleton,
   type LeaderServiceProvider,
 } from '../monitoring/common/partitioning.js';
-import { buildMonitoringConfig } from '../monitoring/monitoring.config.js';
+import { buildMonitoringConfig, buildTelegrafManagerPublisherConfig } from '../monitoring/monitoring.config.js';
+import { HealthRecordSensorDemotion } from '../monitoring/telegraf/health-sensor-demotion.js';
 import { classifyPduVendor } from '../monitoring/telegraf/pdu-snmp-profiles.js';
-import type { TelegrafConfigWriterConfig } from '../monitoring/telegraf/telegraf-config-writer.service.js';
 import type {
   ActiveDevicesPort,
   BridgePartitionerPort,
   InfraTargetsPort,
   PduVendorClassifierPort,
+  SensorDemotionPort,
 } from '../monitoring/telegraf/telegraf-config-writer.types.js';
 import type {
   TelegrafBmcCredentialsLookupLike,
@@ -105,22 +106,11 @@ const pduClassifierAdapter: PduVendorClassifierPort = {
 };
 
 export function getTelegrafConfig(env: NodeJS.ProcessEnv = process.env): {
-  writerConfig: TelegrafConfigWriterConfig;
   runtimeConfig: TelegrafRuntimeConfig;
   outputPath: string;
 } {
   const runtimeConfig = readTelegrafRuntimeConfigFromEnv(env);
-  const writerConfig: TelegrafConfigWriterConfig = {
-    outputPath: runtimeConfig.outputPath,
-    renderConfig: {
-      bridge_api_url: runtimeConfig.renderConfig.bridgeApiUrl,
-      poll_interval: runtimeConfig.renderConfig.pollInterval,
-      timeout: runtimeConfig.renderConfig.timeout,
-    },
-    debounceSeconds: runtimeConfig.debounceSeconds,
-    pollIntervalSeconds: runtimeConfig.pollIntervalSeconds,
-  };
-  return { writerConfig, runtimeConfig, outputPath: runtimeConfig.outputPath };
+  return { runtimeConfig, outputPath: runtimeConfig.outputPath };
 }
 
 function buildCredsLookup(
@@ -137,7 +127,7 @@ function buildCredsLookup(
 export function buildTelegrafFactory(options: TelegrafFactoryOptions = {}): TelegrafFactoryHandle {
   const env = options.env ?? process.env;
   const monitoringConfig = buildMonitoringConfig(env);
-  const { writerConfig, runtimeConfig } = getTelegrafConfig(env);
+  const { runtimeConfig } = getTelegrafConfig(env);
   const jobId = options.jobId ?? '';
 
   const leaderServiceProvider: LeaderServiceProvider = options.leaderServiceProvider ?? ((): null => null);
@@ -155,14 +145,20 @@ export function buildTelegrafFactory(options: TelegrafFactoryOptions = {}): Tele
     ? new CachedActiveDevicesPort(options.cacheProvider)
     : new EmptyActiveDevicesPort();
 
+  const cacheProvider = options.cacheProvider;
+  const sensorDemotion: SensorDemotionPort | undefined = cacheProvider
+    ? new HealthRecordSensorDemotion({ get: (key, j) => cacheProvider().get(key, j) }, jobId)
+    : undefined;
+
   const moduleOptions: TelegrafModuleOptions = {
     partitioner,
     credsLookup,
     activeDevices,
     infraTargets: infraTargetsAdapter,
     pduClassifier: pduClassifierAdapter,
-    writerConfig,
+    sensorDemotion,
     runtimeConfig,
+    publisherConfig: buildTelegrafManagerPublisherConfig(env),
     jobId,
     installPartitioner: (p) => {
       if (p !== null) {

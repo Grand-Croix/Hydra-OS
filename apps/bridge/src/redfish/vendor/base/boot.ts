@@ -16,6 +16,14 @@ export class RedfishBootHandler extends RedfishPowerHandler {
     return resolveVendorProfile(this.device.tag()).findActiveInterfaces(this);
   }
 
+  findHostNicMacs(): Promise<string[]> {
+    return resolveVendorProfile(this.device.tag()).findHostNicMacs(this);
+  }
+
+  findSystemUuid(): Promise<string | null> {
+    return resolveVendorProfile(this.device.tag()).findSystemUuid(this);
+  }
+
   setPxeInterface(): Promise<void> {
     return resolveVendorProfile(this.device.tag()).setPxeInterface(this);
   }

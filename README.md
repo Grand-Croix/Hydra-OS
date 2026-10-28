@@ -13,7 +13,7 @@ Brokkr is **hub-and-spoke**:
 
 - **Hub** (`apps/api`) — the customer-facing NestJS backend + React SPA. Owns the database, auth, billing, and the provisioning sagas. Enqueues work to zones over BullMQ (shared Redis).
 - **Spoke / bridge** (`apps/bridge`) — a NestJS gateway that runs in each zone, consumes `saga.run` jobs from the hub, and dispatches operations to devices over gRPC. (A line-for-line TypeScript port of the legacy Python `bridge-api`.)
-- **Device agent** (`apps/live-agent`, package `bridge-agent`) — runs on each device, holds a persistent gRPC session to its zone's bridges, and executes named operations.
+- **Device agent** (`apps/live-agent`, package `live-agent`) — runs on each device, holds a persistent gRPC session to its zone's bridges, and executes named operations.
 - **Shared protocol** (`packages/bridge-agent-protocol`) — the Zod schemas for every bridge↔agent operation; the single source of truth for request/response shapes.
 
 Results flow hub-ward through a shared `results:inbox` queue. See [`docs/architecture.md`](./docs/architecture.md) for diagrams (product topology, the local-dev stack, and the bring-up DAG).
@@ -27,7 +27,7 @@ Results flow hub-ward through a shared `results:inbox` queue. See [`docs/archite
 ├── apps/
 │   ├── api/             # NestJS backend (the hub) + serves the web SPA in prod
 │   ├── bridge/          # NestJS spoke gateway (Fastify) — zone-side, gRPC dispatch
-│   ├── live-agent/      # Device-side agent (@repo name: bridge-agent)
+│   ├── live-agent/      # Device-side agent (package name: live-agent)
 │   ├── cli/             # Brokkr CLI (interactive TUI + one-shot --json commands)
 │   ├── web/             # Main React SPA (Vite, TanStack Router/Query, shadcn/ui)
 │   ├── local-sim/       # Local-dev simulator engine (Python): libvirt/qemu fleet + ipmi_sim/sushy BMC sim
@@ -256,7 +256,7 @@ When you just want the app processes against datastores you already have running
 ```bash
 pnpm dev                         # hub api + web (ports 3000 / 5173)
 pnpm --filter bridge dev         # the spoke gateway (watch)
-pnpm --filter bridge-agent dev   # the device agent (watch)
+pnpm --filter live-agent dev     # the device agent (watch)
 pnpm brokkr <command>            # run the CLI (tsx apps/cli/src/index.ts)
 ```
 

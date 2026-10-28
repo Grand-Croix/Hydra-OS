@@ -31,6 +31,12 @@ describe('lifecycle state machine', () => {
       }
     });
 
+    it('allows DISPATCHED and RUNNING → ABORTED for an operator cancel', () => {
+      expect(canTransition(LifecycleJobPhase.DISPATCHED, LifecycleJobPhase.ABORTED)).toBe(true);
+      expect(canTransition(LifecycleJobPhase.RUNNING, LifecycleJobPhase.ABORTED)).toBe(true);
+      expect(canTransition(LifecycleJobPhase.AWAITING_PHONE_HOME, LifecycleJobPhase.ABORTED)).toBe(false);
+    });
+
     it('allows AUTHORIZING → DEFERRED (gate park) and DEFERRED → AUTHORIZING / ABORTED only', () => {
       expect(canTransition(LifecycleJobPhase.AUTHORIZING, LifecycleJobPhase.DEFERRED)).toBe(true);
       expect(canTransition(LifecycleJobPhase.DEFERRED, LifecycleJobPhase.AUTHORIZING)).toBe(true);
@@ -121,7 +127,9 @@ describe('lifecycle state machine', () => {
 
   describe('system job types', () => {
     it('covers exactly the sagas the hub starts without an actor', () => {
-      expect([...SYSTEM_JOB_TYPES].sort()).toEqual([JobType.Benchmarks, JobType.InventoryCollection].sort());
+      expect([...SYSTEM_JOB_TYPES].sort()).toEqual(
+        [JobType.Benchmarks, JobType.InventoryCollection, JobType.InferenceBenchmarks, JobType.Enrichment].sort(),
+      );
       expect(SYSTEM_JOB_TYPES.has(JobType.Provision)).toBe(false);
       expect(SYSTEM_JOB_TYPES.has(JobType.Reboot)).toBe(false);
     });
@@ -129,9 +137,10 @@ describe('lifecycle state machine', () => {
     it('names the wire saga for each system job type', () => {
       expect(SYSTEM_JOB_SAGAS[JobType.InventoryCollection]).toBe('inventory_collection');
       expect(SYSTEM_JOB_SAGAS[JobType.Benchmarks]).toBe('benchmarks');
+      expect(SYSTEM_JOB_SAGAS[JobType.Enrichment]).toBe('enrich_via_pxe');
     });
 
-    it.each([JobType.InventoryCollection, JobType.Benchmarks])(
+    it.each([JobType.InventoryCollection, JobType.Benchmarks, JobType.InferenceBenchmarks, JobType.Enrichment])(
       'completes a %s job on saga completion without a phone-home wait',
       (jobType) => {
         expect(nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_completed', 'complete')).toBe(

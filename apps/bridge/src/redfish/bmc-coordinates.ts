@@ -17,6 +17,9 @@ export function bmcCoordinates(bmcIp: string, env: NodeJS.ProcessEnv = process.e
   return { protocol: 'http', port: config.simRedfishPort };
 }
 
+// redfishProbeCoordinates returns at most the real BMC and the simulated one
+export const REDFISH_PROBE_COORDINATES_MAX = 2;
+
 export function redfishProbeCoordinates(ip: string, env: NodeJS.ProcessEnv = process.env): BmcCoordinates[] {
   const coords = bmcCoordinates(ip, env);
   return coords.protocol === 'http' ? [realBmc(buildRedfishConfig(env)), coords] : [coords];

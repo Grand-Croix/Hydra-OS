@@ -5,13 +5,14 @@ import { type JobsOptions, Job, Queue } from 'bullmq';
 import { Buffer } from 'node:buffer';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
+import { ZoneNotEnrolledError } from 'src/common/errors/zone-not-enrolled.error';
 import { type RedisTransportConnectionConfig, REDIS_CONFIG } from 'src/common/redis';
 import { type EnvelopeJson, SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { isSealedEnvelope } from 'src/crypto/sealed-envelope.types';
 import { LoggerService } from 'src/logger/logger.service';
 import { COLLECTION_QUEUE_NAME, LIFECYCLE_QUEUE_NAME, QUEUE_JOB_STATES } from '../constants/queue.constants';
 import { JobLogWriterService } from '../job-logs/job-log-writer.service';
-import { type SagaJobData, type SagaName, JOB_NAME } from './bridge-queue.types';
+import { type BridgeSagaName, type SagaJobData, JOB_NAME } from './bridge-queue.types';
 
 export type LifecycleJobData = SagaJobData | EnvelopeJson;
 
@@ -101,7 +102,7 @@ export class BridgeQueueService implements OnModuleDestroy {
 
   async enqueueSagaJob(
     zoneId: string,
-    sagaName: SagaName,
+    sagaName: BridgeSagaName,
     planId: string,
     payload: Record<string, unknown>,
     deviceId: string,
@@ -114,7 +115,7 @@ export class BridgeQueueService implements OnModuleDestroy {
   // zoneId doubles as the BullMQ queue prefix (must match the bridge's BROKKR_ZONE_ID); coalesceKey caps work at one waiting/active job per key, best-effort — a worker can activate the job between getState() and remove(), and the next tick recovers. `coalesced` is true whenever the existing job is returned instead of this planId being enqueued.
   async enqueueSagaJobOrCoalesce(
     zoneId: string,
-    sagaName: SagaName,
+    sagaName: BridgeSagaName,
     planId: string,
     payload: Record<string, unknown>,
     deviceId: string,
@@ -132,11 +133,10 @@ export class BridgeQueueService implements OnModuleDestroy {
         this.logger.log(`Skipping enqueue of ${sagaName} for ${deviceId}: job ${bullmqJobId} already active`, planId);
         return { job: existing, coalesced: true };
       }
-      // Re-seal a not-yet-started job whose seal format no longer matches the zone's activation state — the activated bridge would reject the stale-format payload.
+      // Sealed is the only valid outbound format: re-seal a not-yet-started plaintext job (pre-cutover leftover) — the bridge would reject it.
       if (opts?.idempotent && state !== 'failed') {
         const notStarted = state !== 'completed';
-        const formatStale =
-          notStarted && isSealedEnvelope(existing.data) !== (await this.sealedEnvelope.isZoneEnrolled(zoneId));
+        const formatStale = notStarted && !isSealedEnvelope(existing.data);
         if (!formatStale) {
           this.logger.log(
             `Idempotent enqueue of ${sagaName} for ${deviceId}: returning existing ${state} job ${bullmqJobId}`,
@@ -184,19 +184,19 @@ export class BridgeQueueService implements OnModuleDestroy {
     return { job, coalesced: false };
   }
 
-  // Enrolled zones FAIL CLOSED: sealHubToBridge throws on a dormant hub key rather than downgrading the zone's BMC creds to plaintext; the enroll-window race is retry-safe (bridge raises key-unknown, BullMQ retries).
+  // Sealed transport is the ONLY hub→bridge transport: unenrolled zones are refused and a dormant hub key throws rather than downgrading the zone's BMC creds to plaintext; the enroll-window race is retry-safe (bridge raises key-unknown, BullMQ retries).
   private async resolveOutboundData(
     zoneId: string,
-    sagaName: SagaName,
+    sagaName: BridgeSagaName,
     planId: string,
     sagaData: SagaJobData,
-  ): Promise<LifecycleJobData> {
+  ): Promise<EnvelopeJson> {
     if (!(await this.sealedEnvelope.isZoneEnrolled(zoneId))) {
-      this.logger.log(
-        `zone-crypto: enqueuing PLAINTEXT hub→bridge payload (unencrypted creds; zone not enrolled) zone=${zoneId} saga=${sagaName}`,
+      this.logger.warn(
+        `zone-crypto: refusing hub→bridge dispatch (zone_not_enrolled) zone=${zoneId} saga=${sagaName}`,
         planId,
       );
-      return sagaData;
+      throw new ZoneNotEnrolledError(zoneId);
     }
 
     const aadFields: Aad = {

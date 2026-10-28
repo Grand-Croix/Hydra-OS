@@ -5,6 +5,7 @@ import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
 import { DeviceTestRunsService } from 'src/device-test-runs/device-test-runs.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { currentTransitionCause, type TransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -176,6 +177,20 @@ describe('BridgeResultsConsumer — Commission Job lifecycle', () => {
       },
       data: { status: JobStatus.Failed, error: 'bmc unreachable' },
     });
+  });
+
+  it('attributes the commission FAILED status write to the plan', async () => {
+    let cause: TransitionCause | null = null;
+    prisma.server.updateMany.mockImplementation(async () => {
+      cause = currentTransitionCause();
+      return { count: 1 };
+    });
+
+    await processResult(
+      makeJobCompletedJob({ saga_name: 'commission', status: 'failed', error: { message: 'bmc unreachable' } }),
+    );
+
+    expect(cause).toEqual({ jobId: PLAN });
   });
 
   it('marks the Commission Job Failed on a commission job_failed step result', async () => {

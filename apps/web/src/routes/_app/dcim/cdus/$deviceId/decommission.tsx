@@ -12,6 +12,7 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { CDU_ROLE, invalidateRoleDevice } from '~/components/devices/device-roles';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/cdus/$deviceId/decommission')({
@@ -24,12 +25,7 @@ function DecommissionCduRoute() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getCduById.useQuery({
-    queryKey: ['cdu', deviceId],
-    queryData: { params: { deviceId } },
-  });
-
-  const cdu = data?.status === 200 ? data.body : null;
+  const { item: cdu, isPending: isLoading } = CDU_ROLE.useItem(deviceId);
 
   useDocumentTitle(cdu ? `Decommission ${cdu.name}` : 'Decommission CDU');
 
@@ -41,9 +37,7 @@ function DecommissionCduRoute() {
 
   const onDecommission = async () => {
     await decommissionCdu({ params: { deviceId }, body: {} });
-    await queryClient.invalidateQueries({ queryKey: ['cdu', deviceId] });
-    await queryClient.invalidateQueries({ queryKey: ['cdus-active'] });
-    await queryClient.invalidateQueries({ queryKey: ['cdus-decommissioned'] });
+    await invalidateRoleDevice(CDU_ROLE, queryClient, deviceId);
     navigate({ to: '/dcim/cdus' });
   };
 

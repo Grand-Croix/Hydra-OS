@@ -4,7 +4,6 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
 import { QualifyOrchestrationService } from '../../lifecycle/qualify-orchestration.service';
-import type { StorageLayoutData } from '../../types/discovery-processors.types';
 import { DiscoveryEvent, type DiscoveryRunCompletedEvent, type DiscoveryRunFailedEvent } from '../discovery.events';
 
 @Injectable()
@@ -21,7 +20,7 @@ export class DiscoveryQualifyListener {
         event.deviceId,
         event.zonePrefix,
         event.jobId,
-        event.storageLayouts as StorageLayoutData | null,
+        event.serverUpdate,
       );
     } catch (error) {
       this.logger.error(

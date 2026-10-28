@@ -1,23 +1,29 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { PowerPortType } from '@repo/database';
-import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
-import { paginateQuery } from '@repo/database/pagination';
+import { PowerPortType, Prisma } from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
+import type { FeedSide } from '@repo/utils';
+import { deviceRoleSummaryInclude, DeviceRoleSummaryRowSchema } from 'src/common/summary-select';
 import { z } from 'zod';
+import { listPortRecords, POWER_PORT_TABLE, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
+import { powerPortFeedSide, powerPortFeedSideIs } from '../power-feed';
 import { powerPortPaginationConfig } from './power-port.pagination';
 
 export const PowerPortPersistenceSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.string().nullable(),
+  type: z.nativeEnum(PowerPortType).nullable(),
   maximumDraw: z.number().nullable(),
   allocatedDraw: z.number().nullable(),
   description: z.string().nullable(),
   deviceId: z.string(),
+  device: DeviceRoleSummaryRowSchema.optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
+
+const FeedSideRowsSchema = z.array(z.object({ id: z.string(), feedSide: z.enum(['A', 'B']).nullable() }));
 
 export interface CreatePowerPortInput {
   name: string;
@@ -37,19 +43,37 @@ export interface UpdatePowerPortInput {
 
 export class PowerPortRecord extends createActiveRecord(PowerPortPersistenceSchema, 'powerPort', {
   tenantField: 'device.supplierId',
+  include: deviceRoleSummaryInclude,
   actions: { read: 'dcim:read', create: 'dcim:create', update: 'dcim:update', delete: 'dcim:delete' },
 }) {
-  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<PowerPortRecord>> {
+  static async listPaginated(
+    query: PortListQuery & { feedSide?: FeedSide },
+  ): Promise<PaginatedResult<PowerPortRecord>> {
     this.requireAction('read');
-    const result = await paginateQuery<z.infer<typeof PowerPortPersistenceSchema>>(
-      this._delegate(),
+    return listPortRecords(
+      POWER_PORT_TABLE,
       query,
       powerPortPaginationConfig,
+      (ids) => this.findMany({ where: { id: { in: ids } } }),
+      query.feedSide ? [powerPortFeedSideIs(query.feedSide)] : [],
     );
-    return {
-      ...result,
-      data: result.data.map((row) => this.fromRow(row)),
-    };
+  }
+
+  /** Each port's feed side, inherited across its cable when its own label names none. */
+  static async feedSides(ids: string[]): Promise<Map<string, FeedSide | null>> {
+    this.requireAction('read');
+    const ctx = ActiveRecordRegistry.context;
+    if (!ctx) {
+      throw new BadRequestException('No active organization in request context');
+    }
+    if (ids.length === 0) return new Map();
+    const rows = FeedSideRowsSchema.parse(
+      await ActiveRecordRegistry.client.$queryRaw(Prisma.sql`
+        SELECT p."id", ${powerPortFeedSide} AS "feedSide"
+        FROM "PowerPort" p JOIN "Device" d ON d."id" = p."deviceId"
+        WHERE d."supplierId" = ${ctx.organizationId} AND p."id" IN (${Prisma.join(ids)})`),
+    );
+    return new Map(rows.map((row) => [row.id, row.feedSide]));
   }
 
   static async findByIdOrThrow(id: string): Promise<PowerPortRecord> {
@@ -81,6 +105,7 @@ export class PowerPortRecord extends createActiveRecord(PowerPortPersistenceSche
         allocatedDraw: input.allocatedDraw ?? undefined,
         description: input.description ?? undefined,
       },
+      include: deviceRoleSummaryInclude,
     });
     return new this(created, 'persisted');
   }

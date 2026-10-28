@@ -1,9 +1,6 @@
-
-import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
 
-import { ContextLogger } from '../../../logger/logger.service';
 import { PROMETHEUS_SERVICE_FACTORY, type PrometheusServiceFactory } from '../prometheus.factory';
 import { MonitoringPrometheusModule } from '../prometheus.module';
 import {
@@ -12,13 +9,7 @@ import {
   type PrometheusFetcher,
   type SnappyCompressor,
 } from '../prometheus.service';
-
-@Global()
-@Module({
-  providers: [{ provide: ContextLogger, useValue: new ContextLogger() }],
-  exports: [ContextLogger],
-})
-class LoggerStubModule {}
+import { LoggerStubModule } from './logger-stub.module';
 
 describe('MonitoringPrometheusModule', () => {
   it('binds PROMETHEUS_FETCH to a real fetcher with get + post methods', async () => {

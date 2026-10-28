@@ -2,10 +2,11 @@ import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
 import {
   CircuitListQuerySchema,
+  CircuitListResponseSchema,
   CircuitSchema,
-  CircuitTerminationListQuerySchema,
   CircuitTerminationSchema,
   CircuitTypeListQuerySchema,
+  CircuitTypeListResponseSchema,
   CircuitTypeSchema,
   CreateCircuitRequestSchema,
   CreateCircuitTerminationRequestSchema,
@@ -13,7 +14,9 @@ import {
   CreateProviderNetworkRequestSchema,
   CreateProviderRequestSchema,
   ProviderListQuerySchema,
+  ProviderListResponseSchema,
   ProviderNetworkListQuerySchema,
+  ProviderNetworkListResponseSchema,
   ProviderNetworkSchema,
   ProviderSchema,
   UpdateCircuitRequestSchema,
@@ -28,15 +31,17 @@ import { authedErrorResponses, authedRoleGatedErrorResponses } from './responses
 
 const c = initContract();
 const IdParamSchema = z.object({ id: z.string().uuid() });
+const CircuitParamSchema = z.object({ circuitId: z.string().uuid() });
+const TerminationParamSchema = CircuitParamSchema.extend({ terminationId: z.string().uuid() });
 
 export const circuitsRoutes = c.router({
   listProviders: {
     method: 'GET',
     path: '/circuits/providers',
     query: ProviderListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(ProviderSchema) },
+    responses: { ...authedErrorResponses, 200: ProviderListResponseSchema },
     summary: 'List providers',
-    description: 'Returns a list of circuit providers, optionally filtered by search term.',
+    description: 'Returns a paginated list of circuit providers, searchable by name or slug.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getProvider: {
@@ -87,9 +92,9 @@ export const circuitsRoutes = c.router({
     method: 'GET',
     path: '/circuits/provider-networks',
     query: ProviderNetworkListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(ProviderNetworkSchema) },
+    responses: { ...authedErrorResponses, 200: ProviderNetworkListResponseSchema },
     summary: 'List provider networks',
-    description: 'Returns a list of provider networks, optionally filtered by provider or search term.',
+    description: 'Returns a paginated list of provider networks, optionally filtered by provider.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getProviderNetwork: {
@@ -140,9 +145,9 @@ export const circuitsRoutes = c.router({
     method: 'GET',
     path: '/circuits/circuit-types',
     query: CircuitTypeListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(CircuitTypeSchema) },
+    responses: { ...authedErrorResponses, 200: CircuitTypeListResponseSchema },
     summary: 'List circuit types',
-    description: 'Returns a list of circuit types, optionally filtered by search term.',
+    description: 'Returns a paginated list of circuit types, searchable by name or slug.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getCircuitType: {
@@ -198,9 +203,10 @@ export const circuitsRoutes = c.router({
     method: 'GET',
     path: '/circuits/circuits',
     query: CircuitListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(CircuitSchema) },
+    responses: { ...authedErrorResponses, 200: CircuitListResponseSchema },
     summary: 'List circuits',
-    description: 'Returns a list of circuits, optionally filtered by provider, type, or status.',
+    description:
+      'Returns a paginated list of circuits with their terminations, optionally filtered by provider, type, status, zone (either side), or tags.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getCircuit: {
@@ -209,7 +215,7 @@ export const circuitsRoutes = c.router({
     pathParams: IdParamSchema,
     responses: { ...authedErrorResponses, 200: CircuitSchema, 404: ErrorResponseSchema },
     summary: 'Get circuit by ID',
-    description: 'Returns a single circuit by its UUID.',
+    description: 'Returns a single circuit by its UUID, with its provider, type, organization and A/Z terminations.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   createCircuit: {
@@ -236,43 +242,32 @@ export const circuitsRoutes = c.router({
     path: '/circuits/circuits/:id',
     pathParams: IdParamSchema,
     body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema, 409: ErrorResponseSchema },
     summary: 'Delete circuit',
-    description: 'Deletes a circuit by its UUID.',
+    description: 'Deletes a circuit by its UUID. Fails with 409 while a cable is attached to one of its terminations.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
-  listCircuitTerminations: {
-    method: 'GET',
-    path: '/circuits/circuit-terminations',
-    query: CircuitTerminationListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(CircuitTerminationSchema) },
-    summary: 'List circuit terminations',
-    description: 'Returns a list of circuit terminations, optionally filtered by circuit or zone.',
-    metadata: { visibility: 'internal' } satisfies RouteMetadata,
-  },
-  getCircuitTermination: {
-    method: 'GET',
-    path: '/circuits/circuit-terminations/:id',
-    pathParams: IdParamSchema,
-    responses: { ...authedErrorResponses, 200: CircuitTerminationSchema, 404: ErrorResponseSchema },
-    summary: 'Get circuit termination by ID',
-    description: 'Returns a single circuit termination by its UUID.',
-    metadata: { visibility: 'internal' } satisfies RouteMetadata,
-  },
   createCircuitTermination: {
     method: 'POST',
-    path: '/circuits/circuit-terminations',
+    path: '/circuits/circuits/:circuitId/terminations',
+    pathParams: CircuitParamSchema,
     body: CreateCircuitTerminationRequestSchema,
-    responses: { ...authedErrorResponses, 201: CircuitTerminationSchema, 400: ErrorResponseSchema },
+    responses: {
+      ...authedErrorResponses,
+      201: CircuitTerminationSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
     summary: 'Create circuit termination',
-    description: 'Creates a new circuit termination.',
+    description: 'Adds the A or Z termination to a circuit. Fails with 409 when that side already exists.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   updateCircuitTermination: {
     method: 'PATCH',
-    path: '/circuits/circuit-terminations/:id',
-    pathParams: IdParamSchema,
+    path: '/circuits/circuits/:circuitId/terminations/:terminationId',
+    pathParams: TerminationParamSchema,
     body: UpdateCircuitTerminationRequestSchema,
     responses: {
       ...authedErrorResponses,
@@ -281,17 +276,28 @@ export const circuitsRoutes = c.router({
       404: ErrorResponseSchema,
     },
     summary: 'Update circuit termination',
-    description: 'Updates an existing circuit termination by its UUID.',
+    description: 'Updates one termination of a circuit. The side is changed only through the swap action.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   deleteCircuitTermination: {
     method: 'DELETE',
-    path: '/circuits/circuit-terminations/:id',
-    pathParams: IdParamSchema,
+    path: '/circuits/circuits/:circuitId/terminations/:terminationId',
+    pathParams: TerminationParamSchema,
     body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema, 409: ErrorResponseSchema },
     summary: 'Delete circuit termination',
-    description: 'Deletes a circuit termination by its UUID.',
+    description: 'Removes one termination from a circuit. Fails with 409 while a cable is attached to it.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
+  swapCircuitTerminations: {
+    method: 'POST',
+    path: '/circuits/circuits/:circuitId/terminations/swap',
+    pathParams: CircuitParamSchema,
+    body: z.object({}),
+    responses: { ...authedErrorResponses, 200: CircuitSchema, 404: ErrorResponseSchema, 409: ErrorResponseSchema },
+    summary: 'Swap circuit terminations',
+    description:
+      'Exchanges the A and Z sides of a circuit, keeping each termination record. Fails with 409 when the circuit has no terminations.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

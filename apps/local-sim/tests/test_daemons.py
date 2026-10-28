@@ -103,6 +103,30 @@ def _capture_spawn(monkeypatch, s):
     return captured
 
 
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _fake_clock(monkeypatch) -> _Clock:
+    clock = _Clock()
+    monkeypatch.setattr(daemons.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(daemons.time, "sleep", clock.sleep)
+    return clock
+
+
+def _capture_log(monkeypatch) -> list[str]:
+    warns: list[str] = []
+    monkeypatch.setattr(daemons, "log", types.SimpleNamespace(info=lambda msg: None, warn=warns.append))
+    return warns
+
+
 def test_spawn_socket_vmnet_classic_mode_first(tmp_path, monkeypatch):
     s = _vmnet_settings(tmp_path)
     captured = _capture_spawn(monkeypatch, s)
@@ -269,27 +293,65 @@ def test_start_shared_network_raises_when_blob_never_written(tmp_path, monkeypat
     monkeypatch.setattr(daemons, "get_settings", lambda: s)
     monkeypatch.setattr(daemons, "_shared_blob_path", lambda: tmp_path / "never.blob")
     monkeypatch.setattr(daemons, "_socket_vmnet_running", lambda name: True)
-    monkeypatch.setattr(daemons, "_spawn_owner", lambda gw, end: None)
-    times = iter([0.0, 100.0])
-    monkeypatch.setattr(daemons.time, "monotonic", lambda: next(times, 100.0))
-    monkeypatch.setattr(daemons.time, "sleep", lambda *_: None)
+    spawns: list[str] = []
+    monkeypatch.setattr(daemons, "_spawn_owner", lambda gw, end: spawns.append(gw))
+    clock = _fake_clock(monkeypatch)
 
     with pytest.raises(RuntimeError, match="did not write the shared-network blob within 15s"):
         daemons._start_shared_network(_routing_fleet(dhcp=True), "192.168.200.1", "192.168.200.254")
 
+    assert spawns == []
+    assert clock.now == pytest.approx(15.0)
 
-def test_start_shared_network_raises_when_owner_exits_before_blob(tmp_path, monkeypatch):
+
+def test_start_shared_network_raises_after_budget_when_owner_never_writes_blob(tmp_path, monkeypatch):
     s = _vmnet_settings(tmp_path)
     monkeypatch.setattr(daemons, "get_settings", lambda: s)
     monkeypatch.setattr(daemons, "_shared_blob_path", lambda: tmp_path / "never.blob")
     monkeypatch.setattr(daemons, "_socket_vmnet_running", lambda name: False)
-    monkeypatch.setattr(daemons, "_spawn_owner", lambda gw, end: None)
-    times = iter([0.0, 1.0])
-    monkeypatch.setattr(daemons.time, "monotonic", lambda: next(times, 1.0))
-    monkeypatch.setattr(daemons.time, "sleep", lambda *_: None)
+    spawns: list[str] = []
+    monkeypatch.setattr(daemons, "_spawn_owner", lambda gw, end: spawns.append(gw))
+    clock = _fake_clock(monkeypatch)
+    warns = _capture_log(monkeypatch)
 
     with pytest.raises(RuntimeError, match="exited before writing the shared-network blob"):
         daemons._start_shared_network(_routing_fleet(dhcp=True), "192.168.200.1", "192.168.200.254")
+
+    assert len(spawns) > 1
+    assert clock.now == pytest.approx(daemons.OWNER_CREATE_BUDGET_S)
+    assert len(warns) == len(spawns) - 1
+    assert all("retry in" in w for w in warns)
+
+
+def test_start_shared_network_respawns_owner_that_exits_before_blob(tmp_path, monkeypatch):
+    s = _vmnet_settings(tmp_path)
+    monkeypatch.setattr(daemons, "get_settings", lambda: s)
+    blob = tmp_path / "shared.blob"
+    monkeypatch.setattr(daemons, "_shared_blob_path", lambda: blob)
+    spawns: list[str] = []
+
+    def spawn_owner(gw: str, end: str) -> None:
+        spawns.append(gw)
+        if len(spawns) == 3:
+            blob.write_text("")
+
+    monkeypatch.setattr(daemons, "_spawn_owner", spawn_owner)
+    monkeypatch.setattr(daemons, "_socket_vmnet_running", lambda name: name == "owner" and len(spawns) >= 3)
+    joined: list[str] = []
+    monkeypatch.setattr(daemons, "_spawn_joiner", lambda node: joined.append(node))
+    monkeypatch.setattr(daemons, "_wait_for_socks", lambda pending, **kw: None)
+    monkeypatch.setattr(daemons, "sudo_priv", lambda *a, **kw: None)
+    clock = _fake_clock(monkeypatch)
+    warns = _capture_log(monkeypatch)
+
+    started = daemons._start_shared_network(_routing_fleet(dhcp=True), "192.168.200.1", "192.168.200.254")
+
+    assert len(spawns) == 3
+    assert started == ["gpu-1", "cpu-1"]
+    assert joined == ["gpu-1", "cpu-1"]
+    assert clock.now == pytest.approx(3.0)
+    assert [w for w in warns if "attempt 1" in w] and [w for w in warns if "attempt 2" in w]
+    assert len(warns) == 2
 
 
 def test_start_shared_network_raises_when_owner_exits_after_blob(tmp_path, monkeypatch):
@@ -311,6 +373,71 @@ def test_start_shared_network_raises_when_owner_exits_after_blob(tmp_path, monke
 
     with pytest.raises(RuntimeError, match="exited immediately after writing the shared-network blob"):
         daemons._start_shared_network(_routing_fleet(dhcp=True), "192.168.200.1", "192.168.200.254")
+
+
+def _write_vmnet_pidfiles(s, pids: dict[str, int]) -> None:
+    s.state.run_dir.mkdir(parents=True, exist_ok=True)
+    for node, pid in pids.items():
+        s.state.socket_vmnet_pid_for(node).write_text(str(pid))
+
+
+def test_stop_socket_vmnet_stops_joiners_before_owner(tmp_path, monkeypatch):
+    s = _vmnet_settings(tmp_path)
+    monkeypatch.setattr(daemons, "get_settings", lambda: s)
+    _write_vmnet_pidfiles(s, {"owner": 100, "gpu-1": 101, "cpu-1": 102})
+    order: list[str] = []
+    monkeypatch.setattr(daemons, "_stop_one_socket_vmnet", order.append)
+
+    daemons.stop_socket_vmnet()
+
+    assert order[-1] == "owner"
+    assert sorted(order[:-1]) == ["cpu-1", "gpu-1"]
+
+
+def test_stop_one_socket_vmnet_waits_for_exit_before_removing_pidfile(tmp_path, monkeypatch):
+    s = _vmnet_settings(tmp_path)
+    monkeypatch.setattr(daemons, "get_settings", lambda: s)
+    _write_vmnet_pidfiles(s, {"gpu-1": 4242})
+    alive = iter([True, True, False])
+    polled: list[int] = []
+
+    def proc_alive(pid: int) -> bool:
+        polled.append(pid)
+        return next(alive, False)
+
+    monkeypatch.setattr(daemons, "_proc_alive", proc_alive)
+    stopped: list[tuple] = []
+    monkeypatch.setattr(daemons, "sudo_priv", lambda *a, **kw: stopped.append(a))
+    clock = _fake_clock(monkeypatch)
+    warns = _capture_log(monkeypatch)
+
+    daemons._stop_one_socket_vmnet("gpu-1")
+
+    pid_path = s.state.socket_vmnet_pid_for("gpu-1")
+    sock_path = s.state.socket_vmnet_sock_for("gpu-1")
+    assert stopped == [("vmnet-stop", str(pid_path), str(sock_path))]
+    assert polled == [4242, 4242, 4242]
+    assert clock.now == pytest.approx(0.5)
+    assert warns == []
+    assert not s.state.socket_vmnet_pid_for("gpu-1").exists()
+
+
+def test_stop_one_socket_vmnet_continues_when_exit_wait_times_out(tmp_path, monkeypatch):
+    s = _vmnet_settings(tmp_path)
+    monkeypatch.setattr(daemons, "get_settings", lambda: s)
+    _write_vmnet_pidfiles(s, {"owner": 4242})
+    monkeypatch.setattr(daemons, "_proc_alive", lambda pid: True)
+    stopped: list[tuple] = []
+    monkeypatch.setattr(daemons, "sudo_priv", lambda *a, **kw: stopped.append(a))
+    clock = _fake_clock(monkeypatch)
+    warns = _capture_log(monkeypatch)
+
+    daemons._stop_one_socket_vmnet("owner")
+
+    assert len(stopped) == 1
+    assert clock.now >= daemons._STOP_WAIT_S
+    assert len(warns) == 1 and "did not exit" in warns[0]
+    assert not s.state.socket_vmnet_pid_for("owner").exists()
 
 
 def _sushy_settings(tmp_path: Path) -> types.SimpleNamespace:

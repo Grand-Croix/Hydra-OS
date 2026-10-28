@@ -1,9 +1,13 @@
 import { Module, type OnModuleInit } from '@nestjs/common';
 
+import { BootWatchModule } from '../boot-watch/boot-watch.module';
+import { WaitForDhcpOfferStep } from '../boot-watch/steps/wait-for-dhcp-offer.step';
+import { WaitForIpxeChainStep } from '../boot-watch/steps/wait-for-ipxe-chain.step';
 import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
 import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
 import { CollectionModule } from '../collection/collection.module';
 import { CollectHardwareStep } from '../collection/steps/collect-hardware.step';
+import { ProbeSerialPortStep } from '../collection/steps/probe-serial-port.step';
 import { WaitForBrokkrLiveStep } from '../collection/steps/wait-for-brokkr-live.step';
 import { LifecycleDeployModule } from '../lifecycle-deploy/lifecycle-deploy.module';
 import { WaitForAgentSessionStep } from '../lifecycle-deploy/steps/wait-for-agent-session.step';
@@ -23,7 +27,7 @@ import { registerSagaDef } from '../saga-framework/saga-registry';
 import { buildCommissionSaga } from './commission.workflow';
 
 @Module({
-  imports: [OobModule, BrokkrLiveModule, CollectionModule, LifecycleDeployModule],
+  imports: [OobModule, BrokkrLiveModule, CollectionModule, LifecycleDeployModule, BootWatchModule],
 })
 export class CommissionModule implements OnModuleInit {
   constructor(
@@ -37,10 +41,13 @@ export class CommissionModule implements OnModuleInit {
     private readonly pcVerifyBootDevice: PcVerifyBootDeviceStep,
     private readonly pcPowerOn: PcPowerOnStep,
     private readonly pcVerifyPowerOn: PcVerifyPowerOnStep,
+    private readonly waitForDhcpOffer: WaitForDhcpOfferStep,
+    private readonly waitForIpxeChain: WaitForIpxeChainStep,
     private readonly waitForBrokkrLive: WaitForBrokkrLiveStep,
     private readonly waitForAgentSession: WaitForAgentSessionStep,
     private readonly wipeDisks: WipeDisksStep,
     private readonly collectHardware: CollectHardwareStep,
+    private readonly probeSerialPort: ProbeSerialPortStep,
   ) {}
 
   onModuleInit(): void {
@@ -56,10 +63,13 @@ export class CommissionModule implements OnModuleInit {
         pcVerifyBootDevice: this.pcVerifyBootDevice,
         pcPowerOn: this.pcPowerOn,
         pcVerifyPowerOn: this.pcVerifyPowerOn,
+        waitForDhcpOffer: this.waitForDhcpOffer,
+        waitForIpxeChain: this.waitForIpxeChain,
         waitForBrokkrLive: this.waitForBrokkrLive,
         waitForAgentSession: this.waitForAgentSession,
         wipeDisks: this.wipeDisks,
         collectHardware: this.collectHardware,
+        probeSerialPort: this.probeSerialPort,
       }),
     );
   }

@@ -1,7 +1,33 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import { BgpSessionStatus } from '@repo/database';
+import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
+import { paginateQuery } from '@repo/database/pagination';
+import { countDistinctAcrossPairs } from '@repo/utils';
+import {
+  AsnSummaryRowSchema,
+  DeviceRoleSummaryRowSchema,
+  IpAddressSummaryRowSchema,
+  NameSummaryRowSchema,
+  asnSummarySelect,
+  deviceRoleSummarySelect,
+  ipAddressSummarySelect,
+  nameSummarySelect,
+} from 'src/common/summary-select';
 import { z } from 'zod';
+import { bgpSessionPaginationConfig } from './bgp-session.pagination';
+
+export const bgpSessionInclude = {
+  device: { select: deviceRoleSummarySelect },
+  localAsn: { select: asnSummarySelect },
+  remoteAsn: { select: asnSummarySelect },
+  localAddress: { select: ipAddressSummarySelect },
+  remoteAddress: { select: ipAddressSummarySelect },
+  peerGroup: { select: nameSummarySelect },
+  prefixListIn: { select: nameSummarySelect },
+  prefixListOut: { select: nameSummarySelect },
+  organization: { select: nameSummarySelect },
+};
 
 export const BgpSessionPersistenceSchema = z.object({
   id: z.string(),
@@ -17,6 +43,15 @@ export const BgpSessionPersistenceSchema = z.object({
   prefixListInId: z.string().nullable(),
   prefixListOutId: z.string().nullable(),
   organizationId: z.string().nullable(),
+  device: DeviceRoleSummaryRowSchema.nullable(),
+  localAsn: AsnSummaryRowSchema.nullable(),
+  remoteAsn: AsnSummaryRowSchema.nullable(),
+  localAddress: IpAddressSummaryRowSchema.nullable(),
+  remoteAddress: IpAddressSummaryRowSchema.nullable(),
+  peerGroup: NameSummaryRowSchema.nullable(),
+  prefixListIn: NameSummaryRowSchema.nullable(),
+  prefixListOut: NameSummaryRowSchema.nullable(),
+  organization: NameSummaryRowSchema.nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -49,33 +84,54 @@ export interface UpdateBgpSessionInput {
   prefixListOutId?: string | null;
 }
 
-export interface BgpSessionListQuery {
-  deviceId?: string;
-  peerGroupId?: string;
-  status?: BgpSessionStatus;
-  search?: string;
-}
-
 export class BgpSessionRecord extends createActiveRecord(BgpSessionPersistenceSchema, 'bgpSession', {
   tenantField: 'organizationId',
   actions: { read: 'network:read', create: 'network:create', update: 'network:update', delete: 'network:delete' },
 }) {
-  static async list(query: BgpSessionListQuery): Promise<BgpSessionRecord[]> {
+  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<BgpSessionRecord>> {
     this.requireAction('read');
-    return this.findMany({
-      where: {
-        ...(query.deviceId ? { deviceId: query.deviceId } : {}),
-        ...(query.peerGroupId ? { peerGroupId: query.peerGroupId } : {}),
-        ...(query.status ? { status: query.status } : {}),
-        ...(query.search ? { name: { contains: query.search, mode: 'insensitive' } } : {}),
-      },
-      orderBy: { name: 'asc' },
+    const result = await paginateQuery<z.infer<typeof BgpSessionPersistenceSchema>>(
+      this._delegate(),
+      query,
+      bgpSessionPaginationConfig,
+      { include: bgpSessionInclude },
+    );
+    return {
+      ...result,
+      data: result.data.map((row) => this.fromRow(row)),
+    };
+  }
+
+  /** Distinct tenant-visible sessions per prefix list; a session using one list both ways counts once. */
+  static countDistinctByPrefixListIds(ids: string[]): Promise<Map<string, number>> {
+    return this.countDistinctAcross('prefixListInId', 'prefixListOutId', ids);
+  }
+
+  /** Distinct tenant-visible sessions per ASN; an iBGP session with the ASN on both sides counts once. */
+  static countDistinctByAsnIds(ids: string[]): Promise<Map<string, number>> {
+    return this.countDistinctAcross('localAsnId', 'remoteAsnId', ids);
+  }
+
+  private static async countDistinctAcross(
+    first: 'prefixListInId' | 'localAsnId',
+    second: 'prefixListOutId' | 'remoteAsnId',
+    ids: string[],
+  ): Promise<Map<string, number>> {
+    this.requireAction('read');
+    if (ids.length === 0) return new Map();
+    const rows = await this._delegate().findMany({
+      where: { OR: [{ [first]: { in: ids } }, { [second]: { in: ids } }] },
+      select: { [first]: true, [second]: true },
     });
+    return countDistinctAcrossPairs(
+      rows.map((row): [string | null, string | null] => [row[first], row[second]]),
+      ids,
+    );
   }
 
   static async findByIdOrThrow(id: string): Promise<BgpSessionRecord> {
     this.requireAction('read');
-    const record = await this.findOne({ where: { id } });
+    const record = await this.findOne({ where: { id }, include: bgpSessionInclude });
     if (!record) {
       throw new NotFoundException('BGP session not found');
     }
@@ -93,6 +149,7 @@ export class BgpSessionRecord extends createActiveRecord(BgpSessionPersistenceSc
     const delegate = this._unscopedDelegate();
     const created = await delegate.create({
       data: { ...buildBgpSessionCreateData(input), organizationId: ctx.organizationId },
+      include: bgpSessionInclude,
     });
     return new this(created, 'persisted');
   }
@@ -114,6 +171,7 @@ export class BgpSessionRecord extends createActiveRecord(BgpSessionPersistenceSc
     const updated = await delegate.update({
       where: { id, organizationId: existing.data.organizationId },
       data: { ...safeUpdates },
+      include: bgpSessionInclude,
     });
     return new this(updated, 'persisted');
   }

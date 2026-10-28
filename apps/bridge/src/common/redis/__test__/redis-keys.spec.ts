@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { deviceDataPattern, deviceSecret, discoveryPending, ipxeChainHit, normalizeDiscoveryMac } from '../redis-keys';
+import {
+  deviceDataPattern,
+  deviceSecret,
+  dhcpClientLease,
+  discoveryFetch,
+  discoveryIso,
+  discoveryPending,
+  ipxeChainHit,
+  ipxeChainHitPattern,
+  ipxeGiveup,
+  liveContact,
+  liveKernelIp,
+  normalizeDiscoveryMac,
+} from '../redis-keys';
 
 const DEVICE_ID = '11111111-2222-3333-4444-555555555555';
 
@@ -8,6 +21,31 @@ describe('redis-keys: ipxe chain-hit marker', () => {
   it('keys the marker on the normalized mac beside the pending key', () => {
     expect(ipxeChainHit('00:11:22:33:44:55')).toBe('ipxe:chain:00:11:22:33:44:55');
     expect(ipxeChainHit('00:11:22:33:44:55')).not.toBe(discoveryPending('00:11:22:33:44:55'));
+  });
+
+  it('globs every chain marker in the zone', () => {
+    expect(ipxeChainHitPattern()).toBe('ipxe:chain:*');
+    expect(ipxeChainHit('00:11:22:33:44:55').startsWith(ipxeChainHitPattern().slice(0, -1))).toBe(true);
+  });
+
+  it('keys the give-up marker on the same normalized mac under its own segment', () => {
+    expect(ipxeGiveup('00:11:22:33:44:55')).toBe('ipxe:giveup:00:11:22:33:44:55');
+  });
+});
+
+describe('redis-keys: boot handoff markers', () => {
+  it('keys the image fetch on the mac and the iso fetch on the device', () => {
+    expect(discoveryFetch('00:11:22:33:44:55')).toBe('discovery:fetch:00:11:22:33:44:55');
+    expect(discoveryIso(DEVICE_ID)).toBe(`discovery:iso:${DEVICE_ID}`);
+  });
+
+  it('keys live contact and its kernel ip index on the address', () => {
+    expect(liveContact('10.20.30.40')).toBe('live:contact:10.20.30.40');
+    expect(liveKernelIp('10.20.30.40')).toBe('live:kernel-ip:10.20.30.40');
+  });
+
+  it('keys the dhcp client lease on the mac', () => {
+    expect(dhcpClientLease('00:11:22:33:44:55')).toBe('dhcp:client:00:11:22:33:44:55');
   });
 });
 

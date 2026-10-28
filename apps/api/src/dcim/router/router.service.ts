@@ -1,26 +1,39 @@
 import { Injectable } from '@nestjs/common';
+import { ActiveRecordRegistry } from '@repo/active-record';
 import type { Router, RouterListResponse, RoutersQuery, UpdateRouterRequest } from '@repo/api-client';
+import { loadDeviceCoreExtras } from '@repo/device-domain';
+import { TagAssignmentRepository } from '@repo/tags';
 import { RouterPresenter } from './router.presenter';
 import { RouterRecord } from './router.record';
 
 @Injectable()
 export class RouterService {
+  constructor(private readonly tagAssignments: TagAssignmentRepository) {}
+
   async list(query: RoutersQuery): Promise<RouterListResponse> {
     const result = await RouterRecord.listPaginated(query);
-    return { data: result.data.map((d) => RouterPresenter.toResponse(d)), meta: result.meta };
+    const extras = await this.extras(result.data.map((row) => row.id));
+    return { data: result.data.map((row) => RouterPresenter.toResponse(row, extras(row.id))), meta: result.meta };
   }
 
   async findByDeviceId(deviceId: string): Promise<Router> {
-    const record = await RouterRecord.findByDeviceIdOrThrow(deviceId, { includeDeleted: true });
-    return RouterPresenter.toResponse(record.data);
+    return this.present(RouterRecord.findByDeviceIdOrThrow(deviceId, { includeDeleted: true }), deviceId);
   }
 
   async update(deviceId: string, body: UpdateRouterRequest): Promise<Router> {
-    const record = await RouterRecord.updateByDeviceId(deviceId, body);
-    return RouterPresenter.toResponse(record.data);
+    return this.present(RouterRecord.updateByDeviceId(deviceId, body), deviceId);
   }
 
   async decommission(deviceId: string): Promise<void> {
     await RouterRecord.decommissionByDeviceId(deviceId);
+  }
+
+  private extras(deviceIds: string[]) {
+    return loadDeviceCoreExtras(ActiveRecordRegistry.client, this.tagAssignments, deviceIds);
+  }
+
+  private async present(pending: Promise<RouterRecord>, deviceId: string): Promise<Router> {
+    const [record, extras] = await Promise.all([pending, this.extras([deviceId])]);
+    return RouterPresenter.toResponse(record.data, extras(deviceId));
   }
 }

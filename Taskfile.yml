@@ -23,6 +23,11 @@ includes:
     optional: true
     flatten: true
     dir: '{{.ROOT_DIR}}'
+  nix-cache:
+    taskfile: ./taskfiles/nix-cache.yml
+    optional: true
+    flatten: true
+    dir: '{{.ROOT_DIR}}'
 
 tasks:
   # === Local-dev stack lifecycle (devenv) ===
@@ -261,18 +266,31 @@ tasks:
       - bash scripts/tasks/sql-seed-run.sh
       - pnpm --filter api seed:baremetal-bmc
 
-  sim:commissioning:add:
-    desc: 'Add 2 commissioning-candidate VMs to the running fleet (role=NULL/DHCP) + seed + boot them, via the control center.'
+  # Shared control-center helper: start one stack op by id and print how to follow the run.
+  _lab-stack-op:
+    internal: true
     cmds:
       - |
         port="${LAB_PORT:-3002}"
         rid=$(curl -fsS -X POST "http://localhost:${port}/api/stack/runs" \
-          -H 'content-type: application/json' -d '{"opId":"fleet-add-commissioning"}' \
+          -H 'content-type: application/json' -d '{"opId":"{{.OP}}"}' \
           | jq -r '.runId // empty')
         if [ -z "$rid" ]; then echo "failed to start (is the stack up? control center on :$port)"; exit 1; fi
-        echo "started fleet-add-commissioning run=$rid"
+        echo "started {{.OP}} run=$rid"
         echo "watch on the control center /fleet page, or stream:"
         echo "  curl -N http://localhost:${port}/api/stack/runs/$rid/stream"
+
+  sim:commissioning:add:
+    desc: 'Add 2 commissioning-candidate VMs to the running fleet (role=NULL/DHCP) + seed + boot them, via the control center.'
+    cmds:
+      - task: _lab-stack-op
+        vars: { OP: fleet-add-commissioning }
+
+  sim:discoverable:add:
+    desc: 'Add 2 VMs the hub does not know (seed: none) to the running fleet, powered off — a BMC-subnet scan is what finds them, via the control center.'
+    cmds:
+      - task: _lab-stack-op
+        vars: { OP: fleet-add-discoverable }
 
   sim:node:console:
     desc: 'Tail a node serial console log. NAME=<node>.'

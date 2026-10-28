@@ -2,22 +2,20 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { withEnv } from '../../__test__/env-guard.js';
-import { AgentServicer } from '../../agent/gateway/agent.servicer.js';
-import type { AgentServicerDeps } from '../../agent/gateway/agent.servicer.types.js';
+import type { AgentServicerDeps } from '@repo/agent-channel-server';
 import {
+  AgentServicer,
   DeviceAuthInterceptor,
-  type AuthContextBinder,
-  type AuthInterceptorLogger,
-  type TokenVerifierPort,
-} from '../../agent/gateway/auth.interceptor.js';
-import {
   GrpcServerService,
+  resetGrpcConfigForTests,
   type AgentServicerFactory,
+  type AuthContextBinder,
   type AuthInterceptorFactory,
+  type AuthInterceptorLogger,
   type GrpcTransportFactory,
-} from '../../agent/gateway/grpc-server.service.js';
-import { resetGrpcConfigForTests } from '../../agent/gateway/grpc.config.js';
+  type TokenVerifierPort,
+} from '@repo/agent-channel-server';
+import { withEnv } from '../../__test__/env-guard.js';
 import { AppModule } from '../../app.module.js';
 import { JOB_NAME } from '../../bullmq/bullmq.types.js';
 import type { JobHandler } from '../../bullmq/handlers.service.js';

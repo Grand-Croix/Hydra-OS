@@ -1,0 +1,65 @@
+enum BridgeAgentTokenStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum BridgeAgentTokenRevocationReason {
+  MANUAL
+  ROTATION
+  SUSPECTED_LEAK
+  DECOMMISSIONED
+}
+
+enum BridgeAgentTokenAuditEventType {
+  ISSUED
+  ROTATED
+  REVOKED
+  USED_AFTER_REVOKE
+}
+
+// Per-bridge agent-channel bearer token (docs/decisions/20260811-setup-button-per-bridge-agent-credentials.md §4).
+// The hub stores only the SHA-256 hash; Redis (`bridge-agent-token:hash:<sha256>`) is the hot verification path.
+model BridgeAgentToken {
+  id                 String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bridgeId           String
+  bridge             Device                 @relation(fields: [bridgeId], references: [id], onDelete: Cascade)
+  tokenHash          String                 @unique
+  displayId          String
+  status             BridgeAgentTokenStatus @default(ACTIVE)
+  rotationGeneration Int                    @default(0)
+
+  // Unclaimed bootstrap window end (30 min from mint); Redis TTL enforces it, the row keeps it auditable.
+  bootstrapExpiresAt DateTime
+  // Set on the first successful agent connect, when the token converts to the sliding 24h TTL model.
+  claimedAt          DateTime?
+
+  lastUsedAt    DateTime?
+  revokedAt     DateTime?
+  revokedReason BridgeAgentTokenRevocationReason?
+  revokedNote   String?
+  issuedBy      String?
+  createdAt     DateTime                          @default(now())
+  updatedAt     DateTime                          @updatedAt
+
+  // Migration adds a partial unique index (WHERE status='ACTIVE') enforcing one active token per bridge.
+  @@index([bridgeId, status])
+}
+
+// Append-only security audit trail. tokenId is a plain UUID reference (no FK) so
+// audit rows survive token and bridge deletion — mirrors DeviceSecretAuditEvent.
+model BridgeAgentTokenAuditEvent {
+  id        String                         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tokenId   String                         @db.Uuid
+  // Denormalized (plain TEXT, no FK — mirrors DeviceSecretAuditEvent.deviceId) so events
+  // stay queryable per bridge after the token rows cascade away with a deleted Device.
+  bridgeId  String
+  event     BridgeAgentTokenAuditEventType
+  actor     String?
+  ip        String?
+  userAgent String?
+  payload   Json?
+  createdAt DateTime                       @default(now())
+
+  @@index([tokenId, createdAt])
+  @@index([bridgeId, createdAt])
+}

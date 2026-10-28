@@ -63,7 +63,7 @@ function normalizeMacForLookup(value: string): string {
   return value.replaceAll(':', '-').toLowerCase();
 }
 
-function lookupKey(kind: IdentifierKind, value: string): string {
+export function lookupKey(kind: IdentifierKind, value: string): string {
   const normalized = MAC_KINDS.has(kind) ? normalizeMacForLookup(value) : value.toLowerCase();
   return deviceLookup(kind, normalized);
 }

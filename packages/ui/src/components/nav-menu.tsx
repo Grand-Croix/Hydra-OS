@@ -69,8 +69,8 @@ export function NavTabs({
   );
 }
 
-export function NavTabList({ children }: { children: ReactNode }) {
-  return <BaseTabs.List className="flex h-9 items-center gap-2 px-4">{children}</BaseTabs.List>;
+export function NavTabList({ className, ...props }: ComponentProps<typeof BaseTabs.List>) {
+  return <BaseTabs.List className={cn('flex h-9 items-center gap-2 px-4', className)} {...props} />;
 }
 
 export function NavTab({ value, children }: { value: string; children: ReactNode }) {
@@ -84,8 +84,8 @@ export function NavTab({ value, children }: { value: string; children: ReactNode
   );
 }
 
-export function NavTabPanel({ value, children }: { value: string; children: ReactNode }) {
-  return <BaseTabs.Panel value={value}>{children}</BaseTabs.Panel>;
+export function NavTabPanel(props: ComponentProps<typeof BaseTabs.Panel>) {
+  return <BaseTabs.Panel {...props} />;
 }
 
 export function NavEmptyHint({ children }: { children: ReactNode }) {

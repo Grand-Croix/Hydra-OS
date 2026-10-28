@@ -34,8 +34,9 @@ def _bm_anode(name: str = "bm-1") -> AppliedBmNode:
     )
 
 
-def _anode(name: str, bmc_ip: str = "192.168.105.10", index: int = 0) -> AppliedNode:
-    return AppliedNode(name=name, zone="z", index=index, ip="192.168.200.10", bmc_ip=bmc_ip, fields={})
+def _anode(name: str, bmc_ip: str = "192.168.105.10", index: int = 0, seed: str | None = None) -> AppliedNode:
+    fields = {} if seed is None else {"seed": seed}
+    return AppliedNode(name=name, zone="z", index=index, ip="192.168.200.10", bmc_ip=bmc_ip, fields=fields)
 
 
 def _lnode(name, domstate="running", ipmi=True, sushy=True, lo=True, vmnet=None) -> verify.NodeLiveState:
@@ -86,6 +87,39 @@ def test_domain_not_running_is_healable():
     assert report.findings[0].healable is True
     assert report.findings[0].node == "gpu-1"
     assert report.summary.ok == 0
+
+
+def test_dormant_node_that_is_shut_off_is_healthy():
+    manifest = _manifest([_anode("gpu-1"), _anode("disc-1", bmc_ip="192.168.105.11", index=1, seed="none")])
+    live = _live([_lnode("gpu-1"), _lnode("disc-1", domstate="shut off")], tagged=["gpu-1", "disc-1"])
+
+    report = verify.build_verify_report(manifest, live, "linux")
+
+    assert report.status == verify.VerifyStatus.HEALTHY
+    assert report.findings == []
+    assert report.summary.ok == 2
+
+
+def test_dormant_node_still_reports_its_daemons_and_a_paused_domain():
+    manifest = _manifest([_anode("disc-1", seed="none")])
+    live = _live([_lnode("disc-1", domstate="paused", ipmi=False)], tagged=["disc-1"])
+
+    report = verify.build_verify_report(manifest, live, "linux")
+
+    assert _kinds(report) == [verify.FindingKind.DOMAIN_NOT_RUNNING, verify.FindingKind.IPMI_SIM_DOWN]
+
+
+def test_seeded_node_that_is_shut_off_is_still_a_finding():
+    manifest = _manifest(
+        [_anode("gpu-1", seed="server"), _anode("onb-1", bmc_ip="192.168.105.11", index=1, seed="commissioning")]
+    )
+    live = _live(
+        [_lnode("gpu-1", domstate="shut off"), _lnode("onb-1", domstate="shut off")], tagged=["gpu-1", "onb-1"]
+    )
+
+    report = verify.build_verify_report(manifest, live, "linux")
+
+    assert _kinds(report) == [verify.FindingKind.DOMAIN_NOT_RUNNING, verify.FindingKind.DOMAIN_NOT_RUNNING]
 
 
 def test_domain_undefined_is_not_healable_and_sole_finding():
@@ -298,6 +332,22 @@ def test_heal_resumes_a_paused_domain_instead_of_starting_it(monkeypatch):
     )
 
     assert calls == [("resume", "gpu-1")]
+
+
+def test_heal_does_not_start_a_dormant_node_that_is_shut_off(monkeypatch):
+    _no_drift(monkeypatch)
+    calls: list = []
+    monkeypatch.setattr(verify, "ensure_sudo_cached", lambda: calls.append(("sudo",)))
+    monkeypatch.setattr(verify, "virsh", lambda *a, **k: calls.append(("virsh", a)))
+    monkeypatch.setattr(verify, "_virsh_domstate", lambda name: "shut off")
+    manifest = _manifest([_anode("gpu-1"), _anode("gpu-2", bmc_ip="192.168.105.11", index=1, seed="none")])
+    live = _live([_lnode("gpu-1"), _lnode("gpu-2", domstate="shut off")], tagged=["gpu-1", "gpu-2"])
+
+    report = verify.build_verify_report(manifest, live, "linux")
+    verify.heal_findings(_fleet(), manifest, report, "linux")
+
+    assert report.status == verify.VerifyStatus.HEALTHY
+    assert calls == []
 
 
 def test_heal_maps_each_finding_to_its_repair(monkeypatch):

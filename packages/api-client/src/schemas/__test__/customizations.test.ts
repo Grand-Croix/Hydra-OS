@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ServerSchema } from '../baremetal';
-import { BaseLayerSchema, availableLayersFields } from '../customizations';
+import { AppliedLayerSchema, BaseLayerSchema, availableLayersFields } from '../customizations';
 import { DeploymentSchema } from '../deployments';
 import { InventoryListingSchema } from '../inventory';
 
@@ -61,5 +61,35 @@ describe('availableLayersFields spread parity', () => {
       expect(deploymentField).toBe(serverField);
       expect(inventoryField).toBe(serverField);
     }
+  });
+});
+
+describe('AppliedLayerSchema', () => {
+  const component = {
+    slug: 'docker',
+    name: 'Docker',
+    kind: 'COMPONENT',
+    group: { slug: 'miscSoftware', name: 'Misc Software' },
+  };
+
+  it('accepts a component layer with its group', () => {
+    expect(AppliedLayerSchema.safeParse(component).success).toBe(true);
+  });
+
+  it.each(['BASE', 'LEGACY'])('accepts the base-OS %s kind', (kind) => {
+    expect(AppliedLayerSchema.safeParse({ ...component, kind }).success).toBe(true);
+  });
+
+  it.each(['INTERNAL', 'LIVE'])('rejects the platform-only %s kind', (kind) => {
+    expect(AppliedLayerSchema.safeParse({ ...component, kind }).success).toBe(false);
+  });
+
+  it('rejects a string group, keeping wire parity with the legacy hub', () => {
+    expect(AppliedLayerSchema.safeParse({ ...component, group: 'miscSoftware' }).success).toBe(false);
+  });
+
+  it('is a required field on DeploymentSchema', () => {
+    expect(DeploymentSchema.shape.appliedLayers.element).toBe(AppliedLayerSchema);
+    expect(DeploymentSchema.shape.appliedLayers.isOptional()).toBe(false);
   });
 });

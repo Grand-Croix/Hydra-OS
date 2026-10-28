@@ -33,6 +33,7 @@ interface DhcpPrefixRow {
   dhcpProxyPeerAuthoritative: boolean;
   ipxeBuildTarget: string | null;
   role: string | null;
+  gatewayIpId: string | null;
   gatewayIp: string | null;
   dhcpRelayAgentIp: string | null;
   associatedPrefixId: string | null;
@@ -180,6 +181,10 @@ export class DhcpDerivationService {
       } else {
         this.logger.warn(`DHCP prefix ${row.prefixId}: gateway ${JSON.stringify(row.gatewayIp)} is not IPv4, omitting`);
       }
+    } else if (row.gatewayIpId) {
+      this.logger.warn(
+        `DHCP prefix ${row.prefixId}: configured gateway address ${row.gatewayIpId} is soft-deleted, omitting routers`,
+      );
     }
 
     let relay: DhcpAtom['relay'] = null;
@@ -307,6 +312,7 @@ export class DhcpDerivationService {
         p."dhcpProxyPeerAuthoritative",
         p."ipxeBuildTarget",
         p.role,
+        p."gatewayIpId",
         host(gw_ip.address) AS "gatewayIp",
         host(p."dhcpRelayAgentIp") AS "dhcpRelayAgentIp",
         p."associatedPrefixId"

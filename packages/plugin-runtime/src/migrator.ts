@@ -22,13 +22,18 @@ export class PluginMigrator {
   constructor(
     private readonly connectionString: string,
     private readonly logger: PluginMigratorLogger = console,
+    private readonly sslCa?: string,
   ) {}
 
   async applyAll(manifests: PluginManifest[]): Promise<void> {
     const stateful = manifests.filter((m) => m.schemaName !== undefined);
     if (stateful.length === 0) return;
 
-    const client = new Client({ connectionString: this.connectionString });
+    const client = new Client(
+      this.sslCa === undefined
+        ? { connectionString: this.connectionString }
+        : { connectionString: this.connectionString, ssl: { ca: this.sslCa } },
+    );
     await client.connect();
     try {
       for (const manifest of stateful) {

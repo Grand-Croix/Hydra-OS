@@ -52,6 +52,19 @@ describe('paginateArray', () => {
     expect(result.data.map((i) => i.id).sort()).toEqual([1, 4]);
   });
 
+  it('keeps rows whose relation is missing for an absent pill', () => {
+    const rows = [
+      { id: 1, name: 'a', rack: null },
+      { id: 2, name: 'b', rack: { name: 'R1' } },
+    ];
+    const cfg: PaginationConfig = {
+      ...config,
+      advancedFilterFields: { unracked: { prismaField: 'rack', type: 'absent' } },
+    };
+    expect(paginateArray(rows, { filters: 'unracked:eq:Yes' }, cfg).data.map((row) => row.id)).toEqual([1]);
+    expect(paginateArray(rows, { filters: 'unracked:eq:No' }, cfg).data.map((row) => row.id)).toEqual([2]);
+  });
+
   it('excludes null field values from comparison filters', () => {
     const result = paginateArray(items, { filters: 'memory:lte:9999', pageSize: 10 }, config);
     expect(result.data.map((i) => i.id).sort()).toEqual([1, 2, 4]);

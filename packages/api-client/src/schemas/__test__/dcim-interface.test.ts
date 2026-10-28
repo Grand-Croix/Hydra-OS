@@ -4,9 +4,10 @@ import {
   BulkUpdateDcimInterfaceSchema,
   BulkUpdateDeviceInterfacesRequestSchema,
   CreateDcimInterfaceRequestSchema,
+  DcimInterfaceDetailSchema,
   DcimInterfaceIpSchema,
+  DcimInterfaceListQuerySchema,
   DcimInterfaceSchema,
-  DeviceInterfaceWithIpsSchema,
   INTERFACE_NAME_REGEX,
   MAC_ADDRESS_REGEX,
   MAX_BULK_INTERFACE_OPS,
@@ -24,6 +25,7 @@ const baseInterface = {
   speed: null,
   mgmtOnly: false,
   markConnected: false,
+  untagged: false,
   mode: null,
   description: null,
   linkType: null,
@@ -35,10 +37,22 @@ const baseInterface = {
   lldpNeighborPort: null,
   lldpNeighborDescr: null,
   lldpNeighborMgmtIp: null,
+  driver: null,
+  operstate: null,
+  linkOperUp: null,
+  linkPhysicalUp: null,
   deviceId: UUID,
+  device: { id: UUID, name: 'leaf-01', role: 'Switch' },
   lagId: null,
+  lag: null,
   parentId: null,
-  untaggedVlanId: null,
+  parent: null,
+  ipAddresses: [],
+  tags: [],
+  cable: null,
+  connectedEndpoint: null,
+  pathStatus: 'notCabled',
+  occupied: false,
   createdAt: new Date(),
   updatedAt: new Date(),
 };
@@ -193,9 +207,9 @@ describe('BulkCreateDcimInterfaceSchema', () => {
 });
 
 describe('DcimInterfaceIpSchema', () => {
-  const validIp = { id: UUID, address: '10.0.0.5/24', status: 'ACTIVE' };
+  const validIp = { id: UUID, address: '10.0.0.5/24', status: 'ACTIVE', dnsName: null, vrf: { id: UUID, name: 'oob' } };
 
-  it('accepts a valid IP (uuid id, address, status)', () => {
+  it('accepts a valid IP (uuid id, address, status, dns name, vrf)', () => {
     expect(DcimInterfaceIpSchema.safeParse(validIp).success).toBe(true);
   });
 
@@ -208,23 +222,59 @@ describe('DcimInterfaceIpSchema', () => {
   });
 });
 
-describe('DeviceInterfaceWithIpsSchema', () => {
-  it('accepts an interface with an empty ipAddresses array', () => {
-    expect(DeviceInterfaceWithIpsSchema.safeParse({ ...baseInterface, ipAddresses: [] }).success).toBe(true);
+describe('DcimInterfaceSchema ipAddresses', () => {
+  const ip = { id: UUID, address: '10.0.0.5/24', status: 'ACTIVE', dnsName: 'eth0.leaf-01', vrf: null };
+
+  it('accepts a populated ipAddresses entry in the global table', () => {
+    expect(DcimInterfaceSchema.safeParse({ ...baseInterface, ipAddresses: [ip] }).success).toBe(true);
   });
 
-  it('accepts an interface with a populated ipAddresses entry', () => {
-    const obj = { ...baseInterface, ipAddresses: [{ id: UUID, address: '10.0.0.5/24', status: 'ACTIVE' }] };
-    expect(DeviceInterfaceWithIpsSchema.safeParse(obj).success).toBe(true);
-  });
-
-  it('rejects an interface that omits ipAddresses (tightened to required)', () => {
-    expect(DeviceInterfaceWithIpsSchema.safeParse(baseInterface).success).toBe(false);
+  it('rejects an interface that omits ipAddresses', () => {
+    const { ipAddresses: _ipAddresses, ...withoutIps } = baseInterface;
+    expect(DcimInterfaceSchema.safeParse(withoutIps).success).toBe(false);
   });
 
   it('rejects an ipAddresses entry with an invalid status', () => {
-    const obj = { ...baseInterface, ipAddresses: [{ id: UUID, address: '10.0.0.5/24', status: 'BOGUS' }] };
-    expect(DeviceInterfaceWithIpsSchema.safeParse(obj).success).toBe(false);
+    expect(DcimInterfaceSchema.safeParse({ ...baseInterface, ipAddresses: [{ ...ip, status: 'BOGUS' }] }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('DcimInterfaceDetailSchema', () => {
+  const member = { id: UUID, name: 'swp1', type: 'ETHERNET_100G', enabled: true };
+
+  it('requires child interfaces and LAG members as type and enabled summaries', () => {
+    expect(DcimInterfaceDetailSchema.safeParse({ ...baseInterface, children: [member], lagMembers: [] }).success).toBe(
+      true,
+    );
+    expect(DcimInterfaceDetailSchema.safeParse(baseInterface).success).toBe(false);
+  });
+});
+
+describe('DcimInterfaceListQuerySchema', () => {
+  it('parses the interface filters with booleans from query strings', () => {
+    const parsed = DcimInterfaceListQuerySchema.parse({
+      kind: 'virtual',
+      hasIp: 'true',
+      mgmtOnly: 'false',
+      cabled: '1',
+      fabric: 'east-west',
+      deviceModelId: UUID,
+    });
+
+    expect(parsed).toMatchObject({
+      kind: 'virtual',
+      hasIp: true,
+      mgmtOnly: false,
+      cabled: true,
+      fabric: 'east-west',
+      deviceModelId: UUID,
+    });
+  });
+
+  it('rejects an unknown kind', () => {
+    expect(DcimInterfaceListQuerySchema.safeParse({ kind: 'wireless' }).success).toBe(false);
   });
 });
 

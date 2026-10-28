@@ -1,9 +1,19 @@
+import { useLocation } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
 import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
 import { useFilters } from '@repo/ui/hooks/use-filters';
 import { useResponsiveColumns } from '@repo/ui/hooks/use-responsive-columns';
 import type { ColumnDef, HeaderContext } from '@tanstack/react-table';
+import {
+  buildColumnVisibility,
+  defaultVisibleIds,
+  getColumnId,
+  parseColumnsParam,
+  pickableColumns,
+  serializeColumnsParam,
+} from './column-selection';
+import { neighbourId } from './panel-step';
 import { usePagination } from './use-pagination';
 
 type Breakpoint = 'mobile' | 'tablet' | 'desktop';
@@ -12,6 +22,7 @@ export type ServerColumnDef<TData, TValue = unknown> = ColumnDef<TData, TValue> 
   sortField?: string;
   breakpoint?: Breakpoint;
   noTruncate?: boolean;
+  defaultHidden?: boolean;
 };
 
 interface UseServerTableOptions<TData> {
@@ -19,12 +30,6 @@ interface UseServerTableOptions<TData> {
   columns: ServerColumnDef<TData>[];
   defaultPageSize?: number;
   filterFields?: FilterFieldConfig[];
-}
-
-function getColumnId<T>(col: ServerColumnDef<T>): string | undefined {
-  if ('id' in col && col.id) return col.id;
-  if ('accessorKey' in col && typeof col.accessorKey === 'string') return col.accessorKey;
-  return undefined;
 }
 
 function getStorageKey(name: string) {
@@ -59,13 +64,41 @@ export function useServerTable<TData>({ name, columns, defaultPageSize, filterFi
   const hasBreakpointColumns = Object.keys(breakpointConfig).length > 0;
 
   const pagination = usePagination({ defaultPageSize, sortFieldMap });
-  const columnVisibility = useResponsiveColumns(breakpointConfig, columnsExpanded);
+  const responsiveVisibility = useResponsiveColumns(breakpointConfig, columnsExpanded);
   const filters = useFilters({ fields: filterFields ?? [] });
+
+  const columnOptions = useMemo(() => pickableColumns(columns), [columns]);
+  const defaultColumnIds = useMemo(() => defaultVisibleIds(columns), [columns]);
+  const pickableIds = useMemo(() => columnOptions.map((col) => col.id), [columnOptions]);
+  const search: Record<string, unknown> = useLocation().search;
+  const visibleColumnIds = useMemo(
+    () => parseColumnsParam(search.columns, pickableIds) ?? defaultColumnIds,
+    [search.columns, pickableIds, defaultColumnIds],
+  );
+  const columnVisibility = useMemo(
+    () => buildColumnVisibility(pickableIds, visibleColumnIds, responsiveVisibility),
+    [pickableIds, visibleColumnIds, responsiveVisibility],
+  );
+
+  const setColumnVisible = (id: string, visible: boolean) => {
+    const next = visible ? [...visibleColumnIds, id] : visibleColumnIds.filter((colId) => colId !== id);
+    pagination.updateSearch((prev) => ({ ...prev, columns: serializeColumnsParam(next, defaultColumnIds) }));
+  };
+
+  const resetColumns = () => {
+    pagination.updateSearch((prev) => ({ ...prev, columns: undefined }));
+  };
+
+  const panelId = typeof search.panel === 'string' ? search.panel : undefined;
+  const openPanel = (id: string | undefined) => {
+    pagination.updateSearch((prev) => ({ ...prev, panel: id }));
+  };
 
   const processedColumns = useMemo(() => {
     return columns.map((col) => {
-      const { sortField, breakpoint, ...colDef } = col;
+      const { sortField, breakpoint, defaultHidden, ...colDef } = col;
       void breakpoint;
+      void defaultHidden;
 
       if (sortField && typeof colDef.header === 'string') {
         const label = colDef.header;
@@ -97,6 +130,11 @@ export function useServerTable<TData>({ name, columns, defaultPageSize, filterFi
     name,
     columns: processedColumns,
     columnVisibility,
+    columnOptions,
+    visibleColumnIds,
+    setColumnVisible,
+    resetColumns,
+    isDefaultColumns: serializeColumnsParam(visibleColumnIds, defaultColumnIds) === undefined,
     sorting: pagination.sorting,
     onSortingChange: pagination.onSortingChange,
     search: pagination.search,
@@ -107,6 +145,13 @@ export function useServerTable<TData>({ name, columns, defaultPageSize, filterFi
     setPageSize: pagination.setPageSize,
     query,
     updateSearch: pagination.updateSearch,
+    panelId,
+    openPanel,
+    closePanel: () => openPanel(undefined),
+    stepPanel: (rows: { id: string }[], delta: 1 | -1) => {
+      const next = neighbourId(rows, panelId, delta);
+      if (next) openPanel(next);
+    },
     activeFilters: filters.activeFilters,
     addFilter: filters.addFilter,
     removeFilter: filters.removeFilter,

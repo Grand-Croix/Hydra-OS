@@ -1,0 +1,24 @@
+{
+  "toHostname": [
+    { "input": "POC 2", "output": "poc-2" },
+    { "input": " my  box ", "output": "my-box" },
+    { "input": "web_01.prod", "output": "web-01-prod" },
+    { "input": "--a--", "output": "a" },
+    { "input": "2024", "output": "2024" },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-x",
+      "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "output": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    { "input": "Café-1", "output": "caf-1" },
+    { "input": "!!!", "output": "brokkr-host" },
+    { "input": "", "output": "brokkr-host" },
+    { "input": "   ", "output": "brokkr-host" },
+    { "input": "localhost", "output": "brokkr-host" },
+    { "input": "LOCALHOST", "output": "brokkr-host" },
+    { "input": "foo.localhost", "output": "foo-localhost" }
+  ]
+}

@@ -86,10 +86,16 @@ ensure_nix_trusted_user() {
 # in devenv.nix — devenv/tests/bootstrap-skip-messages.bats asserts they agree. Also the exact
 # version install_nix_and_direnv pins, so a fresh host does not inherit whatever the unlocked
 # nixpkgs registry happens to hold that day.
-DEVENV_MIN_VERSION="2.2.2"
+DEVENV_MIN_VERSION="2.4.0"
 
 # The flake ref the install pins, named once so the installer and the skew note cannot drift.
 DEVENV_PIN_REF="github:cachix/devenv/v$DEVENV_MIN_VERSION"
+
+ensure_team_nix_cache() {
+  local hook="$DIR/../../../taskfiles/nix-cache-trust.sh"
+  [ -f "$hook" ] || return 0
+  bash "$hook" || echo "⚠ team nix cache not configured; devenv will build locally. Retry with 'task nix-cache:trust'."
+}
 
 # _version_lt A B — true when A sorts strictly below B, over the first three numeric fields.
 # awk rather than `sort -V`, which is a GNU extension a stock macOS host does not have.
@@ -279,6 +285,7 @@ bootstrap_main() {
     esac
     install_nix_and_direnv
     ensure_nix_trusted_user
+    ensure_team_nix_cache
     if needs_os_packages; then
       install_docker_macos
     else
@@ -298,6 +305,7 @@ bootstrap_main() {
     fi
     install_nix_and_direnv
     ensure_nix_trusted_user
+    ensure_team_nix_cache
     hook_direnv bash
     allow_repo
     print_next_steps "Linux-side" \

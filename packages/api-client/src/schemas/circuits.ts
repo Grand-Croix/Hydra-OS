@@ -1,6 +1,18 @@
 import { CircuitStatus, CircuitTerminationSide } from '@repo/database/enums';
 import { z } from 'zod';
+import { connectionFields } from './dcim';
+import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
+import {
+  CircuitTypeSummarySchema,
+  OrganizationSummarySchema,
+  ProviderNetworkSummarySchema,
+  ProviderSummarySchema,
+  RegionSummarySchema,
+  TagSummarySchema,
+  ZoneSummarySchema,
+} from './summaries';
+import { TagIdFilterSchema } from './tags';
 
 export const CircuitStatusSchema = zodEnumFromPrisma(CircuitStatus);
 export type { CircuitStatus };
@@ -14,6 +26,12 @@ export const ProviderSchema = z.object({
   slug: z.string().describe('Provider slug'),
   description: z.string().nullable().describe('Provider description'),
   comments: z.string().nullable().describe('Provider comments'),
+  circuitCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("Circuits from this provider visible to the caller's organization"),
+  networkCount: z.number().int().nonnegative().describe('Provider networks under this provider'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -35,10 +53,10 @@ export const UpdateProviderRequestSchema = z.object({
 });
 export type UpdateProviderRequest = z.infer<typeof UpdateProviderRequestSchema>;
 
-export const ProviderListQuerySchema = z.object({
-  search: z.string().trim().optional().describe('Search by provider name'),
-});
+export const ProviderListQuerySchema = PaginationQuerySchema;
 export type ProviderListQuery = z.infer<typeof ProviderListQuerySchema>;
+export const ProviderListResponseSchema = createPaginatedResponseSchema(ProviderSchema);
+export type ProviderListResponse = z.infer<typeof ProviderListResponseSchema>;
 
 export const ProviderNetworkSchema = z.object({
   id: z.string().uuid().describe('Provider network UUID'),
@@ -46,6 +64,12 @@ export const ProviderNetworkSchema = z.object({
   description: z.string().nullable().describe('Provider network description'),
   comments: z.string().nullable().describe('Provider network comments'),
   providerId: z.string().uuid().describe('Parent provider UUID'),
+  provider: ProviderSummarySchema.describe('Provider operating the network'),
+  circuitCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("Circuits visible to the caller's organization with a termination on this network"),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -63,14 +87,16 @@ export const UpdateProviderNetworkRequestSchema = z.object({
   name: z.string().min(1).optional().describe('Provider network name'),
   description: z.string().trim().nullable().optional().describe('Provider network description'),
   comments: z.string().trim().nullable().optional().describe('Provider network comments'),
+  providerId: z.string().uuid().optional().describe('Parent provider UUID'),
 });
 export type UpdateProviderNetworkRequest = z.infer<typeof UpdateProviderNetworkRequestSchema>;
 
-export const ProviderNetworkListQuerySchema = z.object({
+export const ProviderNetworkListQuerySchema = PaginationQuerySchema.extend({
   providerId: z.string().uuid().optional().describe('Filter by provider UUID'),
-  search: z.string().trim().optional().describe('Search by provider network name'),
 });
 export type ProviderNetworkListQuery = z.infer<typeof ProviderNetworkListQuerySchema>;
+export const ProviderNetworkListResponseSchema = createPaginatedResponseSchema(ProviderNetworkSchema);
+export type ProviderNetworkListResponse = z.infer<typeof ProviderNetworkListResponseSchema>;
 
 export const CircuitTypeSchema = z.object({
   id: z.string().uuid().describe('Circuit type UUID'),
@@ -78,6 +104,7 @@ export const CircuitTypeSchema = z.object({
   slug: z.string().describe('Circuit type slug'),
   color: z.string().nullable().describe('Circuit type display color (hex or named)'),
   description: z.string().nullable().describe('Circuit type description'),
+  circuitCount: z.number().int().nonnegative().describe("Circuits of this type visible to the caller's organization"),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -99,10 +126,45 @@ export const UpdateCircuitTypeRequestSchema = z.object({
 });
 export type UpdateCircuitTypeRequest = z.infer<typeof UpdateCircuitTypeRequestSchema>;
 
-export const CircuitTypeListQuerySchema = z.object({
-  search: z.string().trim().optional().describe('Search by circuit type name'),
-});
+export const CircuitTypeListQuerySchema = PaginationQuerySchema;
 export type CircuitTypeListQuery = z.infer<typeof CircuitTypeListQuerySchema>;
+export const CircuitTypeListResponseSchema = createPaginatedResponseSchema(CircuitTypeSchema);
+export type CircuitTypeListResponse = z.infer<typeof CircuitTypeListResponseSchema>;
+
+const endsInOnePlace = (body: { zoneId?: string | null; providerNetworkId?: string | null }) =>
+  !(body.zoneId && body.providerNetworkId);
+const endsInOnePlaceIssue = {
+  message: 'A termination ends in a zone or on a provider network, not both',
+  path: ['providerNetworkId'],
+};
+
+export const CircuitTerminationSchema = z
+  .object({
+    id: z.string().uuid().describe('Circuit termination UUID'),
+    termSide: CircuitTerminationSideSchema.describe('Termination side (A or Z)'),
+    portSpeed: z.number().int().nullable().describe('Port speed in Kbps'),
+    upstreamSpeed: z.number().int().nullable().describe('Upstream speed in Kbps'),
+    xconnectId: z.string().nullable().describe('Cross-connect identifier'),
+    description: z.string().nullable().describe('Circuit termination description'),
+    circuitId: z.string().uuid().describe('Parent circuit UUID'),
+    zoneId: z.string().uuid().nullable().describe('Zone the side terminates in; null when it ends off-site'),
+    zone: ZoneSummarySchema.extend({
+      region: RegionSummarySchema.nullable().describe('Region the zone belongs to'),
+    })
+      .nullable()
+      .describe('Zone the side terminates in'),
+    providerNetworkId: z
+      .string()
+      .uuid()
+      .nullable()
+      .describe('Provider network the side terminates on; null when it ends in a zone'),
+    providerNetwork: ProviderNetworkSummarySchema.nullable().describe('Provider network the side terminates on'),
+    ...connectionFields,
+    createdAt: z.coerce.date().describe('Creation timestamp'),
+    updatedAt: z.coerce.date().describe('Last update timestamp'),
+  })
+  .refine(endsInOnePlace, endsInOnePlaceIssue);
+export type CircuitTermination = z.infer<typeof CircuitTerminationSchema>;
 
 export const CircuitSchema = z.object({
   id: z.string().uuid().describe('Circuit UUID'),
@@ -114,8 +176,15 @@ export const CircuitSchema = z.object({
   description: z.string().nullable().describe('Circuit description'),
   comments: z.string().nullable().describe('Circuit comments'),
   providerId: z.string().uuid().describe('Provider UUID'),
+  provider: ProviderSummarySchema.describe('Provider supplying the circuit'),
   circuitTypeId: z.string().uuid().describe('Circuit type UUID'),
+  circuitType: CircuitTypeSummarySchema.extend({
+    color: z.string().nullable().describe('Circuit type display color (hex or named)'),
+  }).describe('Circuit type classification'),
   organizationId: z.string().uuid().nullable().describe('Owning organization UUID'),
+  organization: OrganizationSummarySchema.nullable().describe('Owning organization'),
+  terminations: z.array(CircuitTerminationSchema).describe('A and Z terminations, ordered by side'),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this circuit, ordered by name'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -124,11 +193,11 @@ export type Circuit = z.infer<typeof CircuitSchema>;
 export const CreateCircuitRequestSchema = z.object({
   cid: z.string().min(1).describe('Circuit ID (unique circuit identifier)'),
   status: CircuitStatusSchema.optional().describe('Circuit operational status'),
-  installDate: z.coerce.date().optional().describe('Circuit installation date'),
-  terminationDate: z.coerce.date().optional().describe('Circuit termination date'),
-  commitRate: z.number().int().optional().describe('Committed information rate in Kbps'),
-  description: z.string().trim().optional().describe('Circuit description'),
-  comments: z.string().trim().optional().describe('Circuit comments'),
+  installDate: z.coerce.date().nullable().optional().describe('Circuit installation date'),
+  terminationDate: z.coerce.date().nullable().optional().describe('Circuit termination date'),
+  commitRate: z.number().int().nullable().optional().describe('Committed information rate in Kbps'),
+  description: z.string().trim().nullable().optional().describe('Circuit description'),
+  comments: z.string().trim().nullable().optional().describe('Circuit comments'),
   providerId: z.string().uuid().describe('Provider UUID'),
   circuitTypeId: z.string().uuid().describe('Circuit type UUID'),
   organizationId: z.string().uuid().nullable().optional().describe('Owning organization UUID'),
@@ -149,53 +218,38 @@ export const UpdateCircuitRequestSchema = z.object({
 });
 export type UpdateCircuitRequest = z.infer<typeof UpdateCircuitRequestSchema>;
 
-export const CircuitListQuerySchema = z.object({
+export const CircuitListQuerySchema = PaginationQuerySchema.extend({
   providerId: z.string().uuid().optional().describe('Filter by provider UUID'),
   circuitTypeId: z.string().uuid().optional().describe('Filter by circuit type UUID'),
-  organizationId: z.string().uuid().optional().describe('Filter by organization UUID'),
   status: CircuitStatusSchema.optional().describe('Filter by circuit status'),
-  search: z.string().trim().optional().describe('Search by circuit ID'),
+  zoneId: z.string().uuid().optional().describe('Filter by zone UUID on either termination side'),
+  providerNetworkId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('Filter to circuits with a termination on this provider network'),
+  tagId: TagIdFilterSchema,
 });
 export type CircuitListQuery = z.infer<typeof CircuitListQuerySchema>;
+export const CircuitListResponseSchema = createPaginatedResponseSchema(CircuitSchema);
+export type CircuitListResponse = z.infer<typeof CircuitListResponseSchema>;
 
-export const CircuitTerminationSchema = z.object({
-  id: z.string().uuid().describe('Circuit termination UUID'),
-  termSide: CircuitTerminationSideSchema.describe('Termination side (A or Z)'),
-  portSpeed: z.number().int().nullable().describe('Port speed in Kbps'),
-  upstreamSpeed: z.number().int().nullable().describe('Upstream speed in Kbps'),
-  xconnectId: z.string().nullable().describe('Cross-connect identifier'),
-  description: z.string().nullable().describe('Circuit termination description'),
-  circuitId: z.string().uuid().describe('Parent circuit UUID'),
-  zoneId: z.string().uuid().nullable().describe('Associated zone UUID'),
-  createdAt: z.coerce.date().describe('Creation timestamp'),
-  updatedAt: z.coerce.date().describe('Last update timestamp'),
-});
-export type CircuitTermination = z.infer<typeof CircuitTerminationSchema>;
-
-export const CreateCircuitTerminationRequestSchema = z.object({
-  termSide: CircuitTerminationSideSchema.describe('Termination side (A or Z)'),
-  portSpeed: z.number().int().optional().describe('Port speed in Kbps'),
-  upstreamSpeed: z.number().int().optional().describe('Upstream speed in Kbps'),
-  xconnectId: z.string().trim().optional().describe('Cross-connect identifier'),
-  description: z.string().trim().optional().describe('Circuit termination description'),
-  circuitId: z.string().uuid().describe('Parent circuit UUID'),
-  zoneId: z.string().uuid().nullable().optional().describe('Associated zone UUID'),
-});
-export type CreateCircuitTerminationRequest = z.infer<typeof CreateCircuitTerminationRequestSchema>;
-
-export const UpdateCircuitTerminationRequestSchema = z.object({
-  termSide: CircuitTerminationSideSchema.optional().describe('Termination side (A or Z)'),
-  portSpeed: z.number().int().nullable().optional().describe('Port speed in Kbps'),
-  upstreamSpeed: z.number().int().nullable().optional().describe('Upstream speed in Kbps'),
+const TerminationFieldsSchema = z.object({
+  portSpeed: z.number().int().positive().nullable().optional().describe('Port speed in Kbps'),
+  upstreamSpeed: z.number().int().positive().nullable().optional().describe('Upstream speed in Kbps'),
   xconnectId: z.string().trim().nullable().optional().describe('Cross-connect identifier'),
   description: z.string().trim().nullable().optional().describe('Circuit termination description'),
-  zoneId: z.string().uuid().nullable().optional().describe('Associated zone UUID'),
+  zoneId: z.string().uuid().nullable().optional().describe('Zone the side terminates in'),
+  providerNetworkId: z.string().uuid().nullable().optional().describe('Provider network the side terminates on'),
 });
-export type UpdateCircuitTerminationRequest = z.infer<typeof UpdateCircuitTerminationRequestSchema>;
 
-export const CircuitTerminationListQuerySchema = z.object({
-  circuitId: z.string().uuid().optional().describe('Filter by circuit UUID'),
-  zoneId: z.string().uuid().optional().describe('Filter by zone UUID'),
-  search: z.string().trim().optional().describe('Search by cross-connect ID or description'),
-});
-export type CircuitTerminationListQuery = z.infer<typeof CircuitTerminationListQuerySchema>;
+export const CreateCircuitTerminationRequestSchema = TerminationFieldsSchema.extend({
+  termSide: CircuitTerminationSideSchema.describe('Termination side (A or Z)'),
+}).refine(endsInOnePlace, endsInOnePlaceIssue);
+export type CreateCircuitTerminationRequest = z.infer<typeof CreateCircuitTerminationRequestSchema>;
+
+export const UpdateCircuitTerminationRequestSchema = TerminationFieldsSchema.refine(
+  endsInOnePlace,
+  endsInOnePlaceIssue,
+);
+export type UpdateCircuitTerminationRequest = z.infer<typeof UpdateCircuitTerminationRequestSchema>;

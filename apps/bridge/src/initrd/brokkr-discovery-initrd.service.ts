@@ -56,10 +56,9 @@ async function pathExists(path: string): Promise<boolean> {
 
 export const TEMPLATE_SUFFIX = '.njk';
 
-const REQUIRED_DISCOVERY_TEMPLATES = new Set([
-  'brokkr/opt/brokkr/agent.yaml.njk',
-  'brokkr/opt/brokkr/lockscreen.env.njk',
-]);
+const AGENT_CONFIG_TEMPLATE = 'brokkr/opt/brokkr/agent.yaml.njk';
+
+const REQUIRED_DISCOVERY_TEMPLATES = new Set([AGENT_CONFIG_TEMPLATE, 'brokkr/opt/brokkr/lockscreen.env.njk']);
 
 export async function findTemplateFiles(rootDir: string): Promise<string[]> {
   const entries = await readdir(rootDir, { recursive: true, withFileTypes: true });
@@ -105,6 +104,7 @@ export class BrokkrDiscoveryInitrdService {
     deviceData: Record<string, unknown> | null = null,
     outputName: string | null = null,
     clientIp = '',
+    rescueKeys: string | null = null,
   ): Promise<void> {
     try {
       const cfg = getInitrdConfig();
@@ -128,7 +128,7 @@ export class BrokkrDiscoveryInitrdService {
         await this.copyDeviceAssetsToInitrd(initrdDir);
 
         logDebug(`Step 2: Collecting template variables for device ${deviceId}`, { jobId: this.jobId });
-        const templateVars = await this.collectTemplateVariables(deviceData, deviceId, jobId, clientIp);
+        const templateVars = await this.collectTemplateVariables(deviceData, deviceId, jobId, clientIp, rescueKeys);
 
         logDebug(`Step 3: Rendering all template files in ${initrdDir}`, { jobId: this.jobId });
         await this.renderAllTemplates(initrdDir, templateVars);
@@ -202,6 +202,7 @@ export class BrokkrDiscoveryInitrdService {
     deviceId: string,
     jobId: string,
     clientIp: string,
+    rescueKeys: string | null = null,
   ): Promise<Record<string, unknown>> {
     const templateVars = await this.utils.getTemplateVariables(String(deviceId));
     templateVars['device_id'] = deviceId;
@@ -312,7 +313,12 @@ export class BrokkrDiscoveryInitrdService {
 
     templateVars['telemetry_traces_enabled'] = traceRelayEnabled();
 
-    if (deviceId === NIL_DEVICE_ID) {
+    const deploymentKeys = rescueKeys !== null ? this.utils.parseSshKeys(rescueKeys) : [];
+
+    // a renter with root could read the token and speak for the device to the bridge, so their image gets none
+    if (rescueKeys !== null) {
+      logInfo(`Leaving the agent token out of the rescue image for device ${deviceId}`, { jobId: this.jobId });
+    } else if (deviceId === NIL_DEVICE_ID) {
       const rawMac = deviceData && 'mac' in deviceData ? deviceData['mac'] : '';
       if (typeof rawMac !== 'string') {
         throw new TypeError(
@@ -327,14 +333,18 @@ export class BrokkrDiscoveryInitrdService {
 
     const sshKeyService = await createSshKeyService(this.jobId);
     const pubkeys = await sshKeyService.getBridgeSshKeys((s) => this.utils.parseSshKeys(s));
-
-    templateVars['pubkeys'] = pubkeys;
+    templateVars['pubkeys'] = [...new Set([...pubkeys, ...deploymentKeys])];
 
     return templateVars;
   }
 
   private async renderAllTemplates(initrdDir: string, templateVars: Record<string, unknown>): Promise<void> {
-    const templateFiles = await findTemplateFiles(initrdDir);
+    let templateFiles = await findTemplateFiles(initrdDir);
+    if (templateVars['agent_token'] === undefined) {
+      const agentConfig = join(initrdDir, AGENT_CONFIG_TEMPLATE);
+      templateFiles = templateFiles.filter((file) => file !== agentConfig);
+      await rm(agentConfig, { force: true });
+    }
     if (templateFiles.length === 0) {
       logDebug('No template files found to render', { jobId: this.jobId });
       return;

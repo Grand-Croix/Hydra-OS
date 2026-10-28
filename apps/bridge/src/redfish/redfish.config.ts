@@ -108,7 +108,3 @@ export function getBrokkrEnv(env: NodeJS.ProcessEnv = process.env): string {
 export function isLocalSimulationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return buildRedfishConfig(env).localSimulationEnabled;
 }
-
-export function getSimRedfishPort(env: NodeJS.ProcessEnv = process.env): number {
-  return buildRedfishConfig(env).simRedfishPort;
-}

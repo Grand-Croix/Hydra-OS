@@ -79,6 +79,7 @@ const REDIS_CONFIG = {
   socketConnectTimeout: 5,
   retryOnError: true,
   maxConnections: 50,
+  scanCount: 100,
   encryptionKey: '',
   ttls: {
     deviceNetplan: 120,
@@ -229,6 +230,7 @@ describe('bullmq worker factories', () => {
       name: JOB_NAME.SAGA_RUN,
       data: { plan_id: 'plan-x', saga_name: 'deprovision', payload: { device_id: 'dev-1' } },
       queueName: 'lifecycle',
+      timestamp: 1_700_000_000_000,
       queue: { opts: {} },
       scripts: {
         moveToDelayed: vi.fn(async () => {}),
@@ -239,6 +241,7 @@ describe('bullmq worker factories', () => {
     expect(result).toEqual({ plan_id: 'plan-x', status: 'completed' });
     expect(handlerSeen).toHaveLength(1);
     expect(handlerSeen[0].data.plan_id).toBe('plan-x');
+    expect(handlerSeen[0].timestamp).toBe(1_700_000_000_000);
   });
 
   it('processor callback parks until setBullmqProcessor lands the singleton (post-boot race)', async () => {

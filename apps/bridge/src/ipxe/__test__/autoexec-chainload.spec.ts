@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { IPXE_CHAIN_STAMP_FILENAME } from '../../startup/ipxe-build-assert.js';
+
 const BRIDGE_ROOT = resolve(__dirname, '../../..');
 const BAKED_CHAIN_LITERAL = 'https://brokkr.lan/api/chain';
 
@@ -25,6 +27,13 @@ describe('autoexec-chainload.ipxe baked chain host', () => {
 
   it('prints the baked chain url in the boot banner', () => {
     expect(autoexec()).toContain(`Chain URL:    ${BAKED_CHAIN_LITERAL}`);
+  });
+
+  it('ships a chain stamp naming the baked chain base url beside the ipxe binaries', () => {
+    expect(dockerfile()).toContain(
+      `printf '{"chain_base_url":"%s"}\\n' "\${CHAIN_BASE_URL}" > /export/${IPXE_CHAIN_STAMP_FILENAME}`,
+    );
+    expect(dockerfile()).toContain(`/opt/brokkr/ipxe-builds/${IPXE_CHAIN_STAMP_FILENAME}`);
   });
 
   it('keeps every chain endpoint on the literal the image build rewrites', () => {

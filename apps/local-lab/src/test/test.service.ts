@@ -44,7 +44,7 @@ import {
 import { PgService } from '../datastore/pg.service';
 import * as db from '../db/db';
 import { FleetExecService } from '../fleet/fleet-exec.service';
-import { resolveRoster, type RosterNode } from '../fleet/fleet-roster';
+import { resolveRoster, seededDeviceId, type RosterNode } from '../fleet/fleet-roster';
 import { FleetTopologyService } from '../fleet/fleet-topology.service';
 import { RunLedgerService } from '../ledger/run-ledger.service';
 import { PORTS, URLS } from '../ports';
@@ -442,7 +442,7 @@ export class TestService {
 
   private fleetRoster(): RosterNode[] {
     return resolveRoster({
-      vmNodeNames: () => this.fleet.nodeNames(),
+      vmNodes: () => this.fleet.nodeSeeds(),
       baremetalNodes: () => this.fleet.baremetalView().nodes,
     });
   }
@@ -455,7 +455,9 @@ export class TestService {
   }
 
   async layerCatalogNative(nodeIndex: number): Promise<LayerCatalog> {
-    const { name: nodeName, deviceId } = this.resolveNode(nodeIndex);
+    const node = this.resolveNode(nodeIndex);
+    const nodeName = node.name;
+    const deviceId = seededDeviceId(node, 'run a test against', nodeIndex);
     const hubBase = URLS.hubBase;
 
     try {
@@ -497,7 +499,9 @@ export class TestService {
   }
 
   async diskLayoutsNative(nodeIndex: number): Promise<DiskLayouts> {
-    const { name: nodeName, deviceId } = this.resolveNode(nodeIndex);
+    const node = this.resolveNode(nodeIndex);
+    const nodeName = node.name;
+    const deviceId = seededDeviceId(node, 'run a test against', nodeIndex);
 
     const layouts = await this.pg.getStorageLayouts(deviceId);
     if (!layouts)
@@ -557,9 +561,10 @@ export class TestService {
     }
 
     const pinned = sc.pinNode && target != null;
-    let pinnedNode: RosterNode | null = null;
+    let pinnedNode: (RosterNode & { deviceId: string }) | null = null;
     if (pinned) {
-      pinnedNode = this.resolveNode(target!);
+      const node = this.resolveNode(target!);
+      pinnedNode = { ...node, deviceId: seededDeviceId(node, 'run a test against', target!) };
       // One test per node: concurrent runs would race for the device lock, fleet VM, and qualify state machine.
       const conflict = this.runs.active('test').find((r) => r.nodeIndex === target);
       if (conflict) {

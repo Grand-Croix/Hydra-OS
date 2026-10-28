@@ -82,7 +82,7 @@ export function SupplierDeviceInInventoryEmail({
             </Text>
 
             <div style={styles.buttonWrapper}>
-              <Link href={`${baseUrl}/dcim/devices/${deviceId}/settings`} style={styles.button}>
+              <Link href={`${baseUrl}/dcim/servers/${deviceId}/settings`} style={styles.button}>
                 Update Monetization
               </Link>
             </div>

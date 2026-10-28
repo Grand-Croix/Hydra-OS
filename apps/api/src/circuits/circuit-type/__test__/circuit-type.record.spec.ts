@@ -1,5 +1,5 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
-import { ActiveRecordRegistry } from '@repo/active-record';
+import { ActiveRecordRegistry, PermissionContextRequiredError } from '@repo/active-record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CircuitTypeRecord } from '../circuit-type.record';
 
@@ -11,6 +11,7 @@ describe('CircuitTypeRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
   };
 
   const fullType = {
@@ -27,6 +28,8 @@ describe('CircuitTypeRecord', () => {
     count: vi.fn(),
   };
 
+  const countInclude = { _count: { select: { circuits: { where: { organizationId: 'org-1' } } } } };
+
   beforeEach(() => {
     vi.clearAllMocks();
     ActiveRecordRegistry.configureForTest({ circuitType: mockDelegate, circuit: mockCircuitDelegate }, () => ({
@@ -37,27 +40,68 @@ describe('CircuitTypeRecord', () => {
 
   afterEach(() => vi.clearAllMocks());
 
-  it('lists with no filter', async () => {
-    mockDelegate.findMany.mockResolvedValue([fullType]);
-    const result = await CircuitTypeRecord.list();
-    expect(mockDelegate.findMany).toHaveBeenCalledWith({
-      where: undefined,
-      orderBy: { name: 'asc' },
-    });
-    expect(result).toHaveLength(1);
-  });
+  describe('listPaginated', () => {
+    it('applies default sort + page size to both findMany and count', async () => {
+      mockDelegate.findMany.mockResolvedValue([fullType]);
+      mockDelegate.count.mockResolvedValue(1);
 
-  it('lists with case-insensitive search over name and slug', async () => {
-    mockDelegate.findMany.mockResolvedValue([]);
-    await CircuitTypeRecord.list('cross');
-    expect(mockDelegate.findMany).toHaveBeenCalledWith({
-      where: {
-        OR: [
-          { name: { contains: 'cross', mode: 'insensitive' } },
-          { slug: { contains: 'cross', mode: 'insensitive' } },
-        ],
-      },
-      orderBy: { name: 'asc' },
+      const result = await CircuitTypeRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {}, orderBy: [{ name: 'asc' }], skip: 0, take: 50 }),
+      );
+      expect(mockDelegate.count).toHaveBeenCalledWith({ where: {} });
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].data.id).toBe('ct-1');
+      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
+    });
+
+    it('scopes the circuit count to the caller org', async () => {
+      mockDelegate.findMany.mockResolvedValue([{ ...fullType, _count: { circuits: 44 } }]);
+      mockDelegate.count.mockResolvedValue(1);
+
+      const result = await CircuitTypeRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ include: countInclude }));
+      expect(result.data[0].data._count).toEqual({ circuits: 44 });
+    });
+
+    it('fails closed without a request context', async () => {
+      ActiveRecordRegistry.configureForTest({ circuitType: mockDelegate }, null);
+
+      await expect(CircuitTypeRecord.listPaginated({})).rejects.toThrow(PermissionContextRequiredError);
+      expect(mockDelegate.findMany).not.toHaveBeenCalled();
+    });
+
+    it('translates `search` into OR across name and slug with case-insensitive contains', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await CircuitTypeRecord.listPaginated({ search: 'cross' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            AND: [
+              {
+                OR: [
+                  { name: { contains: 'cross', mode: 'insensitive' } },
+                  { slug: { contains: 'cross', mode: 'insensitive' } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('honors page + pageSize and reports the right meta', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(25);
+
+      const result = await CircuitTypeRecord.listPaginated({ page: 2, pageSize: 10 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 10 }));
+      expect(result.meta).toEqual({ page: 2, pageSize: 10, totalItems: 25, totalPages: 3 });
     });
   });
 
@@ -65,6 +109,7 @@ describe('CircuitTypeRecord', () => {
     mockDelegate.findFirst.mockResolvedValueOnce(fullType);
     const found = await CircuitTypeRecord.findByIdOrThrow('ct-1');
     expect(found.data.id).toBe('ct-1');
+    expect(mockDelegate.findFirst).toHaveBeenCalledWith({ where: { id: 'ct-1' }, include: countInclude });
 
     mockDelegate.findFirst.mockResolvedValueOnce(null);
     await expect(CircuitTypeRecord.findByIdOrThrow('missing')).rejects.toThrow(NotFoundException);

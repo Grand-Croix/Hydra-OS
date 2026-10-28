@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AgentNotConnected, AgentNotResponsive } from '../../agent/dispatch/grpc.exceptions';
+import { AgentNotConnected, AgentNotResponsive } from '@repo/agent-channel-server';
 import { ShutdownRequested } from '../../common/async/shutdown-signal';
 import { NotificationsService } from '../notifications.service';
 import { PlanManagerService, rewindStepsFrom, transitionPlanStep } from '../plan-manager.service';
 import type { LifecyclePlan, LifecyclePlanStep } from '../plan.types';
-import { LockLost, NonRetryableSagaError, SagaRunnerService } from '../saga-runner.service';
+import { LockLost, NonRetryableSagaError, PlanCancelled, SagaRunnerService } from '../saga-runner.service';
 import type { RecoveryAction, SagaContext, SagaDef, SagaStepDef } from '../saga.types';
 import { JobStatus } from '../state.types';
 
@@ -386,6 +386,36 @@ describe('SagaRunner — error handling', () => {
     expect(planFailures.length).toBe(1);
   });
 
+  it('marks the step CANCELLED and fires no FAILED notification when a wait finds its plan cancelled', async () => {
+    const cancelledWait = async (_ctx: SagaContext): Promise<unknown> => {
+      throw new PlanCancelled('plan test-plan is cancelled');
+    };
+    const recovery: RecoveryAction[] = [{ rewindTo: 'wipe', description: 'Re-wipe and retry' }];
+    const saga: SagaDef = {
+      name: 'cancelled-wait',
+      steps: [
+        { name: 'wipe', operation: 'Wipe', execute: successStep },
+        { name: 'wait', operation: 'Wait', execute: cancelledWait, maxAttempts: 3, recovery },
+      ],
+    };
+
+    const initial = makePlan([makeStep('wipe'), makeStep('wait')]);
+    const { manager, rewindCalls } = makeInMemoryPlanManager(initial);
+    const { notifications, calls } = makeRecordingNotifications();
+    const runner = new SagaRunnerService(manager, notifications, silentLogger);
+
+    const result = await runner.execute(saga, {
+      planId: 'test-plan',
+      payload: { device_id: 42 },
+    });
+
+    expect(result?.status).toBe(JobStatus.CANCELLED);
+    expect(result?.steps.find((s) => s.step_name === 'wait')?.status).toBe(JobStatus.CANCELLED);
+    expect(rewindCalls).toEqual([]);
+    expect(calls.filter((c) => c.status === JobStatus.FAILED)).toEqual([]);
+    expect(calls.some((c) => c.status === JobStatus.CANCELLED || c.status === JobStatus.FAILED)).toBe(false);
+  });
+
   it('raises LockLost during an in-flight step and resets the step to PENDING', async () => {
     vi.useFakeTimers();
     let stepRuns = 0;
@@ -516,15 +546,10 @@ describe('SagaRunner — error handling', () => {
       },
     };
 
-    await expect(runner.execute(saga, { planId: 'test-plan', payload: {}, lockLost })).rejects.toBeInstanceOf(
-      LockLost,
-    );
+    await expect(runner.execute(saga, { planId: 'test-plan', payload: {}, lockLost })).rejects.toBeInstanceOf(LockLost);
 
     expect(stepRuns).toEqual(['step_a']);
-    expect(plans.get('test-plan')?.steps.map((step) => step.status)).toEqual([
-      JobStatus.COMPLETED,
-      JobStatus.PENDING,
-    ]);
+    expect(plans.get('test-plan')?.steps.map((step) => step.status)).toEqual([JobStatus.COMPLETED, JobStatus.PENDING]);
   });
 
   it('reverts a generically failing step when lock loss occurs without changing recovery state or attempt', async () => {
@@ -533,13 +558,9 @@ describe('SagaRunner — error handling', () => {
       lost = true;
       throw new Error('operation failed after lock loss');
     };
-    const initial = makePlan(
-      [
-        makeStep('wipe', { status: JobStatus.COMPLETED }),
-        makeStep('install', { attempt: 1 }),
-      ],
-      { metadata: { rewound: true } },
-    );
+    const initial = makePlan([makeStep('wipe', { status: JobStatus.COMPLETED }), makeStep('install', { attempt: 1 })], {
+      metadata: { rewound: true },
+    });
     const { manager, plans, rewindCalls } = makeInMemoryPlanManager(initial);
     const { notifications, calls } = makeRecordingNotifications();
     const runner = new SagaRunnerService(manager, notifications, silentLogger);
@@ -749,7 +770,7 @@ describe('SagaRunner — error handling', () => {
 
     const result = await runner.execute(saga, { planId: 'test-plan', payload: { device_id: 42 } });
     expect(result).toBeNull();
-    expect(calls.some((c) => c.stepName === '__plan__')).toBe(false);
+    expect(calls.some((c) => c.stepName === '__plan__' && c.status !== JobStatus.RUNNING)).toBe(false);
   });
 
   it('reverts the step to PENDING and rethrows on AgentNotConnected', async () => {

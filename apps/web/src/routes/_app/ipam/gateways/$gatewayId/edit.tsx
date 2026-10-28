@@ -102,7 +102,11 @@ function EditGatewayPage() {
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <PrefixCombobox control={control} name="prefixId" />
+          <PrefixCombobox
+            control={control}
+            name="prefixId"
+            seedOption={{ value: gateway.prefix.id, label: gateway.prefix.prefix }}
+          />
           <FormSelect
             control={control}
             name="gatewayIpId"
@@ -112,7 +116,11 @@ function EditGatewayPage() {
             disabled={!selectedPrefixId}
             description="IP address in the selected prefix that acts as the default gateway."
           />
-          <VrfCombobox control={control} name="vrfId" />
+          <VrfCombobox
+            control={control}
+            name="vrfId"
+            seedOption={gateway.vrf ? { value: gateway.vrf.id, label: gateway.vrf.name } : undefined}
+          />
           <FormInput control={control} name="routingPriority" label="Routing Priority" type="number" />
           <div className="flex gap-2 pt-2">
             <Button type="submit" disabled={updateMutation.isPending}>

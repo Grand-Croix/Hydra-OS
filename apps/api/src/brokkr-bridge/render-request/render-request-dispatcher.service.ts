@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotImplementedException } from '@nestjs/common';
+import { PersistedDeviceSecretPurposeSchema } from '@repo/api-client';
 import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -371,7 +372,7 @@ export class RenderRequestDispatcher {
 
   private parsePurpose(raw: unknown, req: RenderRequest): DeviceSecretPurpose {
     if (raw === undefined || raw === null) return DeviceSecretPurpose.BMC;
-    const match = Object.values(DeviceSecretPurpose).find((value) => value === raw);
+    const match = PersistedDeviceSecretPurposeSchema.options.find((value) => value === raw);
     if (match === undefined) {
       throw new BadRequestException(
         `render.request domain 'device_secret' invalid params.purpose '${String(raw)}' (request=${req.request_id})`,

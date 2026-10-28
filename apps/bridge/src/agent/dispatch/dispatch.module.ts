@@ -3,11 +3,11 @@ import { DynamicModule, type ForwardReference, Module, Provider, type Type } fro
 import type {
   AgentVersionGate,
   CancelWorkEncoder,
-  ConnectionRegistry as DispatcherConnectionRegistry,
+  DispatcherConnectionRegistry,
   DispatchLogger,
-  ResultPublisher,
-} from './dispatcher.service';
-import { Dispatcher } from './dispatcher.service';
+  DispatcherResultPublisher as ResultPublisher,
+} from '@repo/agent-channel-server';
+import { Dispatcher } from '@repo/agent-channel-server';
 
 export interface DispatchModuleDeps {
   registry: DispatcherConnectionRegistry;

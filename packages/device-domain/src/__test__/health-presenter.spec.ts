@@ -68,7 +68,12 @@ describe('presentHealthSummary', () => {
 
   it('skips the power probe for an eco-mode device', () => {
     const out = presentHealthSummary(
-      { source: 'snapshot', checkedAt: '2026-09-16T11:56:00.000Z', checks: { ...row, bmcCredsValid: true, poweredOn: false }, ecoMode: true },
+      {
+        source: 'snapshot',
+        checkedAt: '2026-09-16T11:56:00.000Z',
+        checks: { ...row, bmcCredsValid: true, poweredOn: false },
+        ecoMode: true,
+      },
       'owner',
     );
     expect(out.isHealthy).toBe(true);

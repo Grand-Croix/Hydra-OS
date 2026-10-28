@@ -96,9 +96,11 @@ export class MonitoringIcmpController {
       if (data.ip) {
         ip = data.ip;
       } else if (data.device_id) {
-        const resolvedIp = await getDeviceCredentialResolver().resolveIp(data.device_id);
+        const resolvedIp = await getDeviceCredentialResolver().resolveAddress(data.device_id, data.address_family);
         if (resolvedIp === null) {
-          await reply.status(400).send({ error: `could not resolve device_id ${data.device_id}` });
+          await reply
+            .status(400)
+            .send({ error: `could not resolve ${data.address_family} address for device_id ${data.device_id}` });
           return;
         }
         ip = resolvedIp;

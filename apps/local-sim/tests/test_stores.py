@@ -3,7 +3,7 @@ from __future__ import annotations
 import psycopg
 from local.stores import HubDB
 
-_ROW = ("dev-uuid-1", "gpu-1", "zone-1", "192.168.105.10", "192.168.200.10")
+_ROW = ("dev-uuid-1", "gpu-1", "zone-1", "192.168.105.10")
 
 
 def _capture_sql(monkeypatch, rows=(_ROW,)) -> dict[str, object]:
@@ -42,7 +42,6 @@ def test_sim_device_lookup_filters_soft_deleted_interfaces(monkeypatch):
     HubDB("postgresql://x").get_sim_devices_by_bmc_ips(["192.168.105.10"])
     sql = captured["sql"]
     assert 'ii."deletedAt" IS NULL' in sql
-    assert 'ei."deletedAt" IS NULL' in sql
 
 
 def test_sim_device_lookup_filters_soft_deleted_ip_addresses(monkeypatch):
@@ -50,7 +49,6 @@ def test_sim_device_lookup_filters_soft_deleted_ip_addresses(monkeypatch):
     HubDB("postgresql://x").get_sim_devices_by_bmc_ips(["192.168.105.10"])
     sql = captured["sql"]
     assert 'ipmi."deletedAt" IS NULL' in sql
-    assert 'eth."deletedAt" IS NULL' in sql
 
 
 def test_sim_device_lookup_keeps_soft_delete_pins_out_of_where(monkeypatch):
@@ -67,7 +65,6 @@ def test_sim_device_lookup_maps_rows_and_passes_bmc_ips(monkeypatch):
     assert len(devices) == 1
     assert devices[0].id == "dev-uuid-1"
     assert devices[0].ipmi_ip == "192.168.105.10"
-    assert devices[0].primary_ip == "192.168.200.10"
 
 
 def test_sim_device_lookup_skips_query_for_empty_input(monkeypatch):

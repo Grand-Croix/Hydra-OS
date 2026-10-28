@@ -1,14 +1,15 @@
-import { Vrf } from '@repo/api-client';
 import { describe, expect, it } from 'vitest';
+import { VrfState } from '../../shared/ipam.types';
 import { VrfEntity } from '../vrf.entity';
 
-function makeVrf(overrides?: Partial<Vrf>): Vrf {
+function makeVrf(overrides?: Partial<VrfState>): VrfState {
   return {
     id: '11111111-1111-1111-1111-111111111111',
     name: 'prod',
     rd: '65000:1',
     description: 'default',
     organizationId: '22222222-2222-2222-2222-222222222222',
+    zoneId: null,
     createdAt: new Date('2025-01-01T00:00:00.000Z'),
     updatedAt: new Date('2025-01-01T00:00:00.000Z'),
     deletedAt: null,

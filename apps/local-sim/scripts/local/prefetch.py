@@ -14,6 +14,7 @@ from local.config import get_settings
 from local.derived import arch_url_segment
 from local.logger import log
 from local.process_utils import run
+from local.pxe import _vm_reachable_bridge_url
 from local.schema import Fleet
 from local.zones import http_port
 
@@ -142,15 +143,14 @@ def _spoke_answers(url: str) -> bool:
     return res.returncode == 0
 
 
-def wait_for_spoke(fleet: Fleet, tries: int = 80, delay: int = 3) -> bool:
-    """Block until every zone's spoke answers its discovery inventory, the way sql-seed-run.sh waits on
-    the Hub. fleet:init's `after` on the spoke process is inert (devenv launches every process with
-    --ignore-process-deps), so without this the images check races a spoke that is still starting."""
-    ordinals = sorted({fleet.zone_port_ordinal(n.zone) for n in fleet.nodes})
-    pending = [f"{zone_endpoint(o)}/api/discovery/inventory" for o in ordinals]
+def _wait_for_urls(urls: list[str], tries: int, delay: int, hint: str) -> bool:
+    pending = list(urls)
     started = time.monotonic()
     for attempt in range(tries):
-        pending = [u for u in pending if not _spoke_answers(u)]
+        for url in [u for u in pending if _spoke_answers(u)]:
+            pending.remove(url)
+            stamp = time.strftime("%H:%M:%SZ", time.gmtime())
+            log.info(f"spoke answered {url} at {stamp} ({int(time.monotonic() - started)}s in)")
         if not pending:
             return True
         if attempt == 0:
@@ -160,8 +160,28 @@ def wait_for_spoke(fleet: Fleet, tries: int = 80, delay: int = 3) -> bool:
         time.sleep(delay)
     waited = int(time.monotonic() - started)
     for url in pending:
-        log.error(f"spoke did not answer {url} after {waited}s — is the spoke process running?")
+        log.error(f"spoke did not answer {url} after {waited}s — {hint}")
     return False
+
+
+def wait_for_spoke_on_host(fleet: Fleet, tries: int = 80, delay: int = 3) -> bool:
+    """Block until every zone's spoke answers its discovery inventory over ``bridge.endpoint``, the way
+    sql-seed-run.sh waits on the Hub. fleet:init's `after` on the spoke process is inert (devenv
+    launches every process with --supervisor=external), so without this the images check races a spoke
+    that is still starting."""
+    ordinals = sorted({fleet.zone_port_ordinal(n.zone) for n in fleet.nodes})
+    urls = [f"{zone_endpoint(o)}/api/discovery/inventory" for o in ordinals]
+    return _wait_for_urls(urls, tries, delay, "is the spoke process running?")
+
+
+def wait_for_spoke(fleet: Fleet, tries: int = 80, delay: int = 3) -> bool:
+    """Block until every zone's spoke answers ``/api/health`` on the address the guests use — the
+    data-plane gateway the iPXE embed script bakes in, not loopback. The spoke answers loopback while
+    the vmnet interface that carries the gateway address is still absent, and a guest booted into that
+    window gives up on the bridge, so this gate runs after the vmnet is up and before the first power-on."""
+    ordinals = sorted({fleet.zone_port_ordinal(n.zone) for n in fleet.nodes})
+    urls = [f"{_vm_reachable_bridge_url(fleet.network.cidr, o)}/api/health" for o in ordinals]
+    return _wait_for_urls(urls, tries, delay, "does the host hold the data-plane gateway address the guests use?")
 
 
 def assert_discovery_images_served(fleet: Fleet) -> None:

@@ -14,6 +14,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import redis
 import yaml
 
 from local import applied, progress
@@ -37,23 +38,32 @@ from local.daemons import (
     stop_sushy_emulator,
 )
 from local.derived import effective_bmc_ip, effective_console_port, effective_node_ip, managed_tag_for_slot, node_uuid
+from local.device_atoms import live_seeded_atoms, scan_retired_sim_devices, withdraw_device_atoms
 from local.grub_build import build_grub_binaries
 from local.host_os import accel_forced, detect_accel, host_os
 from local.live_initrd import build_bridge_agent_initrd, build_live_initrd
 from local.logger import log
 from local.network import (
     _recover_orphaned_nics,
+    add_bmc_reject_route,
     add_lo0_alias,
     add_lo_alias,
     bmc_lo_aliases,
     ensure_data_plane_bridge,
+    iface_addrs,
+    remove_bmc_reject_route,
     remove_bootptab,
     remove_lo0_alias,
     remove_lo_alias,
     write_bootptab,
 )
 from local.node_ops import run_node_verb
-from local.prefetch import assert_discovery_images_served, prefetch_node_discovery_initrd, wait_for_spoke
+from local.prefetch import (
+    assert_discovery_images_served,
+    prefetch_node_discovery_initrd,
+    wait_for_spoke,
+    wait_for_spoke_on_host,
+)
 from local.process_utils import (
     cmd_succeeds,
     ensure_sudo_cached,
@@ -67,6 +77,7 @@ from local.progress import Step
 from local.pxe import build_ipxe_dhcp_image, build_ipxe_for_node
 from local.render_all import render_fleet_to_dir
 from local.schema import Fleet, Node, load_fleet
+from local.status import _virsh_domstate
 from local.stores import HubDB
 from local.verify import DEFAULT_PROBE_BUDGET_SECONDS, run_verify
 
@@ -340,6 +351,14 @@ def _build_node_ipxe(fleet: Fleet, node: Node) -> None:
 # ===== per-node setup =====
 
 
+def _log_guest_path_addrs() -> None:
+    """The guests reach the spoke through this interface, so its addresses at power-on are the evidence
+    a boot that never reached the bridge leaves behind."""
+    iface = "bridge100" if host_os() == "macos" else get_settings().paths.data_bridge
+    addrs = [line.strip() for line in iface_addrs(iface).splitlines() if line.strip().startswith("inet")]
+    log.info(f"{iface} before power-on: {'; '.join(addrs) or 'absent or no address'}")
+
+
 def per_node_setup(fleet: Fleet) -> None:
     for idx, node in enumerate(fleet.nodes):
         _setup_one_node(fleet, node, idx)
@@ -370,6 +389,9 @@ def _setup_one_node(fleet: Fleet, node: Node, idx: int) -> None:
     Ordering constraints: ``_reclaim_stale_uuid`` before ``virsh define`` (one-UUID↔
     one-domain); ``define`` before ``start_ipmi_sim`` (chassis hook resolves the domain
     by name); the loopback alias before ``start_ipmi_sim`` (it binds ``{bmc}:623`` on it).
+
+    A ``seed: none`` node is defined but never started here: the BMC-subnet scan is what
+    finds it and enrich is what boots it, so power-on stays with the hub.
     """
     s = get_settings()
     ensure_overlay(node)
@@ -388,11 +410,13 @@ def _setup_one_node(fleet: Fleet, node: Node, idx: int) -> None:
     start_sushy_emulator(node, bmc)
 
     state = virsh("domstate", node.name, capture=True).stdout.strip()
-    if state != "running":
+    if state == "running":
+        log.skip(f"{node.name} already running")
+    elif not node.seeded_in_hub:
+        log.info(f"leave {node.name} powered off (seed=none: the BMC scan finds it, enrich boots it)")
+    else:
         log.info(f"power on {node.name} (was {state!r})")
         virsh("start", node.name, capture=True)
-    else:
-        log.skip(f"{node.name} already running")
 
 
 def _records_failure(prefix: str):
@@ -496,11 +520,14 @@ class VmOps(ModeOps):
         else:
             ensure_data_plane_bridge(fleet)
 
+        add_bmc_reject_route(fleet.network.bmc_cidr)
         for idx in range(len(fleet.nodes)):
             add_lo_alias(effective_bmc_ip(fleet.nodes[idx], fleet.network.bmc_cidr, idx))
 
         _recover_orphaned_nics(restarted_nics)
         _prepare_console_logs(fleet)
+        wait_for_spoke(fleet)
+        _log_guest_path_addrs()
 
         progress.set(Step.POWER_ON, total=len(fleet.nodes))
         per_node_setup(fleet)
@@ -616,7 +643,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     ops.preflight(fleet)
     ensure_sudo_cached()
     ensure_state_dirs()
-    wait_for_spoke(fleet)
+    wait_for_spoke_on_host(fleet)
     assert_discovery_images_served(fleet)
 
     progress.set(Step.BUILD_LIVE_IMG, started=True, accel=detect_accel(), accel_forced=accel_forced())
@@ -657,7 +684,7 @@ def _node_device_ids(fleet: Fleet) -> dict[str, str]:
     """
     name_by_bmc = {effective_bmc_ip(n, fleet.network.bmc_cidr, i): n.name for i, n in enumerate(fleet.nodes)}
     name_by_bmc.update({n.bmc_ip: n.name for n in fleet.bm_nodes})
-    all_names = [n.name for n in fleet.nodes] + [n.name for n in fleet.bm_nodes]
+    all_names = [n.name for n in fleet.nodes if n.seeded_in_hub] + [n.name for n in fleet.bm_nodes]
     devices = HubDB.from_env().get_sim_devices_by_bmc_ips(list(name_by_bmc))
     out: dict[str, str] = {}
     for d in devices:
@@ -728,12 +755,20 @@ def _prepare_console_logs(fleet: Fleet) -> None:
     """Make each VM's serial log readable without sudo before per_node_setup cold-boots.
 
     qemu reopens (never recreates) the inode with ``append='on'``, so pre-creating it
-    0644 as the calling user keeps it readable across reboots. Existing logs are
-    truncated in place (not unlinked — a running qemu keeps appending). Best-effort.
+    0644 as the calling user keeps it readable across reboots. A non-empty log of a
+    domain that is not running is rotated to ``<node>.log.1`` first (one generation — the
+    previous bring-up's console is the evidence a failed boot leaves behind); a running
+    qemu keeps appending to its inode, so that log is truncated in place instead of
+    renamed out from under it. Best-effort.
     """
     log_dir = get_settings().state.log_dir
     for node in fleet.nodes:
         path = log_dir / f"{node.name}.log"
+        if path.exists() and path.stat().st_size > 0 and _virsh_domstate(node.name) != "running":
+            try:
+                path.rename(path.with_name(f"{path.name}.1"))
+            except OSError:
+                pass
         if path.exists():
             sudo_priv("console-prepare", str(path), check=False)
         else:
@@ -809,6 +844,7 @@ def _vm_down(fleet: Fleet | None) -> None:
             stop_sushy_emulator(node.name)
             purge_ipmi_sim(node.name)
             remove_lo0_alias(effective_bmc_ip(node, fleet.network.bmc_cidr, idx))
+        remove_bmc_reject_route(fleet.network.bmc_cidr)
     if host_os() == "macos":
         remove_bootptab()
         # Revoke unconditionally (not gated on network.dhcp): dhcp may have been flipped off before
@@ -857,6 +893,7 @@ def _vm_nuke_extras(fleet: Fleet | None) -> None:
     if fleet is not None:
         for ip in bmc_lo_aliases(fleet.network.bmc_cidr):
             remove_lo_alias(ip)
+        remove_bmc_reject_route(fleet.network.bmc_cidr)
 
     log.info("remove overlays")
     for f in s.state.overlay_root.glob("*.img"):
@@ -881,10 +918,35 @@ def _seed_hub() -> None:
     run("bash", str(seed_script))
 
 
+def _withdraw_retired_atoms(desired: Fleet) -> None:
+    """Redis half of ``49-device-prune``: drop the bridge atoms of every sim device the seed just
+    retired, or the bridge boots a node recreated at that position as its dead predecessor.
+
+    The retired set comes from Redis, not the manifest diff — ``_full_rebuild`` clears the applied
+    manifest before seeding, and a ``seed: none`` flip at a kept position is not a removed node. A
+    Redis failure only warns: the hub reconciler retires the same atoms on its next tick.
+    """
+    try:
+        r = redis.Redis.from_url(get_settings().stores.bridge_redis_url, decode_responses=True)
+        try:
+            retired = scan_retired_sim_devices(r, live_seeded_atoms(desired))
+            if not retired:
+                return
+            log.info(f"withdrawing bridge atoms for {len(retired)} retired device(s)")
+            for zone_id, device_id in retired:
+                counts = withdraw_device_atoms(r, zone_id, device_id)
+                pointers, atoms = counts["pointers_deleted"], counts["atoms_deleted"]
+                log.detail(f"{zone_id}:{device_id}: {pointers} pointer(s), {atoms} atom(s)")
+        finally:
+            r.close()
+    except redis.RedisError as error:
+        log.warn(f"bridge atom withdrawal skipped ({error}) — the hub reconciler retires them on its next tick")
+
+
 def _full_rebuild(args: argparse.Namespace, desired: Fleet) -> int:
-    del desired
     cmd_nuke(args)
-    _seed_hub()  # nuke→seed→init→up — cmd_init's _node_device_ids needs up-to-date Device rows
+    _seed_hub()  # nuke→seed→withdraw→init→up — cmd_init's _node_device_ids needs up-to-date Device rows
+    _withdraw_retired_atoms(desired)
     rc = cmd_init(args)
     if rc != 0:
         return rc
@@ -983,6 +1045,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
     if any(i.action == NodeAction.ADD_NODE for i in actionable):
         log.info("seeding hub for add-node")
         _seed_hub()
+        _withdraw_retired_atoms(desired)
 
     render_xmls()
     _refresh_data_network_if_needed(desired, plan)

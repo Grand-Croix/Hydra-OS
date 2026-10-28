@@ -128,6 +128,20 @@ VALUES ('a6c64108-824c-5f3b-9c6f-58619d6f92db', 'Generic', '1U Cable Brush Panel
 ON CONFLICT (manufacturer, model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
+INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+    description, "updatedAt")
+VALUES ('57bd4d37-6aea-5855-83c2-eccf4a53e052', 'Generic', '2U Cable Brush Panel', 'generic-2u-cable-brush-panel', '2U',
+    2, NULL, true, '2U rack cable-management brush panel', NOW())
+ON CONFLICT (manufacturer, model) DO UPDATE SET
+    "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
+    description = EXCLUDED.description, "updatedAt" = NOW();
+INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+    description, "updatedAt")
+VALUES ('a4d37f64-3756-55c9-ad96-00d776b9951f', 'Generic', 'MPO-24 Breakout Panel', 'generic-mpo-24-breakout-panel',
+    '1U', 1, NULL, true, '2x MPO-12 trunk to 24x LC breakout panel', NOW())
+ON CONFLICT (manufacturer, model) DO UPDATE SET
+    "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
+    description = EXCLUDED.description, "updatedAt" = NOW();
 UPDATE "Device" SET "deviceModelId" = (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Brokkr' AND model = 'Sim Virtual Server'), "updatedAt" = NOW()
 WHERE id IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000004');
 
@@ -144,43 +158,52 @@ INSERT INTO "DcimRackRole" (id, name, slug, color, "updatedAt")
 VALUES ('d62acdfa-e053-50c1-9431-d64548513f65', 'Power', 'power', '#64748b', NOW())
 ON CONFLICT (slug) DO UPDATE SET
     name = EXCLUDED.name, color = EXCLUDED.color, "updatedAt" = NOW();
-INSERT INTO "Rack" (id, name, status, role, "heightU", "zoneId", "organizationId", description, "updatedAt")
-VALUES ('35d476e5-c653-5a72-87a6-d824fc2ee286', 'SIM-R1', 'ACTIVE'::"RackStatus", 'MIXED'::"RackRole", 42,
-    '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    'Simulated lab rack — every sim device mounts here', NOW())
+INSERT INTO "DcimRackRole" (id, name, slug, color, "updatedAt")
+VALUES ('fe385a9b-ad9e-520d-84ab-07196feb358d', 'Mixed', 'mixed', '#a855f7', NOW())
+ON CONFLICT (slug) DO UPDATE SET
+    name = EXCLUDED.name, color = EXCLUDED.color, "updatedAt" = NOW();
+INSERT INTO "Rack" (id, name, status, "roleId", "heightU", "zoneId", "organizationId", description, "updatedAt")
+VALUES ('35d476e5-c653-5a72-87a6-d824fc2ee286', 'SIM-R1', 'ACTIVE'::"RackStatus",
+    (SELECT id FROM "DcimRackRole" WHERE slug = 'mixed'), 42, '00000000-0000-0000-0000-111111111111',
+    '00000000-0000-0000-0000-000000000000', 'Simulated lab rack — every sim device mounts here', NOW())
 ON CONFLICT ("zoneId", name) DO UPDATE SET
-    status = EXCLUDED.status, role = EXCLUDED.role, "heightU" = EXCLUDED."heightU",
+    status = EXCLUDED.status, "roleId" = EXCLUDED."roleId", "heightU" = EXCLUDED."heightU",
     "organizationId" = EXCLUDED."organizationId", description = EXCLUDED.description, "updatedAt" = NOW();
 
--- Peer infra devices (role=Baremetal + model, no MTI child rows — matches the app seed)
+-- Peer infra devices (role=Server + model + empty Server child row)
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
-VALUES ('fb26b01a-15fd-5ff3-8a28-9611a46aceb6', 'sim-tor-1', 'ACTIVE'::"DeviceStatus", 'Baremetal'::"DeviceRole",
+VALUES ('fb26b01a-15fd-5ff3-8a28-9611a46aceb6', 'sim-tor-1', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
     (SELECT id FROM "DeviceModel" WHERE manufacturer = 'NVIDIA' AND model = 'SN2201'), NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
+INSERT INTO "Server" (id, "deviceId", "updatedAt")
+VALUES ('641f309b-95d1-52da-bf47-f0864d6c2ca1', 'fb26b01a-15fd-5ff3-8a28-9611a46aceb6', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    "updatedAt" = NOW();
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
-VALUES ('fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', 'sim-pdu-1', 'ACTIVE'::"DeviceStatus", 'Baremetal'::"DeviceRole",
+VALUES ('fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', 'sim-pdu-1', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
     (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Eaton' AND model = '9001-22313'), NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
+INSERT INTO "Server" (id, "deviceId", "updatedAt")
+VALUES ('489e0fdb-39a9-528a-a8f4-99ef4a9efebe', 'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    "updatedAt" = NOW();
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
-VALUES ('8f1c3dfa-3d74-54aa-bf73-c771ee40a963', 'sim-conserver-1', 'ACTIVE'::"DeviceStatus", 'Baremetal'::"DeviceRole",
+VALUES ('8f1c3dfa-3d74-54aa-bf73-c771ee40a963', 'sim-conserver-1', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
     (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Opengear' AND model = 'IM7248'), NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
-INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
-VALUES ('5a15cec4-60b5-55e9-9a3d-1cc7836fe065', 'sim-patch-1', 'ACTIVE'::"DeviceStatus", 'Baremetal'::"DeviceRole",
-    '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'LC-24 Patch Panel'), NOW())
-ON CONFLICT (id) DO UPDATE SET
-    name = EXCLUDED.name, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
-    "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
+INSERT INTO "Server" (id, "deviceId", "updatedAt")
+VALUES ('370a3345-dd33-59fe-a660-3c705d98aa50', '8f1c3dfa-3d74-54aa-bf73-c771ee40a963', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    "updatedAt" = NOW();
 
 -- PDU-role devices (Device.role=PDU + Pdu child row) for /dcim/pdus
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
@@ -321,8 +344,43 @@ INSERT INTO "RackBrush" (id, "brushMaterial", "rackUnitHeight", "deviceId", "upd
 VALUES ('2b08d1fc-0e9f-5ac0-a308-7dce54b056d3', 'polypropylene', 1, 'dadbb27b-5782-5ba9-8453-7802aa9416fc', NOW())
 ON CONFLICT ("deviceId") DO UPDATE SET
     "brushMaterial" = EXCLUDED."brushMaterial", "rackUnitHeight" = EXCLUDED."rackUnitHeight", "updatedAt" = NOW();
+INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
+VALUES ('225190ed-ab53-51ef-9af7-b32fad223f9c', 'sim-rackbrush-c', 'ACTIVE'::"DeviceStatus", 'RackBrush'::"DeviceRole",
+    '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
+    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = '2U Cable Brush Panel'), NOW())
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
+    "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
+INSERT INTO "RackBrush" (id, "brushMaterial", "rackUnitHeight", "deviceId", "updatedAt")
+VALUES ('285dc1db-5518-5b20-b5d9-bda8fe83dc2c', 'nylon', 2, '225190ed-ab53-51ef-9af7-b32fad223f9c', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    "brushMaterial" = EXCLUDED."brushMaterial", "rackUnitHeight" = EXCLUDED."rackUnitHeight", "updatedAt" = NOW();
+INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
+VALUES ('aa9c569b-66a2-5b38-b671-1f5fa433c281', 'sim-rackbrush-old', 'ACTIVE'::"DeviceStatus",
+    'RackBrush'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
+    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = '1U Cable Brush Panel'), NOW())
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
+    "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
+INSERT INTO "RackBrush" (id, "brushMaterial", "rackUnitHeight", "deviceId", "updatedAt")
+VALUES ('71b26fb5-21b6-5e82-ad63-ae5c895c3d8f', 'nylon', 1, 'aa9c569b-66a2-5b38-b671-1f5fa433c281', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    "brushMaterial" = EXCLUDED."brushMaterial", "rackUnitHeight" = EXCLUDED."rackUnitHeight", "updatedAt" = NOW();
 
 -- PatchPanel-role devices (Device.role=PatchPanel + PatchPanel child row) for /dcim/patch-panels
+DELETE FROM "Server" WHERE "deviceId" = '5a15cec4-60b5-55e9-9a3d-1cc7836fe065';
+INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
+VALUES ('5a15cec4-60b5-55e9-9a3d-1cc7836fe065', 'sim-patch-1', 'ACTIVE'::"DeviceStatus", 'PatchPanel'::"DeviceRole",
+    '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
+    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'LC-24 Patch Panel'), NOW())
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
+    "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
+INSERT INTO "PatchPanel" (id, "panelType", "portCount", "rackUnitHeight", "deviceId", "updatedAt")
+VALUES ('57d9bb19-2ead-5c3e-809e-9bb7a8415563', 'fiber', 24, 1, '5a15cec4-60b5-55e9-9a3d-1cc7836fe065', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    "panelType" = EXCLUDED."panelType", "portCount" = EXCLUDED."portCount",
+    "rackUnitHeight" = EXCLUDED."rackUnitHeight", "updatedAt" = NOW();
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('09bca92e-2c77-5e19-8b1a-e8a7048ff6af', 'sim-patchpanel-a', 'ACTIVE'::"DeviceStatus",
     'PatchPanel'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -347,6 +405,34 @@ VALUES ('9fd5c265-aafe-5183-af45-4e867b2c6199', 'copper', 48, 1, '326bd015-4689-
 ON CONFLICT ("deviceId") DO UPDATE SET
     "panelType" = EXCLUDED."panelType", "portCount" = EXCLUDED."portCount",
     "rackUnitHeight" = EXCLUDED."rackUnitHeight", "updatedAt" = NOW();
+INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
+VALUES ('5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', 'sim-patchpanel-c', 'ACTIVE'::"DeviceStatus",
+    'PatchPanel'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
+    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'MPO-24 Breakout Panel'), NOW())
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
+    "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
+INSERT INTO "PatchPanel" (id, "panelType", "portCount", "rackUnitHeight", "deviceId", "updatedAt")
+VALUES ('127d6601-c842-54c5-ac90-2c44e2562a56', 'fiber', 24, 1, '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    "panelType" = EXCLUDED."panelType", "portCount" = EXCLUDED."portCount",
+    "rackUnitHeight" = EXCLUDED."rackUnitHeight", "updatedAt" = NOW();
+INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
+VALUES ('aaec2d0e-5438-57e2-80e0-cec55227a901', 'sim-patchpanel-old', 'ACTIVE'::"DeviceStatus",
+    'PatchPanel'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
+    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'Cat6A-48 Patch Panel'), NOW())
+ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
+    "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
+INSERT INTO "PatchPanel" (id, "panelType", "portCount", "rackUnitHeight", "deviceId", "updatedAt")
+VALUES ('46568abc-1e60-50e2-831b-f4ef4b9566c8', 'copper', 48, 1, 'aaec2d0e-5438-57e2-80e0-cec55227a901', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    "panelType" = EXCLUDED."panelType", "portCount" = EXCLUDED."portCount",
+    "rackUnitHeight" = EXCLUDED."rackUnitHeight", "updatedAt" = NOW();
+
+-- Decommissioned passive devices for the Decommissioned tabs
+UPDATE "Device" SET "deletedAt" = COALESCE("deletedAt", NOW()), status = 'MAINTENANCE'::"DeviceStatus" WHERE id = 'aaec2d0e-5438-57e2-80e0-cec55227a901';
+UPDATE "Device" SET "deletedAt" = COALESCE("deletedAt", NOW()), status = 'MAINTENANCE'::"DeviceStatus" WHERE id = 'aa9c569b-66a2-5b38-b671-1f5fa433c281';
 
 -- Rack elevation
 INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
@@ -391,6 +477,36 @@ VALUES ('f6455976-5041-58c0-b408-e4af22ced271', 39, 'REAR'::"RackFace", 1, '5a15
 ON CONFLICT ("deviceId") DO UPDATE SET
     position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
     "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('178aa41d-e8b2-5700-ba2a-29b6e82cde0a', 38, 'REAR'::"RackFace", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('8d9716bc-84b6-5bfb-9fc3-97cbedcacc60', 37, 'REAR'::"RackFace", 1, '326bd015-4689-53af-942d-2643572828b8',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('46eb6568-122d-53fd-8754-b4b94e0231c9', 36, 'REAR'::"RackFace", 1, '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('90e5e0c4-46c0-5126-ae8e-00e6ee1a168b', 35, 'REAR'::"RackFace", 1, 'ade8cc7a-f9ea-5a0a-9ef8-11db65ccae17',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('5e7503ba-8dea-500d-b0cf-f1d4e54a711d', 34, 'REAR'::"RackFace", 1, 'dadbb27b-5782-5ba9-8453-7802aa9416fc',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
 
 -- Server console + power ports
 INSERT INTO "ConsolePort" (id, name, type, speed, "deviceId", "updatedAt")
@@ -427,7 +543,7 @@ ON CONFLICT ("deviceId", name) DO UPDATE SET
     type = EXCLUDED.type, "maximumDraw" = EXCLUDED."maximumDraw", "allocatedDraw" = EXCLUDED."allocatedDraw",
     "updatedAt" = NOW();
 
--- Switch interfaces (mgmt0 + swp1..swp4 + swp47/swp48)
+-- Switch interfaces (mgmt0 + swp1..swp4 + swp47/swp48 + swp49 + swp50)
 INSERT INTO "Interface" (id, name, type, enabled, "mgmtOnly", speed, "deviceId", "updatedAt")
 VALUES ('38c3dae9-4826-597a-9a14-7e163f5d6dde', 'mgmt0', 'ETHERNET_1G'::"InterfaceType", true, true, 1000,
     'fb26b01a-15fd-5ff3-8a28-9611a46aceb6', NOW())
@@ -463,6 +579,31 @@ VALUES ('8f687429-85af-50fe-949c-b00cb151ee90', 'swp48', 'ETHERNET_25G'::"Interf
     'fb26b01a-15fd-5ff3-8a28-9611a46aceb6', NOW())
 ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
     type = EXCLUDED.type, "mgmtOnly" = EXCLUDED."mgmtOnly", speed = EXCLUDED.speed, "updatedAt" = NOW();
+INSERT INTO "Interface" (id, name, type, enabled, "mgmtOnly", speed, "deviceId", "updatedAt")
+VALUES ('03caa0c3-e632-5ea5-babd-5b9061c13102', 'swp50', 'ETHERNET_25G'::"InterfaceType", true, false, 25000,
+    'fb26b01a-15fd-5ff3-8a28-9611a46aceb6', NOW())
+ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
+    type = EXCLUDED.type, "mgmtOnly" = EXCLUDED."mgmtOnly", speed = EXCLUDED.speed, "updatedAt" = NOW();
+INSERT INTO "Interface" (id, name, type, enabled, "mgmtOnly", speed, "deviceId", "updatedAt")
+VALUES ('2a623460-6648-5a57-9232-8981d256350d', 'swp51', 'ETHERNET_25G'::"InterfaceType", true, false, 25000,
+    'fb26b01a-15fd-5ff3-8a28-9611a46aceb6', NOW())
+ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
+    type = EXCLUDED.type, "mgmtOnly" = EXCLUDED."mgmtOnly", speed = EXCLUDED.speed, "updatedAt" = NOW();
+INSERT INTO "Interface" (id, name, type, enabled, "mgmtOnly", speed, "deviceId", "updatedAt")
+VALUES ('066f8e77-d5ff-510b-8471-71e5030027ce', 'swp52', 'ETHERNET_25G'::"InterfaceType", true, false, 25000,
+    'fb26b01a-15fd-5ff3-8a28-9611a46aceb6', NOW())
+ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
+    type = EXCLUDED.type, "mgmtOnly" = EXCLUDED."mgmtOnly", speed = EXCLUDED.speed, "updatedAt" = NOW();
+INSERT INTO "Interface" (id, name, type, enabled, "mgmtOnly", speed, "deviceId", "updatedAt")
+VALUES ('544e1312-505b-54f5-8b6c-f9b912d2ab5f', 'swp53', 'ETHERNET_25G'::"InterfaceType", true, false, 25000,
+    'fb26b01a-15fd-5ff3-8a28-9611a46aceb6', NOW())
+ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
+    type = EXCLUDED.type, "mgmtOnly" = EXCLUDED."mgmtOnly", speed = EXCLUDED.speed, "updatedAt" = NOW();
+INSERT INTO "Interface" (id, name, type, enabled, "mgmtOnly", speed, "deviceId", "updatedAt")
+VALUES ('bacbb123-dfac-5bdd-8efc-ab3de2c1659e', 'swp49', 'ETHERNET_400G'::"InterfaceType", true, false, 400000,
+    'fb26b01a-15fd-5ff3-8a28-9611a46aceb6', NOW())
+ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
+    type = EXCLUDED.type, "mgmtOnly" = EXCLUDED."mgmtOnly", speed = EXCLUDED.speed, "updatedAt" = NOW();
 
 -- PDU input port + outlets
 INSERT INTO "PowerPort" (id, name, type, "maximumDraw", "allocatedDraw", "deviceId", "updatedAt")
@@ -471,21 +612,24 @@ VALUES ('bcf30f3e-fc2b-50c4-b1f2-f0b32f152dde', 'INPUT', 'IEC_C20'::"PowerPortTy
 ON CONFLICT ("deviceId", name) DO UPDATE SET
     type = EXCLUDED.type, "maximumDraw" = EXCLUDED."maximumDraw", "allocatedDraw" = EXCLUDED."allocatedDraw",
     "updatedAt" = NOW();
-INSERT INTO "PowerOutlet" (id, name, type, "feedLegPhase", "deviceId", "updatedAt")
+INSERT INTO "PowerOutlet" (id, name, type, "feedLegPhase", "deviceId", "powerPortId", "updatedAt")
 VALUES ('823bffd5-de2b-5b3d-b7fc-4a493224065f', 'Outlet-1', 'IEC_C13'::"PowerOutletType", 'A'::"FeedLegPhase",
-    'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', NOW())
+    'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', 'bcf30f3e-fc2b-50c4-b1f2-f0b32f152dde', NOW())
 ON CONFLICT ("deviceId", name) DO UPDATE SET
-    type = EXCLUDED.type, "feedLegPhase" = EXCLUDED."feedLegPhase", "updatedAt" = NOW();
-INSERT INTO "PowerOutlet" (id, name, type, "feedLegPhase", "deviceId", "updatedAt")
+    type = EXCLUDED.type, "feedLegPhase" = EXCLUDED."feedLegPhase", "powerPortId" = EXCLUDED."powerPortId",
+    "updatedAt" = NOW();
+INSERT INTO "PowerOutlet" (id, name, type, "feedLegPhase", "deviceId", "powerPortId", "updatedAt")
 VALUES ('1e198a3d-763b-5dd4-84c2-c7b5adb25ffb', 'Outlet-2', 'IEC_C13'::"PowerOutletType", 'A'::"FeedLegPhase",
-    'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', NOW())
+    'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', 'bcf30f3e-fc2b-50c4-b1f2-f0b32f152dde', NOW())
 ON CONFLICT ("deviceId", name) DO UPDATE SET
-    type = EXCLUDED.type, "feedLegPhase" = EXCLUDED."feedLegPhase", "updatedAt" = NOW();
-INSERT INTO "PowerOutlet" (id, name, type, "feedLegPhase", "deviceId", "updatedAt")
+    type = EXCLUDED.type, "feedLegPhase" = EXCLUDED."feedLegPhase", "powerPortId" = EXCLUDED."powerPortId",
+    "updatedAt" = NOW();
+INSERT INTO "PowerOutlet" (id, name, type, "feedLegPhase", "deviceId", "powerPortId", "updatedAt")
 VALUES ('95fcd51e-08f5-5883-8447-60654e78d4be', 'Outlet-4', 'IEC_C13'::"PowerOutletType", 'A'::"FeedLegPhase",
-    'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', NOW())
+    'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', 'bcf30f3e-fc2b-50c4-b1f2-f0b32f152dde', NOW())
 ON CONFLICT ("deviceId", name) DO UPDATE SET
-    type = EXCLUDED.type, "feedLegPhase" = EXCLUDED."feedLegPhase", "updatedAt" = NOW();
+    type = EXCLUDED.type, "feedLegPhase" = EXCLUDED."feedLegPhase", "powerPortId" = EXCLUDED."powerPortId",
+    "updatedAt" = NOW();
 
 -- Console-server mgmt + aggregator ports
 INSERT INTO "Interface" (id, name, type, enabled, "mgmtOnly", speed, "deviceId", "updatedAt")
@@ -519,7 +663,8 @@ INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "devi
 VALUES ('0d849b9d-4630-5382-96d6-f5469bcedf2d', 'FP-01', 'LC'::"PortType", '2d9ef871-3266-5212-9b30-7fb62239eec3', 1,
     '5a15cec4-60b5-55e9-9a3d-1cc7836fe065', NOW())
 ON CONFLICT ("deviceId", name) DO UPDATE SET
-    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "updatedAt" = NOW();
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
 INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
 VALUES ('1da03516-5e5d-57c6-96a1-edaf0918c30c', 'RP-02', 'LC'::"PortType", 1, '5a15cec4-60b5-55e9-9a3d-1cc7836fe065',
     NOW())
@@ -529,7 +674,954 @@ INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "devi
 VALUES ('355a2665-8620-528e-9ce2-d350d8155a56', 'FP-02', 'LC'::"PortType", '1da03516-5e5d-57c6-96a1-edaf0918c30c', 1,
     '5a15cec4-60b5-55e9-9a3d-1cc7836fe065', NOW())
 ON CONFLICT ("deviceId", name) DO UPDATE SET
-    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "updatedAt" = NOW();
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('86eb261e-df05-5d35-87b6-f072d4d0dd9b', 'RP-01', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('dad3a2cd-b450-5c27-9684-44291a7dc5c7', 'RP-02', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('5ed83d2c-deff-5a6f-8978-9e57cf629d7a', 'RP-03', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('70d0701b-b4e1-542d-b0ed-15946c61e3c9', 'RP-04', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('43a1df15-75da-5809-8460-78d536195a67', 'RP-05', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('f14727cb-b78c-52a6-ba33-d87d13632396', 'RP-06', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('c1acbbde-1d7c-5520-818d-50153cf62159', 'RP-07', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('f912ae7a-62b9-5472-816e-639bdd8486c7', 'RP-08', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('8416c7b6-8104-5f7c-8a0c-13af1da43c85', 'RP-09', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('724dc586-2203-59ec-834d-08f6c1a0bb19', 'RP-10', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('d9c9f4fe-f41f-5aae-b543-9e941ff469dd', 'RP-11', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('6860059a-2db9-53a2-9ce8-5026f532ab88', 'RP-12', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('cd7e29c8-042e-5ed3-a4da-66006a9563be', 'RP-13', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('3def3f52-30df-5bc2-8cc0-f4cf1d8dd37d', 'RP-14', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('e1a956bc-9396-59de-a474-6b5201b4e15f', 'RP-15', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('c2b299ad-a57d-5434-bc0c-a57628b6a42f', 'RP-16', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('704cb19f-16ad-50e3-992a-b5297f49f620', 'RP-17', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('fce8a871-6d02-5d59-a47b-9eecb4ece78f', 'RP-18', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('90e56948-ca3c-580c-9483-ed551ee917cf', 'RP-19', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('89fdb547-46ec-53fb-9529-1d9122fd65b2', 'RP-20', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('4784d6f1-eac1-54f6-9469-812148e6cc94', 'RP-21', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('ba169735-a3d7-5661-8c4d-e07108620e94', 'RP-22', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('3ba27760-1548-51ef-8606-8ffe25023321', 'RP-23', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('29cd5a7a-0fe9-5e23-aef9-1bb14644c354', 'RP-24', 'LC'::"PortType", 1, '09bca92e-2c77-5e19-8b1a-e8a7048ff6af',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('1eba927a-86db-5e7d-be22-4a5c5c96ec2d', 'FP-01', 'LC'::"PortType", '86eb261e-df05-5d35-87b6-f072d4d0dd9b', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('a8a6c260-ce7e-5882-a7f7-da247e2afa66', 'FP-02', 'LC'::"PortType", 'dad3a2cd-b450-5c27-9684-44291a7dc5c7', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('9ca046a0-22f2-5f48-82ca-611fdd802d6a', 'FP-03', 'LC'::"PortType", '5ed83d2c-deff-5a6f-8978-9e57cf629d7a', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('27d3f37a-4c5e-50da-84ad-16a75ace62a1', 'FP-04', 'LC'::"PortType", '70d0701b-b4e1-542d-b0ed-15946c61e3c9', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('aad775c2-65d9-5e4a-b689-33524c2f1a85', 'FP-05', 'LC'::"PortType", '43a1df15-75da-5809-8460-78d536195a67', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('5d74ca83-ee49-58bd-aaad-8aae54f14d3b', 'FP-06', 'LC'::"PortType", 'f14727cb-b78c-52a6-ba33-d87d13632396', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('26c4d33d-bff4-5af7-8497-8fe853275894', 'FP-07', 'LC'::"PortType", 'c1acbbde-1d7c-5520-818d-50153cf62159', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('da2a7757-a31f-536d-98c6-635559356955', 'FP-08', 'LC'::"PortType", 'f912ae7a-62b9-5472-816e-639bdd8486c7', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('3bed9fa6-253d-5287-9783-eab1dccde3db', 'FP-09', 'LC'::"PortType", '8416c7b6-8104-5f7c-8a0c-13af1da43c85', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('12562866-a697-5a9f-ba75-9f448215c5c5', 'FP-10', 'LC'::"PortType", '724dc586-2203-59ec-834d-08f6c1a0bb19', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('445602a1-e5d2-5f7b-8d6e-3db7869ff801', 'FP-11', 'LC'::"PortType", 'd9c9f4fe-f41f-5aae-b543-9e941ff469dd', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('a78098ec-8d3a-523d-96b7-ff9d1a98519e', 'FP-12', 'LC'::"PortType", '6860059a-2db9-53a2-9ce8-5026f532ab88', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('8ca2d54b-e091-5416-9fce-68317359b293', 'FP-13', 'LC'::"PortType", 'cd7e29c8-042e-5ed3-a4da-66006a9563be', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('81367a94-5f8d-565c-be8c-2affabbe350d', 'FP-14', 'LC'::"PortType", '3def3f52-30df-5bc2-8cc0-f4cf1d8dd37d', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('20d93912-32d3-56d0-9789-0ee6ab39b395', 'FP-15', 'LC'::"PortType", 'e1a956bc-9396-59de-a474-6b5201b4e15f', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('8e5b21f9-2530-586f-8d76-ef32c2496fb6', 'FP-16', 'LC'::"PortType", 'c2b299ad-a57d-5434-bc0c-a57628b6a42f', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('500511c0-2350-56be-938e-5a5de621bd04', 'FP-17', 'LC'::"PortType", '704cb19f-16ad-50e3-992a-b5297f49f620', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('b51b3e1a-7de9-568c-9bb2-3ce7c62a8e9b', 'FP-18', 'LC'::"PortType", 'fce8a871-6d02-5d59-a47b-9eecb4ece78f', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('bb1ebbd0-5d04-5f12-a737-51334a8a9b6e', 'FP-19', 'LC'::"PortType", '90e56948-ca3c-580c-9483-ed551ee917cf', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('eb303f13-c9da-5829-ae89-e07e6a0471f2', 'FP-20', 'LC'::"PortType", '89fdb547-46ec-53fb-9529-1d9122fd65b2', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('1e682d8a-5afa-5aa9-93d1-c54768301e16', 'FP-21', 'LC'::"PortType", '4784d6f1-eac1-54f6-9469-812148e6cc94', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('7caeef5f-6292-5bac-8d3b-b5beb73cc35e', 'FP-22', 'LC'::"PortType", 'ba169735-a3d7-5661-8c4d-e07108620e94', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('fb161b17-790f-54b5-a4a4-51f74466479e', 'FP-23', 'LC'::"PortType", '3ba27760-1548-51ef-8606-8ffe25023321', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('4b81de3c-f8da-5b17-ae93-1e2c528ff8a6', 'FP-24', 'LC'::"PortType", '29cd5a7a-0fe9-5e23-aef9-1bb14644c354', 1,
+    '09bca92e-2c77-5e19-8b1a-e8a7048ff6af', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('e5867d99-327b-5dd7-b33b-60492bab0c43', 'RP-01', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('b805dcbb-3426-5011-ac57-09aaa3cce125', 'RP-02', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('15358f6e-9ec9-5a8d-bdbd-b5bfb99e5eea', 'RP-03', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('70b9b6cb-3ec8-55f9-a628-8cf1eb955f07', 'RP-04', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('2de222b1-b435-558d-bed5-a8b6f3d1fa9b', 'RP-05', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('6d1a9545-15b4-522c-9e94-8edb5181c18a', 'RP-06', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('026ba99f-1777-575c-b47a-29e649f15118', 'RP-07', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('0eaf358a-e436-5fd8-99e0-5a5cb27f5baf', 'RP-08', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('e9ee7e9b-78c9-5293-8e89-0b70e188871a', 'RP-09', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('fd7589ce-6320-5688-932b-6a1b2e5a2a26', 'RP-10', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('d3b90236-10bb-59c7-8e50-94e62c6a26ca', 'RP-11', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('2a4c3628-e001-5c50-ae81-3b1f6b969e53', 'RP-12', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('746f6add-799d-532a-af87-44d07334955f', 'RP-13', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('f0d66034-2580-508b-9196-04a86a801f70', 'RP-14', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('d7c9fe44-7d7e-5444-a717-90e9ab7b2180', 'RP-15', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('17ed8941-60d0-5b9d-900c-4969e46d8dce', 'RP-16', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('940c9dd4-afb2-5876-ab6b-cf5590681813', 'RP-17', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('eb023d96-d6e8-5aa9-8d7c-6f97e7ab23f7', 'RP-18', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('6e66a8bb-d6a9-552e-bdac-9c05591af2f6', 'RP-19', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('a1b5ee91-b6ec-5e2e-8b13-ae4b8b50aa2f', 'RP-20', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('b10d278a-1bf1-52ea-836d-1edb44460ff7', 'RP-21', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('b99e7db8-47b9-56f2-8ced-aa5388895662', 'RP-22', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('c3b47ecb-30a6-5ac6-bba8-a08dd9b77e91', 'RP-23', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('cc3322b8-5fa7-52ee-894f-0383e6986e89', 'RP-24', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('27afd9b9-b743-5285-91a5-aaf97bcffb75', 'RP-25', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('300e04d3-1f91-599a-9129-b984a6787e77', 'RP-26', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('d20fb7ea-0453-5cdc-93b8-26a095a4a178', 'RP-27', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('d3da6abc-bf30-5cf9-b242-eb2cb62c0307', 'RP-28', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('4eb19c97-07d6-5952-8a07-60b6810e8e42', 'RP-29', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('734b09f4-2eab-5f1b-9dac-f8c1b8150319', 'RP-30', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('180bde2f-b944-5fb5-9398-95c7d650896c', 'RP-31', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('1cefd98e-56e5-552f-9c18-15b882e771b5', 'RP-32', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('a5b47192-f5cc-5e23-838f-95d8f9baa428', 'RP-33', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('e417b152-40b2-5a7c-b06b-807aa6cf8700', 'RP-34', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('f25e8758-3f41-5435-8f69-dee166f1da12', 'RP-35', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('bbb121e7-5014-5b65-8a49-f9d2ffb9360d', 'RP-36', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('0b45dbda-a981-5c8c-83d9-68a107c0ab5d', 'RP-37', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('e764611e-5b55-522d-8783-8e7748800937', 'RP-38', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('7687c161-f124-5a7f-b83f-f14f8f99b4fc', 'RP-39', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('b790d09b-5a8b-5808-92d3-000464478f09', 'RP-40', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('895af26f-3f1e-5670-9f7b-d43796321c2c', 'RP-41', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('7f220e57-9da2-5b93-8c2a-492f09039fd8', 'RP-42', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('456073eb-500f-5fa5-b2bf-06aebab6fc88', 'RP-43', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('786b4a28-7a36-5e75-9223-e8896d923500', 'RP-44', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('e2bf182a-6a7c-5fc0-bda8-43eb0d7d0159', 'RP-45', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('30d4daf9-2941-5422-a526-2f4f1c4bfe33', 'RP-46', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('96eb8161-59e2-5900-97ec-576202c4fa53', 'RP-47', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('44261f6c-bb72-5c6b-8a27-6baafc7563bd', 'RP-48', 'RJ45'::"PortType", 1, '326bd015-4689-53af-942d-2643572828b8',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('79626813-cf54-5066-bf47-1ccd56d157f7', 'FP-01', 'RJ45'::"PortType", 'e5867d99-327b-5dd7-b33b-60492bab0c43', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('ae1e76d9-3042-5bd3-84fe-6869ce3ff77c', 'FP-02', 'RJ45'::"PortType", 'b805dcbb-3426-5011-ac57-09aaa3cce125', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('33c3aa59-5218-5568-a044-b351154de085', 'FP-03', 'RJ45'::"PortType", '15358f6e-9ec9-5a8d-bdbd-b5bfb99e5eea', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('cab9903e-bc12-5c91-ad79-d9f275398240', 'FP-04', 'RJ45'::"PortType", '70b9b6cb-3ec8-55f9-a628-8cf1eb955f07', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('71653d05-eabe-5839-a735-ae68257169d1', 'FP-05', 'RJ45'::"PortType", '2de222b1-b435-558d-bed5-a8b6f3d1fa9b', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('6ad9997d-3b6d-5708-b32a-02b25b24eb49', 'FP-06', 'RJ45'::"PortType", '6d1a9545-15b4-522c-9e94-8edb5181c18a', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('0002008e-2315-5de9-83d4-e6a87097d335', 'FP-07', 'RJ45'::"PortType", '026ba99f-1777-575c-b47a-29e649f15118', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('01224016-c90e-50f0-a550-f41fd100aa5d', 'FP-08', 'RJ45'::"PortType", '0eaf358a-e436-5fd8-99e0-5a5cb27f5baf', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('29e962c0-12ec-59a4-a15b-42f9e12fc600', 'FP-09', 'RJ45'::"PortType", 'e9ee7e9b-78c9-5293-8e89-0b70e188871a', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('19ed7937-486b-5359-ae63-90edf60c4539', 'FP-10', 'RJ45'::"PortType", 'fd7589ce-6320-5688-932b-6a1b2e5a2a26', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('7fcfe19b-5675-5cff-8132-ae37775ec66b', 'FP-11', 'RJ45'::"PortType", 'd3b90236-10bb-59c7-8e50-94e62c6a26ca', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('adbeab7d-5065-52bc-94e1-b4bc47e967ad', 'FP-12', 'RJ45'::"PortType", '2a4c3628-e001-5c50-ae81-3b1f6b969e53', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('b69c098c-6768-5d55-9478-0e264806c54e', 'FP-13', 'RJ45'::"PortType", '746f6add-799d-532a-af87-44d07334955f', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('c1817cf7-ec6b-590c-9cf7-6e4e709f062e', 'FP-14', 'RJ45'::"PortType", 'f0d66034-2580-508b-9196-04a86a801f70', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('b2ec4e40-b5cd-5e14-b26b-15bd491e1374', 'FP-15', 'RJ45'::"PortType", 'd7c9fe44-7d7e-5444-a717-90e9ab7b2180', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('3abdddcb-9f3b-5595-ad66-33808d0897d0', 'FP-16', 'RJ45'::"PortType", '17ed8941-60d0-5b9d-900c-4969e46d8dce', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('f41740fa-fb67-56c2-ab69-339f59082154', 'FP-17', 'RJ45'::"PortType", '940c9dd4-afb2-5876-ab6b-cf5590681813', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('67334fa0-c2f9-530b-8fe1-50b600383e0a', 'FP-18', 'RJ45'::"PortType", 'eb023d96-d6e8-5aa9-8d7c-6f97e7ab23f7', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('1ef1e8df-c318-5eba-9b4f-2e22136c5fd8', 'FP-19', 'RJ45'::"PortType", '6e66a8bb-d6a9-552e-bdac-9c05591af2f6', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('012b19bb-9064-5d6d-b7a4-a4f91afce02a', 'FP-20', 'RJ45'::"PortType", 'a1b5ee91-b6ec-5e2e-8b13-ae4b8b50aa2f', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('eec24bd9-74ed-5459-be90-c41dbc24defa', 'FP-21', 'RJ45'::"PortType", 'b10d278a-1bf1-52ea-836d-1edb44460ff7', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('32333697-3a34-589a-af19-7cead1470a38', 'FP-22', 'RJ45'::"PortType", 'b99e7db8-47b9-56f2-8ced-aa5388895662', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('9d0421f3-4cf8-5654-9639-2e7142e30ca0', 'FP-23', 'RJ45'::"PortType", 'c3b47ecb-30a6-5ac6-bba8-a08dd9b77e91', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('5fdebf41-105e-516e-9bb1-edcaf5bbe0fe', 'FP-24', 'RJ45'::"PortType", 'cc3322b8-5fa7-52ee-894f-0383e6986e89', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('8ac142d1-1887-55e3-b39e-ddc06307ade4', 'FP-25', 'RJ45'::"PortType", '27afd9b9-b743-5285-91a5-aaf97bcffb75', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('8f4fc2de-11d6-54fc-97b0-e8ac632edb17', 'FP-26', 'RJ45'::"PortType", '300e04d3-1f91-599a-9129-b984a6787e77', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('8fdd7421-928d-5452-b6eb-1c2817a43eac', 'FP-27', 'RJ45'::"PortType", 'd20fb7ea-0453-5cdc-93b8-26a095a4a178', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('24c1dfc4-3b83-5044-88fa-5728fc43f00d', 'FP-28', 'RJ45'::"PortType", 'd3da6abc-bf30-5cf9-b242-eb2cb62c0307', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('6562a2ae-8eb6-5ecc-af1f-cfd80f63fd52', 'FP-29', 'RJ45'::"PortType", '4eb19c97-07d6-5952-8a07-60b6810e8e42', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('69a0e985-a2ad-5940-b708-81e24d2a6dac', 'FP-30', 'RJ45'::"PortType", '734b09f4-2eab-5f1b-9dac-f8c1b8150319', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('fcb844ba-769e-5eb5-8995-aa7c94d765dc', 'FP-31', 'RJ45'::"PortType", '180bde2f-b944-5fb5-9398-95c7d650896c', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('9768053d-ad6f-5dd7-bd48-d66d51c3fc69', 'FP-32', 'RJ45'::"PortType", '1cefd98e-56e5-552f-9c18-15b882e771b5', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('a3679d4a-0526-5a60-8cc4-0b6dd1db6412', 'FP-33', 'RJ45'::"PortType", 'a5b47192-f5cc-5e23-838f-95d8f9baa428', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('dcaa3887-9cba-5a9c-bdab-99bf830a650c', 'FP-34', 'RJ45'::"PortType", 'e417b152-40b2-5a7c-b06b-807aa6cf8700', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('6fa147cd-fa3c-5952-95c1-0c0b205a976f', 'FP-35', 'RJ45'::"PortType", 'f25e8758-3f41-5435-8f69-dee166f1da12', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('bf18e520-c34d-5269-a77d-82a32794e074', 'FP-36', 'RJ45'::"PortType", 'bbb121e7-5014-5b65-8a49-f9d2ffb9360d', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('4e3849cd-ca72-5a20-95b5-8ab74c62ed00', 'FP-37', 'RJ45'::"PortType", '0b45dbda-a981-5c8c-83d9-68a107c0ab5d', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('0bf0adcd-adda-5b5f-b81b-afc0e8c90088', 'FP-38', 'RJ45'::"PortType", 'e764611e-5b55-522d-8783-8e7748800937', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('e6a6979e-f4a9-5ee3-ba3a-03598e647024', 'FP-39', 'RJ45'::"PortType", '7687c161-f124-5a7f-b83f-f14f8f99b4fc', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('8859dc6f-81c5-5b30-8275-b070d51a00c8', 'FP-40', 'RJ45'::"PortType", 'b790d09b-5a8b-5808-92d3-000464478f09', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('33ea17b5-396f-5e77-9e91-28b33e606417', 'FP-41', 'RJ45'::"PortType", '895af26f-3f1e-5670-9f7b-d43796321c2c', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('3fdc03b8-436a-5cea-88f3-b2aaf04a0e13', 'FP-42', 'RJ45'::"PortType", '7f220e57-9da2-5b93-8c2a-492f09039fd8', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('40f236b1-f3cc-5754-8fa7-411c507010d4', 'FP-43', 'RJ45'::"PortType", '456073eb-500f-5fa5-b2bf-06aebab6fc88', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('295344e0-aa9d-5d00-b8c6-ee1efa152081', 'FP-44', 'RJ45'::"PortType", '786b4a28-7a36-5e75-9223-e8896d923500', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('70fa3380-9c12-59d3-bb8c-d49bc7b75637', 'FP-45', 'RJ45'::"PortType", 'e2bf182a-6a7c-5fc0-bda8-43eb0d7d0159', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('86451a32-e304-5647-bb3a-dd0ccc3c6da1', 'FP-46', 'RJ45'::"PortType", '30d4daf9-2941-5422-a526-2f4f1c4bfe33', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('4e7c95ff-efbf-5053-9996-2be0634ae028', 'FP-47', 'RJ45'::"PortType", '96eb8161-59e2-5900-97ec-576202c4fa53', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('0484f4d1-9550-54ff-83b1-e8754384ca05', 'FP-48', 'RJ45'::"PortType", '44261f6c-bb72-5c6b-8a27-6baafc7563bd', 1,
+    '326bd015-4689-53af-942d-2643572828b8', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('236f9539-28f0-53b4-acda-cab811b7188b', 'RP-01', 'MPO'::"PortType", 12, '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "RearPort" (id, name, type, positions, "deviceId", "updatedAt")
+VALUES ('fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 'RP-02', 'MPO'::"PortType", 12, '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682',
+    NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, positions = EXCLUDED.positions, "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('c6167a52-7679-58df-abc8-62bae5c21e19', 'FP-01', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 1,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('8a8485ec-8f52-5e14-94bb-0bd66d39cece', 'FP-02', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 2,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('8c417650-47ae-52b0-acb5-ce988a22fbd3', 'FP-03', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 3,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('31b44509-876e-540d-87d2-6c4aa245ced3', 'FP-04', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 4,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('48a486f5-3a4c-508b-b564-c9c688c6d259', 'FP-05', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 5,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('c56bf145-4607-53e6-8cb5-519a20eed4cc', 'FP-06', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 6,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('5038c2f6-2de6-5065-9049-b361076b107f', 'FP-07', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 7,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('b3158b89-c1a3-50fc-910f-5d094e95675c', 'FP-08', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 8,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('3d303e2f-04d7-588a-8bb4-6a8d47d214da', 'FP-09', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 9,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('0f944bf5-6d12-5c5a-b1b6-4223f72e9ffa', 'FP-10', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 10,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('5f8d4685-0d92-5f1f-b9b0-19a3e919d03e', 'FP-11', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 11,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('917fe2d9-dc0d-5c8e-8ac8-7f146a7a008b', 'FP-12', 'LC'::"PortType", '236f9539-28f0-53b4-acda-cab811b7188b', 12,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('5a7fe07a-6933-5d50-9d87-1ff7b95d5d9f', 'FP-13', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 1,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('c3a0f71e-ce30-56b3-9a3d-b2963d3b0139', 'FP-14', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 2,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('67b9a420-5c9f-50a1-bcb6-7746042cea34', 'FP-15', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 3,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('fc71e453-1857-52db-8799-7543aa94abbf', 'FP-16', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 4,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('3b309840-7ecb-5dd8-bbd1-8a987b2154df', 'FP-17', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 5,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('53df7bbf-7ccf-526a-b832-518aefbe2131', 'FP-18', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 6,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('a0a467bf-7ad0-5ab1-89b3-f3bec4fe2574', 'FP-19', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 7,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('e1644b7f-3f65-5e6e-bb50-105a41ea79a8', 'FP-20', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 8,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('619850e1-4b28-5689-9aa1-ed3359be4df4', 'FP-21', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 9,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('10e99f82-c082-5dcc-932e-32fdc087a215', 'FP-22', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 10,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('e52997f7-8a91-5873-b9da-da074bfaa1b5', 'FP-23', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 11,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
+INSERT INTO "FrontPort" (id, name, type, "rearPortId", "rearPortPosition", "deviceId", "updatedAt")
+VALUES ('15c64dab-0223-5507-b86a-848fa28abdf8', 'FP-24', 'LC'::"PortType", 'fb0f8561-c3f3-55f6-aa4a-2b00b55c3665', 12,
+    '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', NOW())
+ON CONFLICT ("deviceId", name) DO UPDATE SET
+    type = EXCLUDED.type, "rearPortId" = EXCLUDED."rearPortId", "rearPortPosition" = EXCLUDED."rearPortPosition",
+    "updatedAt" = NOW();
 
 -- Cables
 DELETE FROM "Cable" c
@@ -538,7 +1630,12 @@ WHERE c.id NOT IN ('83015101-4204-52be-9fc8-cbf28596a4ae', 'ad01f9cd-f9be-5f34-a
     '89d6b2a5-5f8b-547c-8d69-6289b40e0df4', '25878bb1-612e-5d46-b505-184a692ca996',
     '3d34c750-bb37-5f48-a5cf-3f5c4321ab98', '1d76dbb6-25ec-5bfd-82ad-4f45c224acc2',
     '61210ba9-0a33-5bb4-8af4-abe4baa044c5', 'da1eee97-d353-58ab-b69b-4f1619296808',
-    'cb0f23f6-b402-5c17-ba0b-88a71e0766b8')
+    'cb0f23f6-b402-5c17-ba0b-88a71e0766b8', '3edcb4d4-81cc-5d09-84bd-4723ae6e4ed1',
+    'a143fab8-50a5-5157-9ee1-f9166a7bb6f4', '505603db-8ed3-5ce0-badf-81fd0bf66fa4',
+    '567ec664-548b-5ba9-952f-c0e7781f77bc', '84e935eb-9c22-5d94-8787-9a60b29c7b05',
+    '0f338533-ba97-5d1d-b15a-9ccb3cc98e08', 'd11f32b6-b28e-531f-ad50-e8509e6645e4',
+    'bd3968a8-54c7-53bb-9307-a16b0f152edc', 'b5dd8dfb-a1bc-5abe-83fc-3bb32c106764',
+    '03fc7f21-e1fb-5cb9-bcdf-d29eab23c6d8')
     AND EXISTS (
         SELECT 1 FROM "CableTermination" ct
         JOIN "Interface" i ON i.id = ct."terminationId"
@@ -553,7 +1650,7 @@ ON CONFLICT (id) DO UPDATE SET
     type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
 INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
 VALUES ('d5f5a550-a08c-5467-9cb2-a535d3e51ef4', 'A'::"CableSide", 'INTERFACE'::"CableTerminationType",
-    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND name = 'eth0' AND "deletedAt" IS NULL),
+    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND lower("macAddress") = '52:54:00:da:00:01' AND "deletedAt" IS NULL),
     '83015101-4204-52be-9fc8-cbf28596a4ae')
 ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
     "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
@@ -599,7 +1696,7 @@ ON CONFLICT (id) DO UPDATE SET
     type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
 INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
 VALUES ('81b7e378-bf5f-57bd-b97a-323380df58b9', 'A'::"CableSide", 'INTERFACE'::"CableTerminationType",
-    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000002' AND name = 'eth0' AND "deletedAt" IS NULL),
+    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000002' AND lower("macAddress") = '52:54:00:da:00:02' AND "deletedAt" IS NULL),
     'e1b18c50-c16a-55cf-82e6-f257070c8edf')
 ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
     "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
@@ -645,7 +1742,7 @@ ON CONFLICT (id) DO UPDATE SET
     type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
 INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
 VALUES ('0ffbd986-ac6c-5f62-b0d7-0e1c530cdfb4', 'A'::"CableSide", 'INTERFACE'::"CableTerminationType",
-    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000004' AND name = 'eth0' AND "deletedAt" IS NULL),
+    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000004' AND lower("macAddress") = '52:54:00:da:00:04' AND "deletedAt" IS NULL),
     '3d34c750-bb37-5f48-a5cf-3f5c4321ab98')
 ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
     "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
@@ -714,6 +1811,148 @@ VALUES ('4d9cb33c-937c-56f6-8b17-8d291076b31c', 'B'::"CableSide", 'INTERFACE'::"
     '8f687429-85af-50fe-949c-b00cb151ee90', 'cb0f23f6-b402-5c17-ba0b-88a71e0766b8')
 ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
     "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('3edcb4d4-81cc-5d09-84bd-4723ae6e4ed1', 'SMF_OS2'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-patch-1 FP-02 (one-ended)', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('ad41d771-7fcb-5119-a9dc-8cde3d6d8fb8', 'A'::"CableSide", 'FRONT_PORT'::"CableTerminationType",
+    '355a2665-8620-528e-9ce2-d350d8155a56', '3edcb4d4-81cc-5d09-84bd-4723ae6e4ed1')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('a143fab8-50a5-5157-9ee1-f9166a7bb6f4', 'SMF_OS2'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-patch-1 RP-01 (one-ended)', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('fd3ac3e0-fe81-5a7e-8934-9cb313f300b2', 'A'::"CableSide", 'REAR_PORT'::"CableTerminationType",
+    '2d9ef871-3266-5212-9b30-7fb62239eec3', 'a143fab8-50a5-5157-9ee1-f9166a7bb6f4')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('505603db-8ed3-5ce0-badf-81fd0bf66fa4', 'CAT6'::"CableType", 'CONNECTED'::"CableStatus",
+    'cpu-1 IPMI → sim-tor-1 swp49', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('e5c8a993-7086-515d-8a62-f3c50f44ec7f', 'A'::"CableSide", 'INTERFACE'::"CableTerminationType",
+    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND name = 'IPMI' AND "deletedAt" IS NULL),
+    '505603db-8ed3-5ce0-badf-81fd0bf66fa4')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('63ee3a7a-ce93-56d9-89ee-fb8abee2eb9f', 'B'::"CableSide", 'INTERFACE'::"CableTerminationType",
+    'bacbb123-dfac-5bdd-8efc-ab3de2c1659e', '505603db-8ed3-5ce0-badf-81fd0bf66fa4')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('567ec664-548b-5ba9-952f-c0e7781f77bc', 'SMF_OS2'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-patchpanel-a RP-01 → sim-patchpanel-c RP-01 (trunk)', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('47650f40-f529-5d07-831a-2c7267424812', 'A'::"CableSide", 'REAR_PORT'::"CableTerminationType",
+    '86eb261e-df05-5d35-87b6-f072d4d0dd9b', '567ec664-548b-5ba9-952f-c0e7781f77bc')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('77a6792a-a4ea-53e3-a6b1-988d68eff027', 'B'::"CableSide", 'REAR_PORT'::"CableTerminationType",
+    '236f9539-28f0-53b4-acda-cab811b7188b', '567ec664-548b-5ba9-952f-c0e7781f77bc')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('84e935eb-9c22-5d94-8787-9a60b29c7b05', 'SMF_OS2'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-patchpanel-a FP-01 → sim-tor-1 swp51', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('38ec38ef-5e9e-52a3-8219-28aff97ea6e5', 'A'::"CableSide", 'FRONT_PORT'::"CableTerminationType",
+    '1eba927a-86db-5e7d-be22-4a5c5c96ec2d', '84e935eb-9c22-5d94-8787-9a60b29c7b05')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('a7ea98e4-ccbf-5e7a-a25d-9398f5123f6e', 'B'::"CableSide", 'INTERFACE'::"CableTerminationType",
+    '2a623460-6648-5a57-9232-8981d256350d', '84e935eb-9c22-5d94-8787-9a60b29c7b05')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('0f338533-ba97-5d1d-b15a-9ccb3cc98e08', 'SMF_OS2'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-patchpanel-a FP-02 → sim-tor-1 swp52', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('82de120d-a1f0-503e-9537-b47367d0b44f', 'A'::"CableSide", 'FRONT_PORT'::"CableTerminationType",
+    'a8a6c260-ce7e-5882-a7f7-da247e2afa66', '0f338533-ba97-5d1d-b15a-9ccb3cc98e08')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('5b4e7813-51d1-5fc2-9ed9-7e8b343d96bd', 'B'::"CableSide", 'INTERFACE'::"CableTerminationType",
+    '066f8e77-d5ff-510b-8471-71e5030027ce', '0f338533-ba97-5d1d-b15a-9ccb3cc98e08')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('d11f32b6-b28e-531f-ad50-e8509e6645e4', 'SMF_OS2'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-patchpanel-c FP-01 → sim-tor-1 swp53', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('7f0d2761-7ca0-57bb-a8ba-91b80231d645', 'A'::"CableSide", 'FRONT_PORT'::"CableTerminationType",
+    'c6167a52-7679-58df-abc8-62bae5c21e19', 'd11f32b6-b28e-531f-ad50-e8509e6645e4')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('ed98c7fa-75da-5eda-9204-c2728bc10da3', 'B'::"CableSide", 'INTERFACE'::"CableTerminationType",
+    '544e1312-505b-54f5-8b6c-f9b912d2ab5f', 'd11f32b6-b28e-531f-ad50-e8509e6645e4')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('bd3968a8-54c7-53bb-9307-a16b0f152edc', 'CAT6'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-patchpanel-b FP-01 → sim-tor-1 mgmt0', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('81520a38-1bf2-5c29-94ec-64f2144d3b1f', 'A'::"CableSide", 'FRONT_PORT'::"CableTerminationType",
+    '79626813-cf54-5066-bf47-1ccd56d157f7', 'bd3968a8-54c7-53bb-9307-a16b0f152edc')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('c8ad340a-5dbd-5a75-be15-87a221bc927a', 'B'::"CableSide", 'INTERFACE'::"CableTerminationType",
+    '38c3dae9-4826-597a-9a14-7e163f5d6dde', 'bd3968a8-54c7-53bb-9307-a16b0f152edc')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('b5dd8dfb-a1bc-5abe-83fc-3bb32c106764', 'CAT6'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-patchpanel-b FP-02 → cpu-2 IPMI', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('483c6f46-46e5-5c44-8541-e91aed1b8e52', 'A'::"CableSide", 'FRONT_PORT'::"CableTerminationType",
+    'ae1e76d9-3042-5bd3-84fe-6869ce3ff77c', 'b5dd8dfb-a1bc-5abe-83fc-3bb32c106764')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('beb37cae-7389-51c9-af74-1f9d47ecaf30', 'B'::"CableSide", 'INTERFACE'::"CableTerminationType",
+    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000002' AND name = 'IPMI' AND "deletedAt" IS NULL),
+    'b5dd8dfb-a1bc-5abe-83fc-3bb32c106764')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "Cable" (id, type, status, label, "updatedAt")
+VALUES ('03fc7f21-e1fb-5cb9-bcdf-d29eab23c6d8', 'SMF_OS2'::"CableType", 'CONNECTED'::"CableStatus",
+    'sim-tor-1 swp50 → circuit SIM-XC-001 side A', NOW())
+ON CONFLICT (id) DO UPDATE SET
+    type = EXCLUDED.type, status = EXCLUDED.status, label = EXCLUDED.label, "updatedAt" = NOW();
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('119eedd0-614b-5a1a-8bbc-eb073f7c8583', 'A'::"CableSide", 'INTERFACE'::"CableTerminationType",
+    '03caa0c3-e632-5ea5-babd-5b9061c13102', '03fc7f21-e1fb-5cb9-bcdf-d29eab23c6d8')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
+INSERT INTO "CableTermination" (id, "cableSide", "terminationType", "terminationId", "cableId")
+VALUES ('286ce88b-dd1a-5789-b9c5-e328f9e9a693', 'B'::"CableSide", 'CIRCUIT_TERMINATION'::"CableTerminationType",
+    'd1ff22ef-af5e-5371-bc18-0035cee1d15c', '03fc7f21-e1fb-5cb9-bcdf-d29eab23c6d8')
+ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
+    "terminationType" = EXCLUDED."terminationType", "terminationId" = EXCLUDED."terminationId";
 
 -- Tags + assignments
 INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
@@ -738,6 +1977,11 @@ ON CONFLICT ("organizationId", name) DO UPDATE SET
     slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
 INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
 VALUES ('acc0b210-4df9-5d03-abcd-6fadca64c2b5', 'OOB', 'oob', '#78716c', '00000000-0000-0000-0000-000000000000', NOW())
+ON CONFLICT ("organizationId", name) DO UPDATE SET
+    slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
+INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'Cabling', 'cabling', '#f59e0b', '00000000-0000-0000-0000-000000000000',
+    NOW())
 ON CONFLICT ("organizationId", name) DO UPDATE SET
     slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
@@ -766,6 +2010,33 @@ VALUES ('20500c03-b84a-539b-a76c-ea0875d486b2', 'DEVICE'::"TagObjectType", 'fd2c
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
 VALUES ('acc0b210-4df9-5d03-abcd-6fadca64c2b5', 'DEVICE'::"TagObjectType", '8f1c3dfa-3d74-54aa-bf73-c771ee40a963')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '5a15cec4-60b5-55e9-9a3d-1cc7836fe065')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '09bca92e-2c77-5e19-8b1a-e8a7048ff6af')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '326bd015-4689-53af-942d-2643572828b8')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", 'aaec2d0e-5438-57e2-80e0-cec55227a901')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", 'ade8cc7a-f9ea-5a0a-9ef8-11db65ccae17')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", 'dadbb27b-5782-5ba9-8453-7802aa9416fc')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '225190ed-ab53-51ef-9af7-b32fad223f9c')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", 'aa9c569b-66a2-5b38-b671-1f5fa433c281')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
 VALUES ('0a578a9e-422f-546c-aa65-f340c2586e62', 'ZONE'::"TagObjectType", '00000000-0000-0000-0000-111111111111')
@@ -822,7 +2093,7 @@ VALUES ('07f30aaa-dfec-502a-bab1-5144f7d38111', 'cpu-1-upstream', 'PLANNED'::"Bg
     '00000000-0000-0000-0000-000000000001', '6dc3acc2-87ed-58ae-8e11-6914c831944b',
     '7072ed1c-5df0-5028-9a82-6b8808b88a35', '147b2579-f36e-51c2-989a-a4300c31b646',
     'caadb2a1-29c1-5377-b868-5d22e8c7fcf8',
-    (SELECT a.id FROM "IpAddress" a JOIN "Interface" iface ON iface.id = a."interfaceId" WHERE iface."deviceId" = '00000000-0000-0000-0000-000000000001' AND iface.name = 'eth0' AND iface."deletedAt" IS NULL LIMIT 1),
+    (SELECT a.id FROM "IpAddress" a JOIN "Interface" iface ON iface.id = a."interfaceId" WHERE iface."deviceId" = '00000000-0000-0000-0000-000000000001' AND lower(iface."macAddress") = '52:54:00:da:00:01' AND iface."deletedAt" IS NULL LIMIT 1),
     '00000000-0000-0000-0000-000000000000', NOW())
 ON CONFLICT (id) DO UPDATE SET
     status = EXCLUDED.status, "deviceId" = EXCLUDED."deviceId", "localAsnId" = EXCLUDED."localAsnId",

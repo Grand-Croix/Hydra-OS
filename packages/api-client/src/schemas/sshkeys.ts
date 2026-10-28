@@ -1,17 +1,7 @@
+import { SSH_KEY_TYPES } from '@repo/utils';
 import { z } from 'zod';
 
-export const SshKeyTypeSchema = z
-  .enum([
-    'ssh-dss',
-    'ssh-rsa',
-    'ssh-ed25519',
-    'ecdsa-sha2-nistp256',
-    'ecdsa-sha2-nistp384',
-    'ecdsa-sha2-nistp521',
-    'sk-ecdsa-sha2-nistp256@openssh.com',
-    'sk-ssh-ed25519@openssh.com',
-  ])
-  .describe('SSH key algorithm type (OpenSSH public-key prefix)');
+export const SshKeyTypeSchema = z.enum(SSH_KEY_TYPES).describe('SSH key algorithm type (OpenSSH public-key prefix)');
 
 export type SshKeyType = z.infer<typeof SshKeyTypeSchema>;
 
@@ -39,7 +29,11 @@ export const SshKeyWithUserSchema = SshKeySchema.extend({
 export type SshKeyWithUser = z.infer<typeof SshKeyWithUserSchema>;
 
 export const CreateSshKeyRequestSchema = z.object({
-  name: z.string().describe('Display name for the new SSH key'),
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Name is required')
+    .describe('Display name for the new SSH key, trimmed and not blank'),
   key: z.string().describe('Public key content in OpenSSH format'),
 });
 

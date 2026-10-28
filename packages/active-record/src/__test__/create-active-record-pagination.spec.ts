@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { ActiveRecordRegistry } from '../active-record.registry';
 import { createActiveRecord } from '../create-active-record';
 
-
 const PaginatedSchema = z.object({
   id: z.string(),
   name: z.string(),

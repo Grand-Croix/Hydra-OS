@@ -90,7 +90,7 @@ describe('HostPluginIpamProvisioning', () => {
     const ipRange = { updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
     const prefix = { updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
     const ipAddress = { updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
-    const tx = { ipRange, prefix, ipAddress };
+    const tx = { ipRange, prefix, ipAddress, $queryRaw: vi.fn().mockResolvedValue([]) };
     ActiveRecordRegistry.configureForTest({
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
     });
@@ -125,6 +125,7 @@ describe('HostPluginIpamProvisioning', () => {
       ipRange: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
       prefix: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       ipAddress: { updateMany: vi.fn().mockResolvedValue({ count: 3 }) },
+      $queryRaw: vi.fn().mockResolvedValue([]),
     };
     ActiveRecordRegistry.configureForTest({
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),

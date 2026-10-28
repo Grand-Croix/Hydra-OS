@@ -11,8 +11,8 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { CONSOLE_PORT_TYPE_OPTIONS } from '~/components/ports/port-kinds';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 const editSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -91,7 +91,7 @@ function EditConsolePortPage() {
             control={control}
             name="type"
             label="Type"
-            options={enumOptions(DcimConsolePortTypeSchema, { USB_MINI: 'USB Mini' })}
+            options={CONSOLE_PORT_TYPE_OPTIONS}
             placeholder="Select type"
           />
           <FormInput control={control} name="speed" label="Speed" />

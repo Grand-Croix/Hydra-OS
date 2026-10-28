@@ -1,6 +1,5 @@
 import {
   Deployment,
-  DeviceRole,
   DeviceTestRun,
   DeviceTestStatus,
   Organization,
@@ -129,10 +128,6 @@ export class ServerSpecHelper extends DeviceSpecHelper {
   }
 
   static status(device: ServerSpecsInput, activeDeployment?: Deployment | null): string {
-    if (device.role === DeviceRole.OffMarketplaceHost) {
-      return 'Off Market';
-    }
-
     const statusStr = (device.server?.lifecycleStatus ?? device.status ?? 'active').toString().toLowerCase();
 
     if (activeDeployment) {
@@ -194,13 +189,11 @@ export class ServerSpecHelper extends DeviceSpecHelper {
   static reservationType(
     activeDeployment: DeploymentWithReservation | undefined,
     activeInvite: InviteWithOrg | undefined,
-    role: DeviceRole | string | null | undefined,
   ): string | null {
     if (activeDeployment?.reservation) {
       return activeDeployment.reservation.internalProvision ? 'Self-Provisioned' : 'Rented';
     }
     if (activeInvite) return 'Invite Pending';
-    if (role === DeviceRole.OffMarketplaceHost) return 'Off Market';
     return null;
   }
 

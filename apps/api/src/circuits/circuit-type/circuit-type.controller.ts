@@ -14,7 +14,7 @@ export class CircuitTypeController {
   async list() {
     return tsRestHandler(contract.listCircuitTypes, async ({ query }) => ({
       status: 200,
-      body: await this.service.list(query.search),
+      body: await this.service.list(query),
     }));
   }
 

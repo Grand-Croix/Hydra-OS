@@ -68,7 +68,11 @@ type ReadPins = {
 };
 
 function injectReadScope(args: Record<string, unknown>, pins: ReadPins, modelName: string): Record<string, unknown> {
-  let where = (args.where ?? {}) as Record<string, unknown>;
+  return { ...args, where: pinWhere((args.where ?? {}) as Record<string, unknown>, pins, modelName) };
+}
+
+function pinWhere(input: Record<string, unknown>, pins: ReadPins, modelName: string): Record<string, unknown> {
+  let where = input;
   const ctx = ActiveRecordRegistry.context;
 
   if (pins.tenant) {
@@ -87,7 +91,7 @@ function injectReadScope(args: Record<string, unknown>, pins: ReadPins, modelNam
     where = { ...where, [pins.softDelete.key]: null };
   }
 
-  return { ...args, where };
+  return where;
 }
 
 function hasDefinedValueAtPath(obj: Record<string, unknown>, path: string[]): boolean {
@@ -692,6 +696,11 @@ export function createActiveRecord<TSchema extends z.ZodObject<z.ZodRawShape>, T
 
     toJSON(): Data {
       return this._data;
+    }
+
+    /** The `where` pins `_delegate()` injects into reads, for callers that filter this model through a relation (e.g. `_count`). */
+    static scopedWhere(): Record<string, unknown> {
+      return pinWhere({}, readPinsScoped, modelName);
     }
 
     static _delegate(tx?: Prisma.TransactionClient, opts?: { includeDeleted?: boolean }): ModelDelegate {

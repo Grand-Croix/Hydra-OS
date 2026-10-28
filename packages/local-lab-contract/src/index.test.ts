@@ -15,6 +15,7 @@ import {
 } from './schemas/fleet';
 import {
   BranchCheckoutResultSchema,
+  dormantSuffix,
   isBindAddress,
   isPublicHost,
   LanConfigSchema,
@@ -213,6 +214,15 @@ describe('local-lab contract', () => {
     }
   });
 
+  it('discoverMachine and resetMachine declare a 400 for dormant nodes', () => {
+    for (const name of ['discoverMachine', 'resetMachine'] as const) {
+      const route = contract[name];
+      if (!isAppRoute(route)) throw new Error(`${name} not a route`);
+      expect(route.responses[400], `${name} missing 400`).toBeDefined();
+      expect(route.responses[400].parse({ error: 'dormant node' })).toEqual({ error: 'dormant node' });
+    }
+  });
+
   it('cacheSudo declares a 429 alongside the 401 rejection', () => {
     const route = contract.cacheSudo;
     if (!isAppRoute(route)) throw new Error('cacheSudo not a route');
@@ -272,27 +282,47 @@ describe('local-lab contract', () => {
     expect(StatusSchema.shape.app.parse(app).ccBuild.stale).toBe(false);
   });
 
-  it('StatusSchema carries the composed fleet bring-up state', () => {
-    const fleetHealth = {
-      health: 'coming-up',
-      phase: 'init',
-      step: 'build-ipxe',
-      label: 'building per-VM iPXE binary for cpu-3',
-      node: 'cpu-3',
-      index: 3,
-      total: 4,
-      stepOrdinal: 4,
-      stepCount: 9,
-      elapsedSec: 72,
-      machinesExpected: 4,
-      machinesRunning: 0,
-      accel: 'tcg',
-      accelForced: false,
-      detail: 'building per-VM iPXE binary for cpu-3',
-    };
+  const fleetHealth = {
+    health: 'coming-up',
+    phase: 'init',
+    step: 'build-ipxe',
+    label: 'building per-VM iPXE binary for cpu-3',
+    node: 'cpu-3',
+    index: 3,
+    total: 4,
+    stepOrdinal: 4,
+    stepCount: 9,
+    elapsedSec: 72,
+    machinesExpected: 4,
+    machinesRunning: 0,
+    machinesDormant: 2,
+    machinesDormantOn: 0,
+    accel: 'tcg',
+    accelForced: false,
+    detail: 'building per-VM iPXE binary for cpu-3',
+  };
 
+  it('StatusSchema carries the composed fleet bring-up state', () => {
     expect(StatusSchema.shape.fleetHealth.parse(fleetHealth)).toEqual(fleetHealth);
     expect(StatusSchema.shape.fleetHealth.parse(undefined)).toBeUndefined();
+  });
+
+  it('StatusSchema requires the dormant node count on the fleet bring-up state', () => {
+    const { machinesDormant: _omit, ...withoutDormant } = fleetHealth;
+
+    expect(StatusSchema.shape.fleetHealth.safeParse(withoutDormant).success).toBe(false);
+  });
+
+  it('StatusSchema requires the powered-on dormant node count on the fleet bring-up state', () => {
+    const { machinesDormantOn: _omit, ...withoutDormantOn } = fleetHealth;
+
+    expect(StatusSchema.shape.fleetHealth.safeParse(withoutDormantOn).success).toBe(false);
+  });
+
+  it('dormantSuffix names the dormant count and, only when some are on, how many', () => {
+    expect(dormantSuffix({ machinesDormant: 0, machinesDormantOn: 0 })).toBe('');
+    expect(dormantSuffix({ machinesDormant: 2, machinesDormantOn: 0 })).toBe(' · 2 dormant');
+    expect(dormantSuffix({ machinesDormant: 2, machinesDormantOn: 1 })).toBe(' · 2 dormant (1 on)');
   });
 
   it('HostInfoSchema requires the ccBuild stamp block', () => {

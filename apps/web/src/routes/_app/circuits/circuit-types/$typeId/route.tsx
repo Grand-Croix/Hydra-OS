@@ -1,8 +1,16 @@
 import type { CircuitType } from '@repo/api-client';
-import { Button } from '@repo/ui/components/button';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { CIRCUIT_TYPE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
+import { Badge } from '@repo/ui/components/badge';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { ColorSwatch } from '@repo/ui/components/color-swatch';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/circuits/circuit-types/$typeId')({
@@ -20,6 +28,7 @@ export const Route = createFileRoute('/_app/circuits/circuit-types/$typeId')({
 
 function CircuitTypeLayout() {
   const { typeId } = Route.useParams();
+  const basePath = `/circuits/circuit-types/${typeId}`;
 
   const { data, isPending } = tsr.getCircuitType.useQuery({
     queryKey: ['circuit-type', typeId],
@@ -31,40 +40,51 @@ function CircuitTypeLayout() {
   if (isPending) {
     return (
       <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-4 w-96" />
         <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
   if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">Circuit type not found.</p>;
+    return <p className="text-text-muted py-8 text-center">Circuit type not found.</p>;
   }
 
   const circuitType = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          {circuitType.color && (
-            <span className="inline-block h-4 w-4 rounded-full border" style={{ backgroundColor: circuitType.color }} />
-          )}
-          <span className="text-lg font-medium">{circuitType.name}</span>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/circuits/circuit-types/$typeId/edit" params={{ typeId }}>
+      <PageHeader
+        title={
+          <span className="flex items-center gap-3">
+            {circuitType.color && <ColorSwatch color={circuitType.color} compact />}
+            <TypewriterText text={circuitType.name} />
+          </span>
+        }
+        description={circuitType.description ?? undefined}
+        meta={
+          <>
+            <ClickToCopyString value={circuitType.id} />
+            <Badge variant="secondary">Circuits {circuitType.circuitCount}</Badge>
+            <span>Slug: {circuitType.slug}</span>
+          </>
+        }
+        actions={
+          <>
+            <ButtonLink variant="outline" size="sm" to="/circuits/circuit-types/$typeId/edit" params={{ typeId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/circuits/circuit-types/$typeId/delete" params={{ typeId }}>
+            </ButtonLink>
+            <ButtonLink variant="destructive" size="sm" to="/circuits/circuit-types/$typeId/delete" params={{ typeId }}>
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs basePath={basePath} tabs={CIRCUIT_TYPE_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

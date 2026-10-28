@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { API_KEY_MAX_EXPIRES_IN_DAYS, API_KEY_MIN_EXPIRES_IN_DAYS } from '@repo/api-client';
 import { FormPermissionSelector } from '@repo/domain-ui/form/form-permission-selector';
 import { Button } from '@repo/ui/components/button';
 import {
@@ -33,9 +34,13 @@ const createApiKeyFormSchema = z
     permissions: z.array(z.string()),
   })
   .refine(
-    (data) => !data.expiresInDays || (/^[1-9]\d*$/.test(data.expiresInDays) && parseInt(data.expiresInDays, 10) <= 365),
+    (data) =>
+      !data.expiresInDays ||
+      (/^\d+$/.test(data.expiresInDays) &&
+        parseInt(data.expiresInDays, 10) >= API_KEY_MIN_EXPIRES_IN_DAYS &&
+        parseInt(data.expiresInDays, 10) <= API_KEY_MAX_EXPIRES_IN_DAYS),
     {
-      message: 'Expiration must be between 1 and 365 whole days',
+      message: `Expiration must be between ${API_KEY_MIN_EXPIRES_IN_DAYS} and ${API_KEY_MAX_EXPIRES_IN_DAYS} whole days`,
       path: ['expiresInDays'],
     },
   );
@@ -172,8 +177,8 @@ function CreateApiKeyPage() {
               name="expiresInDays"
               label="Expiration (days)"
               type="number"
-              min={1}
-              max={365}
+              min={API_KEY_MIN_EXPIRES_IN_DAYS}
+              max={API_KEY_MAX_EXPIRES_IN_DAYS}
               placeholder="Leave empty for no expiration"
               description="Optionally set the number of whole days before this key expires."
             />

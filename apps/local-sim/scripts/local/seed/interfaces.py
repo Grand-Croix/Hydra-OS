@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-from local.sqlemit import q
+from local.sqlemit import emit_upsert, ident, q, qe, wrap_list
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,63 @@ IPMI_NIC = SeededNic(name="IPMI", iface_type="IPMI_BMC", mgmt_only=True, descrip
 VIRTUAL_NIC = SeededNic(name="vip0", iface_type="VIRTUAL", mgmt_only=False, description="VRRP virtual IP")
 
 
+def _by_name(device_id: str, nic: SeededNic) -> str:
+    return f'"deviceId" = {q(device_id)} AND name = {q(nic.name)} AND "deletedAt" IS NULL'
+
+
+def data_nic_where(device_id: str, mac: str, alias: str = "") -> str:
+    """Predicate for this device's live data NIC, keyed on ``mac``; ``alias`` qualifies each column."""
+    # discovery renames eth0 to its altname by MAC; this is the MAC unique index's own expression.
+    a = f"{alias}." if alias else ""
+    return f'{a}"deviceId" = {q(device_id)} AND lower({a}"macAddress") = {q(mac.lower())} AND {a}"deletedAt" IS NULL'
+
+
+def _interface_ref(where: str) -> str:
+    return f'(SELECT id FROM "Interface" WHERE {where})'
+
+
+def data_nic_ref(device_id: str, mac: str) -> str:
+    """Subquery resolving the id of this device's live data NIC by its MAC, whatever it is named."""
+    return _interface_ref(data_nic_where(device_id, mac))
+
+
+def emit_data_nic(device_id: str, mac: str, extra: Mapping[str, str] | None = None) -> list[str]:
+    """Write this device's data NIC keyed on ``mac``: an UPDATE of the live row holding it under any name,
+    then an INSERT of ``eth0`` only when no live row holds it. ``extra`` maps further columns to rendered
+    literals, written on both paths.
+    """
+    where = data_nic_where(device_id, mac)
+    nic = DATA_NIC
+    refreshed = {
+        "type": qe(nic.iface_type, "InterfaceType"),
+        "mgmtOnly": "true" if nic.mgmt_only else "false",
+        "description": q(nic.description),
+        **(extra or {}),
+    }
+    assigns = [f"{ident(col)} = {val}" for col, val in refreshed.items()] + ['"updatedAt" = NOW()']
+    # a second statement because one upsert arbitrates only one unique index
+    inserted = {
+        "id": "gen_random_uuid()",
+        "name": q(nic.name),
+        "enabled": "true",
+        "macAddress": q(mac),
+        "deviceId": q(device_id),
+        **refreshed,
+    }
+    return [
+        f'UPDATE "Interface" SET\n{wrap_list(assigns, "    ", "")}\nWHERE {where};',
+        emit_upsert(
+            "Interface",
+            " ".join(inserted),
+            list(inserted.values()),
+            "deviceId name",
+            where='"deletedAt" IS NULL',
+            update=" ".join(["macAddress", *refreshed]),
+            only_if=f'NOT EXISTS (SELECT 1 FROM "Interface" WHERE {where})',
+        ),
+    ]
+
+
 def emit_interface(device_id: str, nic: SeededNic, mac: str) -> str:
     """Upsert one ``Interface`` row on ``device_id``.
 
@@ -37,10 +95,19 @@ ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
     "mgmtOnly" = EXCLUDED."mgmtOnly", "updatedAt" = NOW();"""
 
 
+def _ip_delete(where: str) -> str:
+    return f"""DELETE FROM "IpAddress" WHERE "interfaceId" IN
+    {_interface_ref(where)};"""
+
+
 def emit_ip_delete(device_id: str, nic: SeededNic) -> str:
     """Clear every ``IpAddress`` on this device's live ``nic``, leaving a soft-deleted twin's alone."""
-    return f"""DELETE FROM "IpAddress" WHERE "interfaceId" IN
-    (SELECT id FROM "Interface" WHERE "deviceId" = {q(device_id)} AND name = {q(nic.name)} AND "deletedAt" IS NULL);"""
+    return _ip_delete(_by_name(device_id, nic))
+
+
+def emit_data_nic_ip_delete(device_id: str, mac: str) -> str:
+    """Clear every ``IpAddress`` on this device's live data NIC, found by its MAC."""
+    return _ip_delete(data_nic_where(device_id, mac))
 
 
 def emit_ip_address_clear(address: str, org: str) -> str:
@@ -99,12 +166,21 @@ def emit_ip_on_interface(device_id: str, nic: SeededNic, address: str, org: str)
     write-path (``common/ipam ensureIpAddress``): ``interfaceId`` is the canonical FK, but the
     polymorphic pair is dual-written for IPAM reads.
     """
+    return _ip_on(_by_name(device_id, nic), address, org)
+
+
+def emit_ip_on_data_nic(device_id: str, mac: str, address: str, org: str) -> list[str]:
+    """:func:`emit_ip_on_interface` for this device's live data NIC, found by its MAC."""
+    return _ip_on(data_nic_where(device_id, mac), address, org)
+
+
+def _ip_on(where: str, address: str, org: str) -> list[str]:
     return [
-        emit_ip_delete(device_id, nic),
+        _ip_delete(where),
         emit_ip_address_clear(address, org),
         f"""INSERT INTO "IpAddress"
     (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
 SELECT gen_random_uuid(), {q(address)}::inet, 'ACTIVE'::"IpStatus", {org},
     id, 'Interface'::"AssignedObjectType", id, NOW()
-FROM "Interface" WHERE "deviceId" = {q(device_id)} AND name = {q(nic.name)} AND "deletedAt" IS NULL;""",
+FROM "Interface" WHERE {where};""",
     ]

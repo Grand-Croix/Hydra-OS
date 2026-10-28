@@ -298,7 +298,7 @@ export class PgService implements OnModuleDestroy {
              LEFT JOIN LATERAL (
                SELECT g.model FROM "Gpu" g WHERE g."deviceId" = d.id ORDER BY g."index" LIMIT 1
              ) gpu ON TRUE
-            WHERE d.name = ANY($1)`,
+            WHERE d.name = ANY($1) AND d."deletedAt" IS NULL`,
           [names],
         );
         return res.rows;

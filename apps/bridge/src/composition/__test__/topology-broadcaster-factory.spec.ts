@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { ConnectionRegistry } from '../../agent/connection-registry/connection-registry.service.js';
+import { ConnectionRegistry } from '@repo/agent-channel-server';
 import {
   buildEmptyBridgeRegistryReader,
   buildTopologyBroadcasterComposition,

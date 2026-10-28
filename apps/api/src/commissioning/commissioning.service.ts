@@ -7,7 +7,17 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { CommissioningDeviceInput, CommissioningProgressItem, SagaStep, ScannedDevice } from '@repo/api-client';
+import type {
+  CommissioningDeviceInput,
+  CommissioningEnrichRequest,
+  CommissioningEnrichStatusResponse,
+  CommissioningProgressItem,
+  CommissioningScanPollResponse,
+  SagaStep,
+  ScannedDevice,
+  StepReason,
+} from '@repo/api-client';
+import { StepReasonSchema } from '@repo/api-client';
 import {
   Device,
   DeviceRole,
@@ -18,23 +28,26 @@ import {
   InterfaceType,
   JobStatus,
   JobType,
+  LifecycleJobPhase,
   Prisma,
   ServerLifecycleStatus,
 } from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
-import { isRecord } from '@repo/utils';
+import { LifecycleJobRecord, TERMINAL_PHASES } from '@repo/lifecycle';
+import { ENRICH_HUB_GRACE_MS, isRecord } from '@repo/utils';
 import type { JobType as BullJobType, Job } from 'bullmq';
 import { randomUUID } from 'crypto';
 import type Redis from 'ioredis';
 import { NETWORK_SCAN_RESULT_TTL_SECONDS } from 'src/brokkr-bridge/constants/lifecycle.constants';
 import { DeviceContextService, bmcSecretDispatchFields, extractBmcIp } from 'src/brokkr-bridge/device-context.service';
 import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
+import { requireLiveLayerId } from 'src/brokkr-bridge/device-record/live-os.reader';
 import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
 import { BridgeEnrichmentService } from 'src/brokkr-bridge/lifecycle/enrichment.service';
-import { BridgeNetworkScanService } from 'src/brokkr-bridge/lifecycle/network-scan.service';
+import { BridgeNetworkScanService, type NetworkScanPollResult } from 'src/brokkr-bridge/lifecycle/network-scan.service';
 import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
 import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
-import { type SagaName, sagaJobDataSchema } from 'src/brokkr-bridge/queue/bridge-queue.types';
+import { type SagaName, sagaNameSchema } from 'src/brokkr-bridge/queue/bridge-queue.types';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -42,44 +55,68 @@ import { ensureIpAddress } from 'src/common/ipam/ensure-ip-address';
 import { softDeleteDeviceNetworkAndSecrets } from 'src/common/ipam/soft-delete-device-network';
 import { REDIS_CLIENT, scanKeys } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
-import { requireZoneOwnership } from 'src/common/zone-ownership';
 import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
 import { DeviceLifecycleEvent } from 'src/devices/device-lifecycle.events';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { buildCommissionJobPayload } from 'src/utils/commission-job-payload';
 import { resetCommissionJob, settleCommissionJob } from 'src/utils/settle-commission-job';
 import { z } from 'zod';
+import { requireCommissioningRole, requireCommissioningZone } from './commissioning-gate';
+import { DiscoveryPendingReader } from './discovery-pending.reader';
+import {
+  type ScanResultsMap,
+  type ScanSubnetResult,
+  isScanSettled,
+  scanStepOutputSchema,
+  subnetResultFromOutput,
+  subnetStateFromPoll,
+  withSubnetCounts,
+} from './scan-session';
+import { requireZoneEnrichmentJob } from './zone-enrichment-job';
+
+const ENRICHMENT_CANCELLED_REASON = 'Cancelled by operator';
 
 const scanSessionSchema = z.object({
   zoneId: z.string(),
   planIds: z.array(z.string()),
   subnets: z.array(z.string()),
+  startedAtMs: z.number().int().optional(),
 });
 
-const scanSubnetResultSchema = z.object({
-  errored: z.boolean().optional().default(false),
-  results: z
-    .record(
-      z.object({
-        mac: z.string().optional().default(''),
-        ipmi: z.boolean().optional().default(false),
-        redfish: z.boolean().optional().default(false),
-      }),
-    )
-    .optional()
-    .default({}),
-});
-const scanResultsMapSchema = z.record(scanSubnetResultSchema);
-type ScanResultsMap = z.infer<typeof scanResultsMapSchema>;
+// passthrough so a plan the hub writes back keeps the step fields it does not read (result, attempt, job_id)
+const rawPlanStepSchema = z
+  .object({
+    step_name: z.string(),
+    operation: z.string().optional().default(''),
+    status: z.string(),
+    started_at: z.number().nullable().optional(),
+    completed_at: z.number().nullable().optional(),
+    error: z.string().nullable().optional(),
+    deadline_at_ms: z.number().nullable().optional(),
+    result: z.unknown().optional(),
+  })
+  .passthrough();
+type RawPlanStep = z.infer<typeof rawPlanStepSchema>;
 
-const rawPlanStepSchema = z.object({
-  step_name: z.string(),
-  operation: z.string().optional().default(''),
-  status: z.string(),
-  started_at: z.number().nullable().optional(),
-  completed_at: z.number().nullable().optional(),
-  error: z.string().nullable().optional(),
-});
+// the wait steps publish their deadline in the running step result; accepted on the step itself too
+const stepDeadlineSchema = z.object({ deadline_at_ms: z.number().int() });
+function stepDeadlineAtMs(step: RawPlanStep): number | null {
+  if (typeof step.deadline_at_ms === 'number') return step.deadline_at_ms;
+  const fromResult = stepDeadlineSchema.safeParse(step.result);
+  return fromResult.success ? fromResult.data.deadline_at_ms : null;
+}
+
+// a decided wait leaves { code, stage, detail } in its result; the web reads it before it parses the error text
+const stepReasonSchema = z.object({ reason: StepReasonSchema });
+function stepReason(step: RawPlanStep): StepReason | null {
+  const fromResult = stepReasonSchema.safeParse(step.result);
+  return fromResult.success ? fromResult.data.reason : null;
+}
+
+// the hub appends this step to a plan it abandons on a full retry, so the count of retries survives on the plan
+const CANCELLED_ATTEMPT_STEP = 'cancelled_attempt';
+
 const rawPlanSchema = z
   .object({
     plan_id: z.string().optional(),
@@ -93,6 +130,8 @@ const rawPlanSchema = z
   .passthrough();
 type RawPlan = z.infer<typeof rawPlanSchema>;
 
+type SagaProgressMap = Map<string, { steps: SagaStep[]; cancelledAttempts: number }>;
+
 // Structural view of the BullMQ methods the queue sweep uses — lets one helper drive both the
 // hub's LifecycleJobData queue and the (differently typed) collection queue.
 interface SweepableQueue {
@@ -101,13 +140,6 @@ interface SweepableQueue {
 
 function scanSessionKey(sessionId: string): string {
   return `commissioning:scan-session:${sessionId}`;
-}
-
-// Enrich plans have no Device row and their bridge saga plan is TTL'd; absence past this
-// grace window means the plan expired (or never persisted), not that it is still pending.
-const ENRICH_PLAN_GRACE_MS = 20 * 60 * 1_000;
-function enrichPlanStartedKey(zoneId: string, planId: string): string {
-  return `commissioning:enrich-started:${zoneId}:${planId}`;
 }
 
 const COMMISSION_NAME_UNIQUE_INDEX = 'Device_active_commissioning_name_unique';
@@ -157,14 +189,15 @@ export class CommissioningService {
     private readonly deviceSecretService: DeviceSecretService,
     private readonly deviceRecordPublisher: DeviceRecordPublisher,
     @Logger(CommissioningService.name) private readonly logger: LoggerService,
+    private readonly pendingReader: DiscoveryPendingReader,
   ) {}
 
   private requireCommissioningRole(): void {
-    this.contextService.requirePermission('device', 'create');
+    requireCommissioningRole(this.contextService);
   }
 
   private async requireZone(zoneId: string): Promise<{ id: string; organizationId: string }> {
-    return requireZoneOwnership(this.prisma, zoneId, this.contextService.organizationId);
+    return requireCommissioningZone(this.contextService, this.prisma, zoneId);
   }
 
   private async requireCommissioningDevice(
@@ -216,7 +249,6 @@ export class CommissioningService {
   }
 
   async listManagementSubnets(zoneId: string): Promise<{ subnets: string[] }> {
-    this.requireCommissioningRole();
     await this.requireZone(zoneId);
     const subnets = await this.getManagementSubnets(zoneId);
     return { subnets };
@@ -226,7 +258,6 @@ export class CommissioningService {
     zoneId: string,
     subnetsOverride?: string[],
   ): Promise<{ sessionId: string; subnets: string[] }> {
-    this.requireCommissioningRole();
     await this.requireZone(zoneId);
 
     const subnets = subnetsOverride?.length
@@ -245,7 +276,7 @@ export class CommissioningService {
     const sessionId = `scan-session-${randomUUID()}`;
     await this.redis.set(
       scanSessionKey(sessionId),
-      JSON.stringify({ zoneId, planIds, subnets }),
+      JSON.stringify({ zoneId, planIds, subnets, startedAtMs: Date.now() }),
       'EX',
       NETWORK_SCAN_RESULT_TTL_SECONDS,
     );
@@ -253,15 +284,7 @@ export class CommissioningService {
     return { sessionId, subnets };
   }
 
-  async pollScanSession(
-    zoneId: string,
-    sessionId: string,
-  ): Promise<{
-    status: 'pending' | 'complete' | 'failed';
-    result?: { devices: ScannedDevice[]; total: number; partial: boolean; subnetsTotal: number; subnetsFailed: number };
-    error?: string;
-  }> {
-    this.requireCommissioningRole();
+  async pollScanSession(zoneId: string, sessionId: string): Promise<CommissioningScanPollResponse> {
     const zone = await this.requireZone(zoneId);
 
     const raw = await this.redis.get(scanSessionKey(sessionId));
@@ -269,50 +292,83 @@ export class CommissioningService {
     const session = scanSessionSchema.parse(JSON.parse(raw));
     if (session.zoneId !== zoneId) throw new NotFoundException('Scan session not found or expired');
 
-    const polls = await Promise.all(
-      session.planIds.map((planId) => this.bridgeNetworkScanService.getScanResult(planId)),
+    // the session names each plan's subnet by position, the only name a plan that failed outright has
+    const scans = await Promise.all(
+      session.planIds.map(async (planId, i) => {
+        const subnet = session.subnets[i] ?? planId;
+        const poll = await this.bridgeNetworkScanService.getScanResult(planId);
+        const result = this.subnetResultFromPoll(sessionId, subnet, poll);
+        return { subnet, result, state: subnetStateFromPoll(subnet, poll, result) };
+      }),
     );
+    const states = scans.map(({ state }) => state);
+    const settled = states.filter(isScanSettled);
 
-    if (polls.some((p) => p.status === 'pending')) {
-      return { status: 'pending' };
+    if (settled.length < states.length) {
+      return {
+        status: 'pending',
+        progress: {
+          startedAtMs: session.startedAtMs ?? null,
+          subnetsTotal: states.length,
+          subnetsSettled: settled.length,
+          subnets: states,
+        },
+      };
     }
 
-    const completed = polls.filter((p) => p.status === 'complete' && p.result);
-    if (completed.length === 0) {
-      return { status: 'failed', error: polls.find((p) => p.error)?.error ?? 'All subnet scans failed' };
-    }
-    const subnetsFailed = polls.length - completed.length;
-
-    const merged: Record<string, unknown> = {};
-    for (const poll of completed) {
-      const stepOutput = poll.result!.scanResults;
-      const subnetMap = (stepOutput.results ?? stepOutput) as Record<string, unknown>;
-      Object.assign(merged, subnetMap);
+    // a session whose every subnet failed still completes, so each failure keeps its reason and text
+    const merged: ScanResultsMap = {};
+    for (const { subnet, result } of scans) {
+      if (result !== null) merged[subnet] = result;
     }
 
-    const parsedResults = scanResultsMapSchema.safeParse(merged);
-    if (!parsedResults.success) {
-      this.logger.warn(`Scan session ${sessionId} returned malformed results: ${parsedResults.error.message}`);
-      return { status: 'failed', error: 'Scan returned malformed results' };
-    }
-    const devices = await this.findNewDevicesFromScanResults(parsedResults.data, zoneId, zone.organizationId);
+    const { devices, knownIps } = await this.findNewDevicesFromScanResults(merged, zoneId, zone.organizationId);
+    const newIps = new Set(devices.map((device) => device.bmcIp));
+    const subnets = scans.map(({ state, result }) => withSubnetCounts(state, result, knownIps, newIps));
+    const failedSubnets = subnets.flatMap(({ subnet, error }) =>
+      error === null ? [] : [{ subnet, error: error.message }],
+    );
+    const hostsTotal = new Set(
+      Object.values(merged)
+        .filter((result) => !result.errored)
+        .flatMap((result) => Object.keys(result.results)),
+    ).size;
+
     return {
       status: 'complete',
       result: {
         devices,
         total: devices.length,
-        partial: subnetsFailed > 0,
-        subnetsTotal: polls.length,
-        subnetsFailed,
+        hostsTotal,
+        knownDevices: knownIps.size,
+        partial: failedSubnets.length > 0,
+        subnetsTotal: scans.length,
+        subnetsFailed: failedSubnets.length,
+        failedSubnets,
+        subnets,
       },
     };
+  }
+
+  private subnetResultFromPoll(
+    sessionId: string,
+    subnet: string,
+    poll: NetworkScanPollResult,
+  ): ScanSubnetResult | null {
+    if (poll.status !== 'complete' || !poll.result) return null;
+    const parsed = scanStepOutputSchema.safeParse(poll.result.scanResults);
+    if (!parsed.success) {
+      this.logger.warn(`Scan session ${sessionId} returned malformed results for ${subnet}: ${parsed.error.message}`);
+      return null;
+    }
+    return subnetResultFromOutput(subnet, parsed.data);
   }
 
   private async findNewDevicesFromScanResults(
     scanResults: ScanResultsMap,
     zoneId: string,
     organizationId: string,
-  ): Promise<ScannedDevice[]> {
+  ): Promise<{ devices: ScannedDevice[]; knownIps: Set<string> }> {
     const allIps: string[] = [];
     const ipToScanDataMap = new Map<string, { mac: string; hasIpmi: boolean; hasRedfish: boolean }>();
 
@@ -324,7 +380,7 @@ export class CommissioningService {
         ipToScanDataMap.set(ip, { mac, hasIpmi: deviceInfo.ipmi, hasRedfish: deviceInfo.redfish });
       }
     }
-    if (allIps.length === 0) return [];
+    if (allIps.length === 0) return { devices: [], knownIps: new Set() };
 
     const uniqueIps = [...new Set(allIps)];
 
@@ -388,112 +444,57 @@ export class CommissioningService {
       }
     }
 
-    const newDevices: ScannedDevice[] = uniqueIps
-      .filter((ip) => {
-        const { mac } = ipToScanDataMap.get(ip)!;
-        return mac ? !completedMacs.has(mac) : !completedIps.has(ip);
-      })
-      .map((ip) => {
-        const scanData = ipToScanDataMap.get(ip)!;
-        const match = scanData.mac ? inProgressByMac.get(scanData.mac) : inProgressByIp.get(ip);
-        return {
-          id: null,
-          bmcMac: scanData.mac,
-          bmcIp: ip,
-          nicMac: '',
-          nicIp: '',
-          hasIpmi: scanData.hasIpmi,
-          hasRedfish: scanData.hasRedfish,
-          serial: '',
-          boardSerial: '',
-          chassisSerial: '',
-          manufacturer: '',
-          enriched: false,
-          commissioningStatus: commissioningStatusFromLifecycle(match),
-        };
-      });
-
-    await this.enrichWithPendingDeviceData(newDevices, zoneId);
-    return newDevices;
-  }
-
-  private normalizeDiscoveryIp(raw: string): string {
-    const s = raw.trim();
-    if (!s) return '';
-    const host = s.includes('/') ? s.slice(0, s.indexOf('/')) : s;
-    return host.trim().toLowerCase();
-  }
-
-  private async enrichWithPendingDeviceData(devices: ScannedDevice[], zoneId: string): Promise<void> {
-    try {
-      const pendingKeys = await scanKeys(this.redis, REDIS_KEYS.discoveryPending(zoneId));
-      if (pendingKeys.length === 0) return;
-
-      const pipeline = this.redis.pipeline();
-      for (const key of pendingKeys) pipeline.hgetall(key);
-      const results = await pipeline.exec();
-      if (!results) return;
-
-      const enrichmentMap = new Map<string, Record<string, string>>();
-      const enrichmentByIp = new Map<string, Record<string, string>>();
-      for (let i = 0; i < pendingKeys.length; i++) {
-        const [err, data] = results[i];
-        if (err || !data || typeof data !== 'object') continue;
-        const d = data as Record<string, string>;
-        ['mac', 'ipmi_mac'].forEach((key) => {
-          if (d[key]) enrichmentMap.set(d[key].replace(/[:-]/g, '').toUpperCase(), d);
-        });
-        ['ipmi_ip', 'ip'].forEach((key) => {
-          if (d[key]) enrichmentByIp.set(this.normalizeDiscoveryIp(d[key]), d);
-        });
-      }
-
-      for (const device of devices) {
-        const normalizedMac = device.bmcMac?.replace(/[:-]/g, '').toUpperCase() ?? '';
-        let enrichment: Record<string, string> | undefined;
-        if (normalizedMac) enrichment = enrichmentMap.get(normalizedMac);
-        if (!enrichment && device.bmcIp) {
-          const ipKey = this.normalizeDiscoveryIp(device.bmcIp);
-          if (ipKey) enrichment = enrichmentByIp.get(ipKey);
-        }
-        if (!enrichment) continue;
-
-        device.nicMac = enrichment.mac ?? '';
-        device.nicIp = enrichment.ip ?? '';
-        device.serial = enrichment.serial || enrichment.board_serial || enrichment.chassis_serial || '';
-        device.boardSerial = enrichment.board_serial ?? '';
-        device.chassisSerial = enrichment.chassis_serial ?? '';
-        device.manufacturer = enrichment.manufacturer ?? '';
-        device.enriched = true;
-
-        if (!device.bmcMac && enrichment.ipmi_mac) {
-          device.bmcMac = enrichment.ipmi_mac;
-        }
-      }
-    } catch (error) {
-      this.logger.warn(`Failed to enrich devices with Redis pending data: ${getErrorMessage(error)}`);
+    const knownIps = new Set<string>();
+    const newIps: string[] = [];
+    for (const ip of uniqueIps) {
+      const { mac } = ipToScanDataMap.get(ip)!;
+      if (mac ? completedMacs.has(mac) : completedIps.has(ip)) knownIps.add(ip);
+      else newIps.push(ip);
     }
+
+    const newDevices: ScannedDevice[] = newIps.map((ip) => {
+      const scanData = ipToScanDataMap.get(ip)!;
+      const match = scanData.mac ? inProgressByMac.get(scanData.mac) : inProgressByIp.get(ip);
+      return {
+        id: null,
+        bmcMac: scanData.mac,
+        bmcIp: ip,
+        nicMac: '',
+        nicIp: '',
+        hasIpmi: scanData.hasIpmi,
+        hasRedfish: scanData.hasRedfish,
+        serial: '',
+        boardSerial: '',
+        chassisSerial: '',
+        manufacturer: '',
+        enriched: false,
+        enrichmentRead: 'unavailable',
+        commissioningStatus: commissioningStatusFromLifecycle(match),
+      };
+    });
+
+    await this.pendingReader.enrich(newDevices, zoneId);
+    return { devices: newDevices, knownIps };
   }
 
-  async enrichDevice(
-    zoneId: string,
-    request: { bmcIp: string; bmcUsername: string; bmcPassword: string },
-  ): Promise<{ success: boolean; planId: string }> {
-    this.requireCommissioningRole();
+  async enrichDevice(zoneId: string, request: CommissioningEnrichRequest): Promise<{ success: true; planId: string }> {
     await this.requireZone(zoneId);
     try {
       // Seal creds ephemerally (no DB row) — enrich_via_pxe never carries plaintext creds.
-      const planId = `enrich-${randomUUID()}`;
-      const bmcSecret = await this.deviceSecretService.sealEphemeral(
+      return await this.bridgeEnrichmentService.startEnrichment(
         zoneId,
-        planId,
-        DeviceSecretPurpose.BMC,
-        DeviceSecretKind.USER,
-        { user: request.bmcUsername, pass: request.bmcPassword },
-        { type: DeviceSecretActorType.USER, id: this.contextService.userId },
+        request.bmcIp,
+        (planId) =>
+          this.deviceSecretService.sealEphemeral(
+            zoneId,
+            planId,
+            DeviceSecretPurpose.BMC,
+            DeviceSecretKind.USER,
+            { user: request.bmcUsername, pass: request.bmcPassword },
+            { type: DeviceSecretActorType.USER, id: this.contextService.userId },
+          ),
+        request.liveOs,
       );
-      await this.redis.set(enrichPlanStartedKey(zoneId, planId), String(Date.now()), 'PX', ENRICH_PLAN_GRACE_MS);
-      return await this.bridgeEnrichmentService.startEnrichment(zoneId, request.bmcIp, bmcSecret, planId);
     } catch (error) {
       if (error instanceof SecretStorageUnavailableError) {
         this.logger.warn(`[Commissioning] Enrichment unavailable for zone ${zoneId}: ${error.message}`);
@@ -507,27 +508,24 @@ export class CommissioningService {
     }
   }
 
-  async pollEnrichmentStatus(
-    zoneId: string,
-    planId: string,
-  ): Promise<{ status: 'pending' | 'complete' | 'failed' | 'expired'; error: string | null }> {
-    this.requireCommissioningRole();
+  async pollEnrichmentStatus(zoneId: string, planId: string): Promise<CommissioningEnrichStatusResponse> {
     await this.requireZone(zoneId);
+    const job = await this.requireEnrichmentJob(zoneId, planId);
 
     const raw = await this.redis.get(REDIS_KEYS.sagaPlanById(zoneId, planId));
-    if (!raw) return { status: await this.enrichPendingOrExpired(zoneId, planId), error: null };
+    if (!raw) return this.enrichStatusFromJob(job);
 
     let json: unknown;
     try {
       json = JSON.parse(raw);
     } catch (error) {
       this.logger.warn(`[Commissioning] Non-JSON enrich plan ${planId}: ${getErrorMessage(error)}`);
-      return { status: 'pending', error: null };
+      return { status: 'unknown', error: null };
     }
     const parsed = rawPlanSchema.safeParse(json);
     if (!parsed.success) {
       this.logger.warn(`[Commissioning] Malformed enrich plan ${planId}: ${parsed.error.message}`);
-      return { status: 'pending', error: null };
+      return { status: 'unknown', error: null };
     }
     const plan = parsed.data;
 
@@ -538,34 +536,53 @@ export class CommissioningService {
       return { status: 'failed', error };
     }
     if (plan.status === 'complete') return { status: 'complete', error: null };
-    return { status: await this.enrichPendingOrExpired(zoneId, planId), error: null };
+    return { status: this.enrichPendingOrExpired(job), error: null };
   }
 
-  // Started marker shares the plan TTL: missing means abandoned (prompt rescan).
-  // Marker inside the grace window means the device is still booting (pending).
-  private async enrichPendingOrExpired(zoneId: string, planId: string): Promise<'pending' | 'expired'> {
-    const startedRaw = await this.redis.get(enrichPlanStartedKey(zoneId, planId));
-    if (!startedRaw) return 'expired';
-    const startedAt = Number(startedRaw);
-    if (!Number.isFinite(startedAt)) return 'pending';
-    return Date.now() - startedAt >= ENRICH_PLAN_GRACE_MS ? 'expired' : 'pending';
+  // with no bridge plan to read, the lifecycle row is the authority: a settled job reports its outcome, an open one waits
+  private enrichStatusFromJob(job: LifecycleJobRecord): CommissioningEnrichStatusResponse {
+    switch (job.data.phase) {
+      case LifecycleJobPhase.COMPLETED:
+        return { status: 'complete', error: null };
+      case LifecycleJobPhase.FAILED:
+      case LifecycleJobPhase.ABORTED:
+        return { status: 'failed', error: job.data.error ?? `Enrichment job ${job.data.id} failed` };
+      default:
+        return { status: this.enrichPendingOrExpired(job), error: null };
+    }
+  }
+
+  // Inside the shared hub grace the device is still booting (pending); past it the TTL'd bridge plan is gone for good.
+  private enrichPendingOrExpired(job: LifecycleJobRecord): 'pending' | 'expired' {
+    return Date.now() - job.data.createdAt.getTime() >= ENRICH_HUB_GRACE_MS ? 'expired' : 'pending';
+  }
+
+  private requireEnrichmentJob(zoneId: string, planId: string): Promise<LifecycleJobRecord> {
+    return requireZoneEnrichmentJob(zoneId, planId);
   }
 
   async cancelEnrichment(zoneId: string, planId: string): Promise<{ success: boolean; message: string }> {
-    this.requireCommissioningRole();
     await this.requireZone(zoneId);
-    // Enrich plan ids are minted `enrich-<uuid>`; reject anything else so a device UUID can't be used to
-    // cancel a real commissioning device's saga plan / BullMQ jobs through this endpoint.
-    if (!planId.startsWith('enrich-')) {
-      throw new BadRequestException('Not an enrich plan id');
-    }
+    const job = await this.requireEnrichmentJob(zoneId, planId);
 
     await this.cancelEnrichBridgeJobs(zoneId, planId);
     await this.cancelRedisEnrichPlan(zoneId, planId);
-    await this.redis.del(enrichPlanStartedKey(zoneId, planId));
+    await this.recordEnrichmentCancel(job, planId);
 
     this.logger.log(`[Commissioning] Cancelled enrichment plan=${planId} zone=${zoneId}`);
     return { success: true, message: 'Enrichment cancelled' };
+  }
+
+  // the bridge ends a cancelled wait without a notification, so the job row settles here or never
+  private async recordEnrichmentCancel(job: LifecycleJobRecord, planId: string): Promise<void> {
+    if (TERMINAL_PHASES.has(job.data.phase)) return;
+    const claimed = await LifecycleJobRecord.claimTransition(
+      planId,
+      job.data.phase,
+      LifecycleJobPhase.ABORTED,
+      ENRICHMENT_CANCELLED_REASON,
+    );
+    if (!claimed) this.logger.log(`[Commissioning] Enrichment plan=${planId} settled before the cancel was recorded`);
   }
 
   private async cancelRedisEnrichPlan(zoneId: string, planId: string): Promise<void> {
@@ -586,14 +603,12 @@ export class CommissioningService {
   }
 
   async refreshEnrichment(zoneId: string, devices: ScannedDevice[]): Promise<ScannedDevice[]> {
-    this.requireCommissioningRole();
     await this.requireZone(zoneId);
-    await this.enrichWithPendingDeviceData(devices, zoneId);
+    await this.pendingReader.enrich(devices, zoneId);
     return devices;
   }
 
   async validateCommissioning(zoneId: string, devices: CommissioningDeviceInput[]) {
-    this.requireCommissioningRole();
     await this.requireZone(zoneId);
     if (!devices || !Array.isArray(devices) || devices.length === 0) {
       throw new BadRequestException('No devices provided for commissioning');
@@ -675,7 +690,6 @@ export class CommissioningService {
   }
 
   async commissionDevices(zoneId: string, devices: CommissioningDeviceInput[]) {
-    this.requireCommissioningRole();
     const { organizationId } = await this.requireZone(zoneId);
     if (!devices || !Array.isArray(devices) || devices.length === 0) {
       throw new BadRequestException('No devices provided for commissioning');
@@ -686,6 +700,7 @@ export class CommissioningService {
 
     for (const device of devices) {
       try {
+        const liveLayerId = device.liveOs ? await requireLiveLayerId(this.prisma, device.liveOs) : null;
         const enrichment = device.nicMac
           ? { nicMac: device.nicMac, nicIp: device.nicIp, serial: device.serial }
           : undefined;
@@ -718,28 +733,28 @@ export class CommissioningService {
         );
 
         try {
-          const published = await this.deviceRecordPublisher.writeForDevice(deviceRecord.id);
-          DeviceRecordPublisher.warnIfPublishSkipped(this.logger, published, 'commission', deviceRecord.id);
-        } catch (publishErr) {
-          this.logger.warn(
-            `[Commissioning] device_record publish failed for ${deviceRecord.id} (non-fatal; render-on-miss backstop): ${getErrorMessage(publishErr)}`,
-          );
-        }
-
-        try {
           await this.prisma.job.create({
             data: {
               id: deviceRecord.id,
               jobType: JobType.Commission,
               status: JobStatus.Pending,
               device: { connect: { id: deviceRecord.id } },
-              job: {
+              job: buildCommissionJobPayload({
                 zoneId,
-                bmcMacAddress: device.bmcMac,
+                bmcMac: device.bmcMac,
                 bmcIp: device.bmcIp ?? null,
-              },
+                liveLayerId,
+              }),
             },
           });
+          try {
+            const published = await this.deviceRecordPublisher.writeForDevice(deviceRecord.id);
+            DeviceRecordPublisher.warnIfPublishSkipped(this.logger, published, 'commission', deviceRecord.id);
+          } catch (publishErr) {
+            this.logger.warn(
+              `[Commissioning] device_record publish failed for ${deviceRecord.id} (non-fatal; render-on-miss backstop): ${getErrorMessage(publishErr)}`,
+            );
+          }
           const deviceContext = device.bmcIp ? { bmcIp: device.bmcIp } : undefined;
           await this.bridgeCommissioningService.commissionDevice(
             deviceRecord.id,
@@ -795,10 +810,14 @@ export class CommissioningService {
     enrichment?: { nicMac?: string; nicIp?: string; serial?: string },
   ): Promise<Device> {
     const bmcIp = input.bmcIp && input.bmcIp.trim() !== '' ? input.bmcIp.split('/')[0] : null;
+    const bmcMac = input.bmcMac.trim() !== '' ? input.bmcMac : null;
+    const macDigits = bmcMac === null ? '' : bmcMac.replace(/[^a-f0-9]/gi, '').toLowerCase();
+    const name = macDigits !== '' ? macDigits : bmcIp === null ? null : `bmc-${bmcIp.replace(/\./g, '-')}`;
+    if (name === null) throw new BadRequestException('A commissioning row needs a BMC MAC or a BMC address');
 
     const device = await tx.device.create({
       data: {
-        name: input.bmcMac.replace(/[^a-f0-9]/gi, '').toLowerCase(),
+        name,
         role: null,
         status: DeviceStatus.PLANNED,
         zoneId: input.zoneId,
@@ -811,7 +830,7 @@ export class CommissioningService {
       data: {
         deviceId: device.id,
         name: 'IPMI',
-        macAddress: input.bmcMac,
+        macAddress: bmcMac,
         type: InterfaceType.IPMI_BMC,
         mgmtOnly: true,
         markConnected: true,
@@ -833,9 +852,10 @@ export class CommissioningService {
     if (enrichment?.nicMac || eth0Ip) {
       const nicMac = enrichment?.nicMac ?? null;
       // A shared-LAN BMC can answer with the host NIC's MAC; the per-device MAC index rejects a second row.
-      const bmcSharesNicMac = nicMac !== null && formatMacAddress(nicMac) === formatMacAddress(input.bmcMac);
+      const bmcSharesNicMac =
+        nicMac !== null && bmcMac !== null && formatMacAddress(nicMac) === formatMacAddress(bmcMac);
       if (bmcSharesNicMac) {
-        this.logger.warn(`[Commissioning] BMC ${input.bmcMac} shares the NIC MAC — creating eth0 without one`);
+        this.logger.warn(`[Commissioning] BMC ${bmcMac} shares the NIC MAC — creating eth0 without one`);
       }
       const nicInterface = await tx.interface.create({
         data: {
@@ -879,7 +899,6 @@ export class CommissioningService {
   }
 
   async getCommissioningProgress(zoneId: string): Promise<{ success: boolean; data: CommissioningProgressItem[] }> {
-    this.requireCommissioningRole();
     const { organizationId } = await this.requireZone(zoneId);
 
     try {
@@ -900,6 +919,12 @@ export class CommissioningService {
           updatedAt: true,
           systemSerial: true,
           server: { select: { lifecycleStatus: true } },
+          jobs: {
+            where: { jobType: JobType.Commission },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { status: true },
+          },
           interfaces: {
             where: { deletedAt: null },
             select: {
@@ -925,9 +950,15 @@ export class CommissioningService {
       const data: CommissioningProgressItem[] = devices.map((d) => {
         const ipmi =
           d.interfaces.find((i) => i.type === InterfaceType.IPMI_BMC) ?? d.interfaces.find((i) => i.mgmtOnly);
-        const nic = d.interfaces.find((i) => i !== ipmi && !i.mgmtOnly);
+        const nics = d.interfaces.filter((i) => i !== ipmi && !i.mgmtOnly);
+        const nic =
+          nics.find((i) => i.macAddress && i.ipAddresses.length > 0) ?? nics.find((i) => i.macAddress) ?? nics[0];
         const bmcIpRaw = ipmi?.ipAddresses[0]?.address ?? null;
         const nicIpRaw = nic?.ipAddresses[0]?.address ?? null;
+        const progress = sagaStepsByDeviceId.get(d.id) ?? { steps: [], cancelledAttempts: 0 };
+        const commissionJobStatus = d.jobs[0]?.status ?? null;
+        const commissionJobActive =
+          commissionJobStatus === JobStatus.Pending || commissionJobStatus === JobStatus.InProgress;
         return {
           deviceId: d.id,
           bmcMac: ipmi?.macAddress ?? null,
@@ -938,9 +969,11 @@ export class CommissioningService {
           deviceStatus: d.status,
           zoneId: d.zoneId,
           zoneOnline,
-          lifecycleFailed: d.server?.lifecycleStatus === ServerLifecycleStatus.FAILED,
-          lifecycleQualified: d.server?.lifecycleStatus === ServerLifecycleStatus.INVENTORY,
-          sagaSteps: sagaStepsByDeviceId.get(d.id) ?? [],
+          // a retry leaves the server FAILED while its saga runs, so the durable markers wait for the job to settle
+          lifecycleFailed: d.server?.lifecycleStatus === ServerLifecycleStatus.FAILED && !commissionJobActive,
+          lifecycleQualified: d.server?.lifecycleStatus === ServerLifecycleStatus.INVENTORY && !commissionJobActive,
+          sagaSteps: progress.steps,
+          cancelledAttempts: progress.cancelledAttempts,
           createdAt: d.createdAt.toISOString(),
           updatedAt: d.updatedAt.toISOString(),
         };
@@ -955,9 +988,9 @@ export class CommissioningService {
 
   private async fetchSagaStepsForDevices(
     records: Array<{ id: string; zoneId: string | null }>,
-  ): Promise<Map<string, SagaStep[]>> {
-    const stepsByDeviceId = new Map<string, SagaStep[]>();
-    for (const record of records) stepsByDeviceId.set(record.id, []);
+  ): Promise<SagaProgressMap> {
+    const stepsByDeviceId: SagaProgressMap = new Map();
+    for (const record of records) stepsByDeviceId.set(record.id, { steps: [], cancelledAttempts: 0 });
     if (records.length === 0) return stepsByDeviceId;
 
     const recordsByZone = new Map<string, string[]>();
@@ -982,11 +1015,8 @@ export class CommissioningService {
     return stepsByDeviceId;
   }
 
-  private async fetchSagaStepsForZone(zoneUuid: string, deviceIds: string[]): Promise<Map<string, SagaStep[]>> {
-    const latestPlanByPhaseByDevice = new Map<
-      string,
-      Map<string, { createdAt: number; steps: z.infer<typeof rawPlanStepSchema>[] }>
-    >();
+  private async fetchSagaStepsForZone(zoneUuid: string, deviceIds: string[]): Promise<SagaProgressMap> {
+    const latestPlanByPhaseByDevice = new Map<string, Map<string, { createdAt: number; steps: RawPlanStep[] }>>();
     for (const deviceId of deviceIds) latestPlanByPhaseByDevice.set(deviceId, new Map());
 
     const planKeys = await scanKeys(this.redis, REDIS_KEYS.sagaPlan(zoneUuid));
@@ -1021,16 +1051,19 @@ export class CommissioningService {
   }
 
   private sagaStepsMapsFromPlanPhases(
-    latestPlanByPhaseByDevice: Map<
-      string,
-      Map<string, { createdAt: number; steps: z.infer<typeof rawPlanStepSchema>[] }>
-    >,
-  ): Map<string, SagaStep[]> {
-    const stepsByDeviceId = new Map<string, SagaStep[]>();
+    latestPlanByPhaseByDevice: Map<string, Map<string, { createdAt: number; steps: RawPlanStep[] }>>,
+  ): SagaProgressMap {
+    const stepsByDeviceId: SagaProgressMap = new Map();
     for (const [deviceId, latestPlanByPhase] of latestPlanByPhaseByDevice) {
       const steps: SagaStep[] = [];
+      // one retry stamps its marker with the same clock on every phase's plan, so a stamp is one attempt
+      const cancelledAttempts = new Set<number | string>();
       for (const [phase, { steps: planSteps }] of latestPlanByPhase) {
         for (const step of planSteps) {
+          if (step.step_name === CANCELLED_ATTEMPT_STEP) {
+            cancelledAttempts.add(step.started_at ?? `${phase}:${cancelledAttempts.size}`);
+            continue;
+          }
           steps.push({
             name: step.step_name,
             operation: step.operation,
@@ -1039,10 +1072,12 @@ export class CommissioningService {
             startedAt: step.started_at ? new Date(step.started_at * 1000).toISOString() : null,
             completedAt: step.completed_at ? new Date(step.completed_at * 1000).toISOString() : null,
             error: step.error ?? null,
+            deadlineAtMs: stepDeadlineAtMs(step),
+            reason: stepReason(step),
           });
         }
       }
-      stepsByDeviceId.set(deviceId, steps);
+      stepsByDeviceId.set(deviceId, { steps, cancelledAttempts: cancelledAttempts.size });
     }
     return stepsByDeviceId;
   }
@@ -1180,7 +1215,7 @@ export class CommissioningService {
 
     if (!bestMatch) return null;
 
-    const validatedData = sagaJobDataSchema.pick({ saga_name: true }).safeParse({ saga_name: bestMatch.sagaName });
+    const validatedData = sagaNameSchema.safeParse(bestMatch.sagaName);
     if (!validatedData.success) {
       this.logger.warn(
         `[Commissioning] Retry-step: plan for device ${deviceId} has unrecognized saga_name '${bestMatch.sagaName}'`,
@@ -1188,7 +1223,7 @@ export class CommissioningService {
       return null;
     }
 
-    return { planId: bestMatch.planId, sagaName: validatedData.data.saga_name };
+    return { planId: bestMatch.planId, sagaName: validatedData.data };
   }
 
   private async buildRetryPayload(deviceId: string, sagaName: SagaName): Promise<Record<string, unknown>> {
@@ -1217,9 +1252,11 @@ export class CommissioningService {
         `Device ${deviceId} is not in a failed state (lifecycle: ${server?.lifecycleStatus ?? 'none'}); nothing to retry`,
       );
     }
+    const liveLayerId = device.liveOs !== undefined ? await requireLiveLayerId(this.prisma, device.liveOs) : null;
 
     await this.removeBridgeJob(zoneId, deviceId);
     await this.cancelRedisSagaPlans(zoneId, deviceId);
+    await this.recordCancelledAttempt(zoneId, deviceId);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "Device" WHERE id = ${deviceId} AND "deletedAt" IS NULL FOR UPDATE`;
@@ -1233,7 +1270,9 @@ export class CommissioningService {
         data: { endDate: new Date() },
       });
       await tx.device.update({ where: { id: deviceId }, data: { status: DeviceStatus.PLANNED } });
-      await tx.server.update({ where: { deviceId }, data: { lifecycleStatus: ServerLifecycleStatus.INVENTORY } });
+      if (liveLayerId !== null) {
+        await tx.server.update({ where: { deviceId }, data: { liveLayerId } });
+      }
     });
 
     try {
@@ -1369,6 +1408,31 @@ export class CommissioningService {
       if (deleted > 0) this.logger.log(`[Commissioning] Cleared ${deleted} stale saga plans for device ${deviceId}`);
     } catch (error) {
       this.logger.warn(`[Commissioning] Failed to clear old saga plans for retry: ${getErrorMessage(error)}`);
+    }
+  }
+
+  // the retried saga reuses the plan id, so the record of the abandoned attempt has to live on the plan itself
+  private async recordCancelledAttempt(zoneId: string, deviceId: string): Promise<void> {
+    try {
+      const now = Date.now() / 1000;
+      await this.forEachMatchingSagaPlan(zoneId, deviceId, async (key, plan) => {
+        plan.steps = [
+          ...(plan.steps ?? []),
+          {
+            step_name: CANCELLED_ATTEMPT_STEP,
+            operation: 'Cancelled attempt',
+            status: 'cancelled',
+            started_at: now,
+            completed_at: now,
+            error: null,
+          },
+        ];
+        await this.redis.set(key, JSON.stringify(plan), 'KEEPTTL');
+      });
+    } catch (error) {
+      this.logger.warn(
+        `[Commissioning] Failed to record the cancelled attempt for device ${deviceId}: ${getErrorMessage(error)}`,
+      );
     }
   }
 

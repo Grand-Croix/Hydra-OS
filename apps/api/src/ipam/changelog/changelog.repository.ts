@@ -1,38 +1,33 @@
 import { Injectable } from '@nestjs/common';
-import { IpamChangelogEntry, IpamChangelogQuery } from '@repo/api-client';
-import { Prisma } from '@repo/database';
-import { BaseIpamRepository } from '../shared/base-ipam.repository';
-import { ChangelogRow } from '../shared/ipam.types';
+import { IpamChangelogQuery } from '@repo/api-client';
+import type { Changelog, Prisma } from '@repo/database';
+import { paginateQuery } from '@repo/database/pagination';
+import { changelogPaginationConfig } from '@repo/device-domain';
+import { changelogActorName, IPAM_CHANGELOG_TABLES, presentChangelogRows } from '@repo/utils';
+import { PrismaClient } from 'src/prisma/prisma.client';
 
-type AuditTable = 'Vrf' | 'Prefix' | 'IpAddress' | 'Vlan' | 'IpRange';
-
-const ALL_AUDIT_TABLES: AuditTable[] = ['Vrf', 'Prefix', 'IpAddress', 'Vlan', 'IpRange'];
+// Catalog rows a tenant can edit but no tenant owns: admin writes to them carry no organization.
+const GLOBAL_TABLES = ['IpamPrefixVlanRole', 'VlanGroup'];
 
 @Injectable()
-export class IpamChangelogRepository extends BaseIpamRepository {
-  async listIpamChangelog(query: IpamChangelogQuery, organizationId: string): Promise<IpamChangelogEntry[]> {
-    const limit = query.limit ?? 50;
-    const tables: AuditTable[] = query.tableName ? [query.tableName] : ALL_AUDIT_TABLES;
+export class IpamChangelogRepository {
+  constructor(private readonly prisma: PrismaClient) {}
 
+  async listIpamChangelog(query: IpamChangelogQuery, organizationId: string) {
     const where: Prisma.ChangelogWhereInput = {
-      organizationId,
-      tableName: { in: tables },
+      tableName: query.tableName ?? { in: [...IPAM_CHANGELOG_TABLES] },
       ...(query.pk ? { pk: query.pk } : {}),
+      OR: [{ organizationId }, { organizationId: null, tableName: { in: GLOBAL_TABLES } }],
     };
-
-    const rows = await this.changelogFindMany({
-      where,
-      take: limit,
-      orderBy: { createdAt: 'desc' },
-    });
-    return rows.map((row: ChangelogRow) => ({
-      id: row.id,
-      tableName: row.tableName,
-      pk: row.pk,
-      before: row.before,
-      after: row.after,
-      diff: row.diff,
-      createdAt: row.createdAt,
-    }));
+    const page = await paginateQuery<Changelog>(this.prisma.changelog, query, changelogPaginationConfig, { where });
+    const actorIds = [...new Set(page.data.flatMap((row) => (row.actorId ? [row.actorId] : [])))];
+    const users = actorIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+    const actors = new Map(users.map((user) => [user.id, { id: user.id, name: changelogActorName(user) }]));
+    return { ...page, data: presentChangelogRows(page.data, actors) };
   }
 }

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import type { Value as PhoneValue } from 'react-phone-number-input';
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
@@ -26,6 +27,7 @@ function FormPhoneInput<T extends FieldValues>({
   disabled,
   className,
 }: FormPhoneInputProps<T>) {
+  const id = useId();
   return (
     <Controller
       name={name}
@@ -34,14 +36,14 @@ function FormPhoneInput<T extends FieldValues>({
         <Field data-invalid={fieldState.invalid} className={className}>
           {labelRight ? (
             <div className="flex items-center">
-              <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+              <FieldLabel htmlFor={id}>{label}</FieldLabel>
               <div className="ml-auto">{labelRight}</div>
             </div>
           ) : (
-            <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
           )}
           <PhoneInput
-            id={field.name}
+            id={id}
             value={field.value as string}
             onChange={(value: PhoneValue) => {
               field.onChange(value || '');

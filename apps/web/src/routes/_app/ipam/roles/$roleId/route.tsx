@@ -1,58 +1,80 @@
-import { Button } from '@repo/ui/components/button';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { IPAM_ROLE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
+import { withTabCounts } from '@repo/domain-ui/hooks/server-tabs';
+import { Badge } from '@repo/ui/components/badge';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { isRecord } from '@repo/utils';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
 import { tsr } from '~/lib/api';
+import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
 export const Route = createFileRoute('/_app/ipam/roles/$roleId')({
-  staticData: { breadcrumb: 'Role Detail' },
+  staticData: {
+    breadcrumb: (data) => (isRecord(data) && typeof data.name === 'string' ? data.name : 'Role'),
+  },
+  loader: async ({ context: { queryClient }, params }) => {
+    const response = await queryClient.fetchQuery({
+      queryKey: ['ipam-role', params.roleId],
+      queryFn: () => tsr.getIpamRole.query({ params: { id: params.roleId } }),
+    });
+    return response.status === 200 ? response.body : null;
+  },
   component: IpamRoleLayout,
+  pendingComponent: IpamDetailLayoutSkeleton,
 });
 
 function IpamRoleLayout() {
   const { roleId } = Route.useParams();
-
   const { data, isPending } = tsr.getIpamRole.useQuery({
     queryKey: ['ipam-role', roleId],
     queryData: { params: { id: roleId } },
   });
 
-  useDocumentTitle(data?.status === 200 ? data.body.name : 'IPAM Role Detail');
+  useDocumentTitle(data?.status === 200 ? data.body.name : 'IPAM Role');
 
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
+  if (isPending) return <IpamDetailLayoutSkeleton />;
 
   if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">IPAM role not found.</p>;
+    return <p className="text-text-muted py-8 text-center">IPAM role not found.</p>;
   }
 
   const role = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-lg font-medium">{role.name}</span>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/ipam/roles/$roleId/edit" params={{ roleId }}>
+      <PageHeader
+        title={<TypewriterText text={role.name} />}
+        description={role.description ?? undefined}
+        meta={
+          <>
+            <ClickToCopyString value={role.id} />
+            <Badge variant="outline">{role.slug}</Badge>
+            <span>Weight: {role.weight}</span>
+          </>
+        }
+        actions={
+          <>
+            <ButtonLink variant="outline" size="sm" to="/ipam/roles/$roleId/edit" params={{ roleId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/ipam/roles/$roleId/delete" params={{ roleId }}>
+            </ButtonLink>
+            <ButtonLink variant="destructive" size="sm" to="/ipam/roles/$roleId/delete" params={{ roleId }}>
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs
+          basePath={`/ipam/roles/${roleId}`}
+          tabs={withTabCounts(IPAM_ROLE_TABS, { prefixes: role.prefixCount, 'ip-ranges': role.ipRangeCount })}
+        />
+      </PageHeader>
       <Outlet />
     </div>
   );

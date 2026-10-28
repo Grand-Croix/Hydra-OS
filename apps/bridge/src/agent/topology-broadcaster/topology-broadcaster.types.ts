@@ -1,30 +1,18 @@
+import type { BridgeSnapshot, TopologyServerMessage } from '@repo/agent-channel-server';
+
 export type { PeerAnchorPort } from '../../bridge-network/peer-anchor-resolver';
 
-export interface BridgeEndpoint {
-  address: string;
-  bridgeId: string;
-}
-
-export interface HostsEntry {
-  ip: string;
-  hostname: string;
-}
-
-export interface PeerHostsResult {
-  hostsEntries: HostsEntry[];
-  missingBridges: string[];
-}
-
-export interface InterfaceEntry {
-  iface?: string;
-  mac?: string;
-  subnet?: string;
-  ip?: string;
-}
-
-export type BridgeSnapshotEntry = readonly [hostname: string, interfaces: readonly unknown[]];
-
-export type BridgeSnapshot = readonly BridgeSnapshotEntry[];
+// Wire-level shapes moved to the shared agent-channel package; re-exported for app consumers.
+export type {
+  BridgeEndpoint,
+  BridgeSnapshot,
+  BridgeSnapshotEntry,
+  HostsEntry,
+  InterfaceEntry,
+  PeerHostsResult,
+  TopologyServerMessage,
+  TopologyUpdateMessage,
+} from '@repo/agent-channel-server';
 
 export type LogKind = 'initial' | 'unchanged' | 'change';
 
@@ -33,15 +21,6 @@ export interface SnapshotDiff {
   added: ReadonlySet<string>;
   removed: ReadonlySet<string>;
   logKind: LogKind;
-}
-
-export interface TopologyUpdateMessage {
-  bridges: readonly BridgeEndpoint[];
-  hostsEntries: readonly HostsEntry[];
-}
-
-export interface TopologyServerMessage {
-  topologyUpdate: TopologyUpdateMessage;
 }
 
 export interface SessionHandle {

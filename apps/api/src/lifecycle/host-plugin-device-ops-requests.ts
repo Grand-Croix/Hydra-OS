@@ -8,6 +8,8 @@ import type {
   PluginRequestDeviceHealthCheckResult,
   PluginRunBenchmarksRequest,
   PluginRunBenchmarksResult,
+  PluginRunInferenceBenchmarksRequest,
+  PluginRunInferenceBenchmarksResult,
 } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable } from '@nestjs/common';
 import { HealthCheckDispatcher } from 'src/heartbeat-monitor/health-check-dispatcher';
@@ -38,6 +40,16 @@ export class HostPluginDeviceOpsRequests implements PluginDeviceOpsRequests {
       gpuBurnRunId: result.gpu_burn_run_id,
       ncclRunId: result.nccl_run_id,
     };
+  }
+
+  async requestRunInferenceBenchmarks(
+    input: PluginRunInferenceBenchmarksRequest,
+  ): Promise<PluginRunInferenceBenchmarksResult> {
+    const result = await this.deviceOps.runInferenceBenchmarks(input.deviceId, input.suites);
+    if ('skipped' in result) {
+      return { enqueued: false, skipped: true };
+    }
+    return { enqueued: true, planId: result.plan_id, testRunIds: result.test_run_ids };
   }
 
   async requestActivateRescueMode(input: PluginActivateRescueModeRequest): Promise<void> {

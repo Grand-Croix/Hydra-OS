@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  AgentNotConnected,
-  AgentVersionMismatch,
-  DispatchFailed,
-  DispatchTimeout,
-} from '../../dispatch/grpc.exceptions';
+import { AgentNotConnected, AgentVersionMismatch, DispatchFailed, DispatchTimeout } from '@repo/agent-channel-server';
 import { AgentUpgradeRateLimited, AgentUpgradeService, type AgentUpgradeServiceDeps } from '../agent-upgrade.service';
 
 interface FakeCacheState {

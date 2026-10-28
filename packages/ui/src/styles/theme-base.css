@@ -54,6 +54,8 @@
 
   /* Font */
   --font-mono: 'JetBrains Mono', monospace;
+  /* ASCII art: JetBrains Mono's web subsets lack box-drawing glyphs and the modern --font-mono is proportional. */
+  --font-ascii: Menlo, Consolas, 'DejaVu Sans Mono', monospace;
 
   /* Border Radius - Sharp for terminal look */
   --radius-none: 0;

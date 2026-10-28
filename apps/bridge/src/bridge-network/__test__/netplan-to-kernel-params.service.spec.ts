@@ -120,6 +120,17 @@ network:
   version: 2
 `;
 
+const DHCP_BY_MAC_NETPLAN = `
+network:
+  version: 2
+  ethernets:
+    sim-data:
+      match: {macaddress: "52:54:00:da:00:01"}
+      set-name: eth0
+      dhcp4: true
+      dhcp6: false
+`;
+
 function makeService(activeBridgeIps: string[] = []): NetplanToKernelParamsService {
   const provider: ActiveBridgeIpsProvider = {
     getActiveBridgeIps: async () => activeBridgeIps,
@@ -217,18 +228,24 @@ describe('NetplanToKernelParamsService.convertNetplanToKernelParams', () => {
     expect(result).toEqual([]);
   });
 
-  it('invalid yaml throws NetplanToKernelParamsError', async () => {
+  it('dhcp netplan matched by mac returns an empty list instead of a bare ifname', async () => {
     const service = makeService();
-    await expect(service.convertNetplanToKernelParams('invalid: yaml: content: [')).rejects.toBeInstanceOf(
-      NetplanToKernelParamsError,
-    );
+    const result = await service.convertNetplanToKernelParams(DHCP_BY_MAC_NETPLAN, {
+      hostname: 'host-192-168-200-10',
+    });
+    expect(result).toEqual([]);
+  });
+
+  it('invalid yaml throws NetplanToKernelParamsError', async () => {
+    const result = makeService().convertNetplanToKernelParams('invalid: yaml: content: [');
+    await expect(result).rejects.toBeInstanceOf(NetplanToKernelParamsError);
+    await expect(result).rejects.toThrow(/^Failed to parse Netplan YAML: /);
   });
 
   it('empty netplan throws NetplanToKernelParamsError', async () => {
-    const service = makeService();
-    await expect(service.convertNetplanToKernelParams('', { hostname: 'test-host' })).rejects.toBeInstanceOf(
-      NetplanToKernelParamsError,
-    );
+    const result = makeService().convertNetplanToKernelParams('', { hostname: 'test-host' });
+    await expect(result).rejects.toBeInstanceOf(NetplanToKernelParamsError);
+    await expect(result).rejects.toThrow(/^Failed to convert Netplan to kernel params: /);
   });
 
   it('default hostname is empty', async () => {
@@ -329,12 +346,46 @@ network:
 });
 
 describe('NetplanToKernelParamsService.convertNetplanDictToKernelParams', () => {
+  it('uses the default route via as the ip= gateway', () => {
+    const service = new NetplanToKernelParamsService();
+    const networkConfig = {
+      ethernets: {
+        eth0: { addresses: ['10.0.0.5/24'], routes: [{ to: 'default', via: '10.0.0.1' }], gateway4: '10.0.0.254' },
+      },
+    };
+    const result = service.convertNetplanDictToKernelParams(networkConfig, '', '', []);
+    expect(result.find((p) => p.startsWith('ip='))).toMatch(/^ip=10\.0\.0\.5::10\.0\.0\.1:/);
+  });
+
+  it('falls back to the legacy gateway4 key when no default route exists', () => {
+    const service = new NetplanToKernelParamsService();
+    const networkConfig = {
+      ethernets: {
+        eth0: {
+          addresses: ['10.0.0.5/24'],
+          routes: [{ to: '192.168.0.0/16', via: '10.0.0.9' }],
+          gateway4: '10.0.0.254',
+        },
+      },
+    };
+    const result = service.convertNetplanDictToKernelParams(networkConfig, '', '', []);
+    expect(result.find((p) => p.startsWith('ip='))).toMatch(/^ip=10\.0\.0\.5::10\.0\.0\.254:/);
+  });
+
+  it('leaves the ip= gateway empty when neither a default route nor gateway4 is set', () => {
+    const service = new NetplanToKernelParamsService();
+    const networkConfig = { ethernets: { eth0: { addresses: ['10.0.0.5/24'] } } };
+    const result = service.convertNetplanDictToKernelParams(networkConfig, '', '', []);
+    expect(result.find((p) => p.startsWith('ip='))).toMatch(/^ip=10\.0\.0\.5:::/);
+  });
+
   it('generates a bond= line with mapped options', () => {
     const service = new NetplanToKernelParamsService();
     const networkConfig = {
       bonds: {
         bond0: {
           interfaces: ['eth0', 'eth1'],
+          addresses: ['10.0.0.2/24'],
           parameters: {
             mode: '802.3ad',
             'lacp-rate': 'fast',
@@ -349,22 +400,23 @@ describe('NetplanToKernelParamsService.convertNetplanDictToKernelParams', () => 
 
   it('generates a bond= line without options when none provided', () => {
     const service = new NetplanToKernelParamsService();
-    const networkConfig = { bonds: { bond0: { interfaces: ['eth0', 'eth1'] } } };
+    const networkConfig = { bonds: { bond0: { interfaces: ['eth0', 'eth1'], addresses: ['10.0.0.2/24'] } } };
     const result = service.convertNetplanDictToKernelParams(networkConfig, '', '', []);
     expect(result).toContain('bond=bond0:eth0,eth1');
   });
 
   it('generates a vlan= line', () => {
     const service = new NetplanToKernelParamsService();
-    const networkConfig = { vlans: { 'bond0.100': { link: 'bond0', id: 100 } } };
+    const networkConfig = { vlans: { 'bond0.100': { link: 'bond0', id: 100, addresses: ['10.0.100.2/24'] } } };
     const result = service.convertNetplanDictToKernelParams(networkConfig, '', '', []);
     expect(result).toContain('vlan=bond0.100:bond0');
   });
 
   it('skips vlan without a link', () => {
     const service = new NetplanToKernelParamsService();
-    const networkConfig = { vlans: { vlan100: { id: 100 } } };
+    const networkConfig = { vlans: { vlan100: { id: 100, addresses: ['10.0.0.2/24'] } } };
     const result = service.convertNetplanDictToKernelParams(networkConfig, '', '', []);
+    expect(result.some((p) => p.startsWith('ip='))).toBe(true);
     expect(result.some((p) => p.startsWith('vlan='))).toBe(false);
   });
 
@@ -372,7 +424,7 @@ describe('NetplanToKernelParamsService.convertNetplanDictToKernelParams', () => 
     const service = new NetplanToKernelParamsService();
     const networkConfig = {
       ethernets: {
-        eth0: { match: { macaddress: 'aa:bb:cc:dd:ee:ff' } },
+        eth0: { match: { macaddress: 'aa:bb:cc:dd:ee:ff' }, addresses: ['10.0.0.2/24'] },
         eth1: {},
       },
     };

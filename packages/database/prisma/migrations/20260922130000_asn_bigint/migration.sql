@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Asn" ALTER COLUMN "asn" SET DATA TYPE BIGINT;

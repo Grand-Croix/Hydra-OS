@@ -1,3 +1,5 @@
+import { isLiveOsSlug } from '@repo/utils';
+import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { getErrorMessage } from '../common/error-utils';
@@ -59,13 +61,6 @@ export function parseBuildName(buildName: string): ParsedBuildName | null {
     }
     return null;
   }
-  if (buildName.startsWith('ubuntu-rescue-os-') && buildName.endsWith('.img')) {
-    const rest = buildName.slice('ubuntu-rescue-os-'.length, -'.img'.length);
-    if (isUuid(rest)) {
-      return { initrdType: 'ubuntu-rescue-os', deviceId: rest, discoveryMac: null };
-    }
-    return null;
-  }
   return null;
 }
 
@@ -115,8 +110,8 @@ export interface InitrdServingDeps {
     deviceData: Record<string, unknown>,
     outputName: string,
     clientIp: string,
+    rescueKeys: string | null,
   ): Promise<void>;
-  buildUbuntuRescueOsInitrd(jobId: string, deviceId: string): Promise<void>;
 }
 
 export class InitrdServingService {
@@ -137,11 +132,7 @@ export class InitrdServingService {
 
     if (buildName) {
       if (buildName.endsWith('.img')) {
-        if (
-          buildName.startsWith('brokkr-discovery-') ||
-          buildName.startsWith('ubuntu-rescue-os-') ||
-          ['brokkr-live.img', 'bridge-agent.img'].includes(buildName)
-        ) {
+        if (buildName.startsWith('brokkr-discovery-') || ['brokkr-live.img', 'bridge-agent.img'].includes(buildName)) {
           return resolveWithinBuildsDir(buildsDir, buildName);
         }
       } else if (['brokkr-live', 'bridge-agent'].includes(buildName)) {
@@ -200,8 +191,6 @@ export class InitrdServingService {
 
     const initrdType = parsed.initrdType;
 
-    const skipCache = initrdType === 'brokkr-discovery';
-
     // a cached layer built against one brokkr-live version must not be served after the version moves
     const discoveryVersion = getSyncConfig().brokkrLiveVersion;
     let cacheKey: string;
@@ -217,21 +206,45 @@ export class InitrdServingService {
       identityLog = `device_id=${parsed.deviceId}`;
     }
 
+    let deviceRecord: Record<string, unknown> | null = null;
+    if (initrdType === 'brokkr-discovery' && parsed.deviceId !== null) {
+      try {
+        deviceRecord = await this.deps.getDeviceById(parsed.deviceId, this.jobId);
+      } catch (e) {
+        logWarning(`Device record read failed for ${identityLog}: ${getErrorMessage(e)}`, { jobId: this.jobId });
+      }
+    }
+
+    // the deployment's rescue keys ride the device's own live OS; their digest keeps that image apart in the cache
+    let rescueKeys: string | null = null;
+    // lifecycle boots share this image and the hub's deletes are best-effort under a 24 h TTL, so gate on a live-os rescue
+    if (parsed.deviceId !== null && isLiveOsSlug(deviceRecord?.['rescue_os'])) {
+      try {
+        rescueKeys = await cache.get(rescueSshPubKeys(parsed.deviceId), this.jobId);
+      } catch (e) {
+        logWarning(
+          `Rescue key read failed for ${identityLog}; building without deployment keys: ${getErrorMessage(e)}`,
+          { jobId: this.jobId },
+        );
+      }
+    }
+    if (rescueKeys !== null) {
+      cacheKey = `${cacheKey}:rescue-${createHash('sha256').update(rescueKeys).digest('hex').slice(0, 16)}`;
+    }
+
     const buildsDir = await this.getBuildsDir();
     const outputFile = join(buildsDir, buildName);
 
-    if (!skipCache) {
-      try {
-        const cachedB64 = await cache.get(cacheKey, this.jobId);
-        if (cachedB64) {
-          logInfo(`Serving cached ${initrdType} initrd for ${identityLog}`, { jobId: this.jobId });
-          await mkdir(dirname(outputFile), { recursive: true });
-          await writeFile(outputFile, Buffer.from(cachedB64, 'base64'));
-          return;
-        }
-      } catch (e) {
-        logDebug(`Cache read failed for initrd: ${getErrorMessage(e)}`, { jobId: this.jobId });
+    try {
+      const cachedB64 = await cache.get(cacheKey, this.jobId);
+      if (cachedB64) {
+        logInfo(`Serving cached ${initrdType} initrd for ${identityLog}`, { jobId: this.jobId });
+        await mkdir(dirname(outputFile), { recursive: true });
+        await writeFile(outputFile, Buffer.from(cachedB64, 'base64'));
+        return;
       }
+    } catch (e) {
+      logDebug(`Cache read failed for initrd: ${getErrorMessage(e)}`, { jobId: this.jobId });
     }
 
     let token = await cache.acquireLock(lockKey, BUILD_LOCK_TTL_S, this.jobId);
@@ -240,20 +253,18 @@ export class InitrdServingService {
       logInfo(`Initrd build lock held for ${buildName} - waiting`, { jobId: this.jobId });
       await cache.waitForLockRelease(lockKey, BUILD_LOCK_TTL_S, BUILD_LOCK_WAIT_POLL_S, this.jobId);
 
-      if (!skipCache) {
-        try {
-          const cachedB64 = await cache.get(cacheKey, this.jobId);
-          if (cachedB64) {
-            logInfo(`Serving cached ${initrdType} initrd for ${identityLog} (built by other instance)`, {
-              jobId: this.jobId,
-            });
-            await mkdir(dirname(outputFile), { recursive: true });
-            await writeFile(outputFile, Buffer.from(cachedB64, 'base64'));
-            return;
-          }
-        } catch (e) {
-          logDebug(`Cache read after lock release failed: ${getErrorMessage(e)}`, { jobId: this.jobId });
+      try {
+        const cachedB64 = await cache.get(cacheKey, this.jobId);
+        if (cachedB64) {
+          logInfo(`Serving cached ${initrdType} initrd for ${identityLog} (built by other instance)`, {
+            jobId: this.jobId,
+          });
+          await mkdir(dirname(outputFile), { recursive: true });
+          await writeFile(outputFile, Buffer.from(cachedB64, 'base64'));
+          return;
         }
+      } catch (e) {
+        logDebug(`Cache read after lock release failed: ${getErrorMessage(e)}`, { jobId: this.jobId });
       }
 
       logInfo(`No cached initrd after lock release for ${buildName}, attempting own build`, { jobId: this.jobId });
@@ -264,62 +275,40 @@ export class InitrdServingService {
       }
     }
 
-    let cacheBuiltImage = !skipCache;
     try {
       logInfo(`Building ${initrdType} initrd on-demand for ${identityLog}`, { jobId: this.jobId });
 
       let deviceId: string;
+      let deviceData: Record<string, unknown>;
 
-      if (initrdType === 'ubuntu-rescue-os') {
+      if (parsed.discoveryMac !== null) {
+        let facts = await this.resolvePlaceholderFacts(parsed.discoveryMac);
+        if (facts === null) {
+          facts = await this.resolvePendingFacts(parsed.discoveryMac, identityLog);
+        }
+        if (facts === null) {
+          return;
+        }
+        deviceData = facts;
+        deviceData['id'] = NIL_DEVICE_ID;
+        deviceData['mac'] = parsed.discoveryMac;
+        deviceId = NIL_DEVICE_ID;
+      } else {
         if (parsed.deviceId === null) {
-          throw new Error('ubuntu-rescue-os build requires a device_id');
+          throw new Error('brokkr-discovery build requires a device_id or discovery mac');
         }
         deviceId = parsed.deviceId;
 
-        const customerKeys = await cache.get(rescueSshPubKeys(deviceId), this.jobId);
-        if (!customerKeys) {
-          cacheBuiltImage = false;
-          logWarning(
-            `No customer rescue SSH keys in Redis for ${identityLog}; building admin-keys-only ` +
-              'rescue image but NOT caching it (a later build will pick up the keys)',
-            { jobId: this.jobId },
-          );
+        if (!deviceRecord) {
+          logWarning(`No device data found for device ${deviceId}`, { jobId: this.jobId });
+          return;
         }
-
-        await this.deps.buildUbuntuRescueOsInitrd(this.jobId, deviceId);
-      } else {
-        let deviceData: Record<string, unknown>;
-
-        if (parsed.discoveryMac !== null) {
-          let facts = await this.resolvePlaceholderFacts(parsed.discoveryMac);
-          if (facts === null) {
-            facts = await this.resolvePendingFacts(parsed.discoveryMac, identityLog);
-          }
-          if (facts === null) {
-            return;
-          }
-          deviceData = facts;
-          deviceData['id'] = NIL_DEVICE_ID;
-          deviceData['mac'] = parsed.discoveryMac;
-          deviceId = NIL_DEVICE_ID;
-        } else {
-          if (parsed.deviceId === null) {
-            throw new Error('brokkr-discovery build requires a device_id or discovery mac');
-          }
-          deviceId = parsed.deviceId;
-
-          const fetched = await this.deps.getDeviceById(deviceId, this.jobId);
-          if (!fetched) {
-            logWarning(`No device data found for device ${deviceId}`, { jobId: this.jobId });
-            return;
-          }
-          deviceData = fetched;
-        }
-
-        await this.deps.buildBrokkrDiscoveryInitrd(this.jobId, deviceId, deviceData, buildName, clientIp);
+        deviceData = deviceRecord;
       }
 
-      if ((await pathExists(outputFile)) && cacheBuiltImage) {
+      await this.deps.buildBrokkrDiscoveryInitrd(this.jobId, deviceId, deviceData, buildName, clientIp, rescueKeys);
+
+      if (await pathExists(outputFile)) {
         try {
           const imageBytes = await readFile(outputFile);
           const imageB64 = imageBytes.toString('base64');

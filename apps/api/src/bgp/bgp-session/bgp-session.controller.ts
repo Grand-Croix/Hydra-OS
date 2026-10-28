@@ -13,12 +13,7 @@ export class BgpSessionController {
   async list() {
     return tsRestHandler(contract.listBgpSessions, async ({ query }) => ({
       status: 200,
-      body: await this.service.list({
-        deviceId: query.deviceId,
-        peerGroupId: query.peerGroupId,
-        status: query.status,
-        search: query.search,
-      }),
+      body: await this.service.list(query),
     }));
   }
 

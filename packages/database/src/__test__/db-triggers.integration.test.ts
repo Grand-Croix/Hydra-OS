@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPrismaClient, type PrismaClient } from '../index.js';
+import { PG_CHECK_VIOLATION } from './test-utils.js';
 
 const connectionString = process.env.DATABASE_URL;
-
-const PG_CHECK_VIOLATION = '23514';
 
 describe.skipIf(!connectionString)('DB-enforced Device invariants', () => {
   let prisma: PrismaClient;
@@ -92,14 +91,6 @@ describe.skipIf(!connectionString)('DB-enforced Device invariants', () => {
       await expect(prisma.device.update({ where: { id: device.id }, data: { role: 'Server' } })).resolves.toMatchObject(
         { role: 'Server' },
       );
-    });
-
-    it('allows the Server->DiscoveredHost re-commissioning transition', async () => {
-      const device = await newDevice({ name: 'role-recommission', role: 'Server' });
-
-      await expect(
-        prisma.device.update({ where: { id: device.id }, data: { role: 'DiscoveredHost' } }),
-      ).resolves.toMatchObject({ role: 'DiscoveredHost' });
     });
   });
 });

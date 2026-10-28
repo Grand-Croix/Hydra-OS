@@ -1,9 +1,10 @@
 import { Reflector } from '@nestjs/core';
-import { describe, expect, it } from 'vitest';
 import { CircuitTypeController } from 'src/circuits/circuit-type/circuit-type.controller';
 import { ProviderNetworkController } from 'src/circuits/provider-network/provider-network.controller';
 import { ProviderController } from 'src/circuits/provider/provider.controller';
 import { RackRoleController } from 'src/dcim/rack-role/rack-role.controller';
+import { RackController } from 'src/dcim/rack/rack.controller';
+import { describe, expect, it } from 'vitest';
 import { AUDIT_ACTION_KEY, type AuditActionOptions } from '../audit-action.decorator';
 
 const reflector = new Reflector();
@@ -17,6 +18,7 @@ const CONTROLLERS: [string, object, string][] = [
   ['circuit-type', CircuitTypeController, 'circuit-type'],
   ['provider', ProviderController, 'provider'],
   ['provider-network', ProviderNetworkController, 'provider-network'],
+  ['rack', RackController, 'rack'],
   ['rack-role', RackRoleController, 'rack-role'],
 ];
 

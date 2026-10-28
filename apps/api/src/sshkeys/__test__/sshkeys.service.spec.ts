@@ -18,8 +18,11 @@ const FORMATTED_ED25519_KEYS: [string, string][] = [
   ['wrapped key material', WRAPPED_ED25519_KEY],
 ];
 const RSA_KEY =
-  'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDqJ5yMyY7Z+5R1GsW4U5gM9kD7OyArUZT1CDE/rbyTUVUKxdAs5bb8b5SKYS1j8/18trVJvDPdvrkrL9NzHKRvjFNm/lgoB1ifZ1tUZ/S2zd1+Es4f9kSsJGNiV2i6EjB+gjNfCtkVs93k/wOijKbcCh7SQuPSbg+AlRIQJ+UUj9I8A1a5yOWvwuP4oK1f9hcdz3T4/Zgy2JgDkvdhms+dFBl27J02WUE7NXjBS6i0QrpWw2lEGvMylFo+f4CIMeUNKRec/d8D59Vv5Z/lUUIqKXOpECtoj93E6SD/mW7Rqp8LFfKZoi4YYGhpRmKHAY0pfAWnbDFsS7JKQ9w5/xh';
-const RSA_FP = 'SHA256:4Ce2nvi/+xKBSwPGbnD2/VzeDMat/uar6F8/nKLPBv8';
+  'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDTVCjsmjg+UnNJqs8YIkkNAJ71PQLtSvX1G9gMM2xsMfStWOqy6aAnqi4LnPoaWdGe3fZ9hNGuEb7+1URcmR4Ei9rnN7tsXVuuUUY3Odn0Q0qk3SmcGgB7/BCRzt/SMfKUs56eoi2fNWsMmE6BaeXT1NWaW9rHfN3qeUMfVrjKWtQxgtV2cmGZblbC3vUoYuzLFwWLSvmfgw8b4uQNss6QbPSVLZMIimEgClhBBote+pHCOh1RIJsMwEvkUj8fQIqFzgL48x0Xl0mdkeZgbyNix5OnOSr0KVfVKhPSmH5kfbeP0A8yqNs8ZYjwytR149JVFWF1sqD0C56gMcOLw2L/';
+const RSA_FP = 'SHA256:aeL9crp+6yty3hfWs/JzcnEcVMXjjDokWCGo2XlWnhk';
+const SK_ED25519_KEY =
+  'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKVkht1ZdckTEe2WZwwFgJX+cot8xSf5CAYaYqGtQKJ6AAAABHNzaDo=';
+const SK_ED25519_FP = 'SHA256:i7I0AdoiIJNP709tD0KkTi7Ulhv8BtpY1bGoHRwhKyY';
 const ECDSA_KEY =
   'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBL3EUCZt7l876ee9C5K0pPnlSvcc0ZC1BCd1vlRDIMHWTvrJJhMeoNCN4lQsyI9TceMIsIZvANrsgFv5GGArlCc=';
 const ECDSA_FP = 'SHA256:n1otMcHCErs3nlWhl4AIxDE2oQDoCXSTOvRB8TneF/c';
@@ -92,9 +95,8 @@ describe('SshKeysService', () => {
       await expect(service.getFingerprint(ECDSA_KEY)).resolves.toBe(ECDSA_FP);
     });
 
-    it('recognizes a FIDO sk- prefix and fingerprints its key blob', async () => {
-      const blob = ED25519_KEY.split(' ')[1];
-      await expect(service.getFingerprint(`sk-ssh-ed25519@openssh.com ${blob}`)).resolves.toBe(ED25519_FP);
+    it('computes the fingerprint for a valid FIDO sk-ssh-ed25519 key', async () => {
+      await expect(service.getFingerprint(SK_ED25519_KEY)).resolves.toBe(SK_ED25519_FP);
     });
 
     it('tolerates a comment field after the key body', async () => {
@@ -115,6 +117,16 @@ describe('SshKeysService', () => {
 
     it('rejects the trailing-type-token edge case with a clean BadRequestException', async () => {
       await expect(service.getFingerprint('foo ssh-ed25519')).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it.each([
+      ['key data that is not base64', 'ssh-ed25519 not-a-key!!'],
+      ['truncated key data', ED25519_KEY.slice(0, 50)],
+      ['key data of another type', `sk-ssh-ed25519@openssh.com ${ED25519_BODY}`],
+    ])('rejects %s', async (_, key) => {
+      await expect(service.getFingerprint(key)).rejects.toThrow(
+        `The key data is not a valid ${key.split(' ')[0]} public key`,
+      );
     });
   });
 

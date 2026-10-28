@@ -6,14 +6,6 @@ export type DeviceId = string;
 
 export { NIL_DEVICE_ID };
 
-export function deviceLookupByMac(normalizedMac: string): string {
-  return `device:mac:${normalizedMac}`;
-}
-
-export function deviceLookupBySerial(serial: string): string {
-  return `device:serial:${serial}`;
-}
-
 export function deviceBmcCipherByIp(ipmiIp: string): string {
   return `device:ip:${ipmiIp}:bmc:cipher`;
 }
@@ -30,19 +22,23 @@ export function scanSagaLock(subnet: string): string {
   return `scan:${subnet}`;
 }
 
+export function pluginSagaLock(pluginId: string, lockKey: string): string {
+  return `plugin:${pluginId}:${lockKey}`;
+}
+
 export function deviceNetplan(deviceId: DeviceId): string {
   return `device:${deviceId}:netplan`;
 }
 
-export function deviceNetplanPhase(deviceId: DeviceId, phase: string): string {
-  return `device:${deviceId}:config:netplan:${phase}`;
+export function deviceMonitoringPlan(deviceId: DeviceId): string {
+  return `device:${deviceId}:monitoring:plan`;
 }
 
 export function netplanConfig(deviceId: DeviceId, phase: string): string {
   if (phase !== 'live' && phase !== 'deploy') {
     throw new Error(`invalid netplan phase: ${phase}`);
   }
-  return deviceNetplanPhase(deviceId, phase);
+  return `device:${deviceId}:config:netplan:${phase}`;
 }
 
 export function deviceSshIp(deviceId: DeviceId): string {
@@ -65,10 +61,6 @@ export function deviceLookup(kind: string, value: string): string {
   return `device:lookup:${kind}:${value}`;
 }
 
-export function deviceServerToken(deviceId: DeviceId): string {
-  return `device:${deviceId}:server_token`;
-}
-
 export function deviceDeployToken(deviceId: DeviceId): string {
   return `device:${deviceId}:deploy_token`;
 }
@@ -89,10 +81,6 @@ export function deviceIpxeUrl(deviceId: DeviceId): string {
   return `device:${deviceId}:config:ipxe_url`;
 }
 
-export function deviceInitrdBuildLock(deviceId: DeviceId, initrdType: string): string {
-  return `device:${deviceId}:initrd:${initrdType}:build`;
-}
-
 // The one mac form both boot-trail keys use. The non-48-bit fallback stays because the result is a live
 // Redis key suffix: a malformed mac still has to key deterministically rather than collapse to one bucket.
 export function normalizeDiscoveryMac(mac: string): string {
@@ -103,14 +91,66 @@ export function discoveryPending(normalizedMac: string): string {
   return `discovery:pending:${normalizedMac}`;
 }
 
+export function discoveryPendingPattern(): string {
+  return 'discovery:pending:*';
+}
+
 // Written on every /api/chain hit, known device or not; discovery:pending stays unknown-only
 // because the hub creates placeholders from it.
 export function ipxeChainHit(normalizedMac: string): string {
   return `ipxe:chain:${normalizedMac}`;
 }
 
+export function ipxeChainHitPattern(): string {
+  return 'ipxe:chain:*';
+}
+
+// written by an enrich for each MAC it resolved; the chain boots that live OS only while the enrich's plan runs
+export function enrichLiveOs(normalizedMac: string): string {
+  return `enrich:live_os:${normalizedMac}`;
+}
+
+// Written when iPXE reports it gave up chaining, so a wait step can tell a dead chainloader from a slow boot.
+export function ipxeGiveup(normalizedMac: string): string {
+  return `ipxe:giveup:${normalizedMac}`;
+}
+
+// The first kernel or initrd fetch after the chain; the chain script passes the mac as a query parameter.
+export function discoveryFetch(normalizedMac: string): string {
+  return `discovery:fetch:${normalizedMac}`;
+}
+
+// Keyed by device because the iso fetch carries a job id, not a mac; the plan resolves the device.
+export function discoveryIso(deviceId: DeviceId): string {
+  return `discovery:iso:${deviceId}`;
+}
+
+export function liveContact(ip: string): string {
+  return `live:contact:${ip}`;
+}
+
+// Index from a static kernel address the chain rendered, or one the bridge leased to a non-pxe client, back to
+// its boot: a health check from that address counts as live contact; a nat or the bridge's own probes never do.
+export function liveKernelIp(ip: string): string {
+  return `live:kernel-ip:${ip}`;
+}
+
+// Keyed by the discovery token's mac, which the bridge minted into the initrd it served; never by the peer address.
+export function liveSession(normalizedMac: string): string {
+  return `live:session:${normalizedMac}`;
+}
+
+// The latest OFFER or ACK to a request that did not ask to network boot: the live OS asking for its address.
+export function dhcpClientLease(normalizedMac: string): string {
+  return `dhcp:client:${normalizedMac}`;
+}
+
 export function dhcpPxeDecision(normalizedMac: string): string {
   return `dhcp:pxe:${normalizedMac}`;
+}
+
+export function dhcpPxeDecisionPattern(): string {
+  return 'dhcp:pxe:*';
 }
 
 export function deviceDiscoveryCollector(deviceId: DeviceId, field: string): string {

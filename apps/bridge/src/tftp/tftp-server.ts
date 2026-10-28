@@ -3,6 +3,9 @@ import { createSocket, Socket as DgramSocket, RemoteInfo } from 'node:dgram';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { getErrorMessage } from '../common/error-utils.js';
+
+import { StructUnpackError, UnicodeDecodeError } from './tftp-packet-types.js';
 import {
   DEF_TFTP_PORT,
   DEF_TIMEOUT_RETRIES,
@@ -11,8 +14,16 @@ import {
   TftpTimeout,
   TftpTimeoutExpectACK,
 } from './tftp-shared.js';
+import { TftpValueError } from './tftp-states.js';
 
 const log = new Logger('tftpy.TftpServer');
+
+// A malformed datagram must end only its own session, never the receive loop: an unhandled parse
+// throw escapes runLoop, the wrapper marks the listener dead and tftp.module exits the process,
+// so one bad packet would take PXE down for the whole zone. Unknown errors stay fatal (crash parity).
+function isMalformedPacketError(err: unknown): boolean {
+  return err instanceof StructUnpackError || err instanceof UnicodeDecodeError || err instanceof TftpValueError;
+}
 
 export interface TftpSessionMetrics {
   readonly bytes: number;
@@ -39,6 +50,7 @@ export interface TftpSession {
   cycle(): void;
   checkTimeout(now: number): void;
   end(): void;
+  toString(): string;
 }
 
 export interface TftpSessionFactoryArgs {
@@ -319,6 +331,9 @@ export class TftpServer {
               } else if (err instanceof TftpException) {
                 deletionList.push(key);
                 log.error(`Fatal exception thrown from session ${key}: ${err.message}`);
+              } else if (isMalformedPacketError(err)) {
+                deletionList.push(key);
+                log.warn(`Discarding malformed request from ${key}: ${getErrorMessage(err)}`);
               } else {
                 throw err;
               }
@@ -348,6 +363,9 @@ export class TftpServer {
                 } else if (err instanceof TftpException) {
                   deletionList.push(key);
                   log.warn(`Session ${key} ended on exception: ${err.message}`);
+                } else if (isMalformedPacketError(err)) {
+                  deletionList.push(key);
+                  log.warn(`Discarding malformed packet on session ${key}: ${getErrorMessage(err)}`);
                 } else {
                   throw err;
                 }
@@ -364,6 +382,9 @@ export class TftpServer {
 
       const now = Date.now() / 1000;
       for (const [key, session] of this.sessions) {
+        // A session killed by a malformed request this iteration has no last packet to resend;
+        // resendLast() would throw out of the loop, re-opening the very crash this guards.
+        if (deletionList.includes(key)) continue;
         try {
           session.checkTimeout(now);
         } catch (err) {

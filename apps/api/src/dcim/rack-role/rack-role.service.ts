@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { DcimRackRoleListQuery, DcimRackRoleListResponse } from '@repo/api-client';
 import { ContextService } from 'src/common/context/context.service';
 import { RackRolePresenter } from './rack-role.presenter';
 import { CreateRackRoleInput, RackRoleRecord, UpdateRackRoleInput } from './rack-role.record';
@@ -7,9 +8,12 @@ import { CreateRackRoleInput, RackRoleRecord, UpdateRackRoleInput } from './rack
 export class RackRoleService {
   constructor(private readonly contextService: ContextService) {}
 
-  async list(search?: string) {
-    const records = await RackRoleRecord.list(search);
-    return records.map((r) => RackRolePresenter.toResponse(r));
+  async list(query: DcimRackRoleListQuery): Promise<DcimRackRoleListResponse> {
+    const result = await RackRoleRecord.listPaginated(query);
+    return {
+      ...result,
+      data: result.data.map((r) => RackRolePresenter.toResponse(r)),
+    };
   }
 
   async findById(id: string) {

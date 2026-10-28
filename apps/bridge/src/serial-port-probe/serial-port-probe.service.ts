@@ -107,6 +107,7 @@ export interface SolProbeServiceLike {
     timeout: number;
     port: number;
     deviceId: string;
+    signal: AbortSignal;
   }): Promise<SolProbeResult>;
 }
 
@@ -302,7 +303,10 @@ export class SerialPortProbeService {
       timeout: solProbeTimeoutS,
       port: bmcPort,
       deviceId,
+      signal: abort.signal,
     });
+    // Marks an early listener rejection handled; it is consumed below, and an unhandled one would shut the bridge down.
+    void this.probeTask.catch(() => undefined);
     const probeTask = this.probeTask;
 
     await raceAbort(this.sleepFn(PROBE_SOL_WARMUP_S * 1000), signal);
@@ -390,13 +394,6 @@ export class SerialPortProbeService {
 
     return out;
   }
-}
-
-export async function createSerialPortProbeService(
-  jobId: string = '',
-  deps: SerialPortProbeDeps = {},
-): Promise<SerialPortProbeService> {
-  return new SerialPortProbeService(jobId, deps);
 }
 
 class TimeoutError extends Error {

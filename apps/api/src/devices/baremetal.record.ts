@@ -17,7 +17,13 @@ import {
 } from '@repo/database';
 import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
-import { attachLatestGpuBurnInRuns, DeviceSpecColumnsSchema, hardwareSummaryInclude } from '@repo/device-domain';
+import {
+  attachLatestGpuBurnInRuns,
+  devicePrimaryIpsInclude,
+  DevicePrimaryIpsRowSchema,
+  DeviceSpecColumnsSchema,
+  hardwareSummaryInclude,
+} from '@repo/device-domain';
 import { devicesPaginationConfig } from 'src/devices/baremetal.pagination';
 import { z } from 'zod';
 
@@ -25,6 +31,7 @@ const baremetalAggregateInclude = {
   supplier: true,
   server: {
     include: {
+      liveLayer: { select: { slug: true } },
       deployments: {
         where: { endDate: null },
         include: {
@@ -58,6 +65,7 @@ const baremetalAggregateInclude = {
   },
   zone: { select: { name: true, region: { select: { name: true } } } },
   ...hardwareSummaryInclude,
+  ...devicePrimaryIpsInclude,
 } satisfies Prisma.DeviceInclude;
 
 type ServerInclude = NonNullable<typeof baremetalAggregateInclude.server.include>;
@@ -72,23 +80,22 @@ type InterfaceWithRelations = Prisma.InterfaceGetPayload<{
   include: { ipAddresses: true };
 }>;
 
-export const BaremetalPersistenceSchema = DeviceSpecColumnsSchema.extend({
+export const BaremetalPersistenceSchema = DeviceSpecColumnsSchema.merge(DevicePrimaryIpsRowSchema).extend({
   server: z.object({
     id: z.string(),
     lifecycleStatus: z.nativeEnum(ServerLifecycleStatus),
     updatedAt: z.date(),
     powerStatus: z.nativeEnum(ServerPowerStatus).nullable(),
     ipxeBuildTarget: z.nativeEnum(IpxeBuildTarget).nullable(),
+    liveLayer: z.object({ slug: z.string() }).nullable(),
     ipxeBuildVersion: z.string().nullable(),
     purgeTtys: z.boolean().nullable(),
     storageLayouts: z.unknown(),
     netplanOverride: z.string().nullable(),
-    kernelCmdline: z.string().nullable(),
     vpcCapable: z.boolean().nullable(),
     teeEnabled: z.boolean(),
     teeCapable: z.nativeEnum(TeeCapability),
     ecoMode: z.boolean(),
-    configTemplateId: z.string().nullable(),
 
     hourlyPrice: z.unknown().nullable(),
     floorHourlyPrice: z.unknown().nullable(),
@@ -184,10 +191,6 @@ export class BaremetalRecord extends createActiveRecord(BaremetalPersistenceSche
 
   setVpcCapable(value: boolean | null): this {
     return this.set({ server: { vpcCapable: value } });
-  }
-
-  setConfigTemplate(configTemplateId: string | null): this {
-    return this.set({ server: { configTemplateId } });
   }
 
   setNetplanOverride(yaml: string | null): this {

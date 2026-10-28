@@ -1,16 +1,7 @@
 import { z } from 'zod';
 
-const envelopeIdSchema = z.union([z.string(), z.number()]).optional().catch(undefined);
-
-export type EnvelopeId = string | number | undefined;
-
-export function coerceEnvelopeId(value: unknown): EnvelopeId {
-  return envelopeIdSchema.parse(value);
-}
-
-export function hasEnvelopeId(id: EnvelopeId): id is string | number {
-  return id !== undefined && id !== '' && id !== 0;
-}
+// Envelope-id coercion moved to the shared agent-channel package (the servicer needs it); re-exported for app consumers.
+export { coerceEnvelopeId, hasEnvelopeId, type EnvelopeId } from '@repo/agent-channel-server';
 
 export const jsonFlagSchema = z
   .unknown()

@@ -19,6 +19,10 @@ export class RunBenchmarksStep {
   constructor(private readonly factory: BenchmarkServiceFactoryLike) {}
 
   async execute(ctx: SagaContext): Promise<Record<string, unknown> | null> {
+    const gpuResult = (ctx.stepResults.check_gpus as Record<string, unknown> | undefined) ?? {};
+    if (gpuResult.skip_benchmarks) {
+      return { skipped: true, reason: 'No usable NVIDIA GPUs' };
+    }
     const ccResult = (ctx.stepResults.check_cc_mode as Record<string, unknown> | undefined) ?? {};
     if (ccResult.skip_benchmarks) {
       return { skipped: true, reason: 'Confidential Compute enabled' };

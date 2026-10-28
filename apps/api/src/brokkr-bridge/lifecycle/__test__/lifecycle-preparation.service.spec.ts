@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { LayerRecord } from '@repo/layers';
+import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { Mock, vi } from 'vitest';
 import { DeviceRecordPublisher } from '../../device-record/device-record-publisher.service';
@@ -30,6 +31,7 @@ describe('LifecyclePreparationService', () => {
   let mockWriteRecordForDevice: Mock;
   let mockDeploymentFindFirst: Mock;
   let mockDeploymentUpdate: Mock;
+  let mockDelKey: Mock;
 
   beforeEach(async () => {
     vi.stubEnv('LOCAL_SIMULATION_ENABLED', '');
@@ -40,6 +42,7 @@ describe('LifecyclePreparationService', () => {
     mockWriteRecordForDevice = vi.fn().mockResolvedValue({ written: true });
     mockDeploymentFindFirst = vi.fn().mockResolvedValue(null);
     mockDeploymentUpdate = vi.fn().mockResolvedValue({});
+    mockDelKey = vi.fn().mockResolvedValue(undefined);
     mockLogger = {
       log: vi.fn(),
       warn: vi.fn(),
@@ -71,6 +74,7 @@ describe('LifecyclePreparationService', () => {
           provide: DeviceRecordPublisher,
           useValue: { writeForDevice: mockWriteRecordForDevice },
         },
+        { provide: ConfigAtomWriter, useValue: { delKey: mockDelKey } },
         {
           provide: `LoggerService${LifecyclePreparationService.name}`,
           useValue: mockLogger,
@@ -234,6 +238,32 @@ describe('LifecyclePreparationService', () => {
       await expect(service.prepareForDeprovision(DEVICE_UUID, JOB_ID)).resolves.not.toThrow();
       expect(mockLogger.warn).not.toHaveBeenCalled();
       expect(mockLogger.log).toHaveBeenCalledWith(expect.stringContaining('not in the publish allow-list'), JOB_ID);
+    });
+  });
+
+  describe('rescue keys on a lifecycle boot', () => {
+    const rescueKeyAtom = `device:${DEVICE_UUID}:rescue:ssh_pub_keys`;
+
+    it('drops the rescue keys before a provision boot even with no active deployment', async () => {
+      await service.prepareForProvision(DEVICE_UUID, JOB_ID);
+
+      expect(mockDeploymentUpdate).not.toHaveBeenCalled();
+      expect(mockDelKey).toHaveBeenCalledWith(ZONE_UUID, rescueKeyAtom);
+    });
+
+    it('drops the rescue keys before a deprovision boot', async () => {
+      await service.prepareForDeprovision(DEVICE_UUID, JOB_ID);
+
+      expect(mockDelKey).toHaveBeenCalledWith(ZONE_UUID, rescueKeyAtom);
+    });
+
+    it('warns and still prepares the deprovision when the rescue key delete fails', async () => {
+      mockDelKey.mockRejectedValueOnce(new Error('redis down'));
+
+      await expect(service.prepareForDeprovision(DEVICE_UUID, JOB_ID)).resolves.toBeUndefined();
+
+      expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('rescue ssh_pub_keys'), JOB_ID);
+      expect(mockWriteRecordForDevice).toHaveBeenCalledWith(DEVICE_UUID, { requestId: JOB_ID });
     });
   });
 

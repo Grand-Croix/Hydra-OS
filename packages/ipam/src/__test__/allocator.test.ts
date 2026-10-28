@@ -1,7 +1,7 @@
 import { allocateIpInPrefix, type IpamTxClient } from '../allocator';
 
 function makeTx(opts: {
-  prefix?: { prefix: string; status: string; isPool: boolean; vrfId: string | null };
+  prefix?: { prefix: string; status: string; vrfId: string | null };
   existing?: string[];
 }) {
   const calls: { sql: string; values: unknown[] }[] = [];
@@ -24,7 +24,7 @@ function makeTx(opts: {
 describe('allocateIpInPrefix', () => {
   it('locks, computes the first free IP, and inserts it', async () => {
     const { tx, calls } = makeTx({
-      prefix: { prefix: '10.0.0.0/29', status: 'ACTIVE', isPool: false, vrfId: 'vrf-1' },
+      prefix: { prefix: '10.0.0.0/29', status: 'ACTIVE', vrfId: 'vrf-1' },
       existing: ['10.0.0.1', '10.0.0.2'],
     });
 
@@ -43,7 +43,7 @@ describe('allocateIpInPrefix', () => {
 
   it('threads status, interface and NAT inside id into the insert', async () => {
     const { tx, calls } = makeTx({
-      prefix: { prefix: '172.16.0.0/24', status: 'ACTIVE', isPool: false, vrfId: null },
+      prefix: { prefix: '172.16.0.0/24', status: 'ACTIVE', vrfId: null },
       existing: [],
     });
 
@@ -61,7 +61,7 @@ describe('allocateIpInPrefix', () => {
 
   it('treats addresses stored with the subnet mask as used', async () => {
     const { tx, calls } = makeTx({
-      prefix: { prefix: '10.0.0.0/29', status: 'ACTIVE', isPool: false, vrfId: null },
+      prefix: { prefix: '10.0.0.0/29', status: 'ACTIVE', vrfId: null },
       existing: ['10.0.0.1/29', '10.0.0.2/29'],
     });
 
@@ -73,7 +73,7 @@ describe('allocateIpInPrefix', () => {
   });
 
   it('rejects a container prefix', async () => {
-    const { tx } = makeTx({ prefix: { prefix: '10.0.0.0/8', status: 'CONTAINER', isPool: false, vrfId: null } });
+    const { tx } = makeTx({ prefix: { prefix: '10.0.0.0/8', status: 'CONTAINER', vrfId: null } });
     await expect(allocateIpInPrefix(tx, { prefixId: 'pfx-3', organizationId: 'org-1' })).rejects.toThrow('CONTAINER');
   });
 
@@ -84,7 +84,7 @@ describe('allocateIpInPrefix', () => {
 
   it('throws when the prefix is exhausted', async () => {
     const { tx } = makeTx({
-      prefix: { prefix: '10.0.0.0/30', status: 'ACTIVE', isPool: false, vrfId: null },
+      prefix: { prefix: '10.0.0.0/30', status: 'ACTIVE', vrfId: null },
       existing: ['10.0.0.1', '10.0.0.2'],
     });
     await expect(allocateIpInPrefix(tx, { prefixId: 'pfx-4', organizationId: 'org-1' })).rejects.toThrow(

@@ -17,7 +17,7 @@ The app image bundles the schema migrations alongside the Prisma client, and the
 A migration that fails stops the app from booting, and the container restarts until it succeeds. The migration output is at the top of `docker compose logs brokkr-hub`.
 
 ```bash
-cd deploy/self-hosted/hub
+cd <your-hub-unit-directory>
 # edit .env: BROKKR_APP_IMAGE=hydrahost/brokkr-hub:<new-tag>
 docker compose pull
 docker compose up -d
@@ -42,7 +42,7 @@ Your instance's hub container runs the identical `migrate deploy` that CI verifi
 | What           | Where                              | Why it is irreplaceable                                                                             |
 | -------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Postgres data  | `pgdata` volume on the hub machine | The system of record: devices, zones, deployments, IPAM, organizations, zone enrollments            |
-| Hub secrets    | `deploy/self-hosted/hub/.env`      | `DEVICE_TOKEN_PEPPER`, `BETTER_AUTH_SECRET`, and `BROKKR_HUB_PRIVATE_KEY` are unrecoverable if lost |
+| Hub secrets    | the hub unit's `.env`              | `DEVICE_TOKEN_PEPPER`, `BETTER_AUTH_SECRET`, and `BROKKR_HUB_PRIVATE_KEY` are unrecoverable if lost |
 | Bridge secrets | each zone's `.env` + `keys/`       | `BRIDGE_AT_REST_KEY` (one per zone, never rotated) and the SSH keypair baked into discovery images  |
 
 <Warning>
@@ -55,7 +55,7 @@ Your instance's hub container runs the identical `migrate deploy` that CI verifi
 A plain-SQL dump works from inside the stack:
 
 ```bash
-cd deploy/self-hosted/hub
+cd <your-hub-unit-directory>
 docker compose exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' \
   > brokkr-$(date +%F).sql
 ```

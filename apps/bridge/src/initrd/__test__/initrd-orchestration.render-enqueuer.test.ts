@@ -17,39 +17,6 @@ function makeColdCache(): RedisService {
 }
 
 describe('InitrdOrchestrationService — render enqueuer wiring', () => {
-  it('invokes the injected enqueuer when serverTokenAtomFetcher hits a cold cache', async () => {
-    const cache = makeColdCache();
-    const enqueueRenderRequest: EnqueueRenderRequest = vi.fn(async (_p: EnqueueRenderRequestParams) => false);
-
-    const service = new InitrdOrchestrationService(
-      cache,
-      {} as DeviceRecordService,
-      {} as NetplanAtomService,
-      {} as BridgeIpResolutionService,
-      {} as AgentTokenService,
-      enqueueRenderRequest,
-    );
-
-    const fetcher = (
-      service as unknown as {
-        serverTokenAtomFetcher(): import('../phone-home.service.js').ServerTokenAtomFetcher;
-      }
-    ).serverTokenAtomFetcher();
-
-    const result = await fetcher({
-      domain: 'server_token',
-      entityId: 'device-1',
-      atomKey: 'device:server_token:device-1',
-      jobId: 'test-job',
-    });
-
-    expect(result).toBeNull();
-    expect(enqueueRenderRequest).toHaveBeenCalledTimes(1);
-    const call = vi.mocked(enqueueRenderRequest).mock.calls[0][0];
-    expect(call.domain).toBe('server_token');
-    expect(call.entityId).toBe('device-1');
-  });
-
   it('invokes the injected enqueuer when atomFetcher.getAtom hits a cold cache', async () => {
     const cache = makeColdCache();
     const enqueueRenderRequest: EnqueueRenderRequest = vi.fn(async (_p: EnqueueRenderRequestParams) => false);

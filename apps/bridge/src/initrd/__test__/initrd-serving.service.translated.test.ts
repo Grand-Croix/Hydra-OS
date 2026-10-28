@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { NIL_DEVICE_ID } from '../../common/redis/redis-keys.js';
-import { resetSyncConfig } from '../../sync/sync.config.js';
 import type { InitrdServingDeps } from '../initrd-serving.service.js';
 import { createInitrdServingService, InitrdServingService } from '../initrd-serving.service.js';
 import { resetInitrdConfigForTests } from '../initrd.config.js';
@@ -54,7 +53,6 @@ function makeDeps(overrides: Partial<InitrdServingDeps> = {}): InitrdServingDeps
     resolveDeviceRecordByMac: overrides.resolveDeviceRecordByMac ?? (async () => null),
     getDeviceById: overrides.getDeviceById ?? (async () => null),
     buildBrokkrDiscoveryInitrd: overrides.buildBrokkrDiscoveryInitrd ?? (async () => undefined),
-    buildUbuntuRescueOsInitrd: overrides.buildUbuntuRescueOsInitrd ?? (async () => undefined),
   };
 }
 
@@ -217,62 +215,59 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — short-circuits', ()
   });
 });
 
-describe('InitrdServingService.buildDeviceInitrdOnDemand — rescue caching gate', () => {
-  const deviceId = '77777777-7777-7777-7777-777777777777';
+describe('InitrdServingService.buildDeviceInitrdOnDemand — discovery initrd cache', () => {
+  const deviceUuid = 'abcdef00-1111-2222-3333-444455556666';
+  const buildName = `brokkr-discovery-${deviceUuid}.img`;
 
-  function rescueCacheWithKeys(customerKeys: string | null): FakeCache {
-    const rescueKey = `device:${deviceId}:rescue:ssh_pub_keys`;
-    return makeCache({
-      get: vi.fn(async (key: string) => (key === rescueKey ? customerKeys : null)),
-    });
-  }
-
-  async function runRescueBuild(cache: FakeCache, builds: string): Promise<Mock<(...args: any[]) => any>> {
-    const buildUbuntu = vi.fn(async (_jobId: string, did: string) => {
+  async function runDiscoveryBuild(cache: FakeCache, builds: string): Promise<Mock<(...args: any[]) => any>> {
+    const buildDiscovery = vi.fn(async () => {
       await mkdir(builds, { recursive: true });
-      await writeFile(join(builds, `ubuntu-rescue-os-${did}.img`), Buffer.from('img-bytes'));
+      await writeFile(join(builds, buildName), Buffer.from('img-bytes'));
     });
-
-    const svc = new InitrdServingService('t', makeDeps({ cache, buildUbuntuRescueOsInitrd: buildUbuntu }));
-    await svc.buildDeviceInitrdOnDemand(`ubuntu-rescue-os-${deviceId}.img`);
-    return buildUbuntu;
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({
+        cache,
+        getDeviceById: async () => ({ id: deviceUuid, netplan: 'x' }),
+        buildBrokkrDiscoveryInitrd: buildDiscovery,
+      }),
+    );
+    await svc.buildDeviceInitrdOnDemand(buildName);
+    return buildDiscovery;
   }
 
-  it('does NOT cache the admin-keys-only rescue image when customer keys are absent', async () => {
-    const builds = await mkTmpBuildsDir('rescue-skip-cache');
-    const cache = rescueCacheWithKeys(null);
-    const buildUbuntu = await runRescueBuild(cache, builds);
-
-    expect(buildUbuntu).toHaveBeenCalledOnce();
-    expect(cache.set).not.toHaveBeenCalled();
-  });
-
-  it('caches the rescue image when the customer keys are present', async () => {
-    const builds = await mkTmpBuildsDir('rescue-cache');
-    const cache = rescueCacheWithKeys('ssh-ed25519 AAAA customer@host');
-    const buildUbuntu = await runRescueBuild(cache, builds);
-
-    expect(buildUbuntu).toHaveBeenCalledOnce();
+  it('caches the discovery initrd after building it', async () => {
+    const builds = await mkTmpBuildsDir('discovery-cache');
+    const cache = makeCache();
+    const buildDiscovery = await runDiscoveryBuild(cache, builds);
+    expect(buildDiscovery).toHaveBeenCalledOnce();
     expect(cache.set).toHaveBeenCalledOnce();
+    expect(cache.set.mock.calls[0]?.[0]).toMatch(new RegExp(`^device:${deviceUuid}:initrd:brokkr-discovery:`));
   });
 
-  it('keys the per-device initrd cache on the discovery version', async () => {
-    const previous = process.env.BROKKR_LIVE_VERSION;
-    process.env.BROKKR_LIVE_VERSION = '4.5.6';
-    resetSyncConfig();
-    try {
-      const builds = await mkTmpBuildsDir('rescue-cache-version');
-      const cache = rescueCacheWithKeys('ssh-ed25519 AAAA customer@host');
-      await runRescueBuild(cache, builds);
+  it('serves the cached discovery initrd without rebuilding', async () => {
+    const builds = await mkTmpBuildsDir('discovery-cache-hit');
+    const cache = makeCache({ get: vi.fn(async () => Buffer.from('cached-bytes').toString('base64')) });
+    const buildDiscovery = await runDiscoveryBuild(cache, builds);
+    expect(buildDiscovery).not.toHaveBeenCalled();
+    expect(cache.acquireLock).not.toHaveBeenCalled();
+    expect((await stat(join(builds, buildName))).size).toBe('cached-bytes'.length);
+  });
 
-      const versionedKey = `device:${deviceId}:initrd:ubuntu-rescue-os:4.5.6`;
-      expect(cache.get.mock.calls.map((call) => call[0])).toContain(versionedKey);
-      expect(cache.set.mock.calls[0]?.[0]).toBe(versionedKey);
-    } finally {
-      if (previous === undefined) delete process.env.BROKKR_LIVE_VERSION;
-      else process.env.BROKKR_LIVE_VERSION = previous;
-      resetSyncConfig();
-    }
+  it('serves the discovery initrd another instance built while this one waited on the lock', async () => {
+    const builds = await mkTmpBuildsDir('discovery-cache-after-wait');
+    let reads = 0;
+    const cache = makeCache({
+      acquireLock: vi.fn(async () => null),
+      get: vi.fn(async (key: string) => {
+        if (key.endsWith(':rescue:ssh_pub_keys')) return null;
+        return ++reads === 1 ? null : Buffer.from('peer-bytes').toString('base64');
+      }),
+    });
+    const buildDiscovery = await runDiscoveryBuild(cache, builds);
+    expect(cache.waitForLockRelease).toHaveBeenCalledOnce();
+    expect(buildDiscovery).not.toHaveBeenCalled();
+    expect((await stat(join(builds, buildName))).size).toBe('peer-bytes'.length);
   });
 });
 
@@ -399,6 +394,91 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — MAC-keyed fact reso
 
     await svc.buildDeviceInitrdOnDemand('brokkr-discovery-mac-aabbccddeeff.img');
 
+    expect(buildDiscovery).not.toHaveBeenCalled();
+  });
+});
+
+describe('InitrdServingService.buildDeviceInitrdOnDemand — deployment keys on the brokkr-live initrd', () => {
+  const deviceUuid = 'abcdef00-1111-2222-3333-777755556666';
+  const buildName = `brokkr-discovery-${deviceUuid}.img`;
+
+  const rescueKeyAtom = `device:${deviceUuid}:rescue:ssh_pub_keys`;
+
+  async function runBuild(rescueKeys: string | null, builds: string, record: Record<string, unknown> | null) {
+    const cache = makeCache({
+      get: vi.fn(async (key: string) => (key === rescueKeyAtom ? rescueKeys : null)),
+    });
+    const getDeviceById = vi.fn<InitrdServingDeps['getDeviceById']>(async () => record);
+    const buildDiscovery = vi.fn<InitrdServingDeps['buildBrokkrDiscoveryInitrd']>(async () => {
+      await mkdir(builds, { recursive: true });
+      await writeFile(join(builds, buildName), Buffer.from('img-bytes'));
+    });
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({ cache, getDeviceById, buildBrokkrDiscoveryInitrd: buildDiscovery }),
+    );
+    await svc.buildDeviceInitrdOnDemand(buildName);
+    return { cache, getDeviceById, buildDiscovery };
+  }
+
+  function readKeys(cache: FakeCache): string[] {
+    return cache.get.mock.calls.map((call) => String(call[0]));
+  }
+
+  it('passes the deployment keys to the builder and keys the cache on their digest on a live os rescue', async () => {
+    const builds = await mkTmpBuildsDir('rescue-keys');
+    const { cache, getDeviceById, buildDiscovery } = await runBuild('ssh-ed25519 AAAADEPLOY renter@host', builds, {
+      id: deviceUuid,
+      rescue_os: 'brokkr-live',
+    });
+
+    expect(getDeviceById).toHaveBeenCalledOnce();
+    expect(buildDiscovery.mock.calls[0]?.[5]).toBe('ssh-ed25519 AAAADEPLOY renter@host');
+    expect(cache.set.mock.calls[0]?.[0]).toMatch(
+      new RegExp(`^device:${deviceUuid}:initrd:brokkr-discovery:[^:]+:rescue-[0-9a-f]{16}$`),
+    );
+  });
+
+  it('passes the empty key list and keys the cache on its digest on a renter rescue without keys', async () => {
+    const builds = await mkTmpBuildsDir('rescue-empty-keys');
+    const { cache, buildDiscovery } = await runBuild('', builds, { id: deviceUuid, rescue_os: 'brokkr-live' });
+
+    expect(buildDiscovery.mock.calls[0]?.[5]).toBe('');
+    expect(cache.set.mock.calls[0]?.[0]).toMatch(
+      new RegExp(`^device:${deviceUuid}:initrd:brokkr-discovery:[^:]+:rescue-[0-9a-f]{16}$`),
+    );
+  });
+
+  it('builds without keys and without a rescue suffix when the rescue record is absent', async () => {
+    const builds = await mkTmpBuildsDir('rescue-no-keys');
+    const { cache, buildDiscovery } = await runBuild(null, builds, { id: deviceUuid, rescue_os: 'brokkr-live' });
+
+    expect(buildDiscovery.mock.calls[0]?.[5]).toBeNull();
+    expect(cache.set.mock.calls[0]?.[0]).not.toContain(':rescue-');
+  });
+
+  it.each([
+    ['the lifecycle marker', 'brokkr-discovery'],
+    ['no rescue', null],
+    ['an unknown slug', 'ubuntu-rescue-os'],
+  ])('leaves a key atom unread and the cache key unsuffixed for %s', async (_label, rescueOs) => {
+    const builds = await mkTmpBuildsDir('rescue-not-live');
+    const { cache, buildDiscovery } = await runBuild('ssh-ed25519 AAAADEPLOY renter@host', builds, {
+      id: deviceUuid,
+      rescue_os: rescueOs,
+    });
+
+    expect(readKeys(cache)).not.toContain(rescueKeyAtom);
+    expect(buildDiscovery.mock.calls[0]?.[5]).toBeNull();
+    expect(cache.set.mock.calls[0]?.[0]).not.toContain(':rescue-');
+  });
+
+  it('leaves a key atom unread and the cache key unsuffixed when the device record is missing', async () => {
+    const builds = await mkTmpBuildsDir('rescue-no-record');
+    const { cache, buildDiscovery } = await runBuild('ssh-ed25519 AAAADEPLOY renter@host', builds, null);
+
+    expect(readKeys(cache)).not.toContain(rescueKeyAtom);
+    expect(readKeys(cache).some((key) => key.includes(':rescue-'))).toBe(false);
     expect(buildDiscovery).not.toHaveBeenCalled();
   });
 });

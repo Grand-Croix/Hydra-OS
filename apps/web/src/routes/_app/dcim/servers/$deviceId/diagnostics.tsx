@@ -16,7 +16,7 @@ function ServerDiagnostics() {
   useDocumentTitle(`${device.displayName} - Diagnostics`);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <BootDiagnostics device={device} />
       <HealthDiagnostics device={device} />
     </div>

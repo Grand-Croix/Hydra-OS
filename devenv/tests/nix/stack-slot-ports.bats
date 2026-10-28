@@ -71,7 +71,8 @@ setup() {
 @test "the knob catalog is non-empty and every knob carries a description" {
   command -v devenv >/dev/null || skip "devenv is not on PATH"
   export SECRETSPEC_REASON="devenv bats: read back the published knob catalog"
-  run devenv --quiet eval knobCatalog
+  # -q: bats' `run` merges stderr into $output, so devenv's progress logging breaks json.loads
+  run devenv -q eval knobCatalog
   [ "$status" -eq 0 ]
   run python3 -c '
 import json, sys
@@ -90,7 +91,8 @@ print(len(catalog))
 @test "knob provenance attributes a knob to the file that set it" {
   command -v devenv >/dev/null || skip "devenv is not on PATH"
   export SECRETSPEC_REASON="devenv bats: read back knob provenance"
-  run devenv --quiet eval knobProvenance
+  # -q for the same stderr-merge reason as the catalog test above
+  run devenv -q eval knobProvenance
   [ "$status" -eq 0 ]
   run python3 -c '
 import json, sys

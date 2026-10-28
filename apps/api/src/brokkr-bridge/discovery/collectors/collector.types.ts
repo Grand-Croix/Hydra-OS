@@ -12,9 +12,11 @@ import type {
   SolResolvedSource,
   StorageDriveType,
   TeeCapability,
+  ZoneEastWestNetworkType,
 } from '@repo/database';
 import type { LoggerService } from 'src/logger/logger.service';
 import type { ZodType } from 'zod';
+import type { InterfaceNameResolver } from './interface-name';
 
 export const COLLECTOR_NAMES = [
   'architecture',
@@ -60,6 +62,9 @@ export interface CollectorContext {
   device: Device & { server: Server | null };
   rawBundle: RawCollectorBundle;
   logger: LoggerService;
+  // built from `ip_a` once per run; collectors that name a NIC by kernel name resolve through it
+  resolveInterfaceName: InterfaceNameResolver;
+  zoneEastWestNetworkType: ZoneEastWestNetworkType | null;
 }
 
 export interface DeviceMutation {
@@ -74,7 +79,6 @@ export interface DeviceMutation {
 export interface ServerMutation {
   teeCapable?: TeeCapability;
   storageLayouts?: Prisma.InputJsonValue;
-  kernelCmdline?: string | null;
 }
 
 export interface MutationUpserts {
@@ -175,6 +179,8 @@ export interface InterfaceUpsert {
   linkOperUp?: boolean | null;
   linkPhysicalUp?: boolean | null;
   ipAddresses?: string[];
+  // InfiniBand zones: the row is matched by GUID and a null report keeps stored identity fields.
+  keepStoredValues?: boolean;
 }
 
 export interface DeviceFirmwareUpsert {

@@ -64,7 +64,6 @@ describe('ServerSpecHelper.isTeeCapable', () => {
   });
 });
 
-
 function reservation(billingFrequency: BillingFrequency, price: number): Reservation {
   return {
     id: 'res-1',
@@ -154,7 +153,6 @@ describe('ServerSpecHelper.reservationData', () => {
     });
   });
 });
-
 
 describe('ServerSpecHelper.reservationInviteData', () => {
   it('derives per-hour rates for a MONTHLY cadence', () => {

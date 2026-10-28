@@ -1,7 +1,7 @@
 import type { Server } from '@repo/api-client';
-import { serverPowerStatusToLegacy, ServerSpecHelper } from '@repo/device-domain';
+import { devicePrimaryIps, serverPowerStatusToLegacy, ServerSpecHelper } from '@repo/device-domain';
 import { type CustomizationCatalog } from '@repo/layers';
-import { capitalizeFirstLetter } from '@repo/utils';
+import { capitalizeFirstLetter, isLiveOsSlug } from '@repo/utils';
 import { DeviceAggregate } from 'src/common/device.types';
 import { toInterfaceResponse } from 'src/common/interface-response.utils';
 
@@ -9,7 +9,7 @@ export class BaremetalPresenter {
   static toResponse(device: DeviceAggregate, catalog?: CustomizationCatalog): Server {
     const activeDeployment = ServerSpecHelper.activeDeployment(device.server?.deployments ?? []);
     const activeInvite = ServerSpecHelper.activeReservationInvite(device.server?.serversInReservationInvite ?? []);
-    const reservationType = ServerSpecHelper.reservationType(activeDeployment, activeInvite, device.role);
+    const reservationType = ServerSpecHelper.reservationType(activeDeployment, activeInvite);
     const status = ServerSpecHelper.status(device, activeDeployment);
     const specs = ServerSpecHelper.specs(device);
     const hw = ServerSpecHelper.hardwareSummary(device);
@@ -23,11 +23,14 @@ export class BaremetalPresenter {
     const power = serverPowerStatusToLegacy(device.server?.powerStatus ?? null) ?? 'Unknown';
 
     const inviteData = ServerSpecHelper.reservationInviteData(activeInvite, hw.gpuCount);
+    const liveSlug = device.server.liveLayer?.slug;
 
     return {
       id: device.id,
       name: device.name,
       role: device.role,
+      createdAt: device.createdAt.toISOString(),
+      updatedAt: device.updatedAt.toISOString(),
       deletedAt: device.deletedAt?.toISOString() ?? null,
       zoneName: ServerSpecHelper.zoneName(device),
       zoneId: device.zoneId ?? null,
@@ -76,6 +79,7 @@ export class BaremetalPresenter {
         ipmiIp: ServerSpecHelper.ipmiIp(device),
         vpcCapable: device.server?.vpcCapable ?? false,
       },
+      ...devicePrimaryIps(device),
       interfaces: (device.interfaces ?? []).map(toInterfaceResponse),
       specs: {
         cpu: specs.cpu,
@@ -127,6 +131,7 @@ export class BaremetalPresenter {
         : null,
       ecoMode: device.server.ecoMode ?? false,
       ipxeBuildTarget: device.server.ipxeBuildTarget ?? null,
+      liveOs: isLiveOsSlug(liveSlug) ? liveSlug : null,
       isTeeCapable: ServerSpecHelper.isTeeCapable(device),
       isHealthy: ServerSpecHelper.isHealthy(device),
     };

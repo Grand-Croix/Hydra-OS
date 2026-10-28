@@ -1,5 +1,7 @@
 import { Badge } from '@repo/ui/components/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { MetadataCard } from '@repo/ui/components/metadata-card';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { createFileRoute } from '@tanstack/react-router';
 import { tsr } from '~/lib/api';
@@ -7,15 +9,6 @@ import { tsr } from '~/lib/api';
 export const Route = createFileRoute('/_app/device-models/$modelId/')({
   component: DeviceModelOverview,
 });
-
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="border-border-dim flex justify-between border-b py-1.5 last:border-b-0">
-      <span className="text-muted-foreground text-sm">{label}</span>
-      <span className="text-sm font-medium">{value ?? <span className="text-muted-foreground">--</span>}</span>
-    </div>
-  );
-}
 
 function DeviceModelOverview() {
   const { modelId } = Route.useParams();
@@ -27,7 +20,7 @@ function DeviceModelOverview() {
 
   if (isPending) {
     return (
-      <div className="grid gap-6 md:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         {[1, 2].map((i) => (
           <Card key={i}>
             <CardContent className="space-y-3 pt-6">
@@ -46,31 +39,34 @@ function DeviceModelOverview() {
   const dm = data.body;
 
   return (
-    <div className="grid gap-6 md:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>Details</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Manufacturer" value={dm.manufacturer} />
-          <InfoRow label="Model" value={dm.model} />
-          <InfoRow label="Form Factor" value={dm.formFactor} />
-          <InfoRow label="Description" value={dm.description} />
-        </CardContent>
-      </Card>
+    <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Details</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <SummaryRow label="Manufacturer">{dm.manufacturer}</SummaryRow>
+            <SummaryRow label="Model">{dm.model}</SummaryRow>
+            <SummaryRow label="Form Factor">{dm.formFactor}</SummaryRow>
+            <SummaryRow label="Description">{dm.description}</SummaryRow>
+          </CardContent>
+        </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Specifications</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Full Depth" value={<Badge variant="outline">{dm.isFullDepth ? 'Yes' : 'No'}</Badge>} />
-          <InfoRow label="Height" value={dm.heightU != null ? `${dm.heightU}U` : null} />
-          <InfoRow label="Max Power" value={dm.maxPowerW != null ? `${dm.maxPowerW}W` : null} />
-          <InfoRow label="Created" value={new Date(dm.createdAt).toLocaleDateString()} />
-          <InfoRow label="Updated" value={new Date(dm.updatedAt).toLocaleDateString()} />
-        </CardContent>
-      </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Specifications</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <SummaryRow label="Full Depth">
+              <Badge variant="outline">{dm.isFullDepth ? 'Yes' : 'No'}</Badge>
+            </SummaryRow>
+            <SummaryRow label="Height">{dm.heightU != null ? `${dm.heightU}U` : null}</SummaryRow>
+            <SummaryRow label="Max Power">{dm.maxPowerW != null ? `${dm.maxPowerW}W` : null}</SummaryRow>
+          </CardContent>
+        </Card>
+      </div>
+      <MetadataCard id={dm.id} createdAt={dm.createdAt} updatedAt={dm.updatedAt} />
     </div>
   );
 }

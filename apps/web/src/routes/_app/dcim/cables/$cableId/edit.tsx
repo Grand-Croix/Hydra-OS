@@ -3,6 +3,7 @@ import { DcimCableLengthUnitSchema, DcimCableStatusSchema, DcimCableTypeSchema }
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
+import { FormColorPicker } from '@repo/ui/form/form-color-picker';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
@@ -22,6 +23,7 @@ const editSchema = z.object({
   length: z.string(),
   lengthUnit: DcimCableLengthUnitSchema.or(z.literal('')),
   description: z.string(),
+  cableDetails: z.string(),
 });
 
 type EditFormData = z.infer<typeof editSchema>;
@@ -49,7 +51,16 @@ function EditCablePage() {
 
   const { control, handleSubmit, reset } = useForm<EditFormData>({
     resolver: zodResolver(editSchema),
-    defaultValues: { type: '', status: '', label: '', color: '', length: '', lengthUnit: '', description: '' },
+    defaultValues: {
+      type: '',
+      status: '',
+      label: '',
+      color: '',
+      length: '',
+      lengthUnit: '',
+      description: '',
+      cableDetails: '',
+    },
   });
 
   useEffect(() => {
@@ -62,6 +73,7 @@ function EditCablePage() {
         length: cable.length?.toString() ?? '',
         lengthUnit: cable.lengthUnit ?? '',
         description: cable.description ?? '',
+        cableDetails: cable.cableDetails ?? '',
       });
     }
   }, [cable, reset]);
@@ -80,6 +92,7 @@ function EditCablePage() {
         length: formData.length ? parseFloat(formData.length) : undefined,
         lengthUnit: formData.lengthUnit || undefined,
         description: formData.description || undefined,
+        cableDetails: formData.cableDetails || undefined,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['dcim-cables'] });
@@ -110,7 +123,7 @@ function EditCablePage() {
             options={enumOptions(DcimCableStatusSchema)}
             placeholder="Select status"
           />
-          <FormInput control={control} name="color" label="Color" description="Hex color code (e.g. #ff0000)" />
+          <FormColorPicker control={control} name="color" label="Color" />
           <FormInput control={control} name="length" label="Length" />
           <FormSelect
             control={control}
@@ -120,6 +133,12 @@ function EditCablePage() {
             placeholder="Select length unit"
           />
           <FormTextarea control={control} name="description" label="Description" />
+          <FormTextarea
+            control={control}
+            name="cableDetails"
+            label="Cable details"
+            description="Part number, vendor or other notes about the cable itself."
+          />
           <div className="flex gap-2 pt-2">
             <Button type="submit" disabled={updateMutation.isPending}>
               {updateMutation.isPending ? 'Saving...' : 'Save Changes'}

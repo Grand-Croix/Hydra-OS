@@ -15,7 +15,6 @@ import { NetplanAtomService } from '../bridge-network/netplan-atom.service.js';
 import { RedisService } from '../common/redis/redis.service.js';
 import type { EnqueueRenderRequest } from '../device-record/atom/atom-fetcher.js';
 import { getAtom, readAtom } from '../device-record/atom/atom-fetcher.js';
-import { serverTokenAtomSchema } from '../device-record/atom/server-token.schema.js';
 import type { DeviceRecord } from '../device-record/device-record.schema.js';
 import {
   DEVICE_RECORD_RENDER_ENQUEUER,
@@ -28,8 +27,6 @@ import { getLeaderConfig } from '../leader-election/leader-election.config.js';
 
 import { createBrokkrDiscoveryInitrdService } from './brokkr-discovery-initrd.service.js';
 import { createInitrdServingService } from './initrd-serving.service.js';
-import type { ServerTokenAtomFetcher } from './phone-home.service.js';
-import { createUbuntuRescueOsInitrdService } from './ubuntu-rescue-os-initrd.service.js';
 
 export interface InitrdServingLike {
   findInitrdFile(buildName?: string | null): Promise<string | null>;
@@ -83,36 +80,21 @@ export class InitrdOrchestrationService {
       return { initrdFile: null, scheduleCleanup: false, secretBearing: false, invalidBuildName: true };
     }
     const isInventoryInitrd = buildName.startsWith('brokkr-discovery-') && buildName.endsWith('.img');
-    const isRescueInitrd = buildName.startsWith('ubuntu-rescue-os-') && buildName.endsWith('.img');
-    if (!(STANDARD_INITRD_TYPES.includes(buildName) || isInventoryInitrd || isRescueInitrd)) {
+    if (!(STANDARD_INITRD_TYPES.includes(buildName) || isInventoryInitrd)) {
       return { initrdFile: null, scheduleCleanup: false, secretBearing: false, invalidBuildName: true };
     }
 
     const service = await this.createServingService(jobId);
-    if (isInventoryInitrd || isRescueInitrd) {
+    if (isInventoryInitrd) {
       await service.buildDeviceInitrdOnDemand(buildName, clientIp);
     }
 
     const file = await service.findInitrdFile(buildName);
-    if (file !== null && (isInventoryInitrd || isRescueInitrd)) {
+    if (file !== null && isInventoryInitrd) {
       service.scheduleDelayedCleanup(file);
     }
-    const perDevice = isInventoryInitrd || isRescueInitrd;
+    const perDevice = isInventoryInitrd;
     return { initrdFile: file, scheduleCleanup: perDevice, secretBearing: perDevice, invalidBuildName: false };
-  }
-
-  private serverTokenAtomFetcher(): ServerTokenAtomFetcher {
-    return (params) =>
-      getAtom({
-        cache: this.redis,
-        enqueueRenderRequest: this.renderEnqueuer,
-        bridgeId: getLeaderConfig().instanceId,
-        domain: params.domain,
-        entityId: params.entityId,
-        atomKey: params.atomKey,
-        valueSchema: serverTokenAtomSchema,
-        jobId: params.jobId,
-      });
   }
 
   private atomFetcher(): AtomFetcherLike {
@@ -148,7 +130,7 @@ export class InitrdOrchestrationService {
         const fetched = await deviceService.getDeviceById(deviceId);
         return Object.keys(fetched).length === 0 ? null : fetched;
       },
-      buildBrokkrDiscoveryInitrd: async (buildJobId, deviceId, deviceData, outputName, clientIp) => {
+      buildBrokkrDiscoveryInitrd: async (buildJobId, deviceId, deviceData, outputName, clientIp, rescueKeys) => {
         const buildService = await createBrokkrDiscoveryInitrdService(buildJobId, {
           fetchLiveNetplanForInitrd: (id, netplanJobId) =>
             fetchLiveNetplanForInitrd(this.netplanAtom, id, { jobId: netplanJobId }),
@@ -159,16 +141,14 @@ export class InitrdOrchestrationService {
           getBridgeRegistrySnapshot: (registryJobId) => getBridgeRegistrySnapshot(this.redis, { jobId: registryJobId }),
           agentTokens: this.agentTokens,
         });
-        await buildService.buildBrokkrDiscoveryInitrd(buildJobId, deviceId, deviceData, outputName, clientIp);
-      },
-      buildUbuntuRescueOsInitrd: async (buildJobId, deviceId) => {
-        const buildService = await createUbuntuRescueOsInitrdService(buildJobId, {
-          cache: this.redis,
-          fetchLiveNetplanForInitrd: (id, netplanJobId) =>
-            fetchLiveNetplanForInitrd(this.netplanAtom, id, { jobId: netplanJobId }),
-          getServerTokenAtom: this.serverTokenAtomFetcher(),
-        });
-        await buildService.buildUbuntuRescueOsInitrd(buildJobId, deviceId);
+        await buildService.buildBrokkrDiscoveryInitrd(
+          buildJobId,
+          deviceId,
+          deviceData,
+          outputName,
+          clientIp,
+          rescueKeys,
+        );
       },
     });
   }

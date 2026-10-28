@@ -52,6 +52,8 @@ ARG TRUST=
 # silently ship a binary still pointing at the wrong host.
 RUN sed -i "s|https://brokkr.lan/api/chain|${CHAIN_BASE_URL}/api/chain|g" /opt/ipxe/src/autoexec.ipxe && \
     grep -qF "${CHAIN_BASE_URL}/api/chain" /opt/ipxe/src/autoexec.ipxe
+# the bridge startup check (PXE-108/PXE-109) compares this stamp with BRIDGE_URL
+RUN mkdir -p /export && printf '{"chain_base_url":"%s"}\n' "${CHAIN_BASE_URL}" > /export/.chain-stamp.json
 
 # hadolint ignore=DL3029
 FROM --platform=linux/amd64 ipxe-src AS ipxe-amd64
@@ -190,9 +192,9 @@ FROM pnpm-base AS agent-build
 # stages — right before the build, re-keying just this stage on a version bump.
 ARG VERSION
 ENV AGENT_VERSION=${VERSION}
-# turbo (not bare `pnpm --filter`) so bridge-agent's workspace deps build first — tsup
+# turbo (not bare `pnpm --filter`) so live-agent's workspace deps build first — tsup
 # bundles @repo/api-client (via @repo/utils), which must have its dist/ before bundling.
-RUN pnpm exec turbo run build --filter=bridge-agent && \
+RUN pnpm exec turbo run build --filter=live-agent && \
     test -f apps/live-agent/dist/main.js
 
 FROM pnpm-base AS bridge-build
@@ -367,10 +369,12 @@ COPY --from=bridge-build /bridge-deploy/assets       ./assets
 COPY --from=afpacket-build /afpacket/build/Release/afpacket.node ./native/afpacket/build/Release/afpacket.node
 
 # gRPC proto definitions: the AgentService server loads agent.proto at runtime.
-# grpc-transport.factory.ts resolves it relative to dist (../../../../../proto),
-# which lands at the image root (/proto) since dist sits at /app/dist. Ship the
-# whole tree so imported protos resolve via the include dirs too.
+# src/composition/agent-proto-path.ts resolves it relative to dist (../../../../proto,
+# clamped at the FS root), which lands at the image root (/proto) since dist sits at
+# /app/dist. Ship the whole tree so imported protos resolve via the include dirs too.
 COPY --from=bridge-build /src/proto /proto
+# Fail the image build (not the first boot) if the runtime-loaded proto is missing.
+RUN test -f /proto/brokkr/agent/v1/agent.proto
 
 # License/attribution files for the distributed artifact.
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md ./
@@ -382,6 +386,7 @@ COPY --from=bridge-agent-initrd /build/bridge-agent.img   /opt/brokkr/initrd-bui
 COPY --from=ipxe-amd64          /export/amd64/            /opt/brokkr/ipxe-builds/amd64/
 COPY --from=ipxe-arm64          /export/arm64/            /opt/brokkr/ipxe-builds/arm64/
 COPY --from=ipxe-iso            /export/ipxe.iso          /opt/brokkr/ipxe-builds/ipxe.iso
+COPY --from=ipxe-src            /export/.chain-stamp.json /opt/brokkr/ipxe-builds/.chain-stamp.json
 COPY --from=grub-build          /export/                  /app/assets/download/grub/
 COPY --from=agent-build         /src/apps/live-agent/dist/main.js  /opt/brokkr/agent/main.js
 COPY apps/live-agent/systemd/brokkr-bridge-agent.service /opt/brokkr/agent/brokkr-bridge-agent.service

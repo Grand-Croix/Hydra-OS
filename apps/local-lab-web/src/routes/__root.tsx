@@ -71,7 +71,7 @@ function BrokkrShell() {
     <ApiDownProvider value={apiIsDown(health.banner)}>
       <div className="bg-bg-primary text-text-primary flex h-dvh overflow-hidden font-mono">
         <AppSidebar open={open} setOpen={setOpen} />
-        <div className="content-plus-pattern flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col">
           <header className="relative z-30 flex h-12 shrink-0 items-center gap-3 bg-transparent px-3">
             <button
               type="button"

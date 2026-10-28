@@ -135,16 +135,4 @@ describe('Device.role write-once re-commission trigger (real migrated Postgres)'
     });
   });
 
-  it('allows Server->DiscoveredHost re-commission and records a Changelog row', async () => {
-    await client.query(`UPDATE "Device" SET role='DiscoveredHost', status='PLANNED' WHERE id=$1`, [DEVICE_ID]);
-
-    const role = await client.query<{ role: string }>(`SELECT role FROM "Device" WHERE id=$1`, [DEVICE_ID]);
-    expect(role.rows[0]?.role).toBe('DiscoveredHost');
-
-    const changelog = await client.query(
-      `SELECT 1 FROM "Changelog" WHERE pk=$1 AND after->>'role' = 'DiscoveredHost'`,
-      [DEVICE_ID],
-    );
-    expect(changelog.rowCount).toBeGreaterThan(0);
-  });
 });

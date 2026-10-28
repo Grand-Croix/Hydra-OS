@@ -1,21 +1,15 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { ConfigAtomWriter, deployToken, serverToken } from 'src/common/redis';
+import { DeviceSecretAtomSchema } from 'src/device-secret/device-secret-atom.schema';
+import { DeviceSecretService } from 'src/device-secret/device-secret.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { type ServerTokenAtom, ServerTokenSchema } from 'src/device-tokens/server-token-atom.schema';
 import { LoggerService } from 'src/logger/logger.service';
 import { z } from 'zod';
 import { DeviceContextService, DeviceZoneContext } from '../device-context.service';
-
-/** Minting rotates: the hub stores only HMAC hashes, so a render-on-miss must mint a successor. */
-export const ServerTokenSchema = z
-  .object({
-    brokkr_live_token: z.string().min(1).describe('Opaque bearer token plaintext.'),
-    endpoint: z.string().min(1).describe('Hub phone-home endpoint the token authenticates against.'),
-    exp: z.number().int().describe('Unix epoch seconds when the token expires.'),
-  })
-  .strict();
-export type ServerTokenAtom = z.infer<typeof ServerTokenSchema>;
 
 export const DeployTokenSchema = z
   .object({
@@ -35,6 +29,7 @@ export class ServerTokenService {
     private readonly deviceContext: DeviceContextService,
     private readonly deviceTokens: DeviceTokensService,
     private readonly atomWriter: ConfigAtomWriter,
+    private readonly deviceSecretService: DeviceSecretService,
     @Logger(ServerTokenService.name) private readonly logger: LoggerService,
   ) {}
 
@@ -59,13 +54,18 @@ export class ServerTokenService {
     atom: ServerTokenAtom,
     opts: { requestId?: string | null } = {},
   ): Promise<void> {
-    await this.writeAtom(ctx, atom, {
-      key: serverToken(ctx.device.id),
-      schema: ServerTokenSchema,
-      ttl: TTL_SERVER_TOKEN_SECONDS,
-      logLabel: 'server-token',
-      requestId: opts.requestId,
-    });
+    const { exp, ...rest } = ServerTokenSchema.parse(atom);
+    await this.writeAtom(
+      ctx,
+      { ...rest, exp: String(exp) },
+      {
+        key: serverToken(ctx.device.id),
+        purpose: DeviceSecretPurpose.BROKKR_LIVE,
+        ttl: TTL_SERVER_TOKEN_SECONDS,
+        logLabel: 'server-token',
+        requestId: opts.requestId,
+      },
+    );
   }
 
   async writeForDevice(deviceId: string, opts: { requestId?: string | null } = {}): Promise<ServerTokenAtom> {
@@ -113,9 +113,9 @@ export class ServerTokenService {
     atom: DeployTokenAtom,
     opts: { requestId?: string | null } = {},
   ): Promise<void> {
-    await this.writeAtom(ctx, atom, {
+    await this.writeAtom(ctx, DeployTokenSchema.parse(atom), {
       key: deployToken(ctx.device.id),
-      schema: DeployTokenSchema,
+      purpose: DeviceSecretPurpose.DEPLOYMENT_OS,
       ttl: TTL_DEPLOY_TOKEN_SECONDS,
       logLabel: 'deploy-token',
       requestId: opts.requestId,
@@ -132,14 +132,28 @@ export class ServerTokenService {
     );
   }
 
-  private async writeAtom<TAtom>(
+  // Sealed to the zone key like a device secret; throws (writes nothing) when the zone is not enrolled or the hub key is dormant.
+  private async writeAtom(
     ctx: DeviceZoneContext,
-    atom: TAtom,
-    opts: { key: string; schema: z.ZodType<TAtom>; ttl: number; logLabel: string; requestId?: string | null },
+    plaintext: Record<string, string>,
+    opts: { key: string; purpose: DeviceSecretPurpose; ttl: number; logLabel: string; requestId?: string | null },
   ): Promise<void> {
-    const result = await this.atomWriter.writeAtomJson(ctx.zoneId, opts.key, atom, opts.schema, opts.ttl, {
-      request_id: opts.requestId ?? null,
-    });
+    const envelope = await this.deviceSecretService.sealEphemeral(
+      ctx.zoneId,
+      ctx.device.id,
+      opts.purpose,
+      DeviceSecretKind.TOKEN,
+      plaintext,
+      { type: DeviceSecretActorType.SYSTEM, id: null },
+    );
+    const result = await this.atomWriter.writeAtomJson(
+      ctx.zoneId,
+      opts.key,
+      envelope,
+      DeviceSecretAtomSchema,
+      opts.ttl,
+      { request_id: opts.requestId ?? null },
+    );
     const target = `for device ${ctx.device.id} (zone=${ctx.zoneId})`;
     if (result.written) {
       this.logger.log(`Wrote ${opts.logLabel} atom ${target}`);

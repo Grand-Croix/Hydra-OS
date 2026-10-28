@@ -1,6 +1,7 @@
+import type { FastifyRequest } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { setGrpcServerStatus, type GrpcServerStatus } from '../../agent/gateway/grpc-server.service.js';
+import { setGrpcServerStatus, type GrpcServerStatus } from '@repo/agent-channel-server';
 import { getBullmqConfig } from '../../bullmq/bullmq.config.js';
 import type { BullmqQueueService } from '../../bullmq/queue.service.js';
 import type { RedisService } from '../../common/redis/redis.service.js';
@@ -84,6 +85,50 @@ describe('HealthController', () => {
     const engine = new SnmpEngine();
     const ctrl = new HealthController(engine);
     expect(typeof ctrl.healthCheck).toBe('function');
+  });
+
+  describe('live contact recording', () => {
+    function request(ip: string): FastifyRequest {
+      return { headers: {}, ip } as unknown as FastifyRequest;
+    }
+
+    it('hands the caller address to the contact recorder', async () => {
+      const recordLiveContact = vi.fn(async (_ip: string) => {});
+      const engine = new SnmpEngine();
+      await engine.start();
+
+      const body = await new HealthController(engine, undefined, undefined, recordLiveContact).healthCheck(
+        request('10.20.30.40'),
+      );
+
+      expect(body.status).toBe('OK');
+      expect(recordLiveContact).toHaveBeenCalledWith('10.20.30.40');
+    });
+
+    it('stays OK when the recorder rejects', async () => {
+      const recordLiveContact = vi.fn(async () => {
+        throw new Error('redis down');
+      });
+      const engine = new SnmpEngine();
+      await engine.start();
+
+      const body = await new HealthController(engine, undefined, undefined, recordLiveContact).healthCheck(
+        request('10.20.30.40'),
+      );
+
+      expect(body.status).toBe('OK');
+    });
+
+    it('records nothing without a request or without a recorder', async () => {
+      const recordLiveContact = vi.fn(async (_ip: string) => {});
+      const engine = new SnmpEngine();
+      await engine.start();
+
+      await new HealthController(engine, undefined, undefined, recordLiveContact).healthCheck();
+      await new HealthController(engine).healthCheck(request('10.20.30.40'));
+
+      expect(recordLiveContact).not.toHaveBeenCalled();
+    });
   });
 
   describe('subsystem readiness wiring', () => {

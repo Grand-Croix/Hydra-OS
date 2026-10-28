@@ -1,16 +1,19 @@
-import { Vlan } from '@repo/api-client';
 import { describe, expect, it } from 'vitest';
+import { VlanState } from '../../shared/ipam.types';
 import { VlanEntity } from '../vlan.entity';
 
-function makeVlan(overrides?: Partial<Vlan>): Vlan {
+function makeVlan(overrides?: Partial<VlanState>): VlanState {
   return {
     id: '11111111-1111-1111-1111-111111111111',
     name: 'prod',
     vid: 100,
     description: 'desc',
     status: 'ACTIVE',
+    role: null,
     organizationId: '22222222-2222-2222-2222-222222222222',
     vrfId: '33333333-3333-3333-3333-333333333333',
+    zoneId: null,
+    vlanGroupId: null,
     createdAt: new Date('2025-01-01T00:00:00.000Z'),
     updatedAt: new Date('2025-01-01T00:00:00.000Z'),
     deletedAt: null,
@@ -34,7 +37,6 @@ describe('VlanEntity', () => {
     expect(entity.state.status).toBe('ACTIVE');
     expect(entity.state.vrfId).toBeNull();
     expect(entity.state.organizationId).toBe('44444444-4444-4444-4444-444444444444');
-    expect(entity.shouldValidateVrf).toBe(false);
     expect(entity.shouldCheckUniqueness).toBe(true);
     expect(entity.uniquenessProbe.name).toBe('core');
     expect(entity.uniquenessProbe.vid).toBe(200);

@@ -1,15 +1,24 @@
 import {
   BRIDGE_AGENT_DISPATCH,
   BRIDGE_PLUGIN_KV,
+  BRIDGE_PLUGIN_SAGAS,
   definePlugin,
   type BridgeAgentDispatch,
   type BridgePluginKv,
+  type BridgePluginSagas,
 } from '@hydrahost/plugin-sdk';
-import { Global, Inject, Injectable, Module } from '@nestjs/common';
+import { Global, Inject, Injectable, Module, type OnModuleInit } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
-import { Dispatcher } from '../../agent/dispatch/dispatcher.service.js';
+import {
+  clearPluginSagaPayloadSchemas,
+  sagaPayloadSchemaRegistry,
+} from '../../bullmq/saga-payload-schema-registry.provider.js';
+import { clearSagaRegistry, getSagaDef } from '../../saga-framework/saga-registry.js';
+
+import { Dispatcher } from '@repo/agent-channel-server';
 import { RedisService } from '../../common/redis/redis.service.js';
 
 import { resolveBridgePluginBackends } from '../resolve-plugin-backends.js';
@@ -41,6 +50,21 @@ class BetaProbe {
 
 @Module({ providers: [BetaProbe] })
 class BetaProbeModule {}
+
+@Injectable()
+class SagaProbe implements OnModuleInit {
+  constructor(@Inject(BRIDGE_PLUGIN_SAGAS) private readonly sagas: BridgePluginSagas) {}
+
+  onModuleInit(): void {
+    this.sagas.register(
+      { name: 'probe', steps: [{ name: 'probe', execute: async () => ({}) }] },
+      z.object({ lock_key: z.string() }),
+    );
+  }
+}
+
+@Module({ providers: [SagaProbe] })
+class SagaProbeModule {}
 
 const setCalls: Array<{ key: string; value: string }> = [];
 
@@ -120,7 +144,8 @@ describe('resolveBridgePluginBackends', () => {
         typeof kvScope === 'object' && kvScope !== null && 'providers' in kvScope ? kvScope.providers : [];
       expect(providers?.[0]).toMatchObject({ provide: BRIDGE_PLUGIN_KV });
       expect(providers?.[1]).toMatchObject({ provide: BRIDGE_AGENT_DISPATCH });
-      expect(kvScope).toMatchObject({ exports: [BRIDGE_PLUGIN_KV, BRIDGE_AGENT_DISPATCH] });
+      expect(providers?.[2]).toMatchObject({ provide: BRIDGE_PLUGIN_SAGAS });
+      expect(kvScope).toMatchObject({ exports: [BRIDGE_PLUGIN_KV, BRIDGE_AGENT_DISPATCH, BRIDGE_PLUGIN_SAGAS] });
     }
   });
 });
@@ -190,5 +215,33 @@ describe('resolveBridgePluginBackends kv isolation', () => {
       { deviceId: 'dev-1', operation: 'alpha.ping' },
       { deviceId: 'dev-2', operation: 'beta.ping' },
     ]);
+  });
+
+  afterAll(() => {
+    clearSagaRegistry();
+    clearPluginSagaPayloadSchemas();
+  });
+
+  it('registers a plugin saga and its payload schema under the manifest id in a real nest app', async () => {
+    const resolved = await resolveBridgePluginBackends([
+      {
+        plugin: definePlugin({
+          id: 'gamma',
+          version: '0.0.1',
+          bridgeModule: () => Promise.resolve(SagaProbeModule),
+        }),
+        enabled: true,
+      },
+    ]);
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [FakeRedisModule, FakeDispatcherModule, ...resolved],
+    }).compile();
+    await moduleRef.init();
+    await moduleRef.close();
+
+    expect(getSagaDef('plugin:gamma:probe')?.steps.map((step) => step.name)).toEqual(['probe']);
+    expect(getSagaDef('probe')).toBeNull();
+    expect(sagaPayloadSchemaRegistry['plugin:gamma:probe']).toBeDefined();
   });
 });

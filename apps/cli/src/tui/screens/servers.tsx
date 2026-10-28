@@ -19,10 +19,10 @@ import { SectionFields } from '../components/section-fields.js';
 import { useAsync, usePaginatedAsync } from '../hooks.js';
 import { useRouter } from '../router.js';
 
-export function ServersListScreen({ client, role }: { client: CliApiClient; role?: string }) {
+export function ServersListScreen({ client, decommissioned }: { client: CliApiClient; decommissioned?: boolean }) {
   const { push, pop } = useRouter();
   const { result, loading, error, nextPage, prevPage, pageInfo } = usePaginatedAsync((query) =>
-    listServers(client, { ...query, ...(role ? { role } : {}) }),
+    listServers(client, { ...query, ...(decommissioned ? { decommissioned: true } : {}) }),
   );
 
   if (loading) return <Loading message="Fetching servers..." />;

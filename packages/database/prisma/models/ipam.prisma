@@ -10,6 +10,9 @@ model Vrf {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   organizationId String
 
+  zone   Zone?   @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  zoneId String?
+
   prefixes Prefix[]
   ips      IpAddress[]
   vlans    Vlan[]
@@ -19,6 +22,7 @@ model Vrf {
   @@index([organizationId, name])
   @@index([organizationId, rd])
   @@index([organizationId])
+  @@index([organizationId, zoneId])
 }
 
 enum IpamRole {
@@ -34,8 +38,9 @@ model Prefix {
   id     String              @id @default(uuid())
   prefix Unsupported("cidr")
   status PrefixStatus        @default(ACTIVE)
-  isPool Boolean             @default(false)
   role   IpamRole?
+
+  description String?
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -114,10 +119,6 @@ model Prefix {
   dnsServeDns         Boolean?
   dnsUpstreamOverride String[] @default([])
 
-  // Integer location id this prefix belongs to. Used to correlate prefixes
-  // with locations.
-  locationPrefix Int?
-
   // Free-form prefix role (slugs: allocation, common, loopback, management,
   // nat, primary, ...). Replaces use of the legacy `role: IpamRole?` enum for
   // netplan rendering, which only carried a small fixed set of values.
@@ -140,7 +141,6 @@ model Prefix {
   @@index([vrrpVipId])
   @@index([zoneId])
   @@index([status])
-  @@index([isPool])
   @@index([associatedPrefixId])
   @@index([prefixRoleId])
 }
@@ -189,6 +189,9 @@ model IpAddress {
   deploymentsAsPrivateIp Deployment[] @relation("DeploymentPrivateIp")
   gateways               Gateway[]    @relation("GatewayIpAddress")
   dnsRecords             DnsRecord[]
+  primaryIp4ForDevices   Device[]     @relation("DevicePrimaryIp4")
+  primaryIp6ForDevices   Device[]     @relation("DevicePrimaryIp6")
+  oobIpForDevices        Device[]     @relation("DeviceOobIp")
 
   @@index([vrfId, address])
   @@index([organizationId])
@@ -227,8 +230,7 @@ model Vlan {
   vlanGroupId String?
   vlanGroup   VlanGroup? @relation(fields: [vlanGroupId], references: [id], onDelete: SetNull)
 
-  prefixes   Prefix[]
-  interfaces Interface[]
+  prefixes Prefix[]
 
   @@index([organizationId])
   @@index([vrfId])
@@ -261,10 +263,14 @@ model IpRange {
   zoneId String?
   zone   Zone?   @relation(fields: [zoneId], references: [id], onDelete: SetNull)
 
+  roleId String?
+  role   IpamPrefixVlanRole? @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
   @@index([organizationId])
   @@index([prefixId])
   @@index([vrfId])
   @@index([zoneId])
+  @@index([roleId])
   @@index([status])
   @@index([start, end])
 }

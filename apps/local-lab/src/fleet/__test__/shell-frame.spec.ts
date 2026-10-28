@@ -1,6 +1,5 @@
 import { readControl } from '../shell-server';
 
-
 describe('readControl', () => {
   it('accepts a valid input frame', () => {
     expect(readControl(JSON.stringify({ i: 'ls\r' }))).toEqual({ i: 'ls\r' });

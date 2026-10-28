@@ -1,14 +1,32 @@
-import { Badge } from '@repo/ui/components/badge';
-import { Button } from '@repo/ui/components/button';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { IP_RANGE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { getIpamStatusBadgeVariant } from '@repo/utils';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { ipRangeBreadcrumb, ipRangeLabel } from '@repo/utils';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
+import { SummaryChip } from '~/components/summary-chips';
+import { TagsEditor } from '~/components/tags-editor';
+import { IpamStatusBadge } from '~/components/vlans/vlan-cells';
 import { tsr } from '~/lib/api';
+import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
 export const Route = createFileRoute('/_app/ipam/ip-ranges/$ipRangeId')({
-  staticData: { breadcrumb: 'IP Range Detail' },
+  staticData: {
+    breadcrumb: ipRangeBreadcrumb,
+  },
+  loader: async ({ context: { queryClient }, params }) => {
+    const response = await queryClient.fetchQuery({
+      queryKey: ['ip-range', params.ipRangeId],
+      queryFn: () => tsr.getIpRange.query({ params: { id: params.ipRangeId } }),
+    });
+    return response.status === 200 ? response.body : null;
+  },
   component: IpRangeLayout,
+  pendingComponent: IpamDetailLayoutSkeleton,
 });
 
 function IpRangeLayout() {
@@ -19,45 +37,44 @@ function IpRangeLayout() {
     queryData: { params: { id: ipRangeId } },
   });
 
-  useDocumentTitle(data?.status === 200 ? `${data.body.start} - ${data.body.end}` : 'IP Range Detail');
+  useDocumentTitle(data?.status === 200 ? ipRangeLabel(data.body) : 'IP Range Detail');
 
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
+  if (isPending) return <IpamDetailLayoutSkeleton />;
 
   if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">IP range not found.</p>;
+    return <p className="text-text-muted py-8 text-center">IP range not found.</p>;
   }
 
   const ipRange = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-lg font-medium">
-            {ipRange.start} - {ipRange.end}
-          </span>
-          <Badge variant={getIpamStatusBadgeVariant(ipRange.status)}>{ipRange.status}</Badge>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/ipam/ip-ranges/$ipRangeId/edit" params={{ ipRangeId }}>
+      <PageHeader
+        title={<TypewriterText text={ipRangeLabel(ipRange)} />}
+        description={ipRange.purpose ?? undefined}
+        meta={
+          <>
+            <ClickToCopyString value={ipRange.id} />
+            <IpamStatusBadge status={ipRange.status} />
+            <SummaryChip kind="vrf" summary={ipRange.vrf} empty={null} />
+          </>
+        }
+        tags={<TagsEditor key={ipRangeId} objectType="IP_RANGE" objectId={ipRangeId} />}
+        actions={
+          <>
+            <ButtonLink variant="outline" size="sm" to="/ipam/ip-ranges/$ipRangeId/edit" params={{ ipRangeId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/ipam/ip-ranges/$ipRangeId/delete" params={{ ipRangeId }}>
+            </ButtonLink>
+            <ButtonLink variant="destructive" size="sm" to="/ipam/ip-ranges/$ipRangeId/delete" params={{ ipRangeId }}>
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs basePath={`/ipam/ip-ranges/${ipRangeId}`} tabs={IP_RANGE_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

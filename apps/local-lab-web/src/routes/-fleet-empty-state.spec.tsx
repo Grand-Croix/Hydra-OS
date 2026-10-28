@@ -106,6 +106,8 @@ const fleetStatus = (over: Partial<FleetStatus> = {}): FleetStatus => ({
   elapsedSec: null,
   machinesExpected: 0,
   machinesRunning: 0,
+  machinesDormant: 0,
+  machinesDormantOn: 0,
   accel: null,
   accelForced: null,
   detail: 'stopped',
@@ -257,13 +259,13 @@ describe('Fleet page boot-readiness findings', () => {
           kind: 'boot-readiness',
           healable: false,
           code: 'PXE-106',
-          detail: 'PXE-106 (warning): No DHCP lease seen for aa:bb:cc:dd:ee:ff.',
+          detail: 'PXE-106 (error): The PXE MAC and the BMC address name different devices.',
         },
       ],
     );
 
     const card = verifyCard();
-    expect(within(card).getByText(/PXE-106 \(warning\): No DHCP lease seen/)).toBeDefined();
+    expect(within(card).getByText(/PXE-106 \(error\): The PXE MAC and the BMC address/)).toBeDefined();
     expect(card.open).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: '1 verify finding for bm-1, show' }));

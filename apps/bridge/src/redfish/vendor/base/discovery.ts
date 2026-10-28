@@ -10,6 +10,7 @@ import {
   RecordKeyError,
   RedfishBaseHandler,
 } from './base.js';
+import { isHostSystemPath } from './host-system.js';
 // Side-effect import guarantees every brand VendorProfile is registered before
 // discovery resolves one (mirrors the other generic handlers).
 import './register-brands.js';
@@ -107,7 +108,9 @@ export class RedfishDiscoveryHandler extends RedfishBaseHandler {
     const systemsEndpoint = typeof systemsEndpointRaw === 'string' ? systemsEndpointRaw : '';
     if (systemsEndpoint) {
       const systemResponse = await this.fetch('GET', systemsEndpoint, {});
-      const systemEndpoint = this.extractString(systemResponse, 'Members_0_@odata.id');
+      const systemEndpoint =
+        this.selectHostSystem(asArray(systemResponse['Members'])) ??
+        this.extractString(systemResponse, 'Members_0_@odata.id');
       this.device.systemEndpoint = systemEndpoint ?? '';
       if (systemEndpoint === null) {
         logger.error('failed to determine the System endpoint', { jobId: this.jobId, appClassName: APP_CLASS });
@@ -141,6 +144,23 @@ export class RedfishDiscoveryHandler extends RedfishBaseHandler {
         appClassName: APP_CLASS,
       });
     }
+  }
+
+  // HGX BMCs list the GPU baseboard ahead of the host; returns null when Members[0] should be used.
+  private selectHostSystem(members: unknown[]): string | null {
+    if (members.length <= 1) return null;
+    const memberIds = members
+      .map((member) => (isRecord(member) ? member['@odata.id'] : undefined))
+      .filter((id): id is string => typeof id === 'string');
+    const host = memberIds.find(isHostSystemPath);
+    if (host === undefined) {
+      logger.warning(`no host system among /Systems members, using the first: ${memberIds.join(', ')}`, {
+        jobId: this.jobId,
+        appClassName: APP_CLASS,
+      });
+      return null;
+    }
+    return host;
   }
 
   /** @internal Public so the aivres discovery profile can reuse the Manager-OEM model fallback. */

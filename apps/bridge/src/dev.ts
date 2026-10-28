@@ -235,6 +235,9 @@ async function main(): Promise<number> {
   const { initBridgeTelemetry } = await import('./telemetry/init-telemetry.js');
   initBridgeTelemetry();
 
+  const { wireAgentChannelLogger } = await import('./composition/agent-channel-logging.js');
+  wireAgentChannelLogger();
+
   const { NestFactory } = await import('@nestjs/core');
   const { AppModule } = await import('./app.module.js');
   const { BullmqSupervisorService } = await import('./bullmq/bullmq-supervisor.service.js');

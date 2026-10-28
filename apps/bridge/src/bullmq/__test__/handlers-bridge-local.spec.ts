@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AgentNotConnected } from '../../agent/dispatch/grpc.exceptions.js';
+import { AgentNotConnected } from '@repo/agent-channel-server';
 import { SealedEnvelopeService } from '../../zone-crypto/sealed-envelope.service.js';
 import { ZoneCryptoService } from '../../zone-crypto/zone-crypto.service.js';
 import { sealBridgeLocalJob, signBridgeLocalJob } from '../bridge-local-sig.js';

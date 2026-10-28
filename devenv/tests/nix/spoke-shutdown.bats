@@ -11,3 +11,12 @@ setup() {
   [[ "$output" == *'"parent_only": false'* ]]
   [[ "$output" != *'"command"'* ]]
 }
+
+@test "the spoke keeps node under its exec shell instead of exec'ing it" {
+  run env SECRETSPEC_REASON="pin the spoke supervision" devenv --refresh-eval-cache eval processes.spoke.exec
+  [ "$status" -eq 0 ]
+  [[ "$output" == *spoke_port_guard* ]]
+  [[ "$output" == *GRPC_INTERNAL_PORT* ]]
+  [[ "$output" == *spoke_supervise* ]]
+  [[ "$output" != *'exec \"$BRIDGE_NODE_BIN\"'* ]]
+}

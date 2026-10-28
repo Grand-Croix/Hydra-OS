@@ -21,6 +21,16 @@ export const checkCcMode = {
   }),
 } as const;
 
+export const checkGpus = {
+  input: z.object({}),
+  output: z.object({
+    gpu_count: z.number().int().nonnegative().describe('Number of GPUs reported by nvidia-smi.'),
+    gpus: z.array(z.string()).describe('GPU product names, one per device, in nvidia-smi index order.'),
+    skip_benchmarks: z.boolean().describe('True when gpu_count is 0 or the probe failed.'),
+    gpu_check_error: z.string().optional().describe('Error message when nvidia-smi could not be run.'),
+  }),
+} as const;
+
 export const BenchmarkType = z
   .enum(['all', 'gpu_burn', 'nccl'])
   .describe("Which benchmarks to run: 'all' (gpu-burn + NCCL), 'gpu_burn' (skip NCCL), or 'nccl' (skip gpu-burn).");
@@ -46,7 +56,34 @@ export const runBenchmarks = {
   }),
 } as const;
 
+export const SUITE_NAME_REGEX = /^[a-z0-9_-]+$/i;
+
+export const runInferenceBenchmarks = {
+  input: z.object({
+    suites: z
+      .array(z.string().regex(SUITE_NAME_REGEX))
+      .min(1)
+      .describe('run.py suites to run, in order, e.g. per_gpu, llm, image, stt, tts.'),
+    image_prefix: z
+      .string()
+      .describe(
+        'Registry path with trailing slash that the runner and the suite images are pulled from, e.g. the bridge cache.',
+      ),
+    runner_tag: z.string().default('latest').describe('Tag of the benchmark-runner image under image_prefix.'),
+  }),
+  output: z.object({
+    summaries: z
+      .record(z.string(), z.record(z.string(), z.unknown()))
+      .describe(
+        'summary.json per completed suite, keyed by suite name, as written by run.py. Opaque to the agent; the hub stores it.',
+      ),
+    failed_suites: z.array(z.string()).describe('Suites whose run.py exited non-zero or produced no summary.json.'),
+  }),
+} as const;
+
 export const operations = {
   checkCcMode,
+  checkGpus,
   runBenchmarks,
+  runInferenceBenchmarks,
 } as const;

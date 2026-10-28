@@ -28,6 +28,9 @@ ON CONFLICT (id) DO UPDATE SET
 INSERT INTO "Server" (id, "deviceId", "powerStatus", "createdAt", "updatedAt")
 VALUES (gen_random_uuid(), '0e8c9981-6781-5e20-9d8e-a84ccf7f548a', 'On'::"ServerPowerStatus", NOW(), NOW())
 ON CONFLICT ("deviceId") DO NOTHING;
+UPDATE "Server" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = 'brokkr-live'),
+    "updatedAt" = NOW()
+WHERE "deviceId" = '0e8c9981-6781-5e20-9d8e-a84ccf7f548a' AND "liveLayerId" IS NULL;
 INSERT INTO "DeviceSolConfig" (
     "deviceId", "solCapable", "solEnabled", "baudRate", "optimalPort", "availablePorts", "updatedAt"
 ) VALUES (
@@ -85,6 +88,9 @@ ON CONFLICT (id) DO UPDATE SET
 INSERT INTO "Server" (id, "deviceId", "powerStatus", "createdAt", "updatedAt")
 VALUES (gen_random_uuid(), '95cea2ca-2407-5fd7-886c-a36fe707c379', 'On'::"ServerPowerStatus", NOW(), NOW())
 ON CONFLICT ("deviceId") DO NOTHING;
+UPDATE "Server" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = 'brokkr-live'),
+    "updatedAt" = NOW()
+WHERE "deviceId" = '95cea2ca-2407-5fd7-886c-a36fe707c379' AND "liveLayerId" IS NULL;
 INSERT INTO "DeviceSolConfig" (
     "deviceId", "solCapable", "solEnabled", "baudRate", "optimalPort", "availablePorts", "updatedAt"
 ) VALUES (

@@ -1,6 +1,9 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { GatewayListQuery } from '@repo/api-client';
 import { Prisma } from '@repo/database';
+import { paginateQuery } from '@repo/database/pagination';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { gatewayPaginationConfig } from './gateway.pagination';
 
 export interface CreateGatewayInput {
   gatewayIpId: string;
@@ -32,18 +35,13 @@ interface PrefixSummary {
 export class GatewayRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async list(query: { vrfId?: string; prefixId?: string }, organizationId: string | null) {
-    const where: Prisma.GatewayWhereInput = {
-      ...(query.vrfId ? { vrfId: query.vrfId } : {}),
-      ...(query.prefixId ? { prefixId: query.prefixId } : {}),
-      ...(organizationId !== null ? { prefix: { organizationId } } : {}),
-    };
-    const gateways = await this.prisma.gateway.findMany({
+  async list(query: GatewayListQuery, organizationId: string | null) {
+    const where: Prisma.GatewayWhereInput = organizationId !== null ? { prefix: { organizationId } } : {};
+    const page = await paginateQuery<GatewayRow>(this.prisma.gateway, query, gatewayPaginationConfig, {
       where,
-      orderBy: { createdAt: 'desc' },
       include: gatewayInclude,
     });
-    return this.attachPrefixSummaries(gateways);
+    return { ...page, data: await this.attachPrefixSummaries(page.data) };
   }
 
   async findById(id: string, organizationId: string | null) {

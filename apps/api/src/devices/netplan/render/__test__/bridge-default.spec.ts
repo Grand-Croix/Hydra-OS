@@ -60,7 +60,6 @@ function buildContext(fix: { interfaces: IfaceFixture[]; prefixes?: PrefixFixtur
     enabled: iface.enabled ?? true,
     markConnected: false,
     mtu: iface.mtu ?? null,
-    untaggedVlan: null,
     lag: null,
     parent: iface.parentName ? { name: iface.parentName } : null,
     ipAddresses: (iface.ips ?? []).map((address, ipIdx) => ({

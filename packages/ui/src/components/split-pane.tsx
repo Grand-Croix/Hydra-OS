@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { cn } from './utils';
 
-export type SplitPaneStackBreakpoint = 'sm' | 'md' | 'lg' | 'xl';
+export type SplitPaneStackBreakpoint = 'sm' | 'md' | 'lg' | 'xl' | '@4xl';
 
 export interface SplitPaneProps {
   primary: ReactNode;
@@ -17,7 +17,8 @@ export interface SplitPaneProps {
   defaultPrimaryWidth?: number;
   minPrimaryWidth?: number;
   maxPrimaryWidth?: number;
-  /** Below this breakpoint the panes stack and the handle is hidden. */
+  /** Below this breakpoint the panes stack and the handle is hidden.
+   * A value that starts with `@` is a container query, so it needs a `@container` ancestor. */
   stackBelow?: SplitPaneStackBreakpoint;
   onPrimaryWidthChange?: (width: number) => void;
   handleLabel?: string;
@@ -47,6 +48,12 @@ const STACK_CLASSES: Record<SplitPaneStackBreakpoint, { root: string; primary: s
     root: 'xl:flex-row xl:gap-0',
     primary: 'xl:w-(--split-pane-primary-width) xl:shrink-0',
     handle: 'xl:block',
+  },
+  // container entry: the caller's @container decides, so a narrow sheet stacks on a wide screen
+  '@4xl': {
+    root: '@4xl:flex-row @4xl:gap-0',
+    primary: '@4xl:w-(--split-pane-primary-width) @4xl:shrink-0',
+    handle: '@4xl:block',
   },
 };
 

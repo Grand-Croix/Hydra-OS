@@ -92,14 +92,15 @@ describe('WebhookService', () => {
   });
 
   describe('findOne', () => {
-    it('should return a webhook when found', async () => {
+    it('should return a webhook when found in the organization', async () => {
       mockWebhookRepo.findFirst.mockResolvedValue(mockWebhook);
 
-      const result = await service.findOne(mockWebhook.id);
+      const result = await service.findOne(mockWebhook.id, mockWebhook.organizationId);
 
       expect(result).toEqual(mockWebhook);
       expect(mockWebhookRepo.findFirst).toHaveBeenCalledWith({
         id: mockWebhook.id,
+        organizationId: mockWebhook.organizationId,
         deletedAt: null,
       });
     });
@@ -107,7 +108,7 @@ describe('WebhookService', () => {
     it('should throw NotFoundException when webhook not found', async () => {
       mockWebhookRepo.findFirst.mockResolvedValue(null);
 
-      await expect(service.findOne(mockWebhook.id)).rejects.toThrow(NotFoundException);
+      await expect(service.findOne(mockWebhook.id, mockWebhook.organizationId)).rejects.toThrow(NotFoundException);
     });
   });
 

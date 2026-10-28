@@ -6,6 +6,7 @@ import {
   ServerFilterOptionsQuerySchema,
   ServerSchema,
   ServersQuerySchema,
+  UpdateServerInfoRequestSchema,
 } from '../baremetal';
 
 const VALID_CREATE = {
@@ -92,16 +93,16 @@ describe('ServerFilterOptionsQuerySchema role enum', () => {
   });
 
   it('accepts a valid role case-insensitively', () => {
-    const result = ServerFilterOptionsQuerySchema.safeParse({ role: 'baremetal' });
+    const result = ServerFilterOptionsQuerySchema.safeParse({ role: 'server' });
     expect(result.success).toBe(true);
-    expect(result.success && result.data.role).toBe('Baremetal');
+    expect(result.success && result.data.role).toBe('Server');
   });
 });
 
 const VALID_SERVER = {
   id: 'dev-1',
   name: 'srv-1',
-  role: 'Baremetal',
+  role: 'Server',
   zoneName: 'zone-1',
   zoneId: null,
   status: { value: 'active', label: 'Active' },
@@ -113,6 +114,9 @@ const VALID_SERVER = {
     interruptiblePrice: { perMonth: {}, perWeek: {}, perHour: {} },
   },
   networking: {},
+  primaryIp4: null,
+  primaryIp6: null,
+  oobIp: null,
   interfaces: [],
   specs: { cpu: {}, gpu: {}, memory: {}, storage: {} },
   tenant: { name: 'Acme', slug: 'acme', id: 'org-1' },
@@ -122,7 +126,27 @@ const VALID_SERVER = {
   defaultDiskLayouts: [],
   isHealthy: null,
   deletedAt: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-02T00:00:00.000Z',
 };
+
+describe('UpdateServerInfoRequestSchema live OS', () => {
+  it('accepts a live OS slug', () => {
+    expect(UpdateServerInfoRequestSchema.safeParse({ liveOs: 'brokkr-live-light' }).success).toBe(true);
+  });
+
+  it('accepts null to clear the server live OS', () => {
+    expect(UpdateServerInfoRequestSchema.safeParse({ liveOs: null }).success).toBe(true);
+  });
+
+  it('accepts a body without a live OS', () => {
+    expect(UpdateServerInfoRequestSchema.safeParse({}).success).toBe(true);
+  });
+
+  it('rejects a slug outside the live OS set', () => {
+    expect(UpdateServerInfoRequestSchema.safeParse({ liveOs: 'ubuntu-rescue-os' }).success).toBe(false);
+  });
+});
 
 describe('ServerSchema', () => {
   it('accepts a well-formed server with an empty interfaces array', () => {

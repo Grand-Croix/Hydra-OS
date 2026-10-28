@@ -79,12 +79,13 @@ At provision time, Brokkr writes one `DeploymentLayer` row per selected layer, r
 
 ## System layers
 
-The platform seeds three layers itself rather than from the build manifest:
+The platform seeds two layers itself rather than from the build manifest:
 
 | Slug               | Kind   | Purpose                                                                                                                                                                                 |
 | ------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `brokkr-discovery` | `LIVE` | Internal discovery OS, [network-booted](/network/network-boot) during provisioning and deprovisioning to [inventory hardware](/infrastructure/inventory-and-discovery) and apply layers |
-| `ubuntu-rescue-os` | `LIVE` | Rescue OS for device recovery and maintenance; the default booted when rescue mode is activated (the customer API offers no OS choice)                                                  |
 | `ipxe-custom`      | `BASE` | Custom iPXE boot; chainloads a user-supplied iPXE script URL                                                                                                                            |
+
+Rescue mode boots the server's live OS (`brokkr-live` or `brokkr-live-light`, from the layer manifest) and adds the deployment's SSH keys to root's `authorized_keys`.
 
 While active, a `LIVE` layer boots instead of the installed OS. `LIVE` layers never appear in the base OS picker, which lists only `BASE` layers. The discovery OS is itself assembled from the same layer store it deploys from.

@@ -10,7 +10,11 @@ function makeTx(ifaceIds: string[]) {
       findMany: vi.fn(async () => ifaceIds.map((id) => ({ id }))),
       updateMany: vi.fn(async () => ({ count: ifaceIds.length })),
     },
-    ipAddress: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    ipAddress: {
+      findMany: vi.fn(async () => [{ id: 'ip-1' }]),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    },
+    $queryRaw: vi.fn(async () => []),
   };
 }
 

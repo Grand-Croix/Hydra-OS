@@ -32,6 +32,7 @@ import {
   START_LINKED_PROVISION_JOB,
   interruptibleEvictionRequiresApproval,
   type ScheduledJobData,
+  type SystemJobPayload,
   type SystemJobType,
 } from '@repo/lifecycle';
 import { provisionContractTypeWriteRejection } from '@repo/utils';
@@ -145,14 +146,20 @@ interface RunParams {
   prepare?: (jobId: string) => Promise<PrepareResult>;
   gate?: (jobId: string, override: boolean) => Promise<void>;
   gateOverride?: boolean;
+  /** Runs after prepare; a reason parks the job in DEFERRED until whoever is waited on resumes it. */
+  hold?: (jobId: string, prep: PrepareResult) => Promise<string | null>;
   dispatch: (jobId: string, prep: PrepareResult) => Promise<void>;
 }
+
+type DeferralCause = BrokkrEventMap['lifecycle.deferred']['cause'];
+
+type ProceedOutcome = { outcome: 'dispatched' } | { outcome: 'deferred'; reason: string; cause: DeferralCause };
 
 export type SystemJobSource = 'manual' | 'cron' | 'phone-home' | 'discovery';
 
 interface RunSystemParams {
   jobType: SystemJobType;
-  deviceId: string;
+  deviceId: string | null;
   zoneId: string;
   source: SystemJobSource;
   dispatch: (jobId: string) => Promise<void>;
@@ -289,9 +296,12 @@ export class LifecycleService {
           }),
           { override },
         ),
+      hold: async (_jobId, prep) => {
+        const deploymentId = this.requireDeploymentId(prep.deploymentId, 'provision hold');
+        return (await this.clusterNetwork.attach(deploymentId, input.deviceId)).pendingReason;
+      },
       dispatch: async (jobId, prep) => {
         const deploymentId = this.requireDeploymentId(prep.deploymentId, 'provision dispatch');
-        await this.clusterNetwork.attach(deploymentId, input.deviceId);
         try {
           await this.provisionOperation.publish(input, deploymentId, ctx.pubkeys, jobId);
         } catch (error) {
@@ -724,6 +734,20 @@ export class LifecycleService {
       return;
     }
 
+    let deferralCause: DeferralCause = 'gate';
+    if (deferredReason === undefined) {
+      try {
+        const { pendingReason } = await this.clusterNetwork.attach(deploymentId, request.deviceId);
+        if (pendingReason !== null) {
+          deferredReason = pendingReason;
+          deferralCause = 'fabric';
+        }
+      } catch (error) {
+        await this.failLinkedProvision(job, payload.interruptibleClaimId, error, reservationId);
+        return;
+      }
+    }
+
     if (deferredReason !== undefined) {
       if (
         await LifecycleJobRecord.claimTransition(linkedJobId, LifecycleJobPhase.AUTHORIZING, LifecycleJobPhase.DEFERRED)
@@ -738,9 +762,11 @@ export class LifecycleService {
           source: request.source,
           performedBy: request.userId,
           reason: deferredReason,
+          cause: deferralCause,
         });
       } else {
         this.logger.warn(`startLinkedProvision: job ${linkedJobId} left AUTHORIZING concurrently — skipping defer`);
+        if (deferralCause === 'fabric') await this.clusterNetwork.detach(deploymentId, request.deviceId);
       }
       return;
     }
@@ -757,14 +783,9 @@ export class LifecycleService {
     }
     job.dispatch();
     try {
-      await this.clusterNetwork.attach(deploymentId, request.deviceId);
-      try {
-        await this.provisionOperation.publish(request, deploymentId, ctx.pubkeys, linkedJobId);
-      } catch (error) {
-        await this.clusterNetwork.detach(deploymentId, request.deviceId);
-        throw error;
-      }
+      await this.provisionOperation.publish(request, deploymentId, ctx.pubkeys, linkedJobId);
     } catch (error) {
+      await this.clusterNetwork.detach(deploymentId, request.deviceId);
       await this.failLinkedProvision(job, payload.interruptibleClaimId, error, reservationId);
       return;
     }
@@ -856,6 +877,53 @@ export class LifecycleService {
     }
     job.authorize();
 
+    let pendingReason: string | null;
+    try {
+      ({ pendingReason } = await this.clusterNetwork.attach(deploymentId, request.deviceId));
+    } catch (error) {
+      const message = getErrorMessage(error);
+      if (
+        await LifecycleJobRecord.claimTransition(
+          jobId,
+          LifecycleJobPhase.AUTHORIZING,
+          LifecycleJobPhase.ABORTED,
+          message,
+        )
+      ) {
+        job.abort(message);
+        this.emitRequestFailure(job);
+        await this.endReservationForDeployment(deploymentId);
+        if (claimId) await this.releaseInterruptibleClaim(claimId);
+      } else {
+        this.logger.warn(`resumeDeferred: job ${jobId} resolved concurrently — dropping attach failure: ${message}`);
+      }
+      throw error;
+    }
+    if (pendingReason !== null) {
+      if (
+        !(await LifecycleJobRecord.claimTransition(jobId, LifecycleJobPhase.AUTHORIZING, LifecycleJobPhase.DEFERRED))
+      ) {
+        this.logger.warn(
+          `resumeDeferred: job ${jobId} resolved concurrently — releasing the fabric instead of holding`,
+        );
+        await this.clusterNetwork.detach(deploymentId, request.deviceId);
+        return false;
+      }
+      job.defer();
+      this.eventBus.emit('lifecycle.deferred', {
+        jobId,
+        jobType: JobType.Provision,
+        deviceId,
+        deploymentId,
+        organizationId,
+        source: job.data.source,
+        performedBy,
+        reason: pendingReason,
+        cause: 'fabric',
+      });
+      return false;
+    }
+
     // A crash between the two claims strands the job in AUTHORIZING; the stuck-sweep reaps it — no in-process rollback needed.
     if (
       !(await LifecycleJobRecord.claimTransition(jobId, LifecycleJobPhase.AUTHORIZING, LifecycleJobPhase.DISPATCHED))
@@ -865,14 +933,9 @@ export class LifecycleService {
     }
     job.dispatch();
     try {
-      await this.clusterNetwork.attach(deploymentId, request.deviceId);
-      try {
-        await this.provisionOperation.publish(request, deploymentId, ctx.pubkeys, jobId);
-      } catch (error) {
-        await this.clusterNetwork.detach(deploymentId, request.deviceId);
-        throw error;
-      }
+      await this.provisionOperation.publish(request, deploymentId, ctx.pubkeys, jobId);
     } catch (error) {
+      await this.clusterNetwork.detach(deploymentId, request.deviceId);
       job.fail(getErrorMessage(error));
       await job.save();
       this.emitRequestFailure(job);
@@ -1199,6 +1262,7 @@ export class LifecycleService {
 
   /** A system job has no actor, deployment or gate — nothing to bill, defer or emit; the row exists so inbound results correlate and the timeline is queryable. */
   async runSystem(params: RunSystemParams): Promise<LifecycleJobRecord> {
+    const payload: SystemJobPayload = { source: params.source, zoneId: params.zoneId };
     const job: LifecycleJobRecord = LifecycleJobRecord.build({
       jobType: params.jobType,
       phase: LifecycleJobPhase.REQUESTED,
@@ -1207,7 +1271,7 @@ export class LifecycleService {
       organizationId: null,
       performedBy: null,
       source: RequestSource.SYSTEM,
-      payload: { source: params.source, zoneId: params.zoneId },
+      payload,
     });
     await job.save();
     await this.proceed(job, { dispatch: params.dispatch });
@@ -1229,12 +1293,14 @@ export class LifecycleService {
 
     let prep: PrepareResult = {};
     let dispatchEntered = false;
-    let result: { outcome: 'dispatched' } | { outcome: 'deferred'; reason: string };
+    let result: ProceedOutcome;
     const prepare = params.prepare;
     const gate = params.gate;
+    const hold = params.hold;
     try {
       result = await this.proceed(job, {
         gate: gate ? (jobId) => gate(jobId, params.gateOverride ?? false) : undefined,
+        hold: hold ? (jobId) => hold(jobId, prep) : undefined,
         prepare: prepare
           ? async () => {
               prep = await prepare(job.data.id);
@@ -1282,6 +1348,7 @@ export class LifecycleService {
         source: params.source,
         performedBy: params.performedBy,
         reason: result.reason,
+        cause: result.cause,
       });
       return job;
     }
@@ -1327,9 +1394,10 @@ export class LifecycleService {
     ops: {
       gate?: (jobId: string) => Promise<void>;
       prepare?: () => Promise<void>;
+      hold?: (jobId: string) => Promise<string | null>;
       dispatch: (jobId: string) => Promise<void>;
     },
-  ): Promise<{ outcome: 'dispatched' } | { outcome: 'deferred'; reason: string }> {
+  ): Promise<ProceedOutcome> {
     job.authorize();
     await job.save();
 
@@ -1372,7 +1440,23 @@ export class LifecycleService {
     if (deferredReason !== undefined) {
       job.defer();
       await job.save();
-      return { outcome: 'deferred', reason: deferredReason };
+      return { outcome: 'deferred', reason: deferredReason, cause: 'gate' };
+    }
+
+    if (ops.hold) {
+      let holdReason: string | null;
+      try {
+        holdReason = await ops.hold(job.data.id);
+      } catch (error) {
+        job.abort(getErrorMessage(error));
+        await job.save();
+        throw error;
+      }
+      if (holdReason !== null) {
+        job.defer();
+        await job.save();
+        return { outcome: 'deferred', reason: holdReason, cause: 'fabric' };
+      }
     }
 
     job.dispatch();

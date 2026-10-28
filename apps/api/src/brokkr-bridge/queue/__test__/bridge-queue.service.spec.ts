@@ -1,11 +1,14 @@
+import { ZoneNotEnrolledError } from 'src/common/errors/zone-not-enrolled.error';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BridgeQueueService } from '../bridge-queue.service';
+
+const SEALED_ENVELOPE = { envelope_v: 1, aad: {}, eph_pub: '', ciphertext: '', tag: '' };
 
 function makeService() {
   const redisConfig = { host: 'localhost', port: 6379 };
   const sealedEnvelope = {
-    isZoneEnrolled: vi.fn().mockResolvedValue(false),
-    sealHubToBridge: vi.fn().mockResolvedValue({ envelope_v: 1, aad: {}, eph_pub: '', ciphertext: '', tag: '' }),
+    isZoneEnrolled: vi.fn().mockResolvedValue(true),
+    sealHubToBridge: vi.fn().mockResolvedValue(SEALED_ENVELOPE),
   };
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn() };
   const jobLogWriter = { write: vi.fn() };
@@ -59,8 +62,8 @@ describe('BridgeQueueService.enqueueSagaJob idempotency', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
-  it('idempotent: returns an existing waiting job without remove + re-add', async () => {
-    const existing = makeExistingJob('waiting');
+  it('idempotent: returns an existing sealed waiting job without remove + re-add', async () => {
+    const existing = makeExistingJob('waiting', SEALED_ENVELOPE);
     getJob.mockResolvedValue(existing);
 
     const result = await enqueue({ idempotent: true });
@@ -109,6 +112,25 @@ describe('BridgeQueueService.enqueueSagaJob idempotency', () => {
     expect(add).toHaveBeenCalled();
   });
 
+  it('throws ZoneNotEnrolledError for an unenrolled zone — never enqueues plaintext', async () => {
+    getJob.mockResolvedValue(undefined);
+    sealedEnvelope.isZoneEnrolled.mockResolvedValue(false);
+
+    await expect(enqueue()).rejects.toBeInstanceOf(ZoneNotEnrolledError);
+    expect(sealedEnvelope.sealHubToBridge).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('does NOT remove the existing job when the zone is unenrolled', async () => {
+    const existing = makeExistingJob('failed');
+    getJob.mockResolvedValue(existing);
+    sealedEnvelope.isZoneEnrolled.mockResolvedValue(false);
+
+    await expect(enqueue()).rejects.toBeInstanceOf(ZoneNotEnrolledError);
+    expect(existing.remove).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+  });
+
   it('FAILS CLOSED for an enrolled zone when sealing throws (e.g. dormant hub key) — never enqueues plaintext', async () => {
     getJob.mockResolvedValue(undefined);
     sealedEnvelope.isZoneEnrolled.mockResolvedValue(true);
@@ -129,10 +151,9 @@ describe('BridgeQueueService.enqueueSagaJob idempotency', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
-  it('idempotent: re-seals a not-yet-started job whose format went stale (plaintext, zone now sealed)', async () => {
+  it('idempotent: re-seals a not-yet-started plaintext job (plaintext is always stale under sealed-only transport)', async () => {
     const existing = makeExistingJob('waiting', { plan_id: 'plan-1', saga_name: 'deprovision' });
     getJob.mockResolvedValue(existing);
-    sealedEnvelope.isZoneEnrolled.mockResolvedValue(true);
 
     await enqueue({ idempotent: true });
 
@@ -140,10 +161,19 @@ describe('BridgeQueueService.enqueueSagaJob idempotency', () => {
     expect(add).toHaveBeenCalled();
   });
 
+  it('idempotent: refuses to re-seal a stale plaintext job for an unenrolled zone — throws and keeps the job', async () => {
+    const existing = makeExistingJob('waiting', { plan_id: 'plan-1', saga_name: 'deprovision' });
+    getJob.mockResolvedValue(existing);
+    sealedEnvelope.isZoneEnrolled.mockResolvedValue(false);
+
+    await expect(enqueue({ idempotent: true })).rejects.toBeInstanceOf(ZoneNotEnrolledError);
+    expect(existing.remove).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+  });
+
   it('idempotent: leaves a COMPLETED job untouched even when format is stale (no duplicate work)', async () => {
     const existing = makeExistingJob('completed', { plan_id: 'plan-1', saga_name: 'deprovision' });
     getJob.mockResolvedValue(existing);
-    sealedEnvelope.isZoneEnrolled.mockResolvedValue(true);
 
     const result = await enqueue({ idempotent: true });
 
@@ -152,10 +182,9 @@ describe('BridgeQueueService.enqueueSagaJob idempotency', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
-  it('idempotent: keeps a waiting job whose format already matches (sealed, zone sealed)', async () => {
-    const existing = makeExistingJob('waiting', { envelope_v: 1, aad: {}, eph_pub: '', ciphertext: '', tag: '' });
+  it('idempotent: keeps a waiting job whose format already matches (sealed)', async () => {
+    const existing = makeExistingJob('waiting', SEALED_ENVELOPE);
     getJob.mockResolvedValue(existing);
-    sealedEnvelope.isZoneEnrolled.mockResolvedValue(true);
 
     const result = await enqueue({ idempotent: true });
 
@@ -220,7 +249,7 @@ describe('BridgeQueueService.enqueueSagaJobOrCoalesce', () => {
   });
 
   it('reports coalesced when an idempotent enqueue returns the existing job', async () => {
-    const existing = makeExistingJob('waiting');
+    const existing = makeExistingJob('waiting', SEALED_ENVELOPE);
     getJob.mockResolvedValue(existing);
 
     const result = await enqueue({ idempotent: true });

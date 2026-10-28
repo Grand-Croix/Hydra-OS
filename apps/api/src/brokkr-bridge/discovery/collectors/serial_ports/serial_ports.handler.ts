@@ -11,7 +11,9 @@ export class SerialPortsHandler implements CollectorHandler<SerialPortsInput> {
     const sol = input.bmc_sol_hardware;
     const rec = input.hardware_recommendations;
     const resolved = input.resolved;
+    const availablePorts = Object.keys(input.ports ?? {});
 
+    // the recommendation and port fields are omitted, not nulled: a probe that saw none must not overwrite what a seed or an earlier probe recorded
     const solConfig: DeviceSolConfigUpsert = {
       solCapable: sol.sol_capable ?? null,
       solEnabled: sol.sol_enabled ?? null,
@@ -19,13 +21,13 @@ export class SerialPortsHandler implements CollectorHandler<SerialPortsInput> {
       baudRate: sol.hardware_baud_rate ?? rec.recommended_baud ?? null,
       port: sol.hardware_port ?? null,
       encryptionCapable: sol.encryption_capable ?? null,
-      optimalPort: rec.optimal_port ?? null,
-      bmcChannelMapping: rec.bmc_channel_mapping ?? null,
+      ...(rec.optimal_port !== undefined ? { optimalPort: rec.optimal_port } : {}),
+      ...(rec.bmc_channel_mapping !== undefined ? { bmcChannelMapping: rec.bmc_channel_mapping } : {}),
       resolvedPort: resolved?.port ?? null,
       resolvedBaud: resolved?.baud ?? null,
       resolvedSource: resolved?.source ?? null,
       resolvedConfirmed: resolved?.confirmed ?? null,
-      availablePorts: input.ports ? Object.keys(input.ports) : [],
+      ...(availablePorts.length > 0 ? { availablePorts } : {}),
     };
 
     return { upserts: { solConfig } };

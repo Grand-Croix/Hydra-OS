@@ -112,7 +112,7 @@ def _fake_hubdb(devices):
 
 
 def test_node_device_ids_joins_bm_nodes_by_bmc_ip(monkeypatch):
-    devices = [SimDevice(id="dev-1", name="bm-1", zone_id="z", ipmi_ip="10.0.0.20", primary_ip=None)]
+    devices = [SimDevice(id="dev-1", name="bm-1", zone_id="z", ipmi_ip="10.0.0.20")]
     monkeypatch.setattr(fleetmod, "HubDB", _fake_hubdb(devices))
     out = fleetmod._node_device_ids(_bm({"baremetal": {**VALID_BM["baremetal"], "nodes": [dict(BM_NODE)]}}))
     assert out == {"bm-1": "dev-1"}

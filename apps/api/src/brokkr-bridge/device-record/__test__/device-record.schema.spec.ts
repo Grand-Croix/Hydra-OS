@@ -8,6 +8,8 @@ const baseRecord = {
   role: 'discovered-hosts',
   installed_os: 'ubuntu-noble',
   rescue_os: null,
+  live_os: 'brokkr-live',
+  live_os_source: 'zone',
   platform_tags: ['layered'],
   device_type: 'dell-r740',
   netplan: null,
@@ -66,6 +68,11 @@ describe('DeviceRecordSchema', () => {
   it('rejects an unknown field (strict)', () => {
     const result = DeviceRecordSchema.safeParse({ ...baseRecord, unknown_field: 'x' });
     expect(result.success).toBe(false);
+  });
+
+  it('rejects a record without live_os', () => {
+    const { live_os: _omit, ...withoutLiveOs } = baseRecord;
+    expect(DeviceRecordSchema.safeParse(withoutLiveOs).success).toBe(false);
   });
 
   it('rejects a non-string id', () => {

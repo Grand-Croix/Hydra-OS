@@ -25,3 +25,8 @@ export function formatColumnHeader(key: string): string {
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
+
+/** Distinct `name`s of option rows, in first-seen order; feeds enum filter pills. */
+export function uniqueNames(rows: Array<{ name: string }> | undefined): string[] {
+  return [...new Set(rows?.map((row) => row.name))];
+}

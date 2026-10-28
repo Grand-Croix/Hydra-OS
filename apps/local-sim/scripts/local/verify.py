@@ -165,7 +165,9 @@ def collect_live_state(manifest: AppliedManifest) -> LiveState:
 # ===== pure classifier =====
 
 
-def _classify_node(name: str, bmc_ip: str, ls: NodeLiveState | None, host_os: HostOS) -> list[VerifyFinding]:
+def _classify_node(
+    name: str, bmc_ip: str, ls: NodeLiveState | None, host_os: HostOS, seeded_in_hub: bool
+) -> list[VerifyFinding]:
     if ls is None:
         return []
     # An undefined domain was never instantiated — apply's job, not a daemon repair; the per-node
@@ -180,7 +182,9 @@ def _classify_node(name: str, bmc_ip: str, ls: NodeLiveState | None, host_os: Ho
             )
         ]
     out: list[VerifyFinding] = []
-    if ls.domstate != "running":
+    # shut off is the healthy state of a seed: none node (the hub powers it on), so no finding and no heal
+    dormant_off = not seeded_in_hub and ls.domstate == "shut off"
+    if ls.domstate != "running" and not dormant_off:
         out.append(
             VerifyFinding(
                 node=name,
@@ -276,7 +280,7 @@ def build_verify_report(
         live = live or LiveState()
         live_by_name = {n.name: n for n in live.nodes}
         for an in manifest.nodes:
-            node_findings = _classify_node(an.name, an.bmc_ip, live_by_name.get(an.name), host_os)
+            node_findings = _classify_node(an.name, an.bmc_ip, live_by_name.get(an.name), host_os, an.seeded_in_hub)
             if node_findings:
                 findings.extend(node_findings)
             else:

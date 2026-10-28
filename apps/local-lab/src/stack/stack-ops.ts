@@ -228,7 +228,18 @@ export const STACK_OPS: StackOpDef[] = [
     label: 'Add commissioning nodes (+2)',
     task: 'append 2 commissioning nodes → apply (seed + boot)',
     description:
-      'Add 2 commissioning-candidate VMs (role=NULL, IPMI-only/DHCP — no seeded OS or server row) to the fleet and apply incrementally: the existing VMs are untouched; the 2 new ones are seeded as discoverable devices and powered on so you can exercise commissioning. Idempotent — a no-op once 2 already exist. Needs the control plane running.',
+      'Add 2 commissioning-candidate VMs (role=NULL, IPMI-only/DHCP — no seeded OS or server row) to the fleet and apply incrementally: the existing VMs are untouched; the 2 new ones are seeded as commissioning devices in the hub and powered on so you can exercise commissioning. The nodes PXE-boot at once and the bridge starts a hardware collection for each on its own, so they never need a scan or an enrich. Idempotent — a no-op once 2 already exist. Needs the control plane running.',
+    section: 'fleet',
+    group: 'bringup',
+    destructive: false,
+    needsSudo: true,
+  },
+  {
+    id: 'fleet-add-discoverable',
+    label: 'Add discoverable nodes (+2)',
+    task: 'append 2 unseeded nodes → apply (define, powered off)',
+    description:
+      'Add 2 VMs the hub knows nothing about (seed: none — no Device row of any kind) to the fleet and apply incrementally: the existing VMs are untouched; the 2 new ones get their libvirt domain and BMC simulators but stay powered off, so the only way to find them is a scan of the BMC subnet, and enrich is what boots one. Idempotent — a no-op once 2 already exist. Needs the control plane running.',
     section: 'fleet',
     group: 'bringup',
     destructive: false,

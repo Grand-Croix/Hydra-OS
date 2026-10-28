@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { AgentServicerDeps } from '../agent.servicer.types';
 import {
   DeviceAuthInterceptor,
+  type AgentServicerDeps,
   type AuthContextBinder,
   type AuthInterceptorLogger,
   type TokenVerifierPort,
-} from '../auth.interceptor';
+} from '@repo/agent-channel-server';
 import { GatewayModule } from '../gateway.module';
 
 function buildAuthInterceptorDeps(): {

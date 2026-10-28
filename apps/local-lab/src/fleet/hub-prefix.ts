@@ -1,14 +1,34 @@
 import { insertParamsIntoPath } from '@ts-rest/core';
 import { z } from 'zod';
 
-import { contract, IpamPrefixSchema } from '@repo/api-client';
+import { contract, createPaginatedResponseSchema, IpamPrefixSchema } from '@repo/api-client';
 import { intToIpv4, ipInCidr, networkBase, parseCidr } from '@repo/utils';
 
 export const PREFIXES_PATH = contract.listPrefixes.path;
 
 export const HubPrefixSchema = IpamPrefixSchema.pick({ id: true, prefix: true, role: true, zoneId: true });
 export type HubPrefix = z.infer<typeof HubPrefixSchema>;
-export const HubPrefixListSchema = z.array(HubPrefixSchema);
+export const HubPrefixPageSchema = createPaginatedResponseSchema(HubPrefixSchema);
+
+export const prefixListPagePath = (page: number): string => `${PREFIXES_PATH}?page=${page}&pageSize=100`;
+
+export const containingPrefixesPath = (ip: string): string => `${PREFIXES_PATH}?contains=${ip}&pageSize=100`;
+
+type HubPageAnswer = { code: number; body: unknown } | { error: string };
+
+/** Walks every page of the hub prefix list; on failure returns the answer that broke the walk. */
+export async function readAllHubPrefixes<A extends HubPageAnswer>(
+  get: (path: string) => Promise<A>,
+): Promise<{ prefixes: HubPrefix[] } | { failed: A }> {
+  const prefixes: HubPrefix[] = [];
+  for (let page = 1; ; page++) {
+    const answer = await get(prefixListPagePath(page));
+    const parsed = 'code' in answer && answer.code === 200 ? HubPrefixPageSchema.safeParse(answer.body) : null;
+    if (!parsed?.success) return { failed: answer };
+    prefixes.push(...parsed.data.data);
+    if (page >= parsed.data.meta.totalPages) return { prefixes };
+  }
+}
 
 export const prefixPath = (prefixId: string): string =>
   insertParamsIntoPath({ path: contract.updatePrefix.path, params: { id: prefixId } });

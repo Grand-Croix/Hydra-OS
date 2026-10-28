@@ -13,6 +13,7 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { tsr } from '~/lib/api';
+import { ProviderNetworkOverview } from './-overview';
 
 export const Route = createFileRoute('/_app/circuits/provider-networks/$networkId/delete')({
   staticData: { breadcrumb: 'Delete' },
@@ -20,6 +21,15 @@ export const Route = createFileRoute('/_app/circuits/provider-networks/$networkI
 });
 
 function DeleteProviderNetworkRoute() {
+  return (
+    <>
+      <ProviderNetworkOverview />
+      <DeleteProviderNetworkDialog />
+    </>
+  );
+}
+
+function DeleteProviderNetworkDialog() {
   const { networkId } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();

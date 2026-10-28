@@ -44,20 +44,6 @@ export function defaultDhcpRuntimeConfig(): DhcpRuntimeConfig {
   };
 }
 
-export function assertIpv4(name: string, value: string): string {
-  const m = IPV4_RE.exec(value);
-  if (
-    !m ||
-    m.slice(1).some((octet) => {
-      const n = Number.parseInt(octet, 10);
-      return n > 255 || String(n) !== octet;
-    })
-  ) {
-    throw new Error(`Invalid ${name} environment variable: ${JSON.stringify(value)} (must be a dotted-quad IPv4)`);
-  }
-  return value;
-}
-
 // the lease/pool arithmetic downstream is total over `number`; a malformed address is a bug
 // upstream, so fail loudly here rather than silently anchoring a subnet on 0.0.0.0.
 export function ipToInt(ip: string): number {

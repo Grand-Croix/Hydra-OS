@@ -1,6 +1,6 @@
 ---
 title: 'Docker Compose'
-description: 'Production bring-up from deploy/self-hosted/: the hub unit with TLS and real authentication, then a registration-token-enrolled Bridge in each zone.'
+description: 'Production bring-up with Docker Compose: the hub unit with TLS and real authentication, then a registration-token-enrolled Bridge in each zone.'
 section: self-host
 order: 3
 slug: self-host/docker-compose
@@ -8,12 +8,9 @@ slug: self-host/docker-compose
 
 import { BRAND_NAME } from '~/lib/branding';
 
-This page covers the production Compose stacks in `deploy/self-hosted/`. The production footprint is two Compose files: one hub unit on a central machine, and one bridge unit in each zone, next to the bare metal. Both come up with `docker compose up -d`. The stacks use real authentication and terminate TLS at the edge, and Bridges enroll with registration tokens. This is the same posture {BRAND_NAME} runs at scale. Check [system requirements](/self-host/system-requirements) first.
+The production footprint is two Compose units: one hub unit on a central machine, and one bridge unit in each zone, next to the bare metal. Both come up with `docker compose up -d`. The stacks use real authentication and terminate TLS at the edge, and Bridges enroll with registration tokens. This is the same posture {BRAND_NAME} runs at scale.
 
-<Warning>
-  `deploy/docker-compose/` is a different stack: the auth-bypassed sim stack that CI uses. Never expose it anywhere
-  untrusted.
-</Warning>
+This page is self-contained. Every file each unit needs — `compose.yaml`, `.env`, `nginx.conf` — is printed in full under [Complete example files](#complete-example-files); the walkthrough below assumes you save them from there. Check [system requirements](/self-host/system-requirements) first.
 
 The deploy order is fixed. Deploy the hub first. Create a zone and mint a registration token in the UI. Then deploy the Bridge. A Bridge reaches the hub only over the hub's Redis bus, plus one enrollment call to the hub API.
 
@@ -24,14 +21,14 @@ The deploy order is fixed. Deploy the hub first. Create a zone and mint a regist
 
 ## Deploy the hub
 
-You need the hub unit folder on the hub machine, a hub FQDN, and a TLS certificate for that FQDN. The hub app applies pending database migrations from its own image at every start.
+You need a hub FQDN, a TLS certificate for that FQDN, and a working directory on the hub machine holding the three hub files from [Complete example files](#complete-example-files): `compose.yaml`, `.env`, and `nginx.conf`. The hub app applies pending database migrations from its own image at every start.
 
 ```bash
-cd deploy/self-hosted/hub
-cp .env.example .env
+mkdir -p brokkr-hub/certs && cd brokkr-hub
+# save compose.yaml, .env, and nginx.conf here from "Complete example files" below
 ```
 
-Generate the secrets. The block from the top of `.env.example` is idempotent. It only fills values still set to `CHANGE_ME`:
+Generate the secrets. The block from the top of `.env` is idempotent. It only fills values still set to `CHANGE_ME`:
 
 ```bash
 sed -i "s|^PG_PASSWORD=CHANGE_ME.*|PG_PASSWORD=$(openssl rand -hex 16)|" .env
@@ -53,10 +50,18 @@ Then edit `.env` and set:
 - `PHONE_HOME_BASE_URL`: the address provisioned servers call home to. It must be reachable from your provisioning networks. This is usually the host's internal IP. The public FQDN would hairpin provisioning traffic out to the internet and back.
 - `BROKKR_ADMIN_PASSWORD`: the initial admin credential, covered under first boot below. Set it before first boot on any reachable deployment.
 
-Place `fullchain.pem` and `privkey.pem` for your FQDN in `certs/`. Then start and verify:
+### TLS: the `certs/` directory
+
+`certs/` is where you supply the hub's TLS certificate — there is nothing {BRAND_NAME}-specific in it. The nginx service mounts it read-only and terminates HTTPS for your FQDN with exactly two files:
+
+- `certs/fullchain.pem`: the certificate chain (leaf plus intermediates)
+- `certs/privkey.pem`: the matching private key
+
+Any issuance path works: Let's Encrypt (`certbot certonly --standalone` before first boot, or DNS-01), a corporate CA, or a self-signed pair for an isolated lab. `BASE_URL` in `.env` must match the certificate's name, because browsers and auth callbacks go through it. Renewals are just new files: replace both PEMs and `docker compose restart nginx`.
+
+With the certificate in place, start and verify:
 
 ```bash
-mkdir -p certs   # fullchain.pem + privkey.pem
 docker compose up -d
 docker compose logs -f brokkr-hub   # look for: Hub crypto loaded; hub_pub=<hex>
 ```
@@ -84,12 +89,18 @@ In the hub UI, create a zone for the location the Bridge will serve, then mint a
 The Bridge machine sits in the zone, attached to both the BMC network and the provisioning network servers boot on. It needs network reachability to the hub's Redis. The container uses host networking with `CAP_NET_ADMIN` because DHCP, TFTP, and the VRRP VIP must live on the host's real NICs.
 
 ```bash
-cd deploy/self-hosted/bridge
-cp .env.example .env
-mkdir -p keys && ssh-keygen -t ed25519 -N '' -f keys/id_ed25519
+mkdir -p brokkr-bridge/keys && cd brokkr-bridge
+# save compose.yaml and .env here from "Complete example files" below
+ssh-keygen -t ed25519 -N '' -f keys/id_ed25519
 docker compose up -d
 docker compose logs -f brokkr-bridge
 ```
+
+### SSH: the `keys/` directory
+
+`keys/` holds the Bridge's own SSH keypair, mounted read-only at `/opt/brokkr/keys` (the `SSH_KEY_PATH` and `BRIDGE_SSH_PRIVKEY_PATH` variables in the unit point at it). The Bridge bakes the public key into the discovery and rescue images it PXE-boots, so machines running those images accept SSH from the holder of the private key — that is how the Bridge (and an operator debugging a boot) reaches a machine in the discovery OS. These are not customer SSH keys, and they never reach a deployed customer OS.
+
+Generate the pair once with the `ssh-keygen` line above and back it up with the Bridge's `.env`. Without it the Bridge still runs — it logs `Bridge SSH public key not configured` — but neither the Bridge nor you can SSH into machines it boots.
 
 Set these in `.env` before starting:
 
@@ -170,7 +181,7 @@ Until step 3 completes, the zone's Bridges fail Redis AUTH, so rotate during a m
 
 ## Complete example files
 
-The files below are a complete working set from a single-zone lab: the hub on one LAN machine and one Bridge on a small fanless box next to the metal. Secrets and instance identifiers are placeholders; everything else is verbatim from the running deployment.
+The files below are a complete working set from a single-zone lab: the hub on one LAN machine and one Bridge on a small fanless box next to the metal. Save each block under the filename in its heading, inside the unit directory the walkthrough created. Secrets and instance identifiers are placeholders; everything else is verbatim from the running deployment.
 
 ### Hub: compose.yaml
 
@@ -179,10 +190,10 @@ The files below are a complete working set from a single-zone lab: the hub on on
 #
 # The control plane: Postgres + Redis + the hub app (which applies schema migrations at start),
 # fronted by nginx terminating TLS for your hub FQDN. Runs on ONE machine.
-# Bridges (see ../bridge/) run at each site and connect back to THIS machine's
-# Redis, so Redis is published beyond loopback. Keep it on a private network and scope zones with Redis ACL users.
+# Bridges run at each site and connect back to THIS machine's Redis, so Redis
+# is published beyond loopback. Keep it on a private network and scope zones with Redis ACL users.
 #
-#   cp .env.example .env        # follow the "generate secrets" block inside
+#   Save .env and nginx.conf alongside this file, then:
 #   mkdir -p certs              # fullchain.pem + privkey.pem for your FQDN
 #   docker compose up -d
 #
@@ -279,11 +290,11 @@ volumes:
 
 ```bash
 # Brokkr HUB environment: self-hosted production posture.
-# Copy to .env:  cp .env.example .env, then run the "generate secrets" block below.
+# Save as .env next to compose.yaml, then run the "generate secrets" block below.
 #
-# Unlike the sim/trial stack (deploy/docker-compose/), this posture runs with
-# REAL authentication and serves the web UI. Every CHANGE_ME must be replaced;
-# the app fails closed (or worse, runs guessable) if you ship them.
+# This posture runs with REAL authentication and serves the web UI. Every
+# CHANGE_ME must be replaced; the app fails closed (or worse, runs guessable)
+# if you ship them.
 #
 # ---- generate secrets (idempotent: only fills values still at CHANGE_ME) ----
 #   sed -i "s|^PG_PASSWORD=CHANGE_ME.*|PG_PASSWORD=$(openssl rand -hex 16)|" .env
@@ -416,7 +427,7 @@ http {
 # (IPMI/Redfish) and PXE-boots machines on the provisioning network, and pulls
 # its work from the HUB machine's Redis bus. One bridge deployment per zone.
 #
-#   cp .env.example .env        # follow the comments inside (zone id, token, keys)
+#   Save .env alongside this file (zone id, token, at-rest key), then:
 #   mkdir -p keys && ssh-keygen -t ed25519 -N '' -f keys/id_ed25519
 #   docker compose up -d
 #

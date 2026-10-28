@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 
-import { ConnectionRegistry } from '../agent/connection-registry/connection-registry.service.js';
-import { Dispatcher } from '../agent/dispatch/dispatcher.service.js';
+import { ConnectionRegistry, Dispatcher } from '@repo/agent-channel-server';
 import { ContextLogger } from '../logger/logger.service.js';
 
 import { CloudInitModule } from './cloud-init/cloud-init.module.js';

@@ -12,6 +12,8 @@ export default defineConfig({
     react(),
   ],
   test: {
+    // the heavier jsdom specs run in about 120 ms locally and past five seconds on a busy ci runner
+    testTimeout: 15_000,
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

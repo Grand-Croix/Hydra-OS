@@ -1,0 +1,109 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-27T21:26:26.547Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "tap",
+        "summary": "tap link \"Servers Available\"",
+        "target": {
+          "role": "link",
+          "name": "Servers Available"
+        }
+      },
+      {
+        "name": "tap",
+        "summary": "tap link \"B300 NVIDIA logo NVIDIA AI Acceleration…\"",
+        "target": {
+          "role": "link",
+          "name": "B300 NVIDIA logo NVIDIA AI Acceleration Advanced Architecture NVLink Switch System High-Performance Computing (HPC) Scalable Multi-Node Training FP8 Precision Efficient AI Infrastructure On demand Reserve Pre-order from $0.00 /hr"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/marketplace.e2e.ts::the%20server%20marketplace::signed%20in%2C%20Servers%20Available%20shows%20the%20same%20listings%20and%20offers%20a%20deploy%20action",
+      "targetId": "web",
+      "instructionDigest": "26678c13e5a10426e9d1d42861acd540aad4caa4b523e3bca06a62799d90a141",
+      "paramsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=0.990, confidence 0.980).",
+    "startPath": "/deployments",
+    "endPath": "/inventory/category/b300",
+    "endAnchors": [
+      {
+        "text": "▄▄▄▄▄▄ ▄▄▄▄▄▄ ▄▄▄▄ ▄▄ ▄▄▄ ▄▄ ▄▄▄ ▄▄▄▄▄▄"
+      },
+      {
+        "text": "██▀▀███▄ ██▀▀███▄ ▄██████▄ ██ ▄███▀ ██ ▄███▀ ██▀▀███▄"
+      },
+      {
+        "text": "██▄▄███▀ ██▄▄███▀ ███ ███ ██████ ██████ ██▄▄███▀"
+      },
+      {
+        "text": "██ ███▄ ██▀▀██▄ ███▄▄███ ██▀███▄ ██▀███▄ ██▀▀██▄"
+      },
+      {
+        "text": "███████▀ ██ ▀███ ▀████▀ ██ ▀███ ██ ▀███ ██ ▀███"
+      },
+      {
+        "text": "NVIDIA B300"
+      },
+      {
+        "text": "Rows per page"
+      },
+      {
+        "text": "NVIDIA B300 SXM6 AC"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "text": "View and manage your active GPU server deployments"
+      },
+      {
+        "role": "heading",
+        "name": "No deployments yet"
+      },
+      {
+        "text": "Build on the world's leading bare metal infrastructure with BoSS inventory."
+      },
+      {
+        "role": "link",
+        "name": "View Inventory"
+      },
+      {
+        "text": "0 calls"
+      },
+      {
+        "text": "No API calls captured"
+      },
+      {
+        "text": "Make an API call to see details"
+      },
+      {
+        "role": "button",
+        "name": "API"
+      }
+    ],
+    "endWaitMs": 10128,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "778751827c3b20fff97c5b1b98d645987abf8b1e23bcae457d289d77074deed5",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

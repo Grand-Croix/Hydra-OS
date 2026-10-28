@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { StepDeadline, StepWarning } from '../saga-framework/saga.types';
 
 import { isRecord } from '@repo/utils';
 
@@ -338,6 +339,8 @@ export class ResultsService {
     result?: Record<string, unknown> | null;
     error?: string | null;
     attempt?: number;
+    deadline?: StepDeadline | null;
+    warning?: StepWarning | null;
     metadata?: Record<string, unknown> | null;
   }): Promise<boolean> {
     const queue = await this.queueProvider.getResultsQueue();
@@ -361,6 +364,8 @@ export class ResultsService {
         result: args.result,
         error: args.error,
         attempt: args.attempt,
+        deadline: args.deadline,
+        warning: args.warning,
         metadata: args.metadata,
         timestamp: nowSeconds(),
       });

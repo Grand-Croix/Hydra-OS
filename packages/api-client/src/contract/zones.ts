@@ -12,6 +12,7 @@ import {
   ZoneContactSchema,
   ZoneDhcpPrefixSummarySchema,
   ZoneListItemSchema,
+  ZoneListQuerySchema,
   ZoneRedisCredentialSchema,
   ZoneSchema,
   ZoneVrrpPrefixSummarySchema,
@@ -25,13 +26,14 @@ export const zonesRoutes = c.router({
   getZones: {
     method: 'GET',
     path: '/zones',
-    query: PaginationQuerySchema,
+    query: ZoneListQuerySchema,
     responses: {
       ...authedErrorResponses,
       200: createPaginatedResponseSchema(ZoneListItemSchema),
     },
     summary: 'Get all zones for the current organization',
-    description: 'Returns a paginated list of zones belonging to the current organization.',
+    description:
+      'Returns a paginated list of zones belonging to the current organization, optionally filtered by region or colocation.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

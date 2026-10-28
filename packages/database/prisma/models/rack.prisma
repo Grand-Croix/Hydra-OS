@@ -5,14 +5,6 @@ enum RackStatus {
   DEPRECATED
 }
 
-enum RackRole {
-  COMPUTE
-  NETWORK
-  STORAGE
-  MIXED
-  POWER
-}
-
 enum RackFace {
   FRONT
   REAR
@@ -21,8 +13,9 @@ enum RackFace {
 model Rack {
   id           String     @id @default(uuid())
   name         String
+  // The number the DC floor uses for the rack (NetBox `facility_id`); names are long coordinates.
+  facilityId   String?
   status       RackStatus @default(ACTIVE)
-  role         RackRole?
   heightU      Int        @default(42)
   startingUnit Int        @default(1)
   description  String?
@@ -33,6 +26,8 @@ model Rack {
   zoneId         String
   organization   Organization? @relation(fields: [organizationId], references: [id])
   organizationId String?
+  role           DcimRackRole? @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  roleId         String?
 
   assignments DeviceRackAssignment[]
 
@@ -40,12 +35,15 @@ model Rack {
   updatedAt DateTime @updatedAt
 
   @@unique([zoneId, name])
+  @@unique([zoneId, facilityId])
   @@index([zoneId])
+  @@index([roleId])
 }
 
 model DeviceRackAssignment {
   id       String   @id @default(uuid())
-  position Decimal
+  // Null when the device sits in the rack without a unit; a CHECK forces null for 0U.
+  position Decimal?
   face     RackFace
   heightU  Int
 

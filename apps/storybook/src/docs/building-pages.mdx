@@ -1,0 +1,157 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta title="Guides/Building Pages" />
+
+# Building Pages
+
+The recipe every new page follows. Two runnable templates live under **Overview**:
+**Listing Page** (table + side panel) and **Inner Page** (detail with tabs). Copy the one that
+matches, rename the placeholders, and keep the structure.
+
+## Anatomy
+
+One `space-y-6` column, top to bottom:
+
+1. **`PageHeader`** (`@repo/ui/components/page-header`) sits directly on the page. Never wrap it
+   in a `Card`.
+   - `title` — the page or entity name. Detail pages wrap it in `TypewriterText`.
+   - `description` — listing pages only: one sentence explaining what the default view lists.
+   - `meta` — detail pages only: the copyable id (`ClickToCopyString`), status badges, then
+     `Key: value` facts. The header lays them out as one wrapping `text-sm` row.
+   - `tags` — detail pages of taggable entities only: the tag editor, on its own line under
+     `meta` (see Inner page → Tags).
+   - `actions` — buttons on the right. Primary first, then outline.
+   - `children` — the tab strip. Tabs live under the title row, not in a card.
+2. **Content.** Cards start here. Every data block below the header is a `Card`; nothing above
+   it is. `Alert` is the exception: it carries its own border and sits directly in the column.
+
+Spacing is fixed: `space-y-6` between header and content, `space-y-4` between stacked cards,
+`grid gap-4` for card rows.
+
+## Tabs
+
+- One tab strip per page, always inside `PageHeader`. **Never a second tab strip inside a tab.**
+  When a tab used to hold sub-tabs, each sub-tab becomes a card in the tab's `space-y-4` column,
+  in the old sub-tab order (see Inner Page → Related and Settings).
+- A tab body is a `space-y-4` column of cards. Nothing outside a card except `Alert`.
+
+## Titles and icons
+
+- The page title in `PageHeader` has no icon.
+- Every `CardTitle`, `DetailSection` title and other small heading has a lucide icon before the
+  text (`h-5 w-5` on card titles, `h-4 w-4` on the small fact cards, `h-3.5 w-3.5` in sheet
+  sections). Pick one icon per concept and reuse it across pages (map pin for address, truck for
+  shipping, dollar sign for pricing, trash for destructive).
+- No `h1`/`h2` and no back button inside a tab body; the header and tab strip already say where
+  you are.
+
+## Laying out cards
+
+- **Tables and large content** (config, logs, long lists): one card each, full width, stacked.
+- **Small things that fit side by side go side by side.** Facts, addresses and short forms
+  share a row: `grid gap-4 sm:grid-cols-2` for one-line cards, `grid gap-4 lg:grid-cols-2` for
+  short form cards. The grid collapses to one column on narrow screens. Stack a card alone only
+  when it needs the full width. Inside a half-width card, stack the fields (`space-y-4`).
+- **Forms fill their card.** No `max-w-*` caps on forms or fields inside a card; let the grid
+  decide the width.
+- **Forms**: one card per save unit. `CardTitle` + `CardDescription` explain the group, fields sit
+  in `grid gap-4 sm:grid-cols-2` in a full-width card or `space-y-4` in a half-width one, helper
+  text is the field `description`, toggles are a `Switch` + `Label` + one-sentence paragraph, the
+  submit button is right-aligned at the bottom.
+- **Destructive actions** get their own card, last in the column, with a `warning` `Alert` when
+  the action is blocked and a `destructive` button.
+
+## Listing page
+
+- Header with `description` and a two-tab strip when the list has views (All / Archived).
+- The table is the only card: `Card > CardContent(space-y-4) > TableToolbar + DataTable`.
+- **Search and filters share one row above the table.** `TableToolbar`
+  (`@repo/ui/components/table-toolbar`) puts the search box on the left and its children beside
+  it, in this order:
+  1. The search box. The placeholder names what it matches ("Search by name, ID, IP, GPU, or
+     zone..."), `searchLabel` names the list ("Search servers"), `searchableFields` fills the
+     info tooltip. `/` focuses it, `Esc` leaves it, the `X` clears it.
+  2. `FilterBuilder` (`@repo/ui/components/filter-builder`) fills the rest of the row. Each
+     active filter is one `Field operator Value` pill; click a part to change it, `x` removes it,
+     `Clear` removes all. Give it one `FilterFieldConfig` per filterable column: `enum` for a
+     fixed set (status, health) with `options`, `number` for counts and sizes, `string` for free
+     text, `date` for timestamps. Labels match the column header.
+  3. Page controls last, pushed right with `ml-auto`: `ColumnPicker`
+     (`@repo/ui/components/column-picker`, `ServerDataTable` adds it), then export.
+- Never add a second search box, a filter dropdown or a filter button somewhere else on the page.
+  Don't use `DataTable`'s own `searchableColumns`/`filters` on a listing page; the toolbar
+  replaces them.
+- Filters live in the URL: `?filters=field:op:value|field:op:value`
+  (`gpuCount:eq:2|gpuModel:neq:NVIDIA B200`). Changing a filter resets to page 1.
+- No UUID columns. Every foreign-key cell is a `LinkChip` (`@repo/ui/components/link-chip`) to the
+  target's detail page; the table already keeps row-click off links.
+- **Every main listing has a side panel.** Row click opens `EntityPanelSheet`
+  (`@repo/ui/components/entity-panel`, a right `Sheet` at `sm:max-w-[50vw]`; Escape closes, arrow
+  up/down step rows through `onStep`). Links and buttons inside a row keep working; the table
+  already stops row-click on them.
+- Panel body: `EntityPanelHeader` (kind icon, name, status badge), optional `EntityPanelCounts`
+  ("Interfaces 52 · Cables 48"), then `DetailSection` blocks of `SummaryRow`s
+  (`@repo/ui/components/detail-section`) with every foreign key as a `LinkChip`, then
+  `EntityPanelFooter`: Close · actions · "Open full page". The id belongs in the full page's
+  `MetadataCard`, not in the panel.
+- Blank slate keeps the header and replaces the table card with a centered card (icon, heading,
+  one sentence, primary button).
+
+## Inner page
+
+- Header with `meta` and actions; the tab strip as children.
+- Overview tab: facts in a `grid gap-4 sm:grid-cols-2` of small cards with a ghost Edit button in
+  the header, then full-width cards for tables and long content.
+- Detail rows are `SummaryRow`s; `null` renders the em dash. Every foreign key is a link chip
+  (`LinkChip`, `@repo/ui/components/link-chip`; the app wraps it as `EntityChip kind=...`), never
+  a bare id.
+- The last card is `MetadataCard` (`@repo/ui/components/metadata-card`): collapsed, holds the
+  record id, related ids not shown as chips, created and updated. UUIDs appear nowhere else.
+- Loading state: two `Skeleton` bars where the header goes, one `h-64` block where the body goes.
+
+### Tags
+
+Every detail page of a taggable entity edits its tags in the header, the same way on every page.
+
+- Pass the editor as `PageHeader`'s `tags` prop. It renders on its own line under `meta`, left
+  aligned with the id. Never put tags inside `meta`, a card, a `SummaryRow` or a tab body.
+- In an app route, pass the wired editor: `TagsEditor` (`~/components/tags-editor`) in `apps/web`,
+  `AdminTagsEditor` (`@/components/admin-tags-editor`) in `apps/admin-web`. Each one loads the
+  object's tags, checks the update permission and saves through the API. Mount it with
+  `key={objectId}`.
+- Both wrap `StagedTagList` (`@repo/ui/components/staged-tag-list`), the presentational list that
+  Storybook templates render with mock data. Never use `StagedTagList` directly in a route.
+- Each assigned tag is a chip with a colored left bar and an `x`; clicking it stages the removal
+  (dashed, faded, undo icon). `+ Add tag` opens a searchable list of the remaining tags. Save and
+  Cancel appear only while something is staged; Save writes the whole set at once.
+- A viewer without the entity's update permission sees the same chips as read-only links
+  (`TagChip`, `@repo/ui/components/tag-chip`) to each tag's page, with no `x`, `+ Add tag` or
+  Save.
+- Global tags carry a ` (global)` suffix so a same-named organization tag stays distinguishable.
+- In tables, tags are read-only `TagChip`s. A cell shows at most three and
+  collapses the rest into a `+N` chip that lists the hidden names on hover.
+
+## Do / don't
+
+- Do put one `PageHeader` per page, and give listing pages a `description`.
+- Do keep the tab strip inside the header; do keep every content block in a `Card`.
+- Do give every main listing a row side panel.
+- Do put a taggable entity's tag editor in the detail header's `tags` slot, nowhere else.
+- Do give every listing table a `TableToolbar` with a `FilterBuilder` beside the search box.
+- Do put small cards side by side; don't leave a short card alone on a full-width row.
+- Don't wrap the header in a `Card`, don't add page backgrounds or textures, don't invent
+  spacing outside the values above.
+- Don't nest tabs, don't build two-column "label left, fields right" form sections, don't use
+  raw headings (`h2`) inside cards — use `CardTitle` / `CardDescription`.
+
+## App wiring
+
+The templates use client-side `Tabs` and local sheet state so they run without a router. In an
+app the tabs are routes and the open panel is the `?panel=<id>` search param (`useServerTable`
+exposes `panelId` / `openPanel` / `closePanel` / `stepPanel`); Boss documents that wiring in the
+`brokkr-ui-routes-guidelines` skill (section "Page Shape").
+
+The template keeps search and filters in local state and filters rows in the browser. In Boss,
+`ServerDataTable` (`@repo/domain-ui`) renders the same `TableToolbar` + `FilterBuilder` row:
+pass `filterFields` to `useServerTable` and the filters sync to the URL and reach the API as the
+`filters` query param.

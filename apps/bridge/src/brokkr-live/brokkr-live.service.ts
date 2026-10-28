@@ -2,7 +2,7 @@
 
 import { Injectable } from '@nestjs/common';
 
-import { ConnectionRegistry } from '../agent/connection-registry/connection-registry.service';
+import { ConnectionRegistry } from '@repo/agent-channel-server';
 import { ContextLogger } from '../logger/logger.service';
 
 export interface BrokkrLiveServiceLogger {

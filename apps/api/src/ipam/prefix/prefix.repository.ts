@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { rawPage } from '@repo/active-record';
 import {
   AllocateNextPrefixRequest,
   DetectPrefixOverlapRequest,
@@ -7,18 +8,23 @@ import {
   IpAddress,
   IpamPrefix,
   type IpxeBuildTarget,
+  PrefixDetail,
   PrefixDhcpConfig,
   PrefixDnsOverride,
   PrefixListQuery,
+  type PrefixTreeQuery,
   PrefixUtilization,
+  PrefixVrrpBinding,
   UpdatePrefixDhcpConfig,
   ValidatePrefixGatewayRequest,
   ValidatePrefixGatewayResult,
 } from '@repo/api-client';
-import { Prisma } from '@repo/database';
+import { type PrefixTreeRow, prefixTreeRowsSql, Prisma, TagObjectType } from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
 import {
   type BootIdentity,
   type BootPrefixSelection,
+  changelogCreateData,
   DHCP_CONFIG_COLUMNS,
   type DhcpConfigRow,
   findBootPrefixForDevice,
@@ -27,15 +33,87 @@ import {
   resolveBootIdentity,
   toDhcpConfig,
 } from '@repo/device-domain';
-import { intToIpv4 } from '@repo/utils';
+import { taggedObjectIds } from '@repo/tags';
+import { changelogSnapshot, nextFreeIpv4Prefix, parseCidr, prefixSize, prefixUtilizationPercent } from '@repo/utils';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { z } from 'zod';
 import { getBridgesInZoneFromPrisma } from '../../zones/bridge-zone-adapter';
 import { zoneAclLockKey } from '../../zones/zone-redis-acl.util';
 import { BaseIpamRepository, type IpamQueryExecutor } from '../shared/base-ipam.repository';
-import { IpAddressRow, PrefixOverlapRow, PrefixRow, PrefixUtilizationRow } from '../shared/ipam.types';
+import { IpAddressRow, PrefixOverlapRow, PrefixReadRow, PrefixRow, PrefixUtilizationRow } from '../shared/ipam.types';
 import { PrefixEntity } from './prefix.entity';
+import { prefixPaginationConfig, prefixRelationAliases } from './prefix.pagination';
+
+const READ_SELECT = Prisma.sql`
+  SELECT
+    p.id,
+    p.prefix::text AS prefix,
+    p.status,
+    p.role,
+    p.description,
+    p."zoneId",
+    p."organizationId",
+    p."vrfId",
+    p."parentId",
+    p."vlanId",
+    p."gatewayIpId",
+    p."vrrpVipId",
+    p."associatedPrefixId",
+    p."prefixRoleId",
+    p."enableVlanTag",
+    p."bondParameters",
+    p."createdAt",
+    p."updatedAt",
+    p."deletedAt",
+    v.name AS "vrfName",
+    z.name AS "zoneName",
+    vlan.name AS "vlanName",
+    role.name AS "prefixRoleName",
+    parent.id AS "parentPrefixId",
+    parent.prefix::text AS "parentPrefix",
+    assoc.prefix::text AS "associatedPrefix",
+    gw.address::text AS "gatewayIpAddress",
+    vip.address::text AS "vrrpVipAddress",
+    (
+      SELECT count(*)::int FROM "IpAddress" ip
+      WHERE ip."organizationId" = p."organizationId"
+        AND ip."deletedAt" IS NULL
+        AND ip."vrfId" IS NOT DISTINCT FROM p."vrfId"
+        AND ip.address <<= p.prefix
+    ) AS "usedCount",
+    (
+      SELECT count(*)::int FROM "Prefix" child
+      WHERE child."organizationId" = p."organizationId"
+        AND child."deletedAt" IS NULL
+        AND child."vrfId" IS NOT DISTINCT FROM p."vrfId"
+        AND child.prefix << p.prefix
+    ) AS "childCount",
+    (
+      SELECT count(*)::int FROM "IpRange" r WHERE r."prefixId" = p.id AND r."deletedAt" IS NULL
+    ) AS "ipRangeCount"`;
+
+// parent joins on its primary key so Postgres drops the lookup from the page count query.
+const READ_FROM = Prisma.sql`
+  FROM "Prefix" p
+  LEFT JOIN "Vrf" v ON v.id = p."vrfId"
+  LEFT JOIN "Zone" z ON z.id = p."zoneId"
+  LEFT JOIN "Vlan" vlan ON vlan.id = p."vlanId"
+  LEFT JOIN "IpamPrefixVlanRole" role ON role.id = p."prefixRoleId"
+  LEFT JOIN "Prefix" assoc ON assoc.id = p."associatedPrefixId"
+  LEFT JOIN "IpAddress" gw ON gw.id = p."gatewayIpId"
+  LEFT JOIN "IpAddress" vip ON vip.id = p."vrrpVipId"
+  LEFT JOIN "Prefix" parent ON parent.id = (
+    SELECT c.id FROM "Prefix" c
+    WHERE c."organizationId" = p."organizationId"
+      AND c."deletedAt" IS NULL
+      AND c."vrfId" IS NOT DISTINCT FROM p."vrfId"
+      AND c.prefix >> p.prefix
+    ORDER BY masklen(c.prefix) DESC
+    LIMIT 1
+  )`;
+
+export type PrefixDetailWithoutTags = Omit<PrefixDetail, 'tags'>;
 
 // Must match the default the bridge-presence reconciler's ensureGateways writes: it is the only
 // ownership signal — a Gateway row at this priority is auto-managed, any other value is operator-set.
@@ -65,52 +143,69 @@ export class PrefixRepository extends BaseIpamRepository {
     super(prisma, contextService);
   }
 
-  async listPrefixes(query: PrefixListQuery): Promise<IpamPrefix[]> {
-    const clauses: Prisma.Sql[] = [Prisma.sql`p."organizationId" = ${this.contextService.organizationId}`];
-    if (!query.includeArchived) {
-      clauses.push(Prisma.sql`p."deletedAt" IS NULL`);
+  async listPrefixes(query: PrefixListQuery): Promise<PaginatedResult<PrefixDetailWithoutTags>> {
+    const scope = [Prisma.sql`p."organizationId" = ${this.contextService.organizationId}`];
+    if (!query.includeArchived) scope.push(Prisma.sql`p."deletedAt" IS NULL`);
+    if (query.zoneId) {
+      scope.push(query.zoneId === 'null' ? Prisma.sql`p."zoneId" IS NULL` : Prisma.sql`p."zoneId" = ${query.zoneId}`);
     }
-    if (query.vrfId) {
-      clauses.push(Prisma.sql`p."vrfId" = ${query.vrfId}`);
+    if (query.contains) scope.push(Prisma.sql`p.prefix >>= ${query.contains}::inet`);
+    if (query.withinPrefixId) {
+      scope.push(Prisma.sql`EXISTS (
+        SELECT 1 FROM "Prefix" w
+        WHERE w.id = ${query.withinPrefixId}
+          AND w."organizationId" = p."organizationId"
+          AND w."vrfId" IS NOT DISTINCT FROM p."vrfId"
+          AND p.prefix << w.prefix
+      )`);
     }
-    if (query.status) {
-      clauses.push(Prisma.sql`p.status = ${query.status}::"PrefixStatus"`);
-    }
-    if (query.parentId) {
-      clauses.push(Prisma.sql`p."parentId" = ${query.parentId}`);
-    }
-    if (query.vlanId) {
-      clauses.push(Prisma.sql`p."vlanId" = ${query.vlanId}`);
-    }
-    if (query.search) {
-      clauses.push(Prisma.sql`p.prefix::text ILIKE ${`%${query.search}%`}`);
+    if (query.tagId?.length) {
+      scope.push(Prisma.sql`p.id IN (${taggedObjectIds(TagObjectType.PREFIX, query.tagId)})`);
     }
 
-    const rows = await this.queryRaw<PrefixRow[]>`
-      SELECT
-        p.id,
-        p.prefix::text AS prefix,
-        p.status,
-        p."isPool",
-        p.role,
-        p."zoneId",
-        p."organizationId",
-        p."vrfId",
-        p."parentId",
-        p."vlanId",
-        p."gatewayIpId",
-        p."vrrpVipId",
-        p."prefixRoleId",
-        p."enableVlanTag",
-        p."bondParameters",
-        p."createdAt",
-        p."updatedAt",
-        p."deletedAt"
-      FROM "Prefix" p
-      WHERE ${Prisma.join(clauses, ' AND ')}
-      ORDER BY p.prefix::text ASC
+    return rawPage<PrefixReadRow, PrefixDetailWithoutTags>(
+      this.prisma,
+      { select: READ_SELECT, from: READ_FROM, alias: 'p', scope, relationAliases: prefixRelationAliases },
+      query,
+      prefixPaginationConfig,
+      (row) => this.toPrefixDetail(row),
+    );
+  }
+
+  async findPrefixDetail(id: string): Promise<PrefixDetailWithoutTags> {
+    const rows = await this.queryRaw<PrefixReadRow[]>`
+      ${READ_SELECT} ${READ_FROM}
+      WHERE p.id = ${id}
+        AND p."organizationId" = ${this.contextService.organizationId}
+        AND p."deletedAt" IS NULL
+      LIMIT 1
     `;
-    return rows.map((row) => this.toPrefix(row));
+    if (rows.length === 0) {
+      throw new NotFoundException('Prefix not found');
+    }
+    return this.toPrefixDetail(rows[0]);
+  }
+
+  private toPrefixDetail(row: PrefixReadRow): PrefixDetailWithoutTags {
+    const size = prefixSize(row.prefix);
+    return {
+      ...this.toPrefix(row),
+      vrf: row.vrfId ? { id: row.vrfId, name: row.vrfName ?? '' } : null,
+      zone: row.zoneId ? { id: row.zoneId, name: row.zoneName ?? '' } : null,
+      vlan: row.vlanId ? { id: row.vlanId, name: row.vlanName ?? '' } : null,
+      prefixRole: row.prefixRoleId ? { id: row.prefixRoleId, name: row.prefixRoleName ?? '' } : null,
+      parent: row.parentPrefixId && row.parentPrefix ? { id: row.parentPrefixId, prefix: row.parentPrefix } : null,
+      associatedPrefix:
+        row.associatedPrefixId && row.associatedPrefix
+          ? { id: row.associatedPrefixId, prefix: row.associatedPrefix }
+          : null,
+      gatewayIp:
+        row.gatewayIpId && row.gatewayIpAddress ? { id: row.gatewayIpId, address: row.gatewayIpAddress } : null,
+      vrrpVip: row.vrrpVipId && row.vrrpVipAddress ? { id: row.vrrpVipId, address: row.vrrpVipAddress } : null,
+      utilization: { used: row.usedCount, size, percent: prefixUtilizationPercent(size, row.usedCount) },
+      childCount: row.childCount,
+      ipRangeCount: row.ipRangeCount,
+    };
   }
 
   async normalizePrefix(input: string): Promise<string> {
@@ -328,15 +423,21 @@ export class PrefixRepository extends BaseIpamRepository {
   }
 
   // Excludes soft-deleted bridge Devices (matching composeVrrpVip) so a stale binding doesn't prefill a row that assertBridgesInZone would 400 on save.
-  async listPrefixVrrpBindings(prefixId: string): Promise<Array<{ bridgeId: string; iface: string }>> {
-    return this.queryRaw<Array<{ bridgeId: string; iface: string }>>`
-      SELECT b."bridgeId", b.iface
+  async listPrefixVrrpBindings(prefixId: string): Promise<PrefixVrrpBinding[]> {
+    const rows = await this.queryRaw<Array<{ bridgeId: string; bridgeName: string; iface: string }>>`
+      SELECT b."bridgeId", d.name AS "bridgeName", b.iface
       FROM "PrefixVrrpBinding" b
       JOIN "Prefix" p ON p.id = b."prefixId"
       JOIN "Device" d ON d.id = b."bridgeId" AND d."deletedAt" IS NULL
       WHERE b."prefixId" = ${prefixId}
         AND p."organizationId" = ${this.contextService.organizationId}
+      ORDER BY d.name
     `;
+    return rows.map(({ bridgeId, bridgeName, iface }) => ({
+      bridgeId,
+      iface,
+      bridge: { id: bridgeId, name: bridgeName },
+    }));
   }
 
   // Atom map keys must be live bridges serving this zone — a cross-zone id would publish an iface no bridge reads; the zone is already org-validated by requireLiveZone.
@@ -835,7 +936,6 @@ export class PrefixRepository extends BaseIpamRepository {
           id,
           prefix,
           status,
-          "isPool",
           role,
           "zoneId",
           "organizationId",
@@ -846,6 +946,7 @@ export class PrefixRepository extends BaseIpamRepository {
           "prefixRoleId",
           "enableVlanTag",
           "bondParameters",
+          description,
           "createdAt",
           "updatedAt"
         )
@@ -853,7 +954,6 @@ export class PrefixRepository extends BaseIpamRepository {
           gen_random_uuid(),
           ${entity.state.prefix}::cidr,
           ${entity.state.status}::"PrefixStatus",
-          ${entity.state.isPool},
           ${entity.state.role}::"IpamRole",
           ${entity.state.zoneId},
           ${entity.state.organizationId},
@@ -864,6 +964,7 @@ export class PrefixRepository extends BaseIpamRepository {
           ${entity.state.prefixRoleId},
           ${entity.state.enableVlanTag},
           ${entity.state.bondParameters === null ? null : JSON.stringify(entity.state.bondParameters)}::jsonb,
+          ${entity.state.description},
           now(),
           now()
         )
@@ -871,7 +972,6 @@ export class PrefixRepository extends BaseIpamRepository {
           id,
           prefix::text AS prefix,
           status,
-          "isPool",
           role,
           "zoneId",
           "organizationId",
@@ -883,6 +983,8 @@ export class PrefixRepository extends BaseIpamRepository {
           "prefixRoleId",
           "enableVlanTag",
           "bondParameters",
+          "description",
+          "associatedPrefixId",
           "createdAt",
           "updatedAt",
           "deletedAt"
@@ -904,7 +1006,6 @@ export class PrefixRepository extends BaseIpamRepository {
           p.id,
           p.prefix::text AS prefix,
           p.status,
-          p."isPool",
           p.role,
           p."zoneId",
           p."organizationId",
@@ -916,6 +1017,8 @@ export class PrefixRepository extends BaseIpamRepository {
           p."prefixRoleId",
           p."enableVlanTag",
           p."bondParameters",
+          p."description",
+          p."associatedPrefixId",
           p."createdAt",
           p."updatedAt",
           p."deletedAt"
@@ -941,11 +1044,6 @@ export class PrefixRepository extends BaseIpamRepository {
           WHEN ${entity.changes.status}
           THEN ${entity.state.status}::"PrefixStatus"
           ELSE p.status
-        END,
-        "isPool" = CASE
-          WHEN ${entity.changes.isPool}
-          THEN ${entity.state.isPool}
-          ELSE p."isPool"
         END,
         role = CASE
           WHEN ${entity.changes.role}
@@ -997,6 +1095,11 @@ export class PrefixRepository extends BaseIpamRepository {
           THEN ${entity.state.bondParameters === null ? null : JSON.stringify(entity.state.bondParameters)}::jsonb
           ELSE p."bondParameters"
         END,
+        description = CASE
+          WHEN ${entity.changes.description}
+          THEN ${entity.state.description}
+          ELSE p.description
+        END,
         "updatedAt" = now()
       WHERE p.id = ${entity.state.id}
         AND p."organizationId" = ${this.contextService.organizationId}
@@ -1005,7 +1108,6 @@ export class PrefixRepository extends BaseIpamRepository {
         p.id,
         p.prefix::text AS prefix,
         p.status,
-        p."isPool",
         p.role,
         p."zoneId",
         p."organizationId",
@@ -1017,6 +1119,8 @@ export class PrefixRepository extends BaseIpamRepository {
         p."prefixRoleId",
         p."enableVlanTag",
         p."bondParameters",
+        p."description",
+        p."associatedPrefixId",
         p."createdAt",
         p."updatedAt",
         p."deletedAt"
@@ -1029,6 +1133,12 @@ export class PrefixRepository extends BaseIpamRepository {
     return this.toPrefix(updated);
   }
 
+  async listPrefixTreeRows(query: PrefixTreeQuery): Promise<PrefixTreeRow[]> {
+    return this.prisma.$queryRaw<PrefixTreeRow[]>(
+      prefixTreeRowsSql({ organizationId: this.contextService.organizationId, ...query }),
+    );
+  }
+
   async listChildPrefixes(id: string): Promise<IpamPrefix[]> {
     const parent = await this.requirePrefix(id);
     const rows = await this.queryRaw<PrefixRow[]>`
@@ -1036,7 +1146,6 @@ export class PrefixRepository extends BaseIpamRepository {
         p.id,
         p.prefix::text AS prefix,
         p.status,
-        p."isPool",
         p.role,
         p."zoneId",
         p."organizationId",
@@ -1048,6 +1157,8 @@ export class PrefixRepository extends BaseIpamRepository {
         p."prefixRoleId",
         p."enableVlanTag",
         p."bondParameters",
+        p."description",
+        p."associatedPrefixId",
         p."createdAt",
         p."updatedAt",
         p."deletedAt"
@@ -1096,7 +1207,6 @@ export class PrefixRepository extends BaseIpamRepository {
         p.id AS "prefixId",
         p.prefix::text AS prefix,
         family(p.prefix)::int AS family,
-        p."isPool" AS "isPool",
         CASE
           WHEN family(p.prefix) = 4 THEN
             GREATEST(
@@ -1135,7 +1245,6 @@ export class PrefixRepository extends BaseIpamRepository {
       prefixId: row.prefixId,
       prefix: row.prefix,
       family: row.family,
-      isPool: row.isPool,
       assignedIps,
       poolCapacity,
       availableIps,
@@ -1162,11 +1271,11 @@ export class PrefixRepository extends BaseIpamRepository {
       }
 
       const parent = parentRows[0];
-      const parentInfo = this.parseIpv4Prefix(parent.prefix);
-      if (parentInfo === null) {
+      const parentMask = parseCidr(parent.prefix)?.prefix;
+      if (parentMask === undefined) {
         throw new BadRequestException('Automatic prefix allocation currently supports IPv4 prefixes only');
       }
-      if (input.targetMask <= parentInfo.mask) {
+      if (input.targetMask <= parentMask) {
         throw new BadRequestException('Target mask must be more specific than the parent prefix mask');
       }
       if (input.targetMask > 32) {
@@ -1184,28 +1293,11 @@ export class PrefixRepository extends BaseIpamRepository {
         ORDER BY p.prefix::text ASC
       `;
 
-      const existingRanges = existingRows
-        .map((row) => this.parseIpv4Prefix(row.prefix))
-        .filter((value): value is { network: number; broadcast: number; mask: number } => value !== null);
-
-      const blockSize = 2 ** (32 - input.targetMask);
-      let candidateNetwork = parentInfo.network;
-      let selectedPrefix: string | null = null;
-
-      while (candidateNetwork + blockSize - 1 <= parentInfo.broadcast) {
-        const candidateRange = {
-          start: candidateNetwork,
-          end: candidateNetwork + blockSize - 1,
-        };
-        const overlaps = existingRanges.some(
-          (range) => !(candidateRange.end < range.network || candidateRange.start > range.broadcast),
-        );
-        if (!overlaps) {
-          selectedPrefix = `${intToIpv4(candidateNetwork)}/${input.targetMask}`;
-          break;
-        }
-        candidateNetwork += blockSize;
-      }
+      const selectedPrefix = nextFreeIpv4Prefix(
+        parent.prefix,
+        existingRows.map((row) => row.prefix),
+        input.targetMask,
+      );
 
       if (!selectedPrefix) {
         throw new ConflictException('No available child prefix found for requested mask');
@@ -1216,7 +1308,6 @@ export class PrefixRepository extends BaseIpamRepository {
           id,
           prefix,
           status,
-          "isPool",
           role,
           "zoneId",
           "organizationId",
@@ -1231,7 +1322,6 @@ export class PrefixRepository extends BaseIpamRepository {
           gen_random_uuid(),
           ${selectedPrefix}::cidr,
           ${input.status ?? 'ACTIVE'}::"PrefixStatus",
-          ${input.isPool ?? false},
           ${null}::"IpamRole",
           ${null},
           ${parent.organizationId},
@@ -1246,7 +1336,6 @@ export class PrefixRepository extends BaseIpamRepository {
           id,
           prefix::text AS prefix,
           status,
-          "isPool",
           role,
           "zoneId",
           "organizationId",
@@ -1258,6 +1347,8 @@ export class PrefixRepository extends BaseIpamRepository {
           "prefixRoleId",
           "enableVlanTag",
           "bondParameters",
+          "description",
+          "associatedPrefixId",
           "createdAt",
           "updatedAt",
           "deletedAt"
@@ -1265,16 +1356,11 @@ export class PrefixRepository extends BaseIpamRepository {
       const created = insertedRows[0];
       const { actorId, actorType } = this.contextService.resolveActor();
       await tx.createChangelog({
-        data: {
-          tableName: 'Prefix',
-          pk: created.id,
-          before: Prisma.JsonNull,
-          after: this.toJsonObject(created),
-          diff: this.diffRecords(null, this.toJsonObject(created)),
+        data: changelogCreateData('Prefix', created.id, null, changelogSnapshot(created), {
           organizationId: created.organizationId,
           actorId,
           actorType,
-        },
+        }),
       });
       return this.toPrefix(created);
     });

@@ -263,6 +263,43 @@ rtt min/avg/max/mdev = 0.100/0.200/0.300/0.050 ms
     expect(m.success).toBe(false);
     expect(m.error).toBeDefined();
   });
+
+  it('parses macOS/BSD ping output (packets received, round-trip stddev)', () => {
+    const macos = `PING 172.16.60.18 (172.16.60.18): 56 data bytes
+
+--- 172.16.60.18 ping statistics ---
+5 packets transmitted, 5 packets received, 0.0% packet loss
+round-trip min/avg/max/stddev = 0.040/0.056/0.072/0.016 ms
+`;
+    const m = parsePingOutput(macos, 0);
+    expect(m.packets_sent).toBe(5);
+    expect(m.packets_received).toBe(5);
+    expect(m.packet_loss).toBe(0);
+    expect(m.reachable).toBe(1);
+    expect(m.rtt_avg).toBe(0.056);
+  });
+
+  it('parses macOS/BSD partial loss', () => {
+    const macos = `--- 172.16.60.18 ping statistics ---
+5 packets transmitted, 3 packets received, 40.0% packet loss
+round-trip min/avg/max/stddev = 1.100/1.200/1.300/0.050 ms
+`;
+    const m = parsePingOutput(macos, 0);
+    expect(m.packet_loss).toBe(40);
+    expect(m.reachable).toBe(1);
+    expect(m.rtt_max).toBe(1.3);
+  });
+
+  it('parses macOS ping6 output (hyphenated std-dev)', () => {
+    const ping6 = `--- ::1 ping6 statistics ---
+2 packets transmitted, 2 packets received, 0.0% packet loss
+round-trip min/avg/max/std-dev = 0.075/0.114/0.154/0.040 ms
+`;
+    const m = parsePingOutput(ping6, 0);
+    expect(m.reachable).toBe(1);
+    expect(m.packet_loss).toBe(0);
+    expect(m.rtt_avg).toBe(0.114);
+  });
 });
 
 describe('computeExtendedRttStats', () => {

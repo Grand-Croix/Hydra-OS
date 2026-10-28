@@ -1,58 +1,43 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { CableLengthUnit, CableSide, CableStatus, CableTerminationType, CableType, Prisma } from '@repo/database';
-import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
-import { buildPaginatedResponse, paginateQuery } from '@repo/database/pagination';
+import type { ConnectionListQuery, DcimCableListQuery } from '@repo/api-client';
+import {
+  CableLengthUnit,
+  CableSide,
+  CableStatus,
+  CableTerminationType,
+  CableType,
+  Prisma,
+  TagObjectType,
+} from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
+import {
+  CABLE_TERMINATION_COMPATIBILITY,
+  type CableTrace,
+  type ConnectionKind,
+  hasProviderNetworkCircuitSide,
+  listCablePage,
+  listConnectionPage,
+  traceCable,
+  type TracePortRef,
+} from '@repo/device-domain';
+import { deleteObjectTagAssignments, taggedObjectIds } from '@repo/tags';
 import { z } from 'zod';
-import { listOwnedCablePage } from './cable-ownership.query';
-import { cablePaginationConfig } from './cable.pagination';
+import { findSupplierPorts, groupIdsByType } from './port-dispatch';
 
 const CablePersistenceSchema = z.object({
   id: z.string(),
-  type: z.string().nullable(),
-  status: z.string(),
+  type: z.nativeEnum(CableType).nullable(),
+  status: z.nativeEnum(CableStatus),
   label: z.string().nullable(),
   color: z.string().nullable(),
   length: z.unknown().nullable(),
-  lengthUnit: z.string().nullable(),
+  lengthUnit: z.nativeEnum(CableLengthUnit).nullable(),
   description: z.string().nullable(),
+  cableDetails: z.string().nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
-
-const COMPATIBLE_TERMINATION_TYPES: Record<CableTerminationType, CableTerminationType[]> = {
-  [CableTerminationType.CONSOLE_PORT]: [
-    CableTerminationType.CONSOLE_SERVER_PORT,
-    CableTerminationType.FRONT_PORT,
-    CableTerminationType.REAR_PORT,
-  ],
-  [CableTerminationType.CONSOLE_SERVER_PORT]: [
-    CableTerminationType.CONSOLE_PORT,
-    CableTerminationType.FRONT_PORT,
-    CableTerminationType.REAR_PORT,
-  ],
-  [CableTerminationType.INTERFACE]: [
-    CableTerminationType.INTERFACE,
-    CableTerminationType.FRONT_PORT,
-    CableTerminationType.REAR_PORT,
-  ],
-  [CableTerminationType.FRONT_PORT]: [
-    CableTerminationType.CONSOLE_PORT,
-    CableTerminationType.CONSOLE_SERVER_PORT,
-    CableTerminationType.INTERFACE,
-    CableTerminationType.FRONT_PORT,
-    CableTerminationType.REAR_PORT,
-  ],
-  [CableTerminationType.POWER_OUTLET]: [CableTerminationType.POWER_PORT],
-  [CableTerminationType.POWER_PORT]: [CableTerminationType.POWER_OUTLET],
-  [CableTerminationType.REAR_PORT]: [
-    CableTerminationType.CONSOLE_PORT,
-    CableTerminationType.CONSOLE_SERVER_PORT,
-    CableTerminationType.INTERFACE,
-    CableTerminationType.FRONT_PORT,
-    CableTerminationType.REAR_PORT,
-  ],
-};
 
 export interface CableTerminationInput {
   cableSide: CableSide;
@@ -68,6 +53,7 @@ export interface CreateCableInput {
   length?: Prisma.Decimal | number | null;
   lengthUnit?: CableLengthUnit | null;
   description?: string | null;
+  cableDetails?: string | null;
   terminations: CableTerminationInput[];
 }
 
@@ -79,109 +65,38 @@ export interface UpdateCableInput {
   length?: Prisma.Decimal | number | null;
   lengthUnit?: CableLengthUnit | null;
   description?: string | null;
-}
-
-const ALL_TERMINATION_TYPES: CableTerminationType[] = [
-  CableTerminationType.INTERFACE,
-  CableTerminationType.CONSOLE_PORT,
-  CableTerminationType.CONSOLE_SERVER_PORT,
-  CableTerminationType.POWER_PORT,
-  CableTerminationType.POWER_OUTLET,
-  CableTerminationType.FRONT_PORT,
-  CableTerminationType.REAR_PORT,
-];
-
-async function findOwnedPortIds(
-  client: typeof ActiveRecordRegistry.client,
-  terminationType: CableTerminationType,
-  filter: { ids: string[]; supplierId: string },
-): Promise<string[]> {
-  const where = { id: { in: filter.ids }, device: { supplierId: filter.supplierId } };
-  switch (terminationType) {
-    case CableTerminationType.INTERFACE: {
-      const rows = await client.interface.findMany({ where, select: { id: true } });
-      return rows.map((r) => r.id);
-    }
-    case CableTerminationType.CONSOLE_PORT: {
-      const rows = await client.consolePort.findMany({ where, select: { id: true } });
-      return rows.map((r) => r.id);
-    }
-    case CableTerminationType.CONSOLE_SERVER_PORT: {
-      const rows = await client.consoleServerPort.findMany({ where, select: { id: true } });
-      return rows.map((r) => r.id);
-    }
-    case CableTerminationType.POWER_PORT: {
-      const rows = await client.powerPort.findMany({ where, select: { id: true } });
-      return rows.map((r) => r.id);
-    }
-    case CableTerminationType.POWER_OUTLET: {
-      const rows = await client.powerOutlet.findMany({ where, select: { id: true } });
-      return rows.map((r) => r.id);
-    }
-    case CableTerminationType.FRONT_PORT: {
-      const rows = await client.frontPort.findMany({ where, select: { id: true } });
-      return rows.map((r) => r.id);
-    }
-    case CableTerminationType.REAR_PORT: {
-      const rows = await client.rearPort.findMany({ where, select: { id: true } });
-      return rows.map((r) => r.id);
-    }
-  }
-}
-
-function groupIdsByType(
-  terminations: Array<{ terminationType: CableTerminationType; terminationId: string }>,
-): Record<CableTerminationType, string[]> {
-  const out: Record<CableTerminationType, string[]> = {
-    [CableTerminationType.INTERFACE]: [],
-    [CableTerminationType.CONSOLE_PORT]: [],
-    [CableTerminationType.CONSOLE_SERVER_PORT]: [],
-    [CableTerminationType.POWER_PORT]: [],
-    [CableTerminationType.POWER_OUTLET]: [],
-    [CableTerminationType.FRONT_PORT]: [],
-    [CableTerminationType.REAR_PORT]: [],
-  };
-  for (const t of terminations) {
-    out[t.terminationType].push(t.terminationId);
-  }
-  return out;
+  cableDetails?: string | null;
 }
 
 // Cable tenancy derives from terminations (a supplier owns a cable iff every termination's port sits on its devices); `supplierId` undefined = admin scope — the caller must be admin-protected.
 export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cable', {
   actions: { read: 'dcim:read', create: 'dcim:create', update: 'dcim:update', delete: 'dcim:delete' },
 }) {
-  static async listPaginated(query: PaginationQuery, supplierId?: string): Promise<PaginatedResult<CableRecord>> {
+  static listPaginated(query: DcimCableListQuery, supplierId?: string): Promise<PaginatedResult<CableRecord>> {
     this.requireAction('read');
-    if (!supplierId) {
-      const result = await paginateQuery<z.infer<typeof CablePersistenceSchema>>(
-        this._delegate(),
-        query,
-        cablePaginationConfig,
-      );
-      return {
-        ...result,
-        data: result.data.map((row) => this.fromRow(row)),
-      };
-    }
-    const { ids, totalItems } = await listOwnedCablePage(
-      ActiveRecordRegistry.client,
-      supplierId,
-      query,
-      cablePaginationConfig,
-    );
-    const records = await this.findMany({ where: { id: { in: ids } }, include: { terminations: true } });
-    const byId = new Map<string, CableRecord>(records.map((record) => [record.data.id, record]));
-    const ordered = ids.map((id) => byId.get(id)).filter((record) => record !== undefined);
-    return buildPaginatedResponse(ordered, totalItems, query, cablePaginationConfig.defaultPageSize);
+    const tagged = query.tagId?.length ? taggedObjectIds(TagObjectType.CABLE, query.tagId) : undefined;
+    return listCablePage(ActiveRecordRegistry.client, supplierId ?? null, query, (row) => this.fromRow(row), tagged);
+  }
+
+  static listConnections(
+    kind: ConnectionKind,
+    query: ConnectionListQuery,
+    supplierId?: string,
+  ): Promise<PaginatedResult<CableRecord>> {
+    this.requireAction('read');
+    return listConnectionPage(ActiveRecordRegistry.client, supplierId ?? null, kind, query, (row) => this.fromRow(row));
+  }
+
+  static async trace(start: TracePortRef, supplierId?: string): Promise<CableTrace> {
+    this.requireAction('read');
+    const trace = await traceCable(ActiveRecordRegistry.client, supplierId ?? null, start);
+    if (!trace) throw new NotFoundException('Port not found');
+    return trace;
   }
 
   static async findByIdOrThrow(id: string, supplierId?: string): Promise<CableRecord> {
     this.requireAction('read');
-    const record = await this.findOne({
-      where: { id },
-      include: { terminations: true },
-    });
+    const record = await this.findOne({ where: { id } });
     if (!record) {
       throw new NotFoundException('Cable not found');
     }
@@ -208,6 +123,7 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
       }
     }
 
+    await this.assertTerminationsCableable(input.terminations);
     await this.assertTerminationsFree(input.terminations);
 
     const delegate = this._delegate();
@@ -221,6 +137,7 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
           length: input.length ?? undefined,
           lengthUnit: input.lengthUnit ?? undefined,
           description: input.description ?? undefined,
+          cableDetails: input.cableDetails ?? undefined,
           terminations: {
             create: input.terminations.map((t) => ({
               cableSide: t.cableSide,
@@ -229,7 +146,6 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
             })),
           },
         },
-        include: { terminations: true },
       });
 
       return new this(created, 'persisted');
@@ -242,12 +158,17 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
     }
   }
 
+  private static async assertTerminationsCableable(terminations: CableTerminationInput[]): Promise<void> {
+    if (await hasProviderNetworkCircuitSide(ActiveRecordRegistry.client, terminations)) {
+      throw new BadRequestException('Circuit terminations attached to a provider network may not be cabled');
+    }
+  }
+
   // Clean-409 pre-check (a port hosts at most one cable end); the DB unique index is the race backstop.
   private static async assertTerminationsFree(terminations: CableTerminationInput[]): Promise<void> {
-    const byType = groupIdsByType(terminations);
-    const orConditions: Prisma.CableTerminationWhereInput[] = ALL_TERMINATION_TYPES.filter(
-      (t) => byType[t].length > 0,
-    ).map((t) => ({ terminationType: t, terminationId: { in: byType[t] } }));
+    const orConditions: Prisma.CableTerminationWhereInput[] = [...groupIdsByType(terminations)].map(
+      ([terminationType, ids]) => ({ terminationType, terminationId: { in: ids } }),
+    );
 
     const occupied = await ActiveRecordRegistry.client.cableTermination.findFirst({
       where: { OR: orConditions },
@@ -272,16 +193,52 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
     const updated = await delegate.update({
       where: { id },
       data: input,
-      include: { terminations: true },
     });
 
     return new this(updated, 'persisted');
   }
 
+  /** Lands an empty side on a port; the port must be free and compatible with the other end. */
+  static async setTermination(
+    id: string,
+    side: CableSide,
+    termination: Omit<CableTerminationInput, 'cableSide'>,
+    supplierId?: string,
+  ): Promise<void> {
+    this.requireAction('update');
+    await this.findByIdOrThrow(id, supplierId);
+    const existing = await ActiveRecordRegistry.client.cableTermination.findMany({
+      where: { cableId: id },
+      select: { cableSide: true, terminationType: true, terminationId: true },
+    });
+    if (existing.some((end) => end.cableSide === side)) {
+      throw new ConflictException(`Side ${side} of this cable is already connected`);
+    }
+    const input = { cableSide: side, ...termination };
+    const other = existing[0];
+    if (other) this.validateTerminations([input, other]);
+    if (supplierId && !(await this.terminationsOwnedBy([input], supplierId))) {
+      throw new ForbiddenException('The termination references a port outside your organization');
+    }
+    await this.assertTerminationsCableable([input]);
+    await this.assertTerminationsFree([input]);
+    try {
+      await ActiveRecordRegistry.client.cableTermination.create({ data: { cableId: id, ...input } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('The port or cable side is already connected');
+      }
+      throw error;
+    }
+  }
+
   static async deleteById(id: string, supplierId?: string): Promise<void> {
     this.requireAction('delete');
-    await this.findByIdOrThrow(id, supplierId);
-    await this._delegate().delete({ where: { id } });
+    const record = await this.findByIdOrThrow(id, supplierId);
+    await ActiveRecordRegistry.client.$transaction(async (tx) => {
+      await deleteObjectTagAssignments(tx, TagObjectType.CABLE, id);
+      await record.delete({ tx });
+    });
   }
 
   private static async loadTerminations(
@@ -302,12 +259,11 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
       // Empty cable → unowned, fail closed.
       return false;
     }
-    const byType = groupIdsByType(terminations);
     const client = ActiveRecordRegistry.client;
 
-    const checks = ALL_TERMINATION_TYPES.filter((t) => byType[t].length > 0).map(async (t) => {
-      const owned = await findOwnedPortIds(client, t, { ids: byType[t], supplierId });
-      return { count: owned.length, expected: byType[t].length };
+    const checks = [...groupIdsByType(terminations)].map(async ([terminationType, ids]) => {
+      const owned = await findSupplierPorts(client, terminationType, { ids, supplierId });
+      return { count: owned.length, expected: ids.length };
     });
 
     const results = await Promise.all(checks);
@@ -335,7 +291,7 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
       throw new BadRequestException('Cannot connect an object to itself');
     }
 
-    const compatibleTypes = COMPATIBLE_TERMINATION_TYPES[a.terminationType];
+    const compatibleTypes = CABLE_TERMINATION_COMPATIBILITY[a.terminationType];
     if (!compatibleTypes.includes(b.terminationType)) {
       throw new BadRequestException(
         `Incompatible termination types: ${a.terminationType} cannot connect to ${b.terminationType}`,

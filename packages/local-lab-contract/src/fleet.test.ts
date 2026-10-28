@@ -1,7 +1,15 @@
 import { isAppRoute } from '@ts-rest/core';
 import { describe, expect, it } from 'vitest';
 import { contract } from './index';
-import { FleetPendingSchema, FleetPlanesSchema, FleetVerifyReportSchema, MachineSchema } from './schemas/fleet';
+import {
+  FleetNodeSchema,
+  FleetNodeSeedSchema,
+  FleetPendingSchema,
+  FleetPlanesSchema,
+  FleetVerifyReportSchema,
+  MachineSchema,
+  resolveNodeSeed,
+} from './schemas/fleet';
 
 const DEVICE = '00000000-0000-0000-0000-000000000001';
 
@@ -133,5 +141,31 @@ describe('FleetVerifyReportSchema', () => {
 
   it('rejects a mode string in place of the planes', () => {
     expect(() => FleetVerifyReportSchema.parse({ ...report, planes: 'vm' })).toThrow();
+  });
+});
+
+describe('FleetNodeSeedSchema', () => {
+  it('names exactly the three seed modes', () => {
+    expect(FleetNodeSeedSchema.options).toEqual(['server', 'commissioning', 'none']);
+    expect(FleetNodeSeedSchema.safeParse('discoverable').success).toBe(false);
+  });
+
+  it('is optional on a fleet node beside the deprecated alias, both described', () => {
+    expect(FleetNodeSchema.shape.seed.isOptional()).toBe(true);
+    expect(FleetNodeSchema.shape.seed.description).toBeTruthy();
+    expect(FleetNodeSchema.shape.seed_as_server.description).toMatch(/deprecated alias/i);
+  });
+});
+
+describe('resolveNodeSeed', () => {
+  it('reads seed when written', () => {
+    expect(resolveNodeSeed({ seed: 'none' })).toBe('none');
+    expect(resolveNodeSeed({ seed: 'commissioning', seed_as_server: false })).toBe('commissioning');
+  });
+
+  it('falls back to the alias, then to server', () => {
+    expect(resolveNodeSeed({ seed_as_server: false })).toBe('commissioning');
+    expect(resolveNodeSeed({ seed_as_server: true })).toBe('server');
+    expect(resolveNodeSeed({})).toBe('server');
   });
 });

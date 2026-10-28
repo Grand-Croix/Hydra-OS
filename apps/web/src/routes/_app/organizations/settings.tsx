@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { OrganizationNameSchema } from '@repo/api-client';
 import { useSession } from '@repo/auth/client';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
@@ -17,6 +18,7 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { formatShortDate } from '@repo/utils';
 import { BootScreen } from '~/components/boot-screen';
 import { tsr } from '~/lib/api';
+import { PluginSlot } from '~/plugin-host/plugin-slot';
 
 export const Route = createFileRoute('/_app/organizations/settings')({
   staticData: { breadcrumb: 'Settings', description: 'Update organization name, slug, and preferences' },
@@ -24,10 +26,7 @@ export const Route = createFileRoute('/_app/organizations/settings')({
 });
 
 const updateOrganizationSchema = z.object({
-  name: z
-    .string()
-    .min(1, 'Organization name is required')
-    .max(100, 'Organization name must be less than 100 characters'),
+  name: OrganizationNameSchema,
   email: z.string().email('Must be a valid email').or(z.literal('')).optional(),
   country: z.string().max(100).optional(),
 });
@@ -205,6 +204,8 @@ function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {activeOrgId && <PluginSlot name="organization-settings-extras" organizationId={activeOrgId} />}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { registerStorageOperations } from './storage/index';
 import { registerSystemOperations } from './system';
 import { registerTestOperations } from './test/index';
 
+// setup.* (bridge bootstrap secrets) lives in the private bridge-agent app, not here.
 export function registerCoreOperations(options: { agentVersion: string; collectionSnapshotDir: string }): void {
   registerAgentOperations();
   registerSystemOperations();

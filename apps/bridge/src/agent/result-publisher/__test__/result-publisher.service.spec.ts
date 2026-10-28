@@ -1,17 +1,23 @@
 import { Logger } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DispatchStalled, DispatchTimeout } from '../../dispatch/grpc.exceptions';
-import { PARTIAL_KEY_SUFFIX, PROGRESS_KEY_SUFFIX, RESULT_KEY_SUFFIX } from '../result-publisher.keys';
+import { DispatchStalled, DispatchTimeout } from '@repo/agent-channel-server';
+import {
+  joinZoneKey,
+  PARTIAL_KEY_SUFFIX,
+  PROGRESS_KEY_SUFFIX,
+  RESULT_KEY_SUFFIX,
+  WORK_KEY_SUFFIXES,
+} from '../result-publisher.keys';
 import {
   RESULT_PUBSUB_TIMEOUT,
   ResultPublisherService,
   ResultPublisherTimeoutError,
   type RedisPipeline,
+  type ResultPublisherRedis,
   type ResultPubSub,
   type ResultPubSubMessage,
   type ResultPubSubTimeout,
-  type ResultPublisherRedis,
 } from '../result-publisher.service';
 
 interface SetRecord {
@@ -36,6 +42,16 @@ class InMemoryRedis implements ResultPublisherRedis {
 
   async del(key: string): Promise<number> {
     return this.strings.delete(key) ? 1 : 0;
+  }
+
+  async scan(pattern: string): Promise<string[]> {
+    const re = new RegExp(
+      `^${pattern
+        .split('*')
+        .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+        .join('.*')}$`,
+    );
+    return [...this.strings.keys(), ...this.hashes.keys(), ...this.lists.keys()].filter((key) => re.test(key));
   }
 
   async hgetall(key: string): Promise<Record<string, string>> {
@@ -351,6 +367,33 @@ describe('ResultPublisherService', () => {
     expect(hash?.get('message')).toBe('zeroing partition');
     expect(hash?.get('_ts')).toMatch(/^\d+(?:\.\d+)?$/);
     expect(Number.isFinite(Number(hash?.get('_ts')))).toBe(true);
+  });
+
+  it('purgeWorkForPlan deletes every work key family of that plan and nothing of another plan', async () => {
+    const redis = new InMemoryRedis();
+    const pub = new ResultPublisherService(redis, 'zone');
+    const families = Object.values(WORK_KEY_SUFFIXES);
+    for (const suffix of families) {
+      await redis.set(`zone:${suffix}plan-a:collect_hardware:0`, 'x', 60);
+      await redis.set(`zone:${suffix}plan-a:collect_hardware:0:1`, 'x', 60);
+      await redis.set(`zone:${suffix}plan-b:collect_hardware:0`, 'x', 60);
+    }
+
+    await expect(pub.purgeWorkForPlan('plan-a')).resolves.toBe(families.length * 2);
+    expect([...redis.strings.keys()].filter((key) => key.includes('plan-a'))).toEqual([]);
+    expect([...redis.strings.keys()].filter((key) => key.includes('plan-b'))).toHaveLength(families.length);
+  });
+
+  it('purgeWorkForPlan covers every key family the accessors write', async () => {
+    const redis = new InMemoryRedis();
+    const pub = new ResultPublisherService(redis, 'zone');
+    const families = Object.values(WORK_KEY_SUFFIXES);
+    for (const suffix of families) {
+      await redis.set(joinZoneKey('zone', `${suffix}plan-c:collect_hardware:0`), 'x', 60);
+    }
+
+    await expect(pub.purgeWorkForPlan('plan-c')).resolves.toBe(families.length);
+    expect([...redis.strings.keys()]).toEqual([]);
   });
 
   it('get_progress returns null when no progress exists', async () => {

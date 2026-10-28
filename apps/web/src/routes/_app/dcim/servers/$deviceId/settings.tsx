@@ -1,21 +1,21 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, getRouteApi, useRouter } from '@tanstack/react-router';
+import { DollarSign, Settings2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
-import { IpxeBuildTargetSchema, type Server } from '@repo/api-client';
+import { IpxeBuildTargetSchema, LiveOsSlugSchema, type Server } from '@repo/api-client';
 import { ServerPriceForm, type ServerPriceFormSubmitData } from '@repo/domain-ui/form/server-price-form';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Label } from '@repo/ui/components/label';
 import { Switch } from '@repo/ui/components/switch';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@repo/ui/components/tabs';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { DecommissionedServerOverlay } from '~/components/decommissioned-server-overlay';
-import { MobileTabSelect } from '~/components/mobile-tab-select';
 import { tsr } from '~/lib/api';
 import { BRAND_NAME } from '~/lib/branding';
 import { ipxeTargetOptions } from '~/lib/enum-options';
@@ -23,15 +23,7 @@ import { DecommissionSection } from './-settings-decommission';
 
 const parentRoute = getRouteApi('/_app/dcim/servers/$deviceId');
 
-const SettingsTabSchema = z.enum(['settings', 'monetization', 'decommission']);
-const TAB_NAMES: Record<z.infer<typeof SettingsTabSchema>, string> = {
-  settings: 'Server Info',
-  monetization: 'Monetization',
-  decommission: 'Decommission',
-};
-
 export const Route = createFileRoute('/_app/dcim/servers/$deviceId/settings')({
-  validateSearch: z.object({ tab: SettingsTabSchema.optional() }),
   staticData: { breadcrumb: 'Settings' },
   component: ServerSettingsPage,
 });
@@ -39,6 +31,7 @@ export const Route = createFileRoute('/_app/dcim/servers/$deviceId/settings')({
 const serverInfoSchema = z.object({
   nickname: z.string().optional(),
   ipxeBuildTarget: z.union([z.literal(''), IpxeBuildTargetSchema]).optional(),
+  liveOs: z.union([z.literal(''), LiveOsSlugSchema]).optional(),
 });
 
 type ServerInfoFormData = z.infer<typeof serverInfoSchema>;
@@ -48,50 +41,24 @@ const IPXE_TARGET_OPTIONS = ipxeTargetOptions('Inherit from prefix (default)');
 function ServerSettingsPage() {
   const device = parentRoute.useLoaderData();
   const params = Route.useParams();
-  const { tab = 'settings' } = Route.useSearch();
-  const navigate = Route.useNavigate();
   const router = useRouter();
   const queryClient = useQueryClient();
 
   useDocumentTitle('Settings');
 
-  const selectTab = (value: string) => {
-    void navigate({ search: (previous) => ({ ...previous, tab: SettingsTabSchema.parse(value) }), replace: true });
-  };
-
   return (
-    <div className="relative">
+    <div className="relative space-y-4">
       <DecommissionedServerOverlay deletedAt={device.deletedAt} />
-      <MobileTabSelect
-        tabs={SettingsTabSchema.options.map((value) => ({ name: TAB_NAMES[value], value }))}
-        value={tab}
-        onValueChange={selectTab}
-      />
-      <Tabs value={tab} onValueChange={(value) => selectTab(String(value))} className="w-full">
-        <div className="hidden sm:block">
-          <TabsList className="mb-4">
-            {SettingsTabSchema.options.map((value) => (
-              <TabsTrigger key={value} value={value}>
-                {TAB_NAMES[value]}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </div>
-        <TabsContent value="settings">
-          <ServerInfoTab device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
-        </TabsContent>
-        <TabsContent value="monetization">
-          <MonetizationTab device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
-        </TabsContent>
-        <TabsContent value="decommission">
-          <DecommissionSection device={device} />
-        </TabsContent>
-      </Tabs>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <ServerInfoCard device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
+        <MonetizationCard device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
+      </div>
+      <DecommissionSection device={device} />
     </div>
   );
 }
 
-function ServerInfoTab({
+function ServerInfoCard({
   device,
   deviceId,
   queryClient,
@@ -105,11 +72,23 @@ function ServerInfoTab({
   const [ecoMode, setEcoMode] = useState(device.ecoMode);
   const [originalEcoMode] = useState(device.ecoMode);
 
+  const zoneLiveOs = tsr.getZoneLiveOs.useQuery({
+    queryKey: ['zone', device.zoneId, 'live-os'],
+    queryData: { params: { zoneId: device.zoneId ?? '' } },
+    enabled: device.zoneId !== null,
+  });
+  const liveOsChoices = zoneLiveOs.data?.status === 200 ? zoneLiveOs.data.body : null;
+  const liveOsOptions = (liveOsChoices?.options ?? []).map((option) => ({ label: option.name, value: option.slug }));
+  const zoneDefaultSlug = liveOsChoices ? (liveOsChoices.liveOs ?? liveOsChoices.platformDefault) : null;
+  const zoneDefaultName =
+    liveOsChoices?.options.find((option) => option.slug === zoneDefaultSlug)?.name ?? zoneDefaultSlug;
+
   const form = useForm<ServerInfoFormData>({
     resolver: zodResolver(serverInfoSchema),
     defaultValues: {
       nickname: device.dcim?.nickname ?? '',
       ipxeBuildTarget: device.ipxeBuildTarget ?? '',
+      liveOs: device.liveOs ?? '',
     },
   });
 
@@ -120,24 +99,37 @@ function ServerInfoTab({
   const currentNickname = form.watch('nickname');
   const currentIpxeTarget = form.watch('ipxeBuildTarget');
   const originalIpxeTarget = device.ipxeBuildTarget ?? '';
+  const currentLiveOs = form.watch('liveOs');
   const hasChanges = useMemo(() => {
     return (
       currentNickname !== (device.dcim?.nickname ?? '') ||
       ecoMode !== originalEcoMode ||
-      currentIpxeTarget !== originalIpxeTarget
+      currentIpxeTarget !== originalIpxeTarget ||
+      currentLiveOs !== (device.liveOs ?? '')
     );
-  }, [currentNickname, device.dcim?.nickname, ecoMode, originalEcoMode, currentIpxeTarget, originalIpxeTarget]);
+  }, [
+    currentNickname,
+    device.dcim?.nickname,
+    ecoMode,
+    originalEcoMode,
+    currentIpxeTarget,
+    originalIpxeTarget,
+    currentLiveOs,
+    device.liveOs,
+  ]);
 
   const handleSubmit = async (data: ServerInfoFormData) => {
     // '' (inherit) and undefined both map to null; any valid target passes through.
     const ipxeBuildTarget = data.ipxeBuildTarget || null;
     const ipxeChanged = (data.ipxeBuildTarget ?? '') !== originalIpxeTarget;
+    const liveOsChanged = (data.liveOs ?? '') !== (device.liveOs ?? '');
     await updateDeviceInfo({
       params: { deviceId },
       body: {
         nickname: data.nickname,
         ecoMode,
         ...(ipxeChanged ? { ipxeBuildTarget } : {}),
+        ...(liveOsChanged ? { liveOs: data.liveOs || null } : {}),
       },
     });
 
@@ -146,70 +138,58 @@ function ServerInfoTab({
   };
 
   return (
-    <div className="my-8 space-y-10">
-      <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-10">
-        <div className="grid max-w-3xl grid-cols-1 gap-x-8 gap-y-10 md:grid-cols-3">
-          <div>
-            <h2 className="text-base leading-7 font-semibold">Internal Information</h2>
-            <p className="text-muted-foreground mt-1 text-sm leading-6">
-              Server information viewable only by members of your organization.
-            </p>
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Settings2 className="h-5 w-5" />
+          Server Info
+        </CardTitle>
+        <CardDescription>Server information viewable only by members of your organization.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-6">
+          <div className="space-y-4">
+            <FormInput control={form.control} name="nickname" label="Nickname" placeholder="Enter Nickname" />
+            <FormSelect
+              control={form.control}
+              name="ipxeBuildTarget"
+              label="iPXE boot target"
+              options={IPXE_TARGET_OPTIONS}
+              clearable
+              placeholder="Inherit from prefix (default)"
+              description="Per-device PXE boot firmware override. Inherit uses the prefix or system default."
+            />
+            <FormSelect
+              control={form.control}
+              name="liveOs"
+              label="Live OS"
+              options={liveOsOptions}
+              clearable
+              placeholder={zoneDefaultName ? `Zone default (${zoneDefaultName})` : 'Zone default'}
+              description="Image this server boots for commissioning, discovery, provisioning, wipes and rescue."
+            />
           </div>
-          <div className="md:col-span-2">
-            <div className="max-w-sm">
-              <FormInput control={form.control} name="nickname" label="Nickname" placeholder="Enter Nickname" />
+          <div className="flex items-start gap-3">
+            <Switch checked={ecoMode} onCheckedChange={setEcoMode} />
+            <div className="space-y-1">
+              <Label>Eco Mode</Label>
+              <p className="text-muted-foreground text-sm">
+                Machines with unrented status (Inventory) are automatically powered off to save energy.
+              </p>
             </div>
           </div>
-        </div>
-
-        <div className="grid max-w-3xl grid-cols-1 gap-x-8 gap-y-10 md:grid-cols-3">
-          <div>
-            <h2 className="text-base leading-7 font-semibold">iPXE Boot Target</h2>
-            <p className="text-muted-foreground mt-1 text-sm leading-6">
-              Per-device PXE boot firmware override. Inherit uses the prefix or system default.
-            </p>
+          <div className="flex justify-end">
+            <FormSubmitButton pending={isPending} disabled={!hasChanges}>
+              Save
+            </FormSubmitButton>
           </div>
-          <div className="md:col-span-2">
-            <div className="max-w-sm">
-              <FormSelect
-                control={form.control}
-                name="ipxeBuildTarget"
-                label="Boot target"
-                options={IPXE_TARGET_OPTIONS}
-                clearable
-                placeholder="Inherit from prefix (default)"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="grid max-w-3xl grid-cols-1 gap-x-8 gap-y-10 md:grid-cols-3">
-          <div>
-            <h2 className="text-base leading-7 font-semibold">Eco Mode</h2>
-            <p className="text-muted-foreground mt-1 text-sm leading-6">
-              When Eco Mode is enabled, machines with unrented status (Inventory) will be automatically powered off to
-              save energy.
-            </p>
-          </div>
-          <div className="md:col-span-2">
-            <div className="flex items-center gap-2">
-              <Switch checked={ecoMode} onCheckedChange={setEcoMode} />
-              <Label>Eco Mode Enabled</Label>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex max-w-3xl justify-end">
-          <FormSubmitButton pending={isPending} disabled={!hasChanges}>
-            Save
-          </FormSubmitButton>
-        </div>
-      </form>
-    </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }
 
-function MonetizationTab({
+function MonetizationCard({
   device,
   deviceId,
   queryClient,
@@ -235,18 +215,17 @@ function MonetizationTab({
   };
 
   return (
-    <div className="my-8">
-      <div className="grid max-w-3xl grid-cols-1 gap-x-8 gap-y-10 md:grid-cols-3">
-        <div>
-          <h2 className="text-base leading-7 font-semibold">Listing Information</h2>
-          <p className="text-muted-foreground mt-1 text-sm leading-6">
-            Modify the public listing of your device on {BRAND_NAME}.
-          </p>
-        </div>
-        <div className="md:col-span-2">
-          <ServerPriceForm devices={[device]} onSubmit={handleSubmit} isPending={isPending} />
-        </div>
-      </div>
-    </div>
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <DollarSign className="h-5 w-5" />
+          Monetization
+        </CardTitle>
+        <CardDescription>Modify the public listing of your device on {BRAND_NAME}.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ServerPriceForm devices={[device]} onSubmit={handleSubmit} isPending={isPending} />
+      </CardContent>
+    </Card>
   );
 }

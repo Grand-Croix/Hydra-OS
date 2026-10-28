@@ -3,8 +3,10 @@ import { Inject, Injectable, Optional, type OnApplicationBootstrap, type OnAppli
 import { getErrorMessage } from '../../common/error-utils';
 import type { LoggerLike } from '../../logger/logger.service';
 
+import type { RenderGroup } from './owned-device.types';
+export type { RenderGroup };
+
 export const TELEGRAF_PARTITIONER = Symbol('TELEGRAF_PARTITIONER');
-export const TELEGRAF_CONFIG_WRITER = Symbol('TELEGRAF_CONFIG_WRITER');
 export const TELEGRAF_CREDS_LOOKUP = Symbol('TELEGRAF_CREDS_LOOKUP');
 export const TELEGRAF_RUNTIME_CONFIG = Symbol('TELEGRAF_RUNTIME_CONFIG');
 export const TELEGRAF_RUNTIME_JOB_ID = Symbol('TELEGRAF_RUNTIME_JOB_ID');
@@ -18,11 +20,6 @@ export interface TelegrafPartitionerLike {
   stop(): Promise<void>;
 }
 
-export interface TelegrafConfigWriterLike {
-  start(): Promise<void>;
-  stop(): Promise<void>;
-}
-
 export interface TelegrafBmcCredentialsLookupLike {
   close?(): Promise<void>;
 }
@@ -31,7 +28,18 @@ export interface TelegrafRenderConfigInput {
   bridgeApiUrl: string;
   pollInterval: string;
   timeout: string;
+  intervals: Record<RenderGroup, string>;
 }
+
+// Zabbix-derived tier cadences (seconds): liveness fast, telemetry mid, health slow, identity hourly.
+const INTERVAL_DEFAULT_SECONDS: Record<RenderGroup, number> = {
+  icmp: 60,
+  chassis_status: 120,
+  sensors: 300,
+  health: 600,
+  inventory: 3600,
+  pdu_snmp: 300,
+};
 
 export interface TelegrafRuntimeConfig {
   outputPath: string;
@@ -45,7 +53,6 @@ export type TelegrafPartitionerInstaller = (p: TelegrafPartitionerLike | null) =
 @Injectable()
 export class TelegrafRuntimeService implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly partitioner: TelegrafPartitionerLike;
-  private readonly writer: TelegrafConfigWriterLike;
   private readonly credsLookup: TelegrafBmcCredentialsLookupLike;
   private readonly config: TelegrafRuntimeConfig;
   private readonly jobId: string;
@@ -58,7 +65,6 @@ export class TelegrafRuntimeService implements OnApplicationBootstrap, OnApplica
 
   constructor(
     @Inject(TELEGRAF_PARTITIONER) partitioner: TelegrafPartitionerLike,
-    @Inject(TELEGRAF_CONFIG_WRITER) writer: TelegrafConfigWriterLike,
     @Inject(TELEGRAF_CREDS_LOOKUP) credsLookup: TelegrafBmcCredentialsLookupLike,
     @Inject(TELEGRAF_RUNTIME_CONFIG) config: TelegrafRuntimeConfig,
     @Optional() @Inject(TELEGRAF_RUNTIME_JOB_ID) jobId?: string,
@@ -66,7 +72,6 @@ export class TelegrafRuntimeService implements OnApplicationBootstrap, OnApplica
     @Optional() @Inject(TELEGRAF_PARTITIONER_INSTALLER) installPartitioner?: TelegrafPartitionerInstaller,
   ) {
     this.partitioner = partitioner;
-    this.writer = writer;
     this.credsLookup = credsLookup;
     this.config = config;
     this.jobId = jobId ?? '';
@@ -87,7 +92,7 @@ export class TelegrafRuntimeService implements OnApplicationBootstrap, OnApplica
 
   async onApplicationShutdown(): Promise<void> {
     try {
-      await Promise.allSettled([this.writer.stop(), this.partitioner.stop()]);
+      await Promise.allSettled([this.partitioner.stop()]);
     } finally {
       await this.closeLookup();
     }
@@ -115,9 +120,8 @@ export class TelegrafRuntimeService implements OnApplicationBootstrap, OnApplica
       jobId: this.jobId,
     });
     const partitionerStart = Promise.resolve().then(() => this.partitioner.start());
-    const writerStart = Promise.resolve().then(() => this.writer.start());
     try {
-      await gatherAsyncio([partitionerStart, writerStart]);
+      await gatherAsyncio([partitionerStart]);
     } finally {
       await this.closeLookup();
     }
@@ -155,10 +159,31 @@ export function readTelegrafRuntimeConfigFromEnv(env: NodeJS.ProcessEnv = proces
       bridgeApiUrl: env.BRIDGE_API_URL ?? 'http://127.0.0.1:80',
       pollInterval: env.TELEGRAF_POLL_INTERVAL ?? '30s',
       timeout: env.TELEGRAF_HTTP_TIMEOUT ?? '10s',
+      intervals: buildGroupIntervals(env),
     },
     debounceSeconds: parseStrictFloat('TELEGRAF_WRITER_DEBOUNCE', env.TELEGRAF_WRITER_DEBOUNCE ?? '30.0'),
     pollIntervalSeconds: parseStrictFloat('TELEGRAF_WRITER_POLL_INTERVAL', env.TELEGRAF_WRITER_POLL_INTERVAL ?? '10.0'),
   };
+}
+
+// Per-tier scrape cadence from TELEGRAF_INTERVAL_<TIER> (integer seconds), rendered as a
+// telegraf duration string. Each tier is independently overridable; absent uses the default.
+function buildGroupIntervals(env: NodeJS.ProcessEnv): Record<RenderGroup, string> {
+  const out = {} as Record<RenderGroup, string>;
+  for (const group of Object.keys(INTERVAL_DEFAULT_SECONDS) as RenderGroup[]) {
+    const name = `TELEGRAF_INTERVAL_${group.toUpperCase()}`;
+    const raw = env[name];
+    const seconds = raw === undefined ? INTERVAL_DEFAULT_SECONDS[group] : parseStrictIntSeconds(name, raw);
+    out[group] = `${seconds}s`;
+  }
+  return out;
+}
+
+function parseStrictIntSeconds(name: string, value: string): number {
+  if (!/^\s*\d+\s*$/.test(value)) {
+    throw new Error(`${name} must be a non-negative integer number of seconds, got ${JSON.stringify(value)}`);
+  }
+  return Number.parseInt(value.trim(), 10);
 }
 
 function parseStrictFloat(name: string, value: string): number {

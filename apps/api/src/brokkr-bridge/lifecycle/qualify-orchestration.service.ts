@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ServerLifecycleStatus } from '@repo/database';
+import { ConfigService } from '@nestjs/config';
+import { JobType, ServerLifecycleStatus } from '@repo/database';
 import { PHONE_HOME_OPERATION } from '@repo/lifecycle';
 import { sleep } from '@repo/utils';
 import type Redis from 'ioredis';
@@ -9,10 +10,33 @@ import { REDIS_CLIENT } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import type { StorageLayoutData } from '../types/discovery-processors.types';
+import { commissionLiveLayerId } from 'src/utils/commission-job-payload';
+import { z } from 'zod';
+import type { ServerMutation } from '../discovery/collectors/collector.types';
 import { BridgeCommissioningService } from './commissioning.service';
 import { BridgeDeprovisionService } from './deprovision.service';
 import { LifecyclePreparationService } from './lifecycle-preparation.service';
+
+export const PHONE_HOME_STEP_NAME = 'phone_home';
+
+const DEFAULT_QUALIFY_PHONE_HOME_WAIT_SECONDS = 1800;
+
+// snake_case: this lands inside the bridge-owned plan JSON
+export const PhoneHomeDeadlineSchema = z.object({
+  deadline_at_ms: z.number().int().describe('Unix epoch milliseconds after which the phone-home wait counts as failed'),
+  budget_ms: z.number().int().describe('Milliseconds the hub allowed for the installed OS to phone home'),
+});
+export type PhoneHomeDeadline = z.infer<typeof PhoneHomeDeadlineSchema>;
+
+// a failed phone_home step keeps its deadline and names its cause the way the bridge waits do, so the web reads one shape
+export const PhoneHomeFailureSchema = PhoneHomeDeadlineSchema.extend({
+  reason: z.object({
+    code: z.string().describe('Boot code the failure names'),
+    stage: z.string().nullable().describe('Always null: the hub-owned wait has no bridge stage'),
+    detail: z.string().describe('Operator-facing sentence without the code prefix'),
+  }),
+});
+export type PhoneHomeFailure = z.infer<typeof PhoneHomeFailureSchema>;
 
 @Injectable()
 export class QualifyOrchestrationService {
@@ -21,6 +45,7 @@ export class QualifyOrchestrationService {
     private readonly bridgeDeprovisionService: BridgeDeprovisionService,
     private readonly bridgeCommissioningService: BridgeCommissioningService,
     private readonly lifecyclePrep: LifecyclePreparationService,
+    private readonly configService: ConfigService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     @Logger(QualifyOrchestrationService.name)
     private readonly logger: LoggerService,
@@ -38,7 +63,7 @@ export class QualifyOrchestrationService {
     deviceId: string,
     zonePrefix: string,
     jobId: string,
-    storageLayouts: StorageLayoutData | null,
+    discovered: ServerMutation | null,
   ): Promise<void> {
     if (!(await this.isQualifyDevice(deviceId))) {
       return;
@@ -50,8 +75,14 @@ export class QualifyOrchestrationService {
     });
     let claimed = reclaimed.count === 1;
     if (!claimed) {
+      const liveLayerId = await this.readCommissionLiveLayerId(deviceId);
       const created = await this.prisma.server.createMany({
-        data: { deviceId, lifecycleStatus: ServerLifecycleStatus.PROVISIONING },
+        data: {
+          deviceId,
+          lifecycleStatus: ServerLifecycleStatus.PROVISIONING,
+          ...(liveLayerId ? { liveLayerId } : {}),
+          ...(discovered ?? {}),
+        },
         skipDuplicates: true,
       });
       claimed = created.count === 1;
@@ -78,7 +109,7 @@ export class QualifyOrchestrationService {
 
     try {
       const qualifyJobId = crypto.randomUUID();
-      await this.bridgeCommissioningService.enqueueQualifyProvision(deviceId, qualifyJobId, storageLayouts);
+      await this.bridgeCommissioningService.enqueueQualifyProvision(deviceId, qualifyJobId);
       this.logger.log(`Qualify provision enqueued for device ${deviceId} (jobId=${qualifyJobId})`, jobId);
     } catch (error) {
       this.logger.error(
@@ -111,7 +142,10 @@ export class QualifyOrchestrationService {
     this.logger.log(`Qualify: device ${deviceId} reached provisioned — enqueuing deprovision`);
 
     try {
-      await this.completePhoneHomeStep(deviceId);
+      if (!(await this.completePhoneHomeStep(deviceId))) {
+        this.logger.warn(`Qualify: device ${deviceId} phoned home after its wait was failed; the failure stands`);
+        return;
+      }
     } catch (error) {
       this.logger.warn(`Qualify: failed to complete phone_home step for device ${deviceId}: ${getErrorMessage(error)}`);
     }
@@ -154,7 +188,14 @@ export class QualifyOrchestrationService {
     try {
       const planId = device.lastJobId ?? '';
 
-      await this.updateStepOnPlan(deviceId, planId, 'device_promotion', 'Promote to marketplace', 'running');
+      // the annotation is informational: a redis hiccup here must not fail a device whose wipe just finished
+      try {
+        await this.updateStepOnPlan(deviceId, planId, 'device_promotion', 'Promote to marketplace', 'running');
+      } catch (error) {
+        this.logger.warn(
+          `Qualify: could not record device_promotion running for ${deviceId}: ${getErrorMessage(error)}`,
+        );
+      }
 
       await this.prisma.device.update({
         where: { id: device.id },
@@ -171,7 +212,13 @@ export class QualifyOrchestrationService {
         );
       }
 
-      await this.updateStepOnPlan(deviceId, planId, 'device_promotion', 'Promote to marketplace', 'complete');
+      try {
+        await this.updateStepOnPlan(deviceId, planId, 'device_promotion', 'Promote to marketplace', 'complete');
+      } catch (error) {
+        this.logger.warn(
+          `Qualify: could not record device_promotion complete for ${deviceId}: ${getErrorMessage(error)}`,
+        );
+      }
       this.logger.log(`Qualify: device ${deviceId} qualified — Server lifecycle set to inventory`, planId);
     } catch (error) {
       this.logger.error(`Qualify: failed to promote device ${deviceId}: ${getErrorMessage(error)}`);
@@ -246,14 +293,50 @@ export class QualifyOrchestrationService {
     }
   }
 
-  async setPhoneHomeRunning(deviceId: string, planId: string): Promise<void> {
-    await this.updateStepOnPlan(deviceId, planId, 'phone_home', PHONE_HOME_OPERATION, 'running');
+  // read per call: the sweeper and the deadline writer share one env parse
+  phoneHomeBudgetMs(): number {
+    const seconds = Number(this.configService.get<string>('QUALIFY_PHONE_HOME_WAIT_SECONDS'));
+    const budgetSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_QUALIFY_PHONE_HOME_WAIT_SECONDS;
+    return budgetSeconds * 1000;
   }
 
-  private async completePhoneHomeStep(deviceId: string): Promise<void> {
+  // false when the plan already has the step: a redelivery keeps the first deadline, a phone-home that won stays complete
+  async setPhoneHomeRunning(deviceId: string, planId: string): Promise<boolean> {
+    const budgetMs = this.phoneHomeBudgetMs();
+    try {
+      return await this.updateStepOnPlan(deviceId, planId, PHONE_HOME_STEP_NAME, PHONE_HOME_OPERATION, 'running', {
+        result: { deadline_at_ms: Date.now() + budgetMs, budget_ms: budgetMs },
+        onlyFrom: 'absent',
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to update ${PHONE_HOME_STEP_NAME} on plan for device ${deviceId}: ${getErrorMessage(error)}`,
+      );
+      // the device still waits for its phone-home even though the step could not be written
+      return true;
+    }
+  }
+
+  // false when the step already left running, so the caller knows the phone-home won the race
+  async setPhoneHomeFailed(
+    deviceId: string,
+    planId: string,
+    reason: string,
+    result?: PhoneHomeFailure,
+  ): Promise<boolean> {
+    return this.updateStepOnPlan(deviceId, planId, PHONE_HOME_STEP_NAME, PHONE_HOME_OPERATION, 'failed', {
+      result,
+      error: reason,
+      onlyFrom: 'running',
+    });
+  }
+
+  private async completePhoneHomeStep(deviceId: string): Promise<boolean> {
     const planId = await this.getLastJobId(deviceId);
-    if (!planId) return;
-    await this.updateStepOnPlan(deviceId, planId, 'phone_home', PHONE_HOME_OPERATION, 'complete');
+    if (!planId) return true;
+    return this.updateStepOnPlan(deviceId, planId, PHONE_HOME_STEP_NAME, PHONE_HOME_OPERATION, 'complete', {
+      onlyFrom: 'running',
+    });
   }
 
   // Lua script avoids read-modify-write races when multiple result events land concurrently.
@@ -262,12 +345,16 @@ export class QualifyOrchestrationService {
     if not raw then return nil end
     local plan = cjson.decode(raw)
     local steps = plan.steps or {}
+    local result = ARGV[5] ~= '' and cjson.decode(ARGV[5]) or nil
     local found = false
     for i, s in ipairs(steps) do
       if s.step_name == ARGV[1] then
+        if ARGV[7] == 'absent' or (ARGV[7] ~= '' and s.status ~= ARGV[7]) then return 0 end
         s.status = ARGV[3]
         if ARGV[3] == 'running' then s.started_at = tonumber(ARGV[4]) end
-        if ARGV[3] == 'complete' then s.completed_at = tonumber(ARGV[4]) end
+        if ARGV[3] ~= 'running' then s.completed_at = tonumber(ARGV[4]) end
+        if result then s.result = result end
+        if ARGV[6] ~= '' then s.error = ARGV[6] end
         found = true
         break
       end
@@ -278,8 +365,9 @@ export class QualifyOrchestrationService {
         operation = ARGV[2],
         status = ARGV[3],
         started_at = tonumber(ARGV[4]),
-        completed_at = ARGV[3] == 'complete' and tonumber(ARGV[4]) or cjson.null,
-        error = cjson.null
+        completed_at = ARGV[3] ~= 'running' and tonumber(ARGV[4]) or cjson.null,
+        error = ARGV[6] ~= '' and ARGV[6] or cjson.null,
+        result = result or cjson.null
       })
     end
     plan.steps = steps
@@ -287,27 +375,42 @@ export class QualifyOrchestrationService {
     return 1
   `;
 
+  // resolves false only when onlyFrom is set and another writer wrote the step first
   private async updateStepOnPlan(
     deviceId: string,
     planId: string,
     stepName: string,
     operation: string,
-    status: 'running' | 'complete',
-  ) {
-    try {
-      const zoneId = await this.getZoneIdForDevice(deviceId);
-      if (!zoneId) return;
+    status: 'running' | 'complete' | 'failed',
+    detail: { result?: PhoneHomeDeadline | PhoneHomeFailure; error?: string; onlyFrom?: 'running' | 'absent' } = {},
+  ): Promise<boolean> {
+    const zoneId = await this.getZoneIdForDevice(deviceId);
+    if (!zoneId) return true;
 
-      const key = REDIS_KEYS.sagaPlanById(zoneId, planId);
-      const now = String(Date.now() / 1000);
+    const key = REDIS_KEYS.sagaPlanById(zoneId, planId);
+    const now = String(Date.now() / 1000);
 
-      const evalCmd = this.redis.eval.bind(this.redis);
-      await evalCmd(QualifyOrchestrationService.UPDATE_STEP_LUA, 1, key, stepName, operation, status, now);
-
-      this.logger.log(`Qualify: ${stepName} set to ${status} for device ${deviceId} (plan=${planId})`);
-    } catch (error) {
-      this.logger.warn(`Failed to update ${stepName} on plan for device ${deviceId}: ${getErrorMessage(error)}`);
+    const evalCmd = this.redis.eval.bind(this.redis);
+    const applied = await evalCmd(
+      QualifyOrchestrationService.UPDATE_STEP_LUA,
+      1,
+      key,
+      stepName,
+      operation,
+      status,
+      now,
+      detail.result ? JSON.stringify(detail.result) : '',
+      detail.error ?? '',
+      detail.onlyFrom ?? '',
+    );
+    if (applied === 0) {
+      const outcome = detail.onlyFrom === 'absent' ? 'already exists' : `already left ${detail.onlyFrom}`;
+      this.logger.log(`Qualify: ${stepName} ${outcome} for device ${deviceId} (plan=${planId})`);
+      return false;
     }
+
+    this.logger.log(`Qualify: ${stepName} set to ${status} for device ${deviceId} (plan=${planId})`);
+    return true;
   }
 
   private async endQualifyDeployment(deviceId: string): Promise<void> {
@@ -345,5 +448,13 @@ export class QualifyOrchestrationService {
       select: { zoneId: true },
     });
     return device?.zoneId ?? null;
+  }
+
+  private async readCommissionLiveLayerId(deviceId: string): Promise<string | null> {
+    const job = await this.prisma.job.findUnique({
+      where: { id: deviceId, jobType: JobType.Commission },
+      select: { job: true },
+    });
+    return commissionLiveLayerId(job?.job);
   }
 }

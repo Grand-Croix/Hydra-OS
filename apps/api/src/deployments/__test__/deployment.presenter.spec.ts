@@ -1,7 +1,6 @@
 import { HttpException } from '@nestjs/common';
-import { AdminLifecycleRequestStatus, AdminLifecycleRequestType } from '@repo/database';
+import { AdminLifecycleRequestStatus, AdminLifecycleRequestType, LayerKind } from '@repo/database';
 import { mockDeploymentLifecycleActionWithUser } from 'src/prisma/fixtures';
-import { RESCUE_OS_SLUG } from 'src/provision/provision.types';
 import { describe, expect, it } from 'vitest';
 import { DeploymentPresenter } from '../deployment.presenter';
 import { createMockDeploymentAggregate } from './fixtures';
@@ -25,7 +24,7 @@ describe('DeploymentPresenter', () => {
         status: { value: 'provisioned', label: 'Provisioned' },
         powerStatus: { value: 'Running', label: 'Running' },
         scheduledInterruptionTime: '2023-01-01T00:00:00.000Z',
-        role: { slug: 'Baremetal' },
+        role: { slug: 'Server' },
         customer: {
           deviceName: 'My GPU Server',
           organizationId: 'customer-123',
@@ -210,6 +209,62 @@ describe('DeploymentPresenter', () => {
     });
   });
 
+  describe('appliedLayers', () => {
+    const row = (slug: string, name: string, kind: LayerKind, groupSlug: string, groupName: string) => ({
+      layer: { slug, name, kind, layerGroup: { slug: groupSlug, name: groupName } },
+    });
+    const docker = row('docker', 'Docker', LayerKind.COMPONENT, 'miscSoftware', 'Misc Software');
+    const driver = row('nvidia-driver-570', 'NVIDIA Driver 570', LayerKind.COMPONENT, 'gpuDriver', 'GPU Driver');
+    const cuda = row('cuda-12-8', 'CUDA 12.8', LayerKind.COMPONENT, 'gpuFramework', 'GPU Framework');
+    const base = row('ubuntu-noble', 'Ubuntu 24.04', LayerKind.BASE, 'baseOS', 'Base OS');
+    const legacy = row('ubuntu-jammy-legacy', 'Ubuntu 22.04', LayerKind.LEGACY, 'legacy', 'Legacy');
+    const internal = row('brokkr-agent', 'Brokkr Agent', LayerKind.INTERNAL, 'miscSoftware', 'Misc Software');
+    const live = row('brokkr-live', 'Brokkr Live', LayerKind.LIVE, 'liveOS', 'Live OS');
+
+    const appliedSlugs = (deploymentLayers: ReturnType<typeof row>[], customIpxeScript = false) =>
+      DeploymentPresenter.toResponse(
+        createMockDeploymentAggregate({ deploymentLayers, customIpxeScript }),
+      ).appliedLayers.map((l) => l.slug);
+
+    it('puts the base OS before components regardless of row order', () => {
+      expect(appliedSlugs([docker, base])).toEqual(['ubuntu-noble', 'docker']);
+      expect(appliedSlugs([cuda, legacy])).toEqual(['ubuntu-jammy-legacy', 'cuda-12-8']);
+    });
+
+    it('orders components by group display order, not by layer slug or name', () => {
+      expect(appliedSlugs([docker, driver, cuda])).toEqual(['cuda-12-8', 'nvidia-driver-570', 'docker']);
+    });
+
+    it('orders components within one group by name', () => {
+      const zsh = row('aaa-zsh', 'Zsh', LayerKind.COMPONENT, 'miscSoftware', 'Misc Software');
+      expect(appliedSlugs([zsh, docker])).toEqual(['docker', 'aaa-zsh']);
+    });
+
+    it('never exposes INTERNAL or LIVE layers to customers', () => {
+      expect(appliedSlugs([internal, base, live, docker])).toEqual(['ubuntu-noble', 'docker']);
+    });
+
+    it('hides stale rows left behind by a custom iPXE reprovision', () => {
+      expect(appliedSlugs([base, docker], true)).toEqual([]);
+    });
+
+    it('returns an empty list for a deployment without recorded layers', () => {
+      expect(appliedSlugs([])).toEqual([]);
+    });
+
+    it('maps the layer group to its slug and name', () => {
+      const [applied] = DeploymentPresenter.toResponse(
+        createMockDeploymentAggregate({ deploymentLayers: [driver] }),
+      ).appliedLayers;
+      expect(applied).toEqual({
+        slug: 'nvidia-driver-570',
+        name: 'NVIDIA Driver 570',
+        kind: LayerKind.COMPONENT,
+        group: { slug: 'gpuDriver', name: 'GPU Driver' },
+      });
+    });
+  });
+
   describe('isRescueModeEligible', () => {
     it('is eligible when the deployment is provisioned', () => {
       const aggregate = createMockDeploymentAggregate();
@@ -219,6 +274,13 @@ describe('DeploymentPresenter', () => {
     it('is eligible when the deployment has failed', () => {
       const aggregate = createMockDeploymentAggregate({
         server: { lifecycleStatus: 'FAILED' } as never,
+      });
+      expect(DeploymentPresenter.isRescueModeEligible(aggregate)).toBe(true);
+    });
+
+    it('is eligible when the server is offline, since no lifecycle boot override is in flight', () => {
+      const aggregate = createMockDeploymentAggregate({
+        server: { lifecycleStatus: 'OFFLINE' } as never,
       });
       expect(DeploymentPresenter.isRescueModeEligible(aggregate)).toBe(true);
     });
@@ -246,10 +308,10 @@ describe('DeploymentPresenter', () => {
       updatedAt: new Date('2023-01-01T00:00:00.000Z'),
     });
 
-    it('surfaces the name for a genuine customer rescue OS', () => {
-      const aggregate = createMockDeploymentAggregate({ rescueLayer: rescueLayer(RESCUE_OS_SLUG) as never });
+    it('surfaces the name for a rescue on a live OS', () => {
+      const aggregate = createMockDeploymentAggregate({ rescueLayer: rescueLayer('brokkr-live') as never });
       expect(DeploymentPresenter.toResponse(aggregate).specs.current_rescue_operating_system_name).toBe(
-        `Layer ${RESCUE_OS_SLUG}`,
+        'Layer brokkr-live',
       );
     });
 

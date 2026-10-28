@@ -1,8 +1,14 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { FeedLegPhase, PowerOutletType } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listPortRecords, POWER_OUTLET_TABLE } from '../../connected-endpoint/port-page.query';
 import { PowerOutletRecord } from '../power-outlet.record';
+
+vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../connected-endpoint/port-page.query')>()),
+  listPortRecords: vi.fn(),
+}));
 
 describe('PowerOutletRecord', () => {
   const mockDelegate = {
@@ -14,8 +20,13 @@ describe('PowerOutletRecord', () => {
     delete: vi.fn(),
   };
   const mockDevice = { findUnique: vi.fn() };
+  const mockPowerPort = { findFirst: vi.fn() };
 
   const supplierOrgId = 'supplier-org-1';
+  const deviceInclude = {
+    device: { select: { id: true, name: true, role: true } },
+    powerPort: { select: { id: true, name: true, description: true } },
+  };
   const deviceId = 'device-1';
 
   const fullOutlet = {
@@ -25,62 +36,71 @@ describe('PowerOutletRecord', () => {
     type: PowerOutletType.IEC_C13,
     feedLegPhase: FeedLegPhase.A,
     description: null,
+    powerPortId: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
 
+  const inletOn = (onDeviceId: string) => ({
+    id: 'pp-1',
+    name: 'Inlet',
+    type: null,
+    maximumDraw: null,
+    allocatedDraw: null,
+    description: null,
+    deviceId: onDeviceId,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
-    ActiveRecordRegistry.configureForTest({ powerOutlet: mockDelegate, device: mockDevice }, () => ({
-      organizationId: supplierOrgId,
-      permissions: new Set(['dcim:read', 'dcim:create', 'dcim:update', 'dcim:delete']),
-    }));
+    ActiveRecordRegistry.configureForTest(
+      { powerOutlet: mockDelegate, device: mockDevice, powerPort: mockPowerPort },
+      () => ({
+        organizationId: supplierOrgId,
+        permissions: new Set(['dcim:read', 'dcim:create', 'dcim:update', 'dcim:delete']),
+      }),
+    );
   });
 
   afterEach(() => vi.resetAllMocks());
 
   describe('listPaginated', () => {
-    beforeEach(() => {
-      (mockDelegate as { count?: ReturnType<typeof vi.fn> }).count = vi.fn().mockResolvedValue(0);
-    });
+    const list = vi.mocked(listPortRecords);
+    const page = { data: [], meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 } };
 
-    it('applies default sort + page size + scoped where to both findMany and count', async () => {
-      mockDelegate.findMany.mockResolvedValue([fullOutlet]);
-      const countSpy = mockDelegate as unknown as { count: ReturnType<typeof vi.fn> };
-      countSpy.count.mockResolvedValue(1);
-
-      const result = await PowerOutletRecord.listPaginated({});
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { device: { supplierId: supplierOrgId } },
-          orderBy: [{ name: 'asc' }],
-          skip: 0,
-          take: 50,
-        }),
-      );
-      expect(countSpy.count).toHaveBeenCalledWith({ where: { device: { supplierId: supplierOrgId } } });
-      expect(result.data).toHaveLength(1);
-      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
-    });
-
-    it('merges discrete filters (deviceId, type, feedLegPhase) into the scoped where', async () => {
+    it('pages its own table through the shared port list and hydrates the ids with the parent device', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
-
-      await PowerOutletRecord.listPaginated({
-        deviceId,
-        type: PowerOutletType.IEC_C13,
-        feedLegPhase: FeedLegPhase.A,
+      list.mockImplementation(async (_table, _query, _config, hydrate) => {
+        await hydrate(['po-1']);
+        return page;
       });
+      const query = { zoneId: 'zone-1', cabled: true };
 
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            device: { supplierId: supplierOrgId },
-            AND: [{ deviceId }, { type: PowerOutletType.IEC_C13 }, { feedLegPhase: FeedLegPhase.A }],
-          },
-        }),
+      await expect(PowerOutletRecord.listPaginated(query)).resolves.toBe(page);
+
+      expect(list).toHaveBeenCalledWith(
+        POWER_OUTLET_TABLE,
+        query,
+        expect.objectContaining({ searchableFields: ['name', 'description', 'device.name'] }),
+        expect.any(Function),
+        [],
       );
+      expect(mockDelegate.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['po-1'] }, device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
+      });
+    });
+
+    it('adds the feed side condition only when the query names a side', async () => {
+      list.mockResolvedValue(page);
+
+      await PowerOutletRecord.listPaginated({ feedSide: 'B' });
+
+      const conditions = list.mock.calls[0][4];
+      expect(conditions).toHaveLength(1);
+      expect(conditions?.[0].values).toContain('B');
     });
   });
 
@@ -91,6 +111,7 @@ describe('PowerOutletRecord', () => {
       expect(found.data.id).toBe('po-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'po-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
     });
 
@@ -108,6 +129,7 @@ describe('PowerOutletRecord', () => {
       await expect(PowerOutletRecord.findByIdOrThrow('po-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'po-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
     });
   });
@@ -128,7 +150,7 @@ describe('PowerOutletRecord', () => {
         where: { id: deviceId, supplierId: supplierOrgId },
         select: { id: true },
       });
-      expect(mockDelegate.create).toHaveBeenCalled();
+      expect(mockDelegate.create).toHaveBeenCalledWith(expect.objectContaining({ include: deviceInclude }));
     });
 
     it('rejects create when device is not owned by the caller', async () => {
@@ -137,6 +159,28 @@ describe('PowerOutletRecord', () => {
       await expect(PowerOutletRecord.createForDevice(deviceId, { name: 'Outlet-01' })).rejects.toThrow(
         NotFoundException,
       );
+      expect(mockDelegate.create).not.toHaveBeenCalled();
+    });
+
+    it('stores the inlet when it sits on the same device', async () => {
+      mockDevice.findUnique.mockResolvedValue({ id: deviceId });
+      mockDelegate.findFirst.mockResolvedValue(null);
+      mockPowerPort.findFirst.mockResolvedValue(inletOn(deviceId));
+      mockDelegate.create.mockResolvedValue({ ...fullOutlet, powerPortId: 'pp-1' });
+
+      await PowerOutletRecord.createForDevice(deviceId, { name: 'Outlet-01', powerPortId: 'pp-1' });
+
+      expect(mockDelegate.create.mock.calls[0][0].data.powerPortId).toBe('pp-1');
+    });
+
+    it('rejects an inlet that belongs to another device', async () => {
+      mockDevice.findUnique.mockResolvedValue({ id: deviceId });
+      mockDelegate.findFirst.mockResolvedValue(null);
+      mockPowerPort.findFirst.mockResolvedValue(inletOn('device-2'));
+
+      await expect(
+        PowerOutletRecord.createForDevice(deviceId, { name: 'Outlet-01', powerPortId: 'pp-other' }),
+      ).rejects.toThrow(BadRequestException);
       expect(mockDelegate.create).not.toHaveBeenCalled();
     });
 
@@ -159,10 +203,12 @@ describe('PowerOutletRecord', () => {
 
       expect(mockDelegate.findFirst).toHaveBeenNthCalledWith(1, {
         where: { id: 'po-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
       expect(mockDelegate.update).toHaveBeenCalledWith({
         where: { id: 'po-1', device: { supplierId: supplierOrgId } },
         data: { name: 'Outlet-02' },
+        include: deviceInclude,
       });
       expect(result.data.name).toBe('Outlet-02');
     });
@@ -170,6 +216,16 @@ describe('PowerOutletRecord', () => {
     it('throws NotFoundException when the power outlet is not visible to the caller', async () => {
       mockDelegate.findFirst.mockResolvedValue(null);
       await expect(PowerOutletRecord.updateById('po-1', { name: 'x' })).rejects.toThrow(NotFoundException);
+    });
+
+    it('rejects moving the outlet onto an inlet of another device', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullOutlet);
+      mockPowerPort.findFirst.mockResolvedValue(inletOn('device-2'));
+
+      await expect(PowerOutletRecord.updateById('po-1', { powerPortId: 'pp-other' })).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockDelegate.update).not.toHaveBeenCalled();
     });
 
     it('rejects update when new name conflicts on same device', async () => {
@@ -211,7 +267,10 @@ describe('PowerOutletRecord', () => {
   });
 
   it('createForDevice fails closed when no request context is bound', async () => {
-    ActiveRecordRegistry.configureForTest({ powerOutlet: mockDelegate, device: mockDevice }, null);
+    ActiveRecordRegistry.configureForTest(
+      { powerOutlet: mockDelegate, device: mockDevice, powerPort: mockPowerPort },
+      null,
+    );
     await expect(PowerOutletRecord.createForDevice(deviceId, { name: 'Outlet-01' })).rejects.toThrow(
       /Permission context required/,
     );

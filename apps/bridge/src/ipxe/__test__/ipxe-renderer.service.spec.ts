@@ -26,9 +26,9 @@ function writeJsonEchoTemplates(dir: string): void {
       '"device_id":{{ device_id | dump }},' +
       '"discovery_initrd_id":{{ discovery_initrd_id | dump }},' +
       '"serial_port":{{ serial_port | dump }},' +
+      '"serial_baud":{{ serial_baud | dump }},' +
       '"job_id":{{ job_id | dump }},' +
       '"kernel_network":{{ kernel_network | dump }},' +
-      '"platform_type":{{ platform_type | dump }},' +
       '"pci_realloc_off":{{ pci_realloc_off | dump }},' +
       '"flavor":{{ flavor | dump }}}',
     'disk.ipxe.njk':
@@ -90,7 +90,6 @@ describe('IpxeTemplateRenderer', () => {
         await renderer.render_discovery({
           arch: 'amd64',
           platform: 'efi-amd64',
-          platform_type: 'inventory',
           device_id: '12121212-1212-1212-1212-121212121212',
           serial_port: null,
           job_id: 'j',
@@ -110,7 +109,6 @@ describe('IpxeTemplateRenderer', () => {
         await renderer.render_discovery({
           arch: 'arm64',
           platform: 'efi-arm64',
-          platform_type: 'inventory',
           device_id: '12121212-1212-1212-1212-121212121212',
           serial_port: null,
           job_id: 'j',
@@ -127,7 +125,6 @@ describe('IpxeTemplateRenderer', () => {
         await renderer.render_discovery({
           arch: 'amd64',
           platform: 'efi-amd64',
-          platform_type: 'inventory',
           device_id: '34343434-3434-3434-3434-343434343434',
           serial_port: null,
           job_id: 'j',
@@ -139,6 +136,61 @@ describe('IpxeTemplateRenderer', () => {
         }),
       );
       expect(out.discovery_initrd_id).toBe('mac-aabbccddeeff');
+    });
+
+    it('defaults the serial console to ttyAMA0 at 115200 on arm64 when the record names no port', async () => {
+      const out = JSON.parse(
+        await renderer.render_discovery({
+          arch: 'arm64',
+          platform: 'efi-arm64',
+          device_id: '12121212-1212-1212-1212-121212121212',
+          serial_port: null,
+          job_id: 'j',
+          kernel_network: [],
+          pci_realloc_off: false,
+          flavor: 'light',
+        }),
+      );
+      expect(out.serial_port).toBe('ttyAMA0');
+      expect(out.serial_baud).toBe(115200);
+    });
+
+    it('defaults the serial console to ttyS0 on any other arch when the record names no port', async () => {
+      const out = JSON.parse(
+        await renderer.render_discovery({
+          arch: 'amd64',
+          platform: 'efi-amd64',
+          device_id: '00000000-0000-0000-0000-000000000000',
+          serial_port: null,
+          serial_baud: null,
+          job_id: 'j',
+          kernel_network: [],
+          pci_realloc_off: false,
+          flavor: 'full',
+          mac: 'AA:BB:CC:DD:EE:FF',
+          is_placeholder_device: true,
+        }),
+      );
+      expect(out.serial_port).toBe('ttyS0');
+      expect(out.serial_baud).toBe(115200);
+    });
+
+    it('keeps the serial port and baud the record names', async () => {
+      const out = JSON.parse(
+        await renderer.render_discovery({
+          arch: 'arm64',
+          platform: 'efi-arm64',
+          device_id: '12121212-1212-1212-1212-121212121212',
+          serial_port: 'ttyS1',
+          serial_baud: 9600,
+          job_id: 'j',
+          kernel_network: [],
+          pci_realloc_off: false,
+          flavor: 'light',
+        }),
+      );
+      expect(out.serial_port).toBe('ttyS1');
+      expect(out.serial_baud).toBe(9600);
     });
   });
 

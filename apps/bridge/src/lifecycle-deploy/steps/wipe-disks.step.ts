@@ -3,12 +3,7 @@ import { getErrorMessage } from '../../common/error-utils';
 
 import type { OperationName, OperationOutput } from '@repo/bridge-agent-protocol';
 
-import {
-  AgentNotConnected,
-  AgentNotResponsive,
-  DispatchFailed,
-  DispatchStalled,
-} from '../../agent/dispatch/grpc.exceptions';
+import { AgentNotConnected, AgentNotResponsive, DispatchFailed, DispatchStalled } from '@repo/agent-channel-server';
 import type { SagaContext } from '../../saga-framework/saga.types';
 import { EFI_BOOT_SERVICE_FACTORY } from '../efi-boot.service';
 import { getWipeTimeoutConfig } from '../wipe-timeout.config';

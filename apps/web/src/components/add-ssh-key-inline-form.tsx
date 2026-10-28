@@ -1,19 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
 
 import { Button } from '@repo/ui/components/button';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { tsr } from '~/lib/api';
-
-const addSshKeySchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  key: z.string().min(1, 'SSH key is required'),
-});
-
-type AddSshKeyFormData = z.infer<typeof addSshKeySchema>;
+import { isSshKeyQuery } from '~/lib/query-keys';
+import { sshKeyFormSchema, type SshKeyFormData } from '~/lib/ssh-key-form';
 
 interface AddSshKeyInlineFormProps {
   onCancel: () => void;
@@ -21,8 +16,9 @@ interface AddSshKeyInlineFormProps {
 }
 
 export function AddSshKeyInlineForm({ onCancel, onSuccess }: AddSshKeyInlineFormProps) {
-  const form = useForm<AddSshKeyFormData>({
-    resolver: zodResolver(addSshKeySchema),
+  const queryClient = useQueryClient();
+  const form = useForm<SshKeyFormData>({
+    resolver: zodResolver(sshKeyFormSchema),
     defaultValues: {
       name: '',
       key: '',
@@ -33,13 +29,14 @@ export function AddSshKeyInlineForm({ onCancel, onSuccess }: AddSshKeyInlineForm
     meta: { successMessage: 'SSH key added successfully' },
   });
 
-  const submit = async (data: AddSshKeyFormData) => {
+  const submit = async (data: SshKeyFormData) => {
     await createSshKey({
       body: {
         name: data.name,
         key: data.key,
       },
     });
+    queryClient.removeQueries({ predicate: isSshKeyQuery });
     await onSuccess();
   };
 

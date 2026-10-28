@@ -16,6 +16,14 @@ enum ZoneEastWestNetworkType {
   INFINIBAND
 }
 
+// Who writes this zone's InfiniBand partitions (P_Keys). NETRIS: brokkr assigns hosts to a Netris
+// server cluster and the Netris UFM agent writes the P_Key. BROKKR: the ufm plugin writes it directly.
+// Unset: nobody writes. Both plugins refuse to act unless this names them, so one fabric never has two writers.
+enum ZoneInfinibandPartitionManager {
+  NETRIS
+  BROKKR
+}
+
 model Zone {
   id   String @id @default(uuid())
   name String
@@ -45,15 +53,12 @@ model Zone {
   // rendered config (ROCE devices need /31 peer IPs in netplan).
   eastWestNetworkType ZoneEastWestNetworkType?
 
+  // Only meaningful when eastWestNetworkType is INFINIBAND.
+  infinibandPartitionManager ZoneInfinibandPartitionManager?
+
   // Used by the commissioning saga to pick the iPXE artefact bridges serve.
   ipxeBuildTarget  String?
   ipxeBuildVersion String?
-
-  // Site-wide infra used by cloud-init / rsyslog templates. `proxyGroup` is
-  // the rsyslog/monitoring tag; `siteProxyIp` is the Apt cache / package
-  // mirror IP.
-  proxyGroup  String?
-  siteProxyIp String?
 
   // Coarse marketplace region, assigned by point-in-polygon of the zone's
   // primary-address coordinates (RegionAssignmentService). A device inherits
@@ -64,6 +69,10 @@ model Zone {
   // Layer build version this zone is pinned to. NULL = use PlatformSettings default.
   layerBuildId String?
   layerBuild   LayerBuild? @relation(fields: [layerBuildId], references: [id])
+
+  // Live OS for this zone's servers without their own, and for unknown machines that PXE-boot here. NULL = PlatformSettings default.
+  liveLayerId String?
+  liveLayer   Layer?  @relation("zoneLiveLayer", fields: [liveLayerId], references: [id], onDelete: Restrict)
 
   // ── Zone-level DNS config (hub-authoritative; bridges consume via Redis atoms) ──
 
@@ -99,10 +108,12 @@ model Zone {
   addresses          ZoneAddress[]
   contacts           Contact[]
   maintenanceRecords ZoneMaintenance[]
+  spareParts         SparePart[]
   devices            Device[] // devices assigned to this zone (includes bridges)
   racks              Rack[]
   prefixes           Prefix[]
   vlans              Vlan[]
+  vrfs               Vrf[]
   vlanGroups         VlanGroup[]
   ipRanges           IpRange[] // ip ranges scoped to this zone
 
@@ -116,6 +127,7 @@ model Zone {
   registrationTokens  ZoneRegistrationToken[] // S1 enrollment tokens minted for this zone
   enrollment          ZoneEnrollment? // S1 current enrollment (zone_pub on hub side)
   redisCredential     ZoneRedisCredential? // opt-in per-zone Redis ACL credential (hash only)
+  bridgeSetup         ZoneBridgeSetup? // per-zone bridge credentials/static secrets/zone facts
   dnsDomains          DnsDomain[]
 
   @@index([organizationId])

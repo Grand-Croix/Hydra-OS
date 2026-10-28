@@ -1,19 +1,21 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import { ConsolePortType } from '@repo/database';
-import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
-import { paginateQuery } from '@repo/database/pagination';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { deviceRoleSummaryInclude, DeviceRoleSummaryRowSchema } from 'src/common/summary-select';
 import { z } from 'zod';
+import { CONSOLE_SERVER_PORT_TABLE, listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
 import { consoleServerPortPaginationConfig } from './console-server-port.pagination';
 
 export const ConsoleServerPortPersistenceSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.string().nullable(),
+  type: z.nativeEnum(ConsolePortType).nullable(),
   speed: z.number().nullable(),
   description: z.string().nullable(),
   deviceId: z.string(),
+  device: DeviceRoleSummaryRowSchema.optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -37,20 +39,15 @@ export class ConsoleServerPortRecord extends createActiveRecord(
   'consoleServerPort',
   {
     tenantField: 'device.supplierId',
+    include: deviceRoleSummaryInclude,
     actions: { read: 'dcim:read', create: 'dcim:create', update: 'dcim:update', delete: 'dcim:delete' },
   },
 ) {
-  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<ConsoleServerPortRecord>> {
+  static async listPaginated(query: PortListQuery): Promise<PaginatedResult<ConsoleServerPortRecord>> {
     this.requireAction('read');
-    const result = await paginateQuery<z.infer<typeof ConsoleServerPortPersistenceSchema>>(
-      this._delegate(),
-      query,
-      consoleServerPortPaginationConfig,
+    return listPortRecords(CONSOLE_SERVER_PORT_TABLE, query, consoleServerPortPaginationConfig, (ids) =>
+      this.findMany({ where: { id: { in: ids } } }),
     );
-    return {
-      ...result,
-      data: result.data.map((row) => this.fromRow(row)),
-    };
   }
 
   static async findByIdOrThrow(id: string): Promise<ConsoleServerPortRecord> {
@@ -83,6 +80,7 @@ export class ConsoleServerPortRecord extends createActiveRecord(
         speed: input.speed ?? undefined,
         description: input.description ?? undefined,
       },
+      include: deviceRoleSummaryInclude,
     });
     return new this(created, 'persisted');
   }

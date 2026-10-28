@@ -5,7 +5,7 @@
 BEGIN;
 
 ALTER TABLE "Device" DISABLE TRIGGER device_role_write_once;
--- commission-1 id=00000000-0000-0000-0000-000000000003 (role=null commissioning, dhcp) ipmi=192.168.105.12
+-- commission-1 id=00000000-0000-0000-0000-000000000003 (role=null commissioning, static) ipmi=192.168.105.12 eth0=192.168.200.99/24
 UPDATE "Device" SET "deletedAt" = NOW(), "updatedAt" = NOW()
 WHERE "deletedAt" IS NULL AND "zoneId" = '00000000-0000-0000-0000-111111111111' AND name = 'commission-1'
   AND id <> '00000000-0000-0000-0000-000000000003' AND "supplierId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111');
@@ -28,12 +28,6 @@ ON CONFLICT (id) DO UPDATE SET
     "supplierId" = EXCLUDED."supplierId",
     architecture = EXCLUDED.architecture, "netplanOverride" = NULL,
     "deletedAt" = NULL, "updatedAt" = NOW();
-DO $$ BEGIN
-    IF to_regclass('"ServerOperatingSystem"') IS NOT NULL THEN
-        DELETE FROM "ServerOperatingSystem" WHERE "serverId" IN
-            (SELECT id FROM "Server" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003');
-    END IF;
-END $$;
 DELETE FROM "StorageDrive" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003';
 DELETE FROM "Server" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003';
 INSERT INTO "DeviceSolConfig" (
@@ -45,15 +39,26 @@ ON CONFLICT ("deviceId") DO UPDATE SET
     "solCapable" = EXCLUDED."solCapable", "solEnabled" = EXCLUDED."solEnabled",
     "baudRate" = EXCLUDED."baudRate", "optimalPort" = EXCLUDED."optimalPort",
     "availablePorts" = EXCLUDED."availablePorts", "updatedAt" = NOW();
-INSERT INTO "Interface"
-    (id, name, type, enabled, "macAddress", "mgmtOnly", "deviceId", description, "updatedAt")
-VALUES (gen_random_uuid(), 'eth0', 'ETHERNET_1G'::"InterfaceType", true,
-    '52:54:00:da:00:03', false, '00000000-0000-0000-0000-000000000003', 'Primary data NIC', NOW())
+UPDATE "Interface" SET
+    type = 'ETHERNET_1G'::"InterfaceType", "mgmtOnly" = false, description = 'Primary data NIC', "updatedAt" = NOW()
+WHERE "deviceId" = '00000000-0000-0000-0000-000000000003' AND lower("macAddress") = '52:54:00:da:00:03' AND "deletedAt" IS NULL;
+INSERT INTO "Interface" (id, name, enabled, "macAddress", "deviceId", type, "mgmtOnly", description, "updatedAt")
+SELECT gen_random_uuid(), 'eth0', true, '52:54:00:da:00:03', '00000000-0000-0000-0000-000000000003',
+    'ETHERNET_1G'::"InterfaceType", false, 'Primary data NIC', NOW()
+WHERE NOT EXISTS (SELECT 1 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003' AND lower("macAddress") = '52:54:00:da:00:03' AND "deletedAt" IS NULL)
 ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
-    type = EXCLUDED.type, "macAddress" = EXCLUDED."macAddress",
-    "mgmtOnly" = EXCLUDED."mgmtOnly", "updatedAt" = NOW();
+    "macAddress" = EXCLUDED."macAddress", type = EXCLUDED.type, "mgmtOnly" = EXCLUDED."mgmtOnly",
+    description = EXCLUDED.description, "updatedAt" = NOW();
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
-    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003' AND name = 'eth0' AND "deletedAt" IS NULL);
+    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003' AND lower("macAddress") = '52:54:00:da:00:03' AND "deletedAt" IS NULL);
+DELETE FROM "IpAddress"
+WHERE address = '192.168.200.99/24'::inet AND "organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111')
+    AND "vrfId" IS NULL AND "deletedAt" IS NULL;
+INSERT INTO "IpAddress"
+    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+SELECT gen_random_uuid(), '192.168.200.99/24'::inet, 'ACTIVE'::"IpStatus", (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
+    id, 'Interface'::"AssignedObjectType", id, NOW()
+FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003' AND lower("macAddress") = '52:54:00:da:00:03' AND "deletedAt" IS NULL;
 INSERT INTO "Interface"
     (id, name, type, enabled, "macAddress", "mgmtOnly", "deviceId", description, "updatedAt")
 VALUES (gen_random_uuid(), 'IPMI', 'IPMI_BMC'::"InterfaceType", true,

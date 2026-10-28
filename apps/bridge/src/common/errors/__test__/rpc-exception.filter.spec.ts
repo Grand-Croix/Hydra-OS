@@ -8,7 +8,7 @@ import {
   DispatchCancelled,
   DispatchFailed,
   DispatchTimeout,
-} from '../../../agent/dispatch/grpc.exceptions';
+} from '@repo/agent-channel-server';
 import { RPC_STATUS, RpcExceptionFilter } from '../rpc-exception.filter';
 
 function asObservable(result: Observable<never> | void): Observable<never> {

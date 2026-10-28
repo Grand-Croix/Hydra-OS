@@ -78,11 +78,15 @@ def _lo_iface() -> str:
     return "lo0" if host_os() == "macos" else "lo"
 
 
-def _lo_addrs() -> str:
-    """Return current loopback iface addresses as a string (best-effort, for grep)."""
+def iface_addrs(iface: str) -> str:
+    """Return an interface's current addresses as a string (best-effort, for grep)."""
     if host_os() == "macos":
-        return run("ifconfig", "lo0", capture=True, check=False).stdout
-    return run("ip", "-4", "addr", "show", "dev", "lo", capture=True, check=False).stdout
+        return run("ifconfig", iface, capture=True, check=False).stdout
+    return run("ip", "-4", "addr", "show", "dev", iface, capture=True, check=False).stdout
+
+
+def _lo_addrs() -> str:
+    return iface_addrs(_lo_iface())
 
 
 def add_lo_alias(ip: str) -> None:
@@ -113,6 +117,21 @@ def bmc_lo_aliases(bmc_cidr: str) -> list[str]:
     net = ipaddress.ip_network(bmc_cidr, strict=False)
     ips = re.findall(r"inet (?:addr:)?(\d+\.\d+\.\d+\.\d+)", _lo_addrs())
     return [ip for ip in ips if ipaddress.ip_address(ip) in net]
+
+
+def add_bmc_reject_route(bmc_cidr: str) -> None:
+    """Reject the whole BMC plane at the host so a subnet scan fails fast on the unaliased
+    addresses instead of forwarding them to the LAN gateway; the ``/32`` loopback aliases are
+    more specific and keep winning. Idempotent: the helper rewrites an existing route in place."""
+    cidr = str(ipaddress.ip_network(bmc_cidr, strict=False))
+    log.info(f"reject route {cidr} (BMC plane — unaliased addresses fail fast, never leave the host)")
+    sudo_priv("bmc-route-add", cidr)
+
+
+def remove_bmc_reject_route(bmc_cidr: str) -> None:
+    cidr = str(ipaddress.ip_network(bmc_cidr, strict=False))
+    log.info(f"remove reject route {cidr}")
+    sudo_priv("bmc-route-del", cidr, check=False)
 
 
 def _recover_orphaned_nics(restarted: list[str]) -> list[str]:

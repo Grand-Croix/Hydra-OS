@@ -18,31 +18,35 @@ sources named — ships publicly. All primitives are standard and come from Node
 
 ### 1a. `@repo/crypto` (`packages/crypto/`)
 
-Implements an authenticated Diffie-Hellman seal/open envelope, with **zero third-party crypto
-dependency** (the package has only dev dependencies; see `packages/crypto/package.json`).
+Implements an authenticated Diffie-Hellman seal/open envelope and a standalone AES-256-GCM
+at-rest column-encryption envelope, with **zero third-party crypto dependency** (the package
+has only dev dependencies; see `packages/crypto/package.json`).
 
-| Primitive     | Algorithm                                             | `node:crypto` API                                         | Location                                  |
-| ------------- | ----------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------- |
-| Key agreement | x25519 ECDH                                           | `generateKeyPairSync('x25519')`, `diffieHellman()`        | `src/auth-dh.ts:77`, `:57-58`, `:112-113` |
-| KDF           | HKDF-SHA256                                           | `hkdfSync('sha256', ...)`                                 | `src/auth-dh.ts:35`                       |
-| AEAD          | AES-256-GCM (256-bit key, 12-byte nonce, 16-byte tag) | `createCipheriv` / `createDecipheriv('aes-256-gcm', ...)` | `src/auth-dh.ts:64`, `:119`               |
-| AAD           | Canonical additional-authenticated-data struct        | (plain serialization, not crypto)                         | `src/aad.ts`                              |
+| Primitive      | Algorithm                                             | `node:crypto` API                                         | Location                                  |
+| -------------- | ----------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------- |
+| Key agreement  | x25519 ECDH                                           | `generateKeyPairSync('x25519')`, `diffieHellman()`        | `src/auth-dh.ts:77`, `:57-58`, `:112-113` |
+| KDF            | HKDF-SHA256                                           | `hkdfSync('sha256', ...)`                                 | `src/auth-dh.ts:35`                       |
+| AEAD           | AES-256-GCM (256-bit key, 12-byte nonce, 16-byte tag) | `createCipheriv` / `createDecipheriv('aes-256-gcm', ...)` | `src/auth-dh.ts:64`, `:119`               |
+| AEAD (at rest) | AES-256-GCM (256-bit key, 12-byte nonce, 16-byte tag) | `createCipheriv` / `createDecipheriv('aes-256-gcm', ...)` | `src/at-rest.ts:59`, `:74`                |
+| RNG            | Nonce generation                                      | `randomBytes(12)`                                         | `src/at-rest.ts:54`                       |
+| AAD            | Canonical additional-authenticated-data struct        | (plain serialization, not crypto)                         | `src/aad.ts`                              |
 
-Public API surface (shipped in the OSS tree): `seal`, `open`, `derivePublicKey`, plus the AAD
-canonicalizer and error types — re-exported from `src/index.ts`.
+The at-rest envelope (`AtRestEncryptor`) frames as `base64(nonce(12) ‖ ciphertext ‖ tag(16))`
+and was extracted from the bridge's former Redis encryptor into the shared package. It is
+consumed by the hub admin API for DB column encryption (keyed via `ZONE_SECRETS_AT_REST_KEY`)
+and by the bridge for Redis value encryption (keyed via `BRIDGE_AT_REST_KEY`, §1b).
 
-### 1b. Bridge Redis at-rest encryption (`apps/bridge/src/common/redis/redis-client/redis-encryptor.ts`)
+Public API surface (shipped in the OSS tree): `seal`, `open`, `derivePublicKey`,
+`AtRestEncryptor`, plus the AAD canonicalizer and error types — re-exported from `src/index.ts`.
 
-A **second, independent** AES-256-GCM implementation that does **not** call into `@repo/crypto`.
-It builds its own seal/open envelope on `node:crypto` for encrypting values at rest in Redis.
+### 1b. Bridge Redis at-rest encryption (`apps/bridge/src/common/redis/redis-client/redis.client.ts`)
 
-| Primitive | Algorithm                                             | `node:crypto` API                                         | Location                       |
-| --------- | ----------------------------------------------------- | --------------------------------------------------------- | ------------------------------ |
-| AEAD      | AES-256-GCM (256-bit key, 12-byte nonce, 16-byte tag) | `createCipheriv` / `createDecipheriv('aes-256-gcm', ...)` | `redis-encryptor.ts:52`, `:72` |
-| RNG       | Nonce generation                                      | `randomBytes(12)`                                         | `redis-encryptor.ts:47`        |
-
-Envelope framing: `base64(nonce(12) ‖ ciphertext ‖ tag(16))`. Key supplied via
-`BRIDGE_AT_REST_KEY` (32 raw bytes, base64-encoded).
+Formerly a **second, independent** AES-256-GCM implementation
+(`redis-encryptor.ts`). That copy has been **deleted**: the bridge's Redis value
+encryption is now a **consumer** of §1a's `AtRestEncryptor` (the shared file was
+originally extracted from it), so only one at-rest AEAD implementation ships.
+Envelope framing and key handling are unchanged: `base64(nonce(12) ‖ ciphertext ‖ tag(16))`,
+key supplied via `BRIDGE_AT_REST_KEY` (32 raw bytes, base64-encoded).
 
 ### 1c. Bridge zone-crypto bootstrap (`apps/bridge/src/startup/zone-crypto-bootstrap.ts`)
 
@@ -75,8 +79,9 @@ This is the _expected_ path for standard, publicly-available open-source encrypt
 code. It is **not** a determination.
 
 1. **ECCN 5D002** — Encryption "software" under EAR Category 5, Part 2 (Information Security).
-   Encryption source code is generally classified here. This applies to all three inventory
-   entries (§1a `@repo/crypto`, §1b Redis at-rest encryptor, §1c bridge enrollment HMAC/keygen).
+   Encryption source code is generally classified here. This applies to both implementing
+   inventory entries (§1a `@repo/crypto`, §1c bridge enrollment HMAC/keygen); §1b is now a
+   consumer of §1a rather than an independent implementation.
 2. **EAR §740.13(e) — "TSU" license exception (publicly available encryption source code).**
    Publicly available open-source encryption source code is typically eligible for the TSU
    exception. TSU requires a **one-time email notification** of the internet location of the
@@ -90,12 +95,13 @@ Open questions for legal:
 
 - Does the release jurisdiction actually require the TSU notification for these standard
   primitives, or is the code "publicly available" in a way that needs no notification?
-- `@repo/crypto` is **not** the sole implementer. The inventory above identifies two additional
-  independent `node:crypto` uses in the public tree: a second AES-256-GCM implementation
-  (`apps/bridge` Redis at-rest encryptor, §1b) and bridge enrollment HMAC-SHA256 / x25519 keygen
-  (§1c). All three use only standard `node:crypto` primitives, so they are expected to fall under
-  the same 5D002 / publicly-available classification — but each must be classified explicitly
-  rather than assumed to be a mere consumer of `@repo/crypto`.
+- `@repo/crypto` is **not** the sole implementer. The inventory above identifies one additional
+  independent `node:crypto` use in the public tree: bridge enrollment HMAC-SHA256 / x25519 keygen
+  (§1c). (The former second AES-256-GCM implementation — the bridge Redis at-rest encryptor,
+  §1b — has been deleted in favor of consuming §1a.) Both implementers use only standard
+  `node:crypto` primitives, so they are expected to fall under the same 5D002 /
+  publicly-available classification — but each must be classified explicitly rather than
+  assumed to be a mere consumer of `@repo/crypto`.
 
 ## 3. TSU notification email — TEMPLATE (DO NOT SEND WITHOUT SIGN-OFF)
 
@@ -137,8 +143,8 @@ Hydrahost, Inc.
 Add to the release gate (alongside `release/public-sync-exclude.txt` and the public-sync
 checks). Each item is a hard gate before the OSS publication:
 
-- [ ] **ECCN determination recorded.** Legal/compliance has classified all three inventory
-      entries (§1a `@repo/crypto`, §1b Redis at-rest encryptor, §1c bridge enrollment HMAC/keygen)
+- [ ] **ECCN determination recorded.** Legal/compliance has classified both implementing
+      inventory entries (§1a `@repo/crypto`, §1c bridge enrollment HMAC/keygen)
       (expected 5D002 / publicly-available encryption source) and recorded the determination.
 - [ ] **TSU notification, if required.** If legal determines a TSU notification is required,
       the §740.13(e) email (Section 3 above, with `{{REPO_URL}}` filled in) has been sent to

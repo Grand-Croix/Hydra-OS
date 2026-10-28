@@ -98,6 +98,7 @@ const testRedisConfig = (): RedisConfig => ({
   socketConnectTimeout: 5,
   retryOnError: false,
   maxConnections: 1,
+  scanCount: 100,
   encryptionKey: Buffer.alloc(32).toString('base64'),
   ttls: {
     deviceNetplan: 0,

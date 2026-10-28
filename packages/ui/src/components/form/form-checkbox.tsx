@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { Checkbox } from '../checkbox';
 import { Field, FieldDescription, FieldError } from '../field';
@@ -23,6 +24,7 @@ function FormCheckbox<T extends FieldValues>({
   disabled,
   className,
 }: FormCheckboxProps<T>) {
+  const id = useId();
   return (
     <Controller
       name={name}
@@ -30,7 +32,7 @@ function FormCheckbox<T extends FieldValues>({
       render={({ field, fieldState }) => (
         <Field data-invalid={fieldState.invalid} className={className}>
           <Checkbox
-            id={field.name}
+            id={id}
             name={field.name}
             ref={field.ref}
             checked={!!field.value}

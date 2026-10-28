@@ -3,18 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { SERVER_ROLES, roleGetsServer } from '../role-server';
 
 describe('roleGetsServer', () => {
-  it.each([
-    DeviceRole.Baremetal,
-    DeviceRole.Hypervisor,
-    DeviceRole.Cluster,
-    DeviceRole.DiscoveredHost,
-    DeviceRole.OffMarketplaceHost,
-    DeviceRole.Decommissioned,
-  ])('returns true for compute-host role %s', (role) => {
-    expect(roleGetsServer(role)).toBe(true);
+  it('returns true for the Server compute-host role', () => {
+    expect(roleGetsServer(DeviceRole.Server)).toBe(true);
   });
 
-  it.each([DeviceRole.Bridge, DeviceRole.VM, DeviceRole.NetworkSwitch])(
+  it.each([DeviceRole.Bridge, DeviceRole.NetworkSwitch, DeviceRole.PDU])(
     'returns false for non-host role %s',
     (role) => {
       expect(roleGetsServer(role)).toBe(false);
@@ -32,4 +25,3 @@ describe('roleGetsServer', () => {
     }
   });
 });
-

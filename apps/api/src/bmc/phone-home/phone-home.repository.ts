@@ -64,6 +64,18 @@ export class PhoneHomeRepository {
     });
   }
 
+  async getDeploymentFailureContext(deploymentId: string) {
+    return this.prisma.deployment.findUnique({
+      where: { id: deploymentId },
+      select: {
+        id: true,
+        customerId: true,
+        baseLayer: { select: { name: true } },
+        deployer: { select: { email: true, firstName: true, lastName: true } },
+      },
+    });
+  }
+
   // Reports a real transition (status change OR first write); race-safe via unique-deviceId createMany +
   // conditional updateMany. The aux powerStatus write runs first so the status writes stay the final fallible ops.
   async updateDevice(

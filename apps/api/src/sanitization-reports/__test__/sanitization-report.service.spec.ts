@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { SanitizationReportService } from '../sanitization-report.service';
 
 const DEVICE_ID = '550e8400-e29b-41d4-a716-446655440000';
+const SERVER_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+const DEVICE_WITH_SERVER = { id: DEVICE_ID, server: { id: SERVER_ID } };
 
 function makeReport(overrides: Partial<SanitizationReport> = {}): SanitizationReport {
   return {
@@ -57,27 +59,71 @@ describe('SanitizationReportService', () => {
     expect(mockLogger.warn).toHaveBeenCalled();
   });
 
-  it('upserts keyed on (deviceId, jobId); a failed verdict leaves a no-op update', async () => {
-    prisma.device.findUnique.mockResolvedValue({ id: DEVICE_ID });
-    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'job-xyz', overall_result: 'fail' }));
+  it("stores the report against the device's Server, not the Device", async () => {
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.createFromStepResult(DEVICE_ID, 'deprovision', makeReport());
+    expect(prisma.device.findUnique).toHaveBeenCalledWith({
+      where: { id: DEVICE_ID, deletedAt: null },
+      select: { id: true, server: { select: { id: true } } },
+    });
+    const { create } = prisma.sanitizationReport.upsert.mock.calls[0][0];
+    expect(create.serverId).toBe(SERVER_ID);
+    expect(create).not.toHaveProperty('deviceId');
+  });
+
+  it('logs with context and skips (no throw) when the device has no Server row', async () => {
+    prisma.device.findUnique.mockResolvedValue({ id: DEVICE_ID, server: null });
+    await expect(
+      service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'job-9' }), 'plan-9'),
+    ).resolves.toBeUndefined();
+    expect(prisma.sanitizationReport.upsert).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/device 550e8400-e29b-41d4-a716-446655440000 has no Server row.*commission.*job-9/),
+      undefined,
+      'plan-9',
+    );
+  });
+
+  it('a duplicate (server, job) upserts the same key; a later fail cannot overwrite the stored row', async () => {
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.createFromStepResult(DEVICE_ID, 'provision', makeReport({ job_id: 'dup', overall_result: 'pass' }));
+    await service.createFromStepResult(DEVICE_ID, 'provision', makeReport({ job_id: 'dup', overall_result: 'fail' }));
+    const [first, second] = prisma.sanitizationReport.upsert.mock.calls.map((call) => call[0]);
+    const key = { serverId_jobId: { serverId: SERVER_ID, jobId: 'dup' } };
+    expect(first.where).toEqual(key);
+    expect(second.where).toEqual(key);
+    expect(second.update).toEqual({});
+  });
+
+  it('upserts keyed on (serverId, jobId); a failed verdict leaves a no-op update', async () => {
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.createFromStepResult(
+      DEVICE_ID,
+      'commission',
+      makeReport({ job_id: 'job-xyz', overall_result: 'fail' }),
+    );
     expect(prisma.sanitizationReport.upsert).toHaveBeenCalledTimes(1);
     const arg = prisma.sanitizationReport.upsert.mock.calls[0][0];
-    expect(arg.where).toEqual({ deviceId_jobId: { deviceId: DEVICE_ID, jobId: 'job-xyz' } });
+    expect(arg.where).toEqual({ serverId_jobId: { serverId: SERVER_ID, jobId: 'job-xyz' } });
     expect(arg.update).toEqual({});
     expect(arg.create.actionType).toBe('commission');
     expect(arg.create.result).toBe('fail');
   });
 
   it('a passing retry supersedes an earlier fail row under the same jobId', async () => {
-    prisma.device.findUnique.mockResolvedValue({ id: DEVICE_ID });
-    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'job-xyz', overall_result: 'pass' }));
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.createFromStepResult(
+      DEVICE_ID,
+      'commission',
+      makeReport({ job_id: 'job-xyz', overall_result: 'pass' }),
+    );
     const arg = prisma.sanitizationReport.upsert.mock.calls[0][0];
     expect(arg.update.result).toBe('pass');
     expect(arg.update).toEqual(arg.create);
   });
 
   it('coerces string timestamps to Date and preserves fractional duration', async () => {
-    prisma.device.findUnique.mockResolvedValue({ id: DEVICE_ID });
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
     await service.createFromStepResult(DEVICE_ID, 'provision', makeReport({ duration_seconds: 12.5 }));
     const create = prisma.sanitizationReport.upsert.mock.calls[0][0].create;
     expect(create.startedAt).toBeInstanceOf(Date);
@@ -86,7 +132,7 @@ describe('SanitizationReportService', () => {
   });
 
   it('persists with a synthesized capture time when timestamps are unparseable (audit must not drop)', async () => {
-    prisma.device.findUnique.mockResolvedValue({ id: DEVICE_ID });
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
     await service.createFromStepResult(DEVICE_ID, 'provision', makeReport({ started_at: 'not-a-date' }));
     expect(prisma.sanitizationReport.upsert).toHaveBeenCalledTimes(1);
     const create = prisma.sanitizationReport.upsert.mock.calls[0][0].create;
@@ -95,7 +141,7 @@ describe('SanitizationReportService', () => {
   });
 
   it('persists the bridge tolerant failure shape with fail-closed fallbacks', async () => {
-    prisma.device.findUnique.mockResolvedValue({ id: DEVICE_ID });
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
     await service.createFromStepResult(
       DEVICE_ID,
       'deprovision',
@@ -104,7 +150,7 @@ describe('SanitizationReportService', () => {
     );
     expect(prisma.sanitizationReport.upsert).toHaveBeenCalledTimes(1);
     const arg = prisma.sanitizationReport.upsert.mock.calls[0][0];
-    expect(arg.where).toEqual({ deviceId_jobId: { deviceId: DEVICE_ID, jobId: 'plan-77' } });
+    expect(arg.where).toEqual({ serverId_jobId: { serverId: SERVER_ID, jobId: 'plan-77' } });
     expect(arg.create.result).toBe('fail');
     expect(arg.create.mode).toBe('full');
     expect(arg.create.duration).toBe(0);
@@ -113,7 +159,7 @@ describe('SanitizationReportService', () => {
   });
 
   it('synthesizes overall_result=fail when the verdict is missing entirely', async () => {
-    prisma.device.findUnique.mockResolvedValue({ id: DEVICE_ID });
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
     await service.createFromStepResult(DEVICE_ID, 'provision', { job_id: 'only' } as SanitizationReport);
     const create = prisma.sanitizationReport.upsert.mock.calls[0][0].create;
     expect(create.result).toBe('fail');

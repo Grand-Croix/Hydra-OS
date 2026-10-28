@@ -25,7 +25,7 @@ Brokkr is **hub-and-spoke**:
 - **Spoke / bridge** (`apps/bridge`) — a NestJS (Fastify) gateway that runs in each zone,
   consumes `saga.run` jobs from the hub, and dispatches named operations to devices over
   **gRPC**. A line-for-line TypeScript port of the legacy Python `bridge-api`.
-- **Device agent** (`apps/live-agent`, package `bridge-agent`) — runs on each device, holds a
+- **Device agent** (`apps/live-agent`, package `live-agent`) — runs on each device, holds a
   persistent gRPC session to its zone's bridges, and executes operations.
 - **Shared protocol** (`packages/bridge-agent-protocol`) — the Zod schemas for every
   bridge↔agent operation; the single source of truth for request/response shapes.

@@ -27,6 +27,7 @@ export interface RedisConfig {
   socketConnectTimeout: number;
   retryOnError: boolean;
   maxConnections: number;
+  scanCount: number;
   encryptionKey: string;
   ttls: RedisCacheTtls;
 }
@@ -111,6 +112,7 @@ export function loadRedisConfig(env: NodeJS.ProcessEnv = process.env): RedisConf
     socketConnectTimeout: envFloat(env, 'REDIS_SOCKET_CONNECT_TIMEOUT', 5),
     retryOnError: envBool(env, 'REDIS_RETRY_ON_ERROR', true),
     maxConnections: envInt(env, 'REDIS_MAX_CONNECTIONS', 50),
+    scanCount: envInt(env, 'REDIS_SCAN_COUNT', 1000),
     encryptionKey: envString(env, 'BRIDGE_AT_REST_KEY', ''),
     ttls: {
       deviceNetplan: envInt(env, 'REDIS_TTL_DEVICE_NETPLAN', 120),

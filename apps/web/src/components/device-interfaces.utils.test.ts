@@ -1,4 +1,4 @@
-import { type DeviceInterfaceWithIps, INTERFACE_NAME_MESSAGE } from '@repo/api-client';
+import { type DcimInterface, INTERFACE_NAME_MESSAGE } from '@repo/api-client';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -16,7 +16,7 @@ import {
   validateEdits,
 } from './device-interfaces.utils';
 
-function makeIface(overrides: Partial<DeviceInterfaceWithIps> & { id: string; name: string }): DeviceInterfaceWithIps {
+function makeIface(overrides: Partial<DcimInterface> & { id: string; name: string }): DcimInterface {
   return {
     type: null,
     enabled: true,
@@ -25,6 +25,7 @@ function makeIface(overrides: Partial<DeviceInterfaceWithIps> & { id: string; na
     speed: null,
     mgmtOnly: false,
     markConnected: false,
+    untagged: false,
     mode: null,
     description: null,
     linkType: null,
@@ -36,12 +37,23 @@ function makeIface(overrides: Partial<DeviceInterfaceWithIps> & { id: string; na
     lldpNeighborPort: null,
     lldpNeighborDescr: null,
     lldpNeighborMgmtIp: null,
+    driver: null,
+    operstate: null,
+    linkOperUp: null,
+    linkPhysicalUp: null,
     deviceId: '00000000-0000-0000-0000-000000000001',
+    device: { id: '00000000-0000-0000-0000-000000000001', name: 'gpu-01', role: 'Server' },
     lagId: null,
+    lag: null,
     parentId: null,
-    untaggedVlanId: null,
+    parent: null,
     createdAt: new Date('2024-01-01'),
     updatedAt: new Date('2024-01-01'),
+    tags: [],
+    cable: null,
+    connectedEndpoint: null,
+    pathStatus: 'notCabled',
+    occupied: false,
     ipAddresses: [],
     ...overrides,
   };

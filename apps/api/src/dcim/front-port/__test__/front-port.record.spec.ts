@@ -2,7 +2,13 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { PortType } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FRONT_PORT_TABLE, listPortRecords } from '../../connected-endpoint/port-page.query';
 import { FrontPortRecord } from '../front-port.record';
+
+vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../connected-endpoint/port-page.query')>()),
+  listPortRecords: vi.fn(),
+}));
 
 describe('FrontPortRecord', () => {
   const mockDelegate = {
@@ -20,6 +26,12 @@ describe('FrontPortRecord', () => {
   const supplierOrgId = 'supplier-org-1';
   const deviceId = 'device-1';
   const rearPortId = 'rp-1';
+  const deviceSelect = { select: { id: true, name: true, role: true } };
+  const frontPortInclude = { device: deviceSelect, rearPort: { select: { id: true, name: true, positions: true } } };
+  const rearPortInclude = {
+    device: deviceSelect,
+    frontPorts: { select: { id: true, name: true, rearPortPosition: true }, orderBy: { rearPortPosition: 'asc' } },
+  };
 
   const fullRearPort = {
     id: rearPortId,
@@ -62,43 +74,29 @@ describe('FrontPortRecord', () => {
   afterEach(() => vi.resetAllMocks());
 
   describe('listPaginated', () => {
-    beforeEach(() => {
-      (mockDelegate as { count?: ReturnType<typeof vi.fn> }).count = vi.fn().mockResolvedValue(0);
-    });
+    const list = vi.mocked(listPortRecords);
+    const page = { data: [], meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 } };
 
-    it('applies default sort + page size + scoped where to both findMany and count', async () => {
-      mockDelegate.findMany.mockResolvedValue([fullFrontPort]);
-      const countSpy = mockDelegate as unknown as { count: ReturnType<typeof vi.fn> };
-      countSpy.count.mockResolvedValue(1);
-
-      const result = await FrontPortRecord.listPaginated({});
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { device: { supplierId: supplierOrgId } },
-          orderBy: [{ name: 'asc' }],
-          skip: 0,
-          take: 50,
-        }),
-      );
-      expect(countSpy.count).toHaveBeenCalledWith({ where: { device: { supplierId: supplierOrgId } } });
-      expect(result.data).toHaveLength(1);
-      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
-    });
-
-    it('merges discrete filters (deviceId, rearPortId) into the scoped where', async () => {
+    it('pages its own table through the shared port list and hydrates the ids with the device and rear port', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
+      list.mockImplementation(async (_table, _query, _config, hydrate) => {
+        await hydrate(['fp-1']);
+        return page;
+      });
+      const query = { zoneId: 'zone-1', rearPortId: 'rp-1' };
 
-      await FrontPortRecord.listPaginated({ deviceId, rearPortId: 'rp-1' });
+      await expect(FrontPortRecord.listPaginated(query)).resolves.toBe(page);
 
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            device: { supplierId: supplierOrgId },
-            AND: [{ deviceId }, { rearPortId: 'rp-1' }],
-          },
-        }),
+      expect(list).toHaveBeenCalledWith(
+        FRONT_PORT_TABLE,
+        query,
+        expect.objectContaining({ searchableFields: ['name', 'description', 'device.name'] }),
+        expect.any(Function),
       );
+      expect(mockDelegate.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['fp-1'] }, device: { supplierId: supplierOrgId } },
+        include: frontPortInclude,
+      });
     });
   });
 
@@ -109,6 +107,7 @@ describe('FrontPortRecord', () => {
       expect(found.data.id).toBe('fp-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'fp-1', device: { supplierId: supplierOrgId } },
+        include: frontPortInclude,
       });
     });
 
@@ -126,6 +125,7 @@ describe('FrontPortRecord', () => {
       await expect(FrontPortRecord.findByIdOrThrow('fp-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'fp-1', device: { supplierId: supplierOrgId } },
+        include: frontPortInclude,
       });
     });
   });
@@ -150,6 +150,7 @@ describe('FrontPortRecord', () => {
       });
       expect(mockDelegate.create).toHaveBeenCalledWith({
         data: { deviceId, name: 'FP-01', type: PortType.LC, rearPortId, rearPortPosition: 3 },
+        include: frontPortInclude,
       });
     });
 
@@ -163,6 +164,7 @@ describe('FrontPortRecord', () => {
 
       expect(mockDelegate.create).toHaveBeenCalledWith({
         data: { deviceId, name: 'FP-01', type: PortType.LC, rearPortId, rearPortPosition: 1 },
+        include: frontPortInclude,
       });
     });
 
@@ -176,6 +178,7 @@ describe('FrontPortRecord', () => {
 
       expect(mockRearPort.findFirst).toHaveBeenCalledWith({
         where: { id: rearPortId, device: { supplierId: supplierOrgId } },
+        include: rearPortInclude,
       });
     });
 
@@ -258,10 +261,12 @@ describe('FrontPortRecord', () => {
 
       expect(mockDelegate.findFirst).toHaveBeenNthCalledWith(1, {
         where: { id: 'fp-1', device: { supplierId: supplierOrgId } },
+        include: frontPortInclude,
       });
       expect(mockDelegate.update).toHaveBeenCalledWith({
         where: { id: 'fp-1', device: { supplierId: supplierOrgId } },
         data: { name: 'FP-02' },
+        include: frontPortInclude,
       });
       expect(result.data.name).toBe('FP-02');
     });
@@ -296,6 +301,7 @@ describe('FrontPortRecord', () => {
 
       expect(mockRearPort.findFirst).toHaveBeenCalledWith({
         where: { id: 'rp-2', device: { supplierId: supplierOrgId } },
+        include: rearPortInclude,
       });
     });
 

@@ -18,7 +18,7 @@ function recordingReply(): { reply: any; recorded: RecordedResponse } {
       recorded.status = code;
       return reply;
     },
-    setHeader(name: string, value: string) {
+    header(name: string, value: string) {
       recorded.headers[name] = value;
       return reply;
     },
@@ -110,6 +110,32 @@ describe('routes/monitoring — prometheus', () => {
       expect(body).toEqual({ result: 'success', pushed: 42 });
       expect(scrapeAndPush).toHaveBeenCalledTimes(1);
       expect(scrapeMetrics).not.toHaveBeenCalled();
+    });
+
+    it('passes drop_series_where and drop_labels through to scrapeAndPush', async () => {
+      const scrapeAndPush = vi.fn().mockResolvedValue({ result: 'success', metrics_pushed: 1, host_name: 'gpu-1' });
+      const { controller } = makeController({ scrapeAndPush });
+      const { reply, recorded } = recordingReply();
+
+      await controller.prometheusMetrics(
+        {
+          target_ip: '10.0.0.5',
+          remote_write_url: 'https://thanos.example.com/api/v1/receive',
+          host_name: 'gpu-1',
+          drop_series_where: [{ label: 'node_guid', value: '0x0000000000000000' }],
+          drop_labels: ['sys_image_guid'],
+        },
+        makeRequest(),
+        reply,
+      );
+
+      expect(recorded.status).toBe(200);
+      expect(scrapeAndPush).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dropSeriesWhere: [{ label: 'node_guid', value: '0x0000000000000000' }],
+          dropLabels: ['sys_image_guid'],
+        }),
+      );
     });
 
     it('returns 400 when target_ip is missing', async () => {

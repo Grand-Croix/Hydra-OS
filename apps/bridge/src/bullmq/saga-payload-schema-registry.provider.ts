@@ -1,8 +1,12 @@
+import { isPluginSagaName } from '@hydrahost/plugin-sdk';
+import type { ZodSchema } from 'zod';
+
 import { benchmarksSagaPayloadSchema } from '../benchmarks/benchmarks.schema';
 import { inventoryCollectionSagaPayloadSchema } from '../collection/collection.schema';
 import { commissionSagaPayloadSchema } from '../commission/commission.schema';
 import { deprovisionSagaPayloadSchema } from '../deprovision/deprovision.schema';
 import { deviceHealthCheckSagaPayloadSchema } from '../device-health-check/device-health-check.schema';
+import { inferenceBenchmarksSagaPayloadSchema } from '../inference-benchmarks/inference-benchmarks.schema';
 import { networkScanSagaPayloadSchema } from '../network-scan/network-scan.schema';
 import { bmcResetSagaPayloadSchema } from '../power-ops/bmc-reset.schema';
 import { powerOffSagaPayloadSchema } from '../power-ops/power-off.schema';
@@ -23,6 +27,7 @@ export const productionSagaPayloadSchemaRegistry: SagaPayloadSchemaRegistry = {
   bmc_reset: bmcResetSagaPayloadSchema,
   deprovision: deprovisionSagaPayloadSchema,
   device_health_check: deviceHealthCheckSagaPayloadSchema,
+  inference_benchmarks: inferenceBenchmarksSagaPayloadSchema,
   inventory_collection: inventoryCollectionSagaPayloadSchema,
   network_scan: networkScanSagaPayloadSchema,
   commission: commissionSagaPayloadSchema,
@@ -35,3 +40,22 @@ export const productionSagaPayloadSchemaRegistry: SagaPayloadSchemaRegistry = {
   sol: solSagaPayloadSchema,
   sync: syncSagaPayloadSchema,
 };
+
+// Workers read this at job time, so plugin schemas added during module init are visible before the first job.
+export const sagaPayloadSchemaRegistry: Record<string, ZodSchema> = { ...productionSagaPayloadSchemaRegistry };
+
+export function clearPluginSagaPayloadSchemas(): void {
+  for (const name of Object.keys(sagaPayloadSchemaRegistry)) {
+    if (!Object.hasOwn(productionSagaPayloadSchemaRegistry, name)) delete sagaPayloadSchemaRegistry[name];
+  }
+}
+
+export function registerPluginSagaPayloadSchema(sagaName: string, schema: ZodSchema): void {
+  if (!isPluginSagaName(sagaName)) {
+    throw new Error(`Only a plugin saga can add a payload schema, got '${sagaName}'`);
+  }
+  if (Object.hasOwn(sagaPayloadSchemaRegistry, sagaName)) {
+    throw new Error(`Payload schema for saga '${sagaName}' is already registered`);
+  }
+  sagaPayloadSchemaRegistry[sagaName] = schema;
+}

@@ -84,7 +84,7 @@ export function AnimatedSidebarLogo({ className, collapsed }: AnimatedSidebarLog
       <div className={cn('relative isolate flex items-center justify-center overflow-hidden', className)}>
         <Logo className="relative z-0 h-12 w-auto" />
         <div className="absolute inset-0 z-10 flex items-center justify-center">
-          <div className="font-mono text-[0.45rem] leading-[0.5rem]">
+          <div className="font-ascii text-[0.45rem] leading-[0.5rem]">
             {lines.map((line, lineIndex) => (
               <div key={lineIndex} className="relative" style={{ height: '0.5rem' }}>
                 <span className="invisible whitespace-pre">{line}</span>

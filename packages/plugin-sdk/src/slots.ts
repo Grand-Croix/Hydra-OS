@@ -11,6 +11,9 @@ export const EXTENSION_SLOTS = [
   /** Managed-edition only: host registers contributions only when `managed-edition` is enabled. */
   'inventory-device-provision',
   'app-banner',
+  'deployment-header-actions',
+  'deployment-overview-cards',
+  'organization-settings-extras',
 ] as const;
 
 export type ExtensionSlot = (typeof EXTENSION_SLOTS)[number];
@@ -162,6 +165,34 @@ export interface AppBannerSlotContribution {
   component: ComponentType<AppBannerSlotProps>;
 }
 
+/** Shared by both deployment slots. `deployment-header-actions` contributions render inline buttons (`size="sm"`) in the header action row; `deployment-overview-cards` contributions render a `Card` (or `null`) at the bottom of the overview page. */
+export interface DeploymentSlotProps {
+  deploymentId: string;
+  /** Active organization id. Key per-organization queries on it: the host's query cache survives organization switches. */
+  organizationId: string;
+  deviceName: string;
+  /** Deployment status value (e.g. `provisioned`, `failed`); null when the host hasn't resolved one. */
+  status: string | null;
+}
+
+export interface DeploymentHeaderActionsContribution {
+  component: ComponentType<DeploymentSlotProps>;
+}
+
+export interface DeploymentOverviewCardsContribution {
+  component: ComponentType<DeploymentSlotProps>;
+}
+
+/** Rendered at the bottom of the customer organization settings page, after the host's Details card. Contributions render a `Card` (or `null`). */
+export interface OrganizationSettingsExtrasSlotProps {
+  /** Active organization id. Key per-organization queries on it: the host's query cache survives organization switches. */
+  organizationId: string;
+}
+
+export interface OrganizationSettingsExtrasContribution {
+  component: ComponentType<OrganizationSettingsExtrasSlotProps>;
+}
+
 export interface SlotContributionMap {
   'dashboard-widget': DashboardWidgetContribution;
   'sidebar-nav': SidebarNavContribution;
@@ -171,6 +202,9 @@ export interface SlotContributionMap {
   'inventory-item-cta': InventoryItemCtaContribution;
   'inventory-device-provision': InventoryDeviceProvisionContribution;
   'app-banner': AppBannerSlotContribution;
+  'deployment-header-actions': DeploymentHeaderActionsContribution;
+  'deployment-overview-cards': DeploymentOverviewCardsContribution;
+  'organization-settings-extras': OrganizationSettingsExtrasContribution;
 }
 
 type PluginFrontendSlots = {

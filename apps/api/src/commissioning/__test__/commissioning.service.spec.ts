@@ -6,30 +6,67 @@ import {
   InterfaceType,
   JobStatus,
   JobType,
+  LifecycleJobPhase,
   Prisma,
+  RequestSource,
   ServerLifecycleStatus,
 } from '@repo/database';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { LifecycleJobRecord } from '@repo/lifecycle';
+import { SCAN_STEP_FAILED_MESSAGE } from 'src/brokkr-bridge/lifecycle/network-scan.messages';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SecretStorageUnavailableError } from '../../device-secret/device-secret.service';
 import { CommissioningService } from '../commissioning.service';
+import { DiscoveryPendingReader } from '../discovery-pending.reader';
 
 const ZONE_ID = '550e8400-e29b-41d4-a716-446655440000';
 const ORG_ID = 'org-1';
 const USER_ID = 'user-1';
 const DEVICE_ID = 'device-uuid-1';
+const TAG_ID = 'tag-uuid-1';
 const SESSION_ID = 'scan-session-test';
+const ENRICH_JOB_ID = '7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f';
 
 const KNOWN_MAC = 'AA:BB:CC:DD:EE:01';
 const NEW_MAC = 'AA:BB:CC:DD:EE:02';
 
+function enrichmentJob(
+  overrides: { zoneId?: string; jobType?: JobType; createdAt?: Date; phase?: LifecycleJobPhase; error?: string } = {},
+): LifecycleJobRecord {
+  return LifecycleJobRecord.build({
+    id: ENRICH_JOB_ID,
+    jobType: overrides.jobType ?? JobType.Enrichment,
+    phase: overrides.phase ?? LifecycleJobPhase.DISPATCHED,
+    deviceId: null,
+    deploymentId: null,
+    organizationId: null,
+    performedBy: null,
+    source: RequestSource.SYSTEM,
+    payload: { source: 'manual', zoneId: overrides.zoneId ?? ZONE_ID },
+    error: overrides.error ?? null,
+    createdAt: overrides.createdAt ?? new Date(),
+  });
+}
+
 type IfaceRow = { macAddress: string; device: { role: string | null; server: { lifecycleStatus: string } | null } };
 type IpRow = { address: string; deviceRole: string | null; lifecycleStatus: string | null };
+
+type ScanPlan = {
+  status: 'pending' | 'complete' | 'failed' | 'expired';
+  result?: unknown;
+  error?: string;
+  startedAtMs?: number;
+  runningAtMs?: number;
+  deadlineAtMs?: number;
+  budgetMs?: number;
+  completedAtMs?: number;
+};
 
 function makeService(overrides: {
   scanResults: Record<string, unknown>;
   interfaces?: IfaceRow[];
   ipRows?: IpRow[];
-  plans?: Array<{ status: 'pending' | 'complete' | 'failed'; result?: unknown; error?: string }>;
+  plans?: ScanPlan[];
+  sessionStartedAtMs?: number;
 }) {
   const plans = overrides.plans ?? [{ status: 'complete' as const, result: { scanResults: overrides.scanResults } }];
   const planIds = plans.map((_, i) => `p${i}`);
@@ -38,7 +75,12 @@ function makeService(overrides: {
   const redis = {
     get: vi.fn(async (key: string) =>
       key.startsWith('commissioning:scan-session:')
-        ? JSON.stringify({ zoneId: ZONE_ID, planIds, subnets: planIds.map((_, i) => `10.0.${i}.0/24`) })
+        ? JSON.stringify({
+            zoneId: ZONE_ID,
+            planIds,
+            subnets: planIds.map((_, i) => `10.0.${i}.0/24`),
+            startedAtMs: overrides.sessionStartedAtMs,
+          })
         : null,
     ),
     scan: vi.fn(async () => ['0', []] as [string, string[]]),
@@ -76,6 +118,7 @@ function makeService(overrides: {
     {} as never,
     {} as never,
     logger as never,
+    new DiscoveryPendingReader(redis as never, logger as never),
   );
 
   return { service, contextService };
@@ -179,6 +222,7 @@ describe('CommissioningService scan interpretation', () => {
     expect(result.result?.partial).toBe(true);
     expect(result.result?.subnetsTotal).toBe(2);
     expect(result.result?.subnetsFailed).toBe(1);
+    expect(result.result?.failedSubnets).toEqual([{ subnet: '10.0.1.0/24', error: 'subnet 2 unreachable' }]);
   });
 
   it('reports a non-partial result when every subnet scan succeeds', async () => {
@@ -191,6 +235,243 @@ describe('CommissioningService scan interpretation', () => {
     expect(result.result?.partial).toBe(false);
     expect(result.result?.subnetsFailed).toBe(0);
     expect(result.result?.subnetsTotal).toBe(1);
+    expect(result.result?.failedSubnets).toEqual([]);
+  });
+
+  it('counts a subnet the bridge marked errored as failed and partial, with a complete status and no devices', async () => {
+    const { service } = makeService({
+      scanResults: { results: { '10.0.0.0/24': { errored: true, results: {} } } },
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.status).toBe('complete');
+    expect(result.result).toEqual({
+      devices: [],
+      total: 0,
+      hostsTotal: 0,
+      knownDevices: 0,
+      partial: true,
+      subnetsTotal: 1,
+      subnetsFailed: 1,
+      failedSubnets: [{ subnet: '10.0.0.0/24', error: 'scan failed' }],
+      subnets: [
+        {
+          subnet: '10.0.0.0/24',
+          status: 'failed',
+          startedAtMs: null,
+          runningAtMs: null,
+          deadlineAtMs: null,
+          budgetMs: null,
+          completedAtMs: null,
+          hostsFound: null,
+          knownDevices: null,
+          newDevices: null,
+          error: { reason: 'unknown', message: 'scan failed' },
+        },
+      ],
+    });
+  });
+
+  it('carries the bridge reason for an errored subnet when its output names one', async () => {
+    const { service } = makeService({
+      scanResults: { results: { '10.0.0.0/24': { errored: true, error: 'host discovery timed out', results: {} } } },
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.result?.failedSubnets).toEqual([{ subnet: '10.0.0.0/24', error: 'host discovery timed out' }]);
+    expect(result.result?.subnets[0]?.error).toEqual({
+      reason: 'discovery_timeout',
+      message: 'host discovery timed out',
+    });
+  });
+
+  it('passes the bridge reason code through ahead of the text', async () => {
+    const { service } = makeService({
+      scanResults: {
+        results: {
+          '10.0.0.0/24': { errored: true, error: 'nmap scan failed: exit 1', reason: 'nmap_failed', results: {} },
+        },
+      },
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.result?.subnets[0]?.error).toEqual({ reason: 'nmap_failed', message: 'nmap scan failed: exit 1' });
+  });
+
+  it('classifies a plan the consumer failed from its text', async () => {
+    const { service } = makeService({
+      scanResults: {},
+      plans: [
+        { status: 'complete', result: { scanResults: scanResults({}) } },
+        { status: 'failed', error: SCAN_STEP_FAILED_MESSAGE, startedAtMs: 1_000, completedAtMs: 9_000 },
+      ],
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.result?.subnets[1]).toMatchObject({
+      subnet: '10.0.1.0/24',
+      status: 'failed',
+      startedAtMs: 1_000,
+      completedAtMs: 9_000,
+      error: { reason: 'bridge_failed', message: SCAN_STEP_FAILED_MESSAGE },
+    });
+  });
+
+  it('reports progress with one timed state per subnet in session order while any plan is unsettled', async () => {
+    const { service } = makeService({
+      scanResults: {},
+      sessionStartedAtMs: 500,
+      plans: [
+        { status: 'pending', startedAtMs: 1_000 },
+        { status: 'pending', startedAtMs: 1_000, runningAtMs: 2_000, deadlineAtMs: 122_000, budgetMs: 120_000 },
+        {
+          status: 'complete',
+          startedAtMs: 1_000,
+          runningAtMs: 2_000,
+          completedAtMs: 6_000,
+          result: {
+            scanResults: { results: { '10.0.2.0/24': { errored: false, results: { '10.0.2.10': { mac: NEW_MAC } } } } },
+          },
+        },
+      ],
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result).toEqual({
+      status: 'pending',
+      progress: {
+        startedAtMs: 500,
+        subnetsTotal: 3,
+        subnetsSettled: 1,
+        subnets: [
+          expect.objectContaining({ subnet: '10.0.0.0/24', status: 'queued', startedAtMs: 1_000, runningAtMs: null }),
+          expect.objectContaining({
+            subnet: '10.0.1.0/24',
+            status: 'discovering',
+            runningAtMs: 2_000,
+            deadlineAtMs: 122_000,
+            budgetMs: 120_000,
+          }),
+          expect.objectContaining({ subnet: '10.0.2.0/24', status: 'complete', completedAtMs: 6_000, hostsFound: 1 }),
+        ],
+      },
+    });
+  });
+
+  it('reports a null session start for a session stored before timing was recorded', async () => {
+    const { service } = makeService({ scanResults: {}, plans: [{ status: 'pending' }] });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.progress?.startedAtMs).toBeNull();
+    expect(result.progress?.subnets[0]).toMatchObject({ status: 'queued', startedAtMs: null });
+  });
+
+  it('counts the hosts, the known devices and the new devices on completion, per subnet and in total', async () => {
+    const { service } = makeService({
+      scanResults: scanResults({
+        '10.0.0.10': { mac: KNOWN_MAC, ipmi: true, redfish: false },
+        '10.0.0.11': { mac: NEW_MAC, ipmi: true, redfish: true },
+      }),
+      interfaces: [{ macAddress: KNOWN_MAC, device: { role: 'Server', server: { lifecycleStatus: 'INVENTORY' } } }],
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.result).toMatchObject({ total: 1, hostsTotal: 2, knownDevices: 1, partial: false });
+    expect(result.result?.subnets).toEqual([
+      expect.objectContaining({
+        subnet: '10.0.0.0/24',
+        status: 'complete',
+        hostsFound: 2,
+        knownDevices: 1,
+        newDevices: 1,
+      }),
+    ]);
+  });
+
+  it('turns an expired plan into a failed subnet with the expired reason and a partial result', async () => {
+    const { service } = makeService({
+      scanResults: {},
+      plans: [
+        {
+          status: 'complete',
+          result: { scanResults: scanResults({ '10.0.0.10': { mac: NEW_MAC, ipmi: true, redfish: false } }) },
+        },
+        { status: 'expired' },
+      ],
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.status).toBe('complete');
+    expect(result.result).toMatchObject({ partial: true, subnetsFailed: 1, total: 1 });
+    expect(result.result?.subnets[1]).toMatchObject({
+      subnet: '10.0.1.0/24',
+      status: 'failed',
+      error: { reason: 'expired' },
+    });
+    expect(result.result?.failedSubnets[0]?.subnet).toBe('10.0.1.0/24');
+  });
+
+  it('reports a session whose every plan failed as complete and partial, one failed state per subnet', async () => {
+    const { service } = makeService({
+      scanResults: {},
+      plans: [{ status: 'expired' }, { status: 'failed', error: SCAN_STEP_FAILED_MESSAGE }],
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.status).toBe('complete');
+    expect(result.result).toMatchObject({
+      devices: [],
+      total: 0,
+      hostsTotal: 0,
+      knownDevices: 0,
+      partial: true,
+      subnetsTotal: 2,
+      subnetsFailed: 2,
+      failedSubnets: [
+        { subnet: '10.0.0.0/24', error: 'Scan result expired before it was read' },
+        { subnet: '10.0.1.0/24', error: SCAN_STEP_FAILED_MESSAGE },
+      ],
+    });
+    expect(result.result?.subnets.map(({ subnet, status, error }) => ({ subnet, status, error }))).toEqual([
+      {
+        subnet: '10.0.0.0/24',
+        status: 'failed',
+        error: { reason: 'expired', message: 'Scan result expired before it was read' },
+      },
+      {
+        subnet: '10.0.1.0/24',
+        status: 'failed',
+        error: { reason: 'bridge_failed', message: SCAN_STEP_FAILED_MESSAGE },
+      },
+    ]);
+  });
+
+  it('reports a single subnet whose host discovery timed out as complete and partial with the remedy key', async () => {
+    const { service } = makeService({
+      scanResults: {
+        results: {
+          '10.0.0.0/24': { errored: true, error: 'Host discovery timed out for 10.0.0.0/24', results: {} },
+        },
+      },
+    });
+
+    const result = await service.pollScanSession(ZONE_ID, SESSION_ID);
+
+    expect(result.status).toBe('complete');
+    expect(result.result).toMatchObject({ total: 0, hostsTotal: 0, partial: true, subnetsTotal: 1, subnetsFailed: 1 });
+    expect(result.result?.subnets[0]).toMatchObject({
+      status: 'failed',
+      error: { reason: 'discovery_timeout', message: 'Host discovery timed out for 10.0.0.0/24' },
+    });
   });
 });
 
@@ -214,7 +495,9 @@ function makeMutationService(
   } = {},
 ) {
   const tx = {
-    $queryRaw: vi.fn(async () => [{ '?column?': 1 }]),
+    $queryRaw: vi.fn(async (query?: { sql?: string }) =>
+      query?.sql?.includes('"IpAddress"') ? [] : [{ '?column?': 1 }],
+    ),
     device: {
       create: vi.fn(async () => {
         if (overrides.deviceCreateError) throw overrides.deviceCreateError;
@@ -228,7 +511,14 @@ function makeMutationService(
       findMany: vi.fn(async () => overrides.interfaceRows ?? [{ id: 'iface-1' }]),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
-    ipAddress: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    ipAddress: {
+      create: vi.fn(async () => ({ id: 'ip-1' })),
+      update: vi.fn(async () => ({ id: 'ip-1' })),
+      findMany: vi.fn(async () => [{ id: 'ip-1' }]),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    },
+    tag: { upsert: vi.fn(async () => ({ id: TAG_ID })) },
+    tagAssignment: { create: vi.fn(async () => ({})) },
     job: { updateMany: vi.fn(async () => ({ count: 1 })) },
     deployment: { updateMany: vi.fn(async () => ({ count: 0 })) },
     server: {
@@ -272,6 +562,7 @@ function makeMutationService(
       create: vi.fn(async () => ({ id: DEVICE_ID })),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
+    layer: { findUnique: vi.fn(async () => ({ id: 'layer-light' })) },
     server: {
       update: vi.fn(async () => ({ deviceId: DEVICE_ID, lifecycleStatus: ServerLifecycleStatus.PROVISIONING })),
       updateMany: vi.fn(async () => ({ count: 1 })),
@@ -296,7 +587,10 @@ function makeMutationService(
   const deviceRecordPublisher = { writeForDevice: vi.fn(async () => true) };
   const bridgeCommissioningService = { commissionDevice };
   const bridgeEnrichmentService = {
-    startEnrichment: vi.fn(async () => ({ success: true, planId: 'enrich-plan-id' })),
+    startEnrichment: vi.fn(async (_zoneId: string, _bmcIp: string, seal: (planId: string) => Promise<unknown>) => {
+      await seal(ENRICH_JOB_ID);
+      return { success: true, planId: ENRICH_JOB_ID };
+    }),
   };
   const bridgePowerControlService = {
     checkPowerStatus: vi.fn(async () => ({ id: 'bull-job-1' })),
@@ -308,7 +602,7 @@ function makeMutationService(
   };
   const redis = {
     scan: vi.fn(async () => ['0', []] as [string, string[]]),
-    get: vi.fn(async () => null as string | null),
+    get: vi.fn(async (_key: string) => null as string | null),
     set: vi.fn(async (..._args: unknown[]) => 'OK'),
     del: vi.fn(async (..._args: unknown[]) => 1),
     pipeline: vi.fn(() => ({ get: vi.fn(), exec: vi.fn(async () => [] as unknown[]) })),
@@ -336,6 +630,7 @@ function makeMutationService(
     deviceSecretService as never,
     deviceRecordPublisher as never,
     logger as never,
+    new DiscoveryPendingReader(redis as never, logger as never),
   );
 
   return {
@@ -345,6 +640,7 @@ function makeMutationService(
     contextService,
     eventEmitter,
     deviceSecretService,
+    deviceRecordPublisher,
     bridgeCommissioningService,
     bridgeEnrichmentService,
     bridgePowerControlService,
@@ -396,7 +692,8 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
   const deviceInput = { bmcMac: 'AA:BB:CC:DD:EE:01', bmcUsername: 'admin', bmcPassword: 'secret' };
 
   it('creates device + seals creds in one transaction, then enqueues the commission saga post-commit', async () => {
-    const { service, prisma, tx, deviceSecretService, commissionDevice } = makeMutationService();
+    const { service, prisma, tx, deviceSecretService, deviceRecordPublisher, commissionDevice } =
+      makeMutationService();
 
     const result = await service.commissionDevices(ZONE_ID, [deviceInput as never]);
 
@@ -419,16 +716,15 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
         jobType: JobType.Commission,
         status: JobStatus.Pending,
         device: { connect: { id: DEVICE_ID } },
-        job: {
-          zoneId: ZONE_ID,
-          bmcMacAddress: 'AA:BB:CC:DD:EE:01',
-          bmcIp: null,
-        },
+        job: { zoneId: ZONE_ID, bmcMacAddress: 'AA:BB:CC:DD:EE:01', bmcIp: null, liveLayerId: null },
       },
     });
     expect(commissionDevice).toHaveBeenCalledTimes(1);
     expect(commissionDevice).toHaveBeenCalledWith(DEVICE_ID, DEVICE_ID, {}, ZONE_ID, undefined);
     expect(prisma.job.create.mock.invocationCallOrder[0]).toBeLessThan(commissionDevice.mock.invocationCallOrder[0]);
+    expect(prisma.job.create.mock.invocationCallOrder[0]).toBeLessThan(
+      deviceRecordPublisher.writeForDevice.mock.invocationCallOrder[0],
+    );
 
     expect(result.success).toBe(true);
     expect(result.createdCount).toBe(1);
@@ -443,6 +739,33 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
     bmcPassword: 'secret',
     nicMac: 'aa-bb-cc-dd-ee-01',
   };
+
+  it('stores the chosen live OS in the commission job payload', async () => {
+    const { service, prisma } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [{ ...enrichedInput, liveOs: 'brokkr-live-light' }]);
+
+    expect(prisma.layer.findUnique).toHaveBeenCalledWith({ where: { slug: 'brokkr-live-light' }, select: { id: true } });
+    expect(prisma.job.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ job: expect.objectContaining({ liveLayerId: 'layer-light' }) }),
+      }),
+    );
+  });
+
+  it('reports a live OS missing from the catalog as a failed device and creates nothing', async () => {
+    const { service, prisma, tx, commissionDevice } = makeMutationService();
+    prisma.layer.findUnique.mockResolvedValueOnce(null);
+
+    const result = await service.commissionDevices(ZONE_ID, [{ ...enrichedInput, liveOs: 'brokkr-live-light' }]);
+
+    expect(result.success).toBe(false);
+    expect(result.failedDevices).toEqual([
+      { bmcMac: enrichedInput.bmcMac, error: expect.stringContaining('brokkr-live-light is not in the layer catalog') },
+    ]);
+    expect(tx.device.create).not.toHaveBeenCalled();
+    expect(commissionDevice).not.toHaveBeenCalled();
+  });
 
   it('creates the eth0 row without a MAC when the BMC reports the NIC MAC', async () => {
     const { service, tx, logger } = makeMutationService();
@@ -471,6 +794,66 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
       expect.objectContaining({ data: expect.objectContaining({ name: 'eth0', macAddress: 'aa:bb:cc:dd:ee:02' }) }),
     );
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('shares the NIC MAC'));
+  });
+
+  it('names the device from its BMC MAC digits and keeps the MAC on the IPMI row', async () => {
+    const { service, tx } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [deviceInput as never]);
+
+    expect(tx.device.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ name: 'aabbccddee01' }) }),
+    );
+    expect(tx.interface.create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ data: expect.objectContaining({ name: 'IPMI', macAddress: 'AA:BB:CC:DD:EE:01' }) }),
+    );
+  });
+
+  const macLessInput: CommissioningDeviceInput = {
+    bmcMac: '',
+    bmcIp: '192.168.105.14',
+    bmcUsername: 'admin',
+    bmcPassword: 'secret',
+  };
+
+  it('names a commission with no BMC MAC from its BMC address and stores a null IPMI MAC', async () => {
+    const { service, tx } = makeMutationService();
+
+    const result = await service.commissionDevices(ZONE_ID, [macLessInput]);
+
+    expect(result.failedDevices).toBeUndefined();
+    expect(tx.device.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ name: 'bmc-192-168-105-14' }) }),
+    );
+    expect(tx.interface.create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ data: expect.objectContaining({ name: 'IPMI', macAddress: null }) }),
+    );
+    expect(tx.ipAddress.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ address: '192.168.105.14', interfaceId: 'iface-1' }) }),
+    );
+  });
+
+  it('fails the row, not the request, when neither a BMC MAC nor a BMC address is given', async () => {
+    const { service, tx } = makeMutationService();
+
+    const result = await service.commissionDevices(ZONE_ID, [{ ...macLessInput, bmcIp: '' }]);
+
+    expect(tx.device.create).not.toHaveBeenCalled();
+    expect(result.failedDevices).toEqual([{ bmcMac: '', error: expect.stringContaining('BMC MAC or a BMC address') }]);
+  });
+
+  it('writes no tag, and creates the commission job before the first record publish', async () => {
+    const { service, prisma, tx, deviceRecordPublisher } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [{ ...enrichedInput, liveOs: 'brokkr-live' }]);
+
+    expect(tx.tag.upsert).not.toHaveBeenCalled();
+    expect(tx.tagAssignment.create).not.toHaveBeenCalled();
+    expect(prisma.job.create.mock.invocationCallOrder[0]).toBeLessThan(
+      deviceRecordPublisher.writeForDevice.mock.invocationCallOrder[0],
+    );
   });
 
   it('translates the duplicate-name unique violation (P2002) into a generic duplication failure', async () => {
@@ -643,12 +1026,7 @@ describe('CommissioningService retryCommissioning (reuse the row in place)', () 
     expect(tx.device.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: DEVICE_ID }, data: { status: DeviceStatus.PLANNED } }),
     );
-    expect(tx.server.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { deviceId: DEVICE_ID },
-        data: { lifecycleStatus: ServerLifecycleStatus.INVENTORY },
-      }),
-    );
+    expect(tx.server.update).not.toHaveBeenCalled();
     expect(tx.job.updateMany).toHaveBeenCalledWith({
       where: { id: DEVICE_ID, jobType: JobType.Commission },
       data: { status: JobStatus.Pending, error: null, lastCompletedStep: null },
@@ -657,6 +1035,77 @@ describe('CommissioningService retryCommissioning (reuse the row in place)', () 
     expect(commissionDevice).toHaveBeenCalledTimes(1);
     expect(commissionDevice).toHaveBeenCalledWith(DEVICE_ID, DEVICE_ID, {}, ZONE_ID, undefined);
     expect(result.success).toBe(true);
+  });
+
+  it('writes the chosen live OS in the lifecycle reset before republishing the record', async () => {
+    const { service, tx, deviceRecordPublisher } = makeMutationService({
+      serverLifecycle: ServerLifecycleStatus.FAILED,
+    });
+
+    await service.retryCommissioning(ZONE_ID, DEVICE_ID, { ...retryInput, liveOs: 'brokkr-live-light' } as never);
+
+    expect(tx.server.update).toHaveBeenCalledWith({ where: { deviceId: DEVICE_ID }, data: { liveLayerId: 'layer-light' } });
+    expect(tx.server.update.mock.invocationCallOrder[0]).toBeLessThan(
+      deviceRecordPublisher.writeForDevice.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('refuses a live OS missing from the catalog before resetting the failed device', async () => {
+    const { service, prisma, tx, commissionDevice } = makeMutationService({
+      serverLifecycle: ServerLifecycleStatus.FAILED,
+    });
+    prisma.layer.findUnique.mockResolvedValueOnce(null);
+
+    await expect(
+      service.retryCommissioning(ZONE_ID, DEVICE_ID, { ...retryInput, liveOs: 'brokkr-live-light' } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.server.update).not.toHaveBeenCalled();
+    expect(commissionDevice).not.toHaveBeenCalled();
+  });
+
+  it('records a cancelled attempt on the abandoned plan, keeping its ttl and its other steps, before re-enqueueing', async () => {
+    const { service, redis, commissionDevice } = makeMutationService({
+      serverLifecycle: ServerLifecycleStatus.FAILED,
+    });
+    const key = `${ZONE_ID}:bridge:jobs:plan:${DEVICE_ID}`;
+    const plan = {
+      plan_id: DEVICE_ID,
+      status: 'failed',
+      steps: [
+        { step_name: 'verify_power_on', status: 'failed', error: 'BMC did not answer', attempt: 2, result: { x: 1 } },
+      ],
+    };
+    redis.scan.mockResolvedValue(['0', [key]]);
+    redis.get.mockImplementation(async (k: string) => (k === key ? JSON.stringify(plan) : null));
+    const order: string[] = [];
+    redis.set.mockImplementation(async () => {
+      order.push('set');
+      return 'OK';
+    });
+    commissionDevice.mockImplementation(async () => {
+      order.push('enqueue');
+    });
+
+    await service.retryCommissioning(ZONE_ID, DEVICE_ID, retryInput as never);
+
+    const written = redis.set.mock.calls.map((call) => [call[0], JSON.parse(String(call[1])), call[2]]);
+    const recorded = written.find(([, value]) =>
+      value.steps.some((step: { step_name: string }) => step.step_name === 'cancelled_attempt'),
+    );
+    expect(recorded?.[0]).toBe(key);
+    expect(recorded?.[2]).toBe('KEEPTTL');
+    expect(recorded?.[1].steps).toEqual([
+      {
+        step_name: 'verify_power_on',
+        status: 'failed',
+        error: 'BMC did not answer',
+        attempt: 2,
+        result: { x: 1 },
+        operation: '',
+      },
+      expect.objectContaining({ step_name: 'cancelled_attempt', operation: 'Cancelled attempt', status: 'cancelled' }),
+    ]);
+    expect(order.indexOf('set')).toBeLessThan(order.indexOf('enqueue'));
   });
 
   it('rejects when the target device is not a live commissioning device (requireCommissioningDevice)', async () => {
@@ -766,29 +1215,47 @@ describe('CommissioningService retryCommissioningStep (in-place step retry)', ()
 });
 
 describe('CommissioningService pollEnrichmentStatus', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(enrichmentJob());
+  });
+  afterEach(() => vi.restoreAllMocks());
 
-  const PLAN_ID = 'enrich-abc';
+  const PLAN_ID = ENRICH_JOB_ID;
 
-  it('returns pending when no plan exists yet but the started marker is still fresh', async () => {
+  it('returns pending when no plan exists yet and the job started inside the grace window', async () => {
     const { service, redis } = makeMutationService();
-    redis.get.mockResolvedValueOnce(null).mockResolvedValueOnce(String(Date.now()));
+    redis.get.mockResolvedValueOnce(null);
 
     await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'pending', error: null });
   });
 
-  it('returns expired when no plan exists and the started marker is gone (long-abandoned)', async () => {
+  it('returns expired when no plan exists and the job started before the grace window', async () => {
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(
+      enrichmentJob({ createdAt: new Date(Date.now() - 60 * 60 * 1000) }),
+    );
     const { service, redis } = makeMutationService();
-    redis.get.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    redis.get.mockResolvedValueOnce(null);
 
     await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'expired', error: null });
   });
 
-  it('returns expired when no plan exists and the started marker is older than the grace window', async () => {
+  it('404s a plan id that names no lifecycle job before reading redis', async () => {
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(null);
     const { service, redis } = makeMutationService();
-    redis.get.mockResolvedValueOnce(null).mockResolvedValueOnce(String(Date.now() - 60 * 60 * 1000));
 
-    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'expired', error: null });
+    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).rejects.toBeInstanceOf(NotFoundException);
+    expect(redis.get).not.toHaveBeenCalled();
+  });
+
+  it('404s a job of another zone and a job that is not an enrichment job', async () => {
+    const { service } = makeMutationService();
+
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(enrichmentJob({ zoneId: 'other-zone' }));
+    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).rejects.toBeInstanceOf(NotFoundException);
+
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(enrichmentJob({ jobType: JobType.Provision }));
+    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('returns expired when the plan was cancelled', async () => {
@@ -798,11 +1265,36 @@ describe('CommissioningService pollEnrichmentStatus', () => {
     await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'expired', error: null });
   });
 
-  it('returns pending (not a 500) when the stored plan is corrupt non-JSON', async () => {
+  it('returns unknown (not pending, not a 500) when the stored plan is corrupt non-JSON', async () => {
     const { service, redis } = makeMutationService();
     redis.get.mockResolvedValueOnce('}not json{');
 
-    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'pending', error: null });
+    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'unknown', error: null });
+  });
+
+  it('returns unknown when the stored plan does not match the plan schema', async () => {
+    const { service, redis } = makeMutationService();
+    redis.get.mockResolvedValueOnce(JSON.stringify({ plan_id: PLAN_ID, steps: 'not-a-list' }));
+
+    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'unknown', error: null });
+  });
+
+  it('reads a settled job row as the authority when the plan is gone', async () => {
+    const { service, redis } = makeMutationService();
+    redis.get.mockResolvedValue(null);
+
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(
+      enrichmentJob({ phase: LifecycleJobPhase.COMPLETED, createdAt: new Date(Date.now() - 60 * 60 * 1000) }),
+    );
+    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'complete', error: null });
+
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(
+      enrichmentJob({ phase: LifecycleJobPhase.FAILED, error: 'wait_for_dhcp_offer: PXE-111' }),
+    );
+    await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({
+      status: 'failed',
+      error: 'wait_for_dhcp_offer: PXE-111',
+    });
   });
 
   it('reports failed with the failed step error when a saga step failed', async () => {
@@ -847,33 +1339,37 @@ describe('CommissioningService pollEnrichmentStatus', () => {
   });
 
   it('returns expired when a running plan has been in flight past the grace window', async () => {
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(
+      enrichmentJob({ createdAt: new Date(Date.now() - 25 * 60 * 1_000) }),
+    );
     const { service, redis } = makeMutationService();
-    redis.get
-      .mockResolvedValueOnce(JSON.stringify({ plan_id: PLAN_ID, status: 'running', steps: [] }))
-      .mockResolvedValueOnce(String(Date.now() - 25 * 60 * 1_000));
+    redis.get.mockResolvedValueOnce(JSON.stringify({ plan_id: PLAN_ID, status: 'running', steps: [] }));
 
     await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'expired', error: null });
   });
 
   it('keeps a running plan pending while still inside the grace window', async () => {
     const { service, redis } = makeMutationService();
-    redis.get
-      .mockResolvedValueOnce(JSON.stringify({ plan_id: PLAN_ID, status: 'running', steps: [] }))
-      .mockResolvedValueOnce(String(Date.now()));
+    redis.get.mockResolvedValueOnce(JSON.stringify({ plan_id: PLAN_ID, status: 'running', steps: [] }));
 
     await expect(service.pollEnrichmentStatus(ZONE_ID, PLAN_ID)).resolves.toEqual({ status: 'pending', error: null });
   });
 });
 
 describe('CommissioningService cancelEnrichment', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(enrichmentJob());
+    vi.spyOn(LifecycleJobRecord, 'claimTransition').mockResolvedValue(true);
+  });
+  afterEach(() => vi.restoreAllMocks());
 
-  const PLAN_ID = 'enrich-cancel-1';
+  const PLAN_ID = ENRICH_JOB_ID;
 
   it('sweeps BOTH the lifecycle and collection queues for the enrich plan id', async () => {
     const lifecycleJob = {
       id: 'life-1',
-      data: { device_id: PLAN_ID, saga_name: 'enrich_via_pxe' },
+      data: { plan_id: PLAN_ID, device_id: ZONE_ID, saga_name: 'enrich_via_pxe' },
       getState: vi.fn(async () => 'delayed'),
       discard: vi.fn(async () => undefined),
       remove: vi.fn(async () => undefined),
@@ -931,7 +1427,31 @@ describe('CommissioningService cancelEnrichment', () => {
     expect(otherJob.discard).not.toHaveBeenCalled();
   });
 
-  it('marks a live Redis enrich plan cancelled with KEEPTTL and drops the started marker', async () => {
+  it('records the cancel as an aborted lifecycle job so the attempts list settles it', async () => {
+    const { service } = makeMutationService();
+
+    await service.cancelEnrichment(ZONE_ID, PLAN_ID);
+
+    expect(LifecycleJobRecord.claimTransition).toHaveBeenCalledWith(
+      PLAN_ID,
+      LifecycleJobPhase.DISPATCHED,
+      LifecycleJobPhase.ABORTED,
+      'Cancelled by operator',
+    );
+  });
+
+  it('leaves a settled lifecycle job alone on cancel', async () => {
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(
+      enrichmentJob({ phase: LifecycleJobPhase.COMPLETED }),
+    );
+    const { service } = makeMutationService();
+
+    await service.cancelEnrichment(ZONE_ID, PLAN_ID);
+
+    expect(LifecycleJobRecord.claimTransition).not.toHaveBeenCalled();
+  });
+
+  it('marks a live Redis enrich plan cancelled with KEEPTTL', async () => {
     const { service, redis } = makeMutationService();
     redis.get.mockResolvedValueOnce(JSON.stringify({ plan_id: PLAN_ID, status: 'running', steps: [] }));
 
@@ -941,15 +1461,24 @@ describe('CommissioningService cancelEnrichment', () => {
     expect(setCall).toBeDefined();
     expect(setCall?.[1]).toContain('"status":"cancelled"');
     expect(setCall?.[2]).toBe('KEEPTTL');
-    expect(redis.del).toHaveBeenCalledWith(`commissioning:enrich-started:${ZONE_ID}:${PLAN_ID}`);
   });
 
-  it('rejects a non-enrich plan id without touching redis (cannot cancel a real device saga)', async () => {
+  it('404s a plan id that is not an enrichment job of this zone without touching redis or the queues', async () => {
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(enrichmentJob({ zoneId: 'other-zone' }));
+    const { service, redis, bridgeQueueService } = makeMutationService();
+
+    await expect(service.cancelEnrichment(ZONE_ID, PLAN_ID)).rejects.toBeInstanceOf(NotFoundException);
+    expect(redis.get).not.toHaveBeenCalled();
+    expect(redis.set).not.toHaveBeenCalled();
+    expect(bridgeQueueService.getLifecycleQueue).not.toHaveBeenCalled();
+  });
+
+  it('404s a device id, so a real commissioning saga cannot be cancelled through the enrich endpoint', async () => {
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(null);
     const { service, redis } = makeMutationService();
 
-    await expect(service.cancelEnrichment(ZONE_ID, 'a-real-device-uuid')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.cancelEnrichment(ZONE_ID, DEVICE_ID)).rejects.toBeInstanceOf(NotFoundException);
     expect(redis.set).not.toHaveBeenCalled();
-    expect(redis.del).not.toHaveBeenCalled();
   });
 });
 
@@ -1068,36 +1597,46 @@ describe('CommissioningService enrichDevice', () => {
 
   const req = { bmcIp: '10.0.0.5', bmcUsername: 'admin', bmcPassword: 'secret' };
 
-  it('seals creds ephemerally under an enrich plan id and dispatches enrich_via_pxe', async () => {
-    const { service, deviceSecretService, bridgeEnrichmentService, redis } = makeMutationService();
+  it('seals creds ephemerally under the lifecycle job id the dispatch mints and returns that id as the plan', async () => {
+    const { service, deviceSecretService, bridgeEnrichmentService } = makeMutationService();
 
     const result = await service.enrichDevice(ZONE_ID, req);
 
+    expect(bridgeEnrichmentService.startEnrichment).toHaveBeenCalledWith(
+      ZONE_ID,
+      req.bmcIp,
+      expect.any(Function),
+      undefined,
+    );
     expect(deviceSecretService.sealEphemeral).toHaveBeenCalledWith(
       ZONE_ID,
-      expect.stringMatching(/^enrich-/),
+      ENRICH_JOB_ID,
       expect.anything(),
       expect.anything(),
       { user: 'admin', pass: 'secret' },
       expect.objectContaining({ id: USER_ID }),
     );
-    const planId = deviceSecretService.sealEphemeral.mock.calls[0][1];
-    expect(redis.set).toHaveBeenCalledWith(
-      `commissioning:enrich-started:${ZONE_ID}:${planId}`,
-      expect.stringMatching(/^\d+$/),
-      'PX',
-      20 * 60 * 1_000,
-    );
-    expect(bridgeEnrichmentService.startEnrichment).toHaveBeenCalledWith(ZONE_ID, req.bmcIp, expect.anything(), planId);
-    expect(result).toEqual({ success: true, planId: 'enrich-plan-id' });
+    expect(result).toEqual({ success: true, planId: ENRICH_JOB_ID });
   });
 
-  it('throws ServiceUnavailableException when the zone is not enrolled (seal fails)', async () => {
-    const { service, deviceSecretService, bridgeEnrichmentService } = makeMutationService();
+  it('forwards the chosen live OS to the enrich dispatch', async () => {
+    const { service, bridgeEnrichmentService } = makeMutationService();
+
+    await service.enrichDevice(ZONE_ID, { ...req, liveOs: 'brokkr-live-light' });
+
+    expect(bridgeEnrichmentService.startEnrichment).toHaveBeenCalledWith(
+      ZONE_ID,
+      req.bmcIp,
+      expect.any(Function),
+      'brokkr-live-light',
+    );
+  });
+
+  it('throws ServiceUnavailableException when the zone is not enrolled (seal fails inside the dispatch)', async () => {
+    const { service, deviceSecretService } = makeMutationService();
     deviceSecretService.sealEphemeral.mockRejectedValueOnce(new SecretStorageUnavailableError('zone not enrolled'));
 
     await expect(service.enrichDevice(ZONE_ID, req)).rejects.toBeInstanceOf(ServiceUnavailableException);
-    expect(bridgeEnrichmentService.startEnrichment).not.toHaveBeenCalled();
   });
 
   it('rethrows a non-secret error from the bridge enqueue', async () => {
@@ -1187,6 +1726,17 @@ describe('CommissioningService scanZoneManagementSubnets', () => {
     expect(result.sessionId).toMatch(/^scan-session-/);
   });
 
+  it('stamps the session with the hub start time', async () => {
+    const { service, redis } = makeMutationService({ managementSubnets: ['10.0.0.0/24'] });
+    const before = Date.now();
+
+    await service.scanZoneManagementSubnets(ZONE_ID);
+
+    const [, stored] = redis.set.mock.calls[0] ?? [];
+    expect(typeof stored).toBe('string');
+    expect(JSON.parse(String(stored)).startedAtMs).toBeGreaterThanOrEqual(before);
+  });
+
   it('throws BadRequestException when the zone has no MANAGEMENT subnets', async () => {
     const { service, bridgeNetworkScanService } = makeMutationService({ managementSubnets: [] });
     await expect(service.scanZoneManagementSubnets(ZONE_ID)).rejects.toBeInstanceOf(BadRequestException);
@@ -1216,6 +1766,7 @@ describe('CommissioningService getCommissioningProgress', () => {
     updatedAt: new Date('2026-01-02T00:00:00Z'),
     systemSerial: 'SN-1',
     server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING },
+    jobs: [{ status: JobStatus.Completed }],
     interfaces: [
       {
         type: InterfaceType.IPMI_BMC,
@@ -1250,6 +1801,53 @@ describe('CommissioningService getCommissioningProgress', () => {
     expect(item.sagaSteps).toEqual([]);
   });
 
+  it('shows the NIC that has a MAC when a row without one comes first', async () => {
+    const device = makeProgressDevice({
+      interfaces: [
+        {
+          type: InterfaceType.IPMI_BMC,
+          macAddress: null,
+          mgmtOnly: true,
+          ipAddresses: [{ address: '192.168.105.14/24' }],
+        },
+        {
+          type: InterfaceType.ETHERNET_1G,
+          macAddress: null,
+          mgmtOnly: false,
+          ipAddresses: [{ address: '192.168.200.100/24' }],
+        },
+        { type: InterfaceType.ETHERNET_1G, macAddress: '52:54:00:da:00:05', mgmtOnly: false, ipAddresses: [] },
+      ],
+    });
+    const { service } = makeMutationService({ progressDevices: [device] });
+    const result = await service.getCommissioningProgress(ZONE_ID);
+
+    expect(result.data[0].bmcMac).toBeNull();
+    expect(result.data[0].bmcIp).toBe('192.168.105.14');
+    expect(result.data[0].nicMac).toBe('52:54:00:da:00:05');
+    expect(result.data[0].nicIp).toBeNull();
+  });
+
+  it('prefers the NIC that has both a MAC and an address over one with a MAC alone', async () => {
+    const device = makeProgressDevice({
+      interfaces: [
+        { type: InterfaceType.IPMI_BMC, macAddress: 'aa:bb:cc:dd:ee:01', mgmtOnly: true, ipAddresses: [] },
+        { type: InterfaceType.ETHERNET_1G, macAddress: '52:54:00:da:00:05', mgmtOnly: false, ipAddresses: [] },
+        {
+          type: InterfaceType.ETHERNET_1G,
+          macAddress: '52:54:00:da:00:06',
+          mgmtOnly: false,
+          ipAddresses: [{ address: '192.168.200.104/24' }],
+        },
+      ],
+    });
+    const { service } = makeMutationService({ progressDevices: [device] });
+    const result = await service.getCommissioningProgress(ZONE_ID);
+
+    expect(result.data[0].nicMac).toBe('52:54:00:da:00:06');
+    expect(result.data[0].nicIp).toBe('192.168.200.104');
+  });
+
   it('marks the zone offline when no ZoneStatus row is online', async () => {
     const { service } = makeMutationService({
       progressDevices: [makeProgressDevice()],
@@ -1271,6 +1869,32 @@ describe('CommissioningService getCommissioningProgress', () => {
     expect(result.data.find((d) => d.deviceId === 'dev-inv')?.lifecycleQualified).toBe(true);
   });
 
+  it('reads neither durable marker while a retried commission job is pending or in progress', async () => {
+    const retried = makeProgressDevice({
+      id: 'dev-retried',
+      server: { lifecycleStatus: ServerLifecycleStatus.FAILED },
+      jobs: [{ status: JobStatus.Pending }],
+    });
+    const running = makeProgressDevice({
+      id: 'dev-running',
+      server: { lifecycleStatus: ServerLifecycleStatus.INVENTORY },
+      jobs: [{ status: JobStatus.InProgress }],
+    });
+    const { service } = makeMutationService({ progressDevices: [retried, running] });
+    const result = await service.getCommissioningProgress(ZONE_ID);
+    for (const item of result.data) {
+      expect(item.lifecycleFailed).toBe(false);
+      expect(item.lifecycleQualified).toBe(false);
+    }
+  });
+
+  it('reads the durable markers when the device has no commission job row', async () => {
+    const failed = makeProgressDevice({ server: { lifecycleStatus: ServerLifecycleStatus.FAILED }, jobs: [] });
+    const { service } = makeMutationService({ progressDevices: [failed] });
+    const result = await service.getCommissioningProgress(ZONE_ID);
+    expect(result.data[0].lifecycleFailed).toBe(true);
+  });
+
   it('treats a device with no Server row (pre-qualify) as neither failed nor qualified', async () => {
     const { service } = makeMutationService({ progressDevices: [makeProgressDevice({ server: null })] });
     const result = await service.getCommissioningProgress(ZONE_ID);
@@ -1283,5 +1907,111 @@ describe('CommissioningService getCommissioningProgress', () => {
     const result = await service.getCommissioningProgress(ZONE_ID);
     expect(result.success).toBe(true);
     expect(result.data).toEqual([]);
+  });
+
+  it('counts a retry once although its marker sits on every phase plan', async () => {
+    const { service, redis } = makeMutationService({ progressDevices: [makeProgressDevice()] });
+    const marker = (startedAt: number) => ({
+      step_name: 'cancelled_attempt',
+      operation: 'Cancelled attempt',
+      status: 'cancelled',
+      started_at: startedAt,
+      completed_at: startedAt,
+      error: null,
+    });
+    const plans = [
+      {
+        plan_id: DEVICE_ID,
+        device_id: DEVICE_ID,
+        job_class: 'commission',
+        status: 'complete',
+        created_at: 1_700_000_000,
+        steps: [marker(1_700_000_500)],
+      },
+      {
+        plan_id: 'prov-1',
+        device_id: DEVICE_ID,
+        job_class: 'provision',
+        status: 'complete',
+        created_at: 1_700_000_100,
+        steps: [marker(1_700_000_500), marker(1_700_000_900)],
+      },
+      {
+        plan_id: 'deprov-1',
+        device_id: DEVICE_ID,
+        job_class: 'deprovision',
+        status: 'complete',
+        created_at: 1_700_000_200,
+        steps: [marker(1_700_000_500), marker(1_700_000_900)],
+      },
+    ];
+    redis.scan.mockResolvedValue(['0', plans.map((plan) => `${ZONE_ID}:bridge:jobs:plan:${plan.plan_id}`)]);
+    redis.pipeline.mockReturnValue({
+      get: vi.fn(),
+      exec: vi.fn(async () => plans.map((plan) => [null, JSON.stringify(plan)])),
+    });
+
+    const result = await service.getCommissioningProgress(ZONE_ID);
+
+    expect(result.data[0].cancelledAttempts).toBe(2);
+    expect(result.data[0].sagaSteps).toEqual([]);
+  });
+
+  it('carries each step deadline through and counts the cancelled attempts out of the step list', async () => {
+    const { service, redis } = makeMutationService({ progressDevices: [makeProgressDevice()] });
+    const plan = {
+      plan_id: DEVICE_ID,
+      device_id: DEVICE_ID,
+      job_class: 'commission',
+      status: 'running',
+      created_at: 1_700_000_000,
+      steps: [
+        { step_name: 'cancelled_attempt', operation: 'Cancelled attempt', status: 'cancelled', error: null },
+        { step_name: 'verify_power_on', status: 'complete', started_at: 1_700_000_001, completed_at: 1_700_000_002 },
+        {
+          step_name: 'wait_for_dhcp_offer',
+          operation: 'Wait for a DHCP request',
+          status: 'running',
+          started_at: 1_700_000_003,
+          result: { deadline_at_ms: 1_700_000_183_000, budget_ms: 180_000 },
+        },
+        { step_name: 'wait_for_brokkr_live', status: 'pending', deadline_at_ms: 1_700_001_800_000 },
+        {
+          step_name: 'phone_home',
+          operation: 'Wait for phone home',
+          status: 'failed',
+          error: 'ONB-02 The installed OS never phoned home within 30m 0s',
+          result: {
+            deadline_at_ms: 1_700_003_600_000,
+            budget_ms: 1_800_000,
+            reason: { code: 'ONB-02', stage: null, detail: 'The installed OS never phoned home within 30m 0s' },
+          },
+        },
+      ],
+    };
+    redis.scan.mockResolvedValue(['0', [`${ZONE_ID}:bridge:jobs:plan:${DEVICE_ID}`]]);
+    redis.pipeline.mockReturnValue({ get: vi.fn(), exec: vi.fn(async () => [[null, JSON.stringify(plan)]]) });
+
+    const result = await service.getCommissioningProgress(ZONE_ID);
+
+    const item = result.data[0];
+    expect(item.cancelledAttempts).toBe(1);
+    expect(item.sagaSteps.map((step) => [step.name, step.deadlineAtMs])).toEqual([
+      ['verify_power_on', null],
+      ['wait_for_dhcp_offer', 1_700_000_183_000],
+      ['wait_for_brokkr_live', 1_700_001_800_000],
+      ['phone_home', 1_700_003_600_000],
+    ]);
+    expect(item.sagaSteps[1]).toMatchObject({
+      operation: 'Wait for a DHCP request',
+      status: 'running',
+      phase: 'commission',
+      reason: null,
+    });
+    expect(item.sagaSteps[3]?.reason).toEqual({
+      code: 'ONB-02',
+      stage: null,
+      detail: 'The installed OS never phoned home within 30m 0s',
+    });
   });
 });

@@ -92,3 +92,7 @@ rand -base64 32`) - the bridge fails closed on the placeholder, and rotating
 - `BRIDGE_URL` must be reachable FROM the devices - typically the node's
   device-facing address (e.g. `http://192.168.200.1:8000`), not a cluster
   address.
+  The published image's iPXE binaries chain to `https://brokkr.lan`, so a
+  device-facing address needs an image built with
+  `--build-arg CHAIN_BASE_URL=<the same URL>`. Otherwise the bridge reports
+  PXE-109 at startup and machines cannot chain.

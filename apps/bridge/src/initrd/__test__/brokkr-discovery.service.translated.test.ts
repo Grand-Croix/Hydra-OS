@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
@@ -82,6 +82,7 @@ function asMutable(service: BrokkrDiscoveryInitrdService) {
       deviceId: string,
       jobId: string,
       clientIp: string,
+      rescueKeys?: string | null,
     ): Promise<Record<string, unknown>>;
     renderAllTemplates(initrdDir: string, templateVars: Record<string, unknown>): Promise<void>;
   };
@@ -489,7 +490,7 @@ describe('BrokkrDiscoveryInitrdService.buildBrokkrDiscoveryInitrd — output fil
       outputName,
       '192.0.2.50',
     );
-    expect(collectSpy).toHaveBeenCalledWith({ id: 0, mac: 'aa:bb:cc:dd:ee:ff' }, '0', 'job-1', '192.0.2.50');
+    expect(collectSpy).toHaveBeenCalledWith({ id: 0, mac: 'aa:bb:cc:dd:ee:ff' }, '0', 'job-1', '192.0.2.50', null);
 
     collectSpy.mockRestore();
     renderSpy.mockRestore();
@@ -512,5 +513,93 @@ describe('BrokkrDiscoveryInitrdService.buildBrokkrDiscoveryInitrd — output fil
     const buildsDir = join(tmpRoot, 'initrd-builds');
     expect(executedOutput).toBe(join(buildsDir, 'brokkr-discovery-0.img'));
     await expect(stat(join(buildsDir, 'brokkr-discovery-0.img'))).resolves.toBeDefined();
+  });
+});
+
+describe('BrokkrDiscoveryInitrdService.collectTemplateVariables — deployment keys', () => {
+  it('adds the deployment keys after the bridge key', async () => {
+    const service = new BrokkrDiscoveryInitrdService('test-job', makeDeps());
+
+    const templateVars = await asMutable(service).collectTemplateVariables(
+      { id: 'dev-1' },
+      'dev-1',
+      'test-job',
+      '192.0.2.50',
+      'ssh-ed25519 AAAADEPLOY renter@host',
+    );
+
+    expect(templateVars.pubkeys).toEqual([
+      'ssh-ed25519 BRIDGEADMINKEY admin',
+      ...new CommonInitrdUtils('test-job').parseSshKeys('ssh-ed25519 AAAADEPLOY renter@host'),
+    ]);
+  });
+
+  it('adds no keys without a rescue record', async () => {
+    const service = new BrokkrDiscoveryInitrdService('test-job', makeDeps());
+
+    const templateVars = await asMutable(service).collectTemplateVariables({ id: 'dev-1' }, 'dev-1', 'test-job', '');
+
+    expect(templateVars.pubkeys).toEqual(['ssh-ed25519 BRIDGEADMINKEY admin']);
+  });
+});
+
+describe('BrokkrDiscoveryInitrdService.buildBrokkrDiscoveryInitrd — agent token beside deployment keys', () => {
+  let tmpRoot: string;
+
+  beforeAll(async () => {
+    tmpRoot = await mkdtemp(join(tmpdir(), 'rescue-token-'));
+    process.env.PERSISTENT_STORAGE_PATH = tmpRoot;
+    resetInitrdConfigForTests();
+  });
+
+  afterAll(async () => {
+    delete process.env.PERSISTENT_STORAGE_PATH;
+    resetInitrdConfigForTests();
+    await rm(tmpRoot, { recursive: true, force: true });
+  });
+
+  async function buildImage(rescueKeys: string | null) {
+    const utils = new CommonInitrdUtils('test-job');
+    const files = new Map<string, string>();
+    vi.spyOn(utils, 'executeInitrdBuild').mockImplementation(async (initrdDir: string, outputFile: string) => {
+      for (const entry of await readdir(initrdDir, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const path = join(entry.parentPath, entry.name);
+        files.set(relative(initrdDir, path), await readFile(path, 'utf8'));
+      }
+      await writeFile(outputFile, Buffer.from('img'));
+    });
+    const deps = makeDeps();
+    const service = new BrokkrDiscoveryInitrdService('test-job', deps, utils);
+
+    await service.buildBrokkrDiscoveryInitrd('test-job', 'dev-1', { id: 'dev-1' }, null, '192.0.2.50', rescueKeys);
+    return { deps, files };
+  }
+
+  it('mints no token and renders no agent config when the image carries deployment keys', async () => {
+    const { deps, files } = await buildImage('ssh-ed25519 AAAADEPLOY renter@host');
+
+    expect(deps.agentTokens.mintOrReuseDevice).not.toHaveBeenCalled();
+    expect(deps.agentTokens.mintOrReuseDiscovery).not.toHaveBeenCalled();
+    expect([...files.keys()].filter((path) => path.includes('agent.yaml'))).toEqual([]);
+    expect([...files.values()].some((content) => content.includes('test-agent-token'))).toBe(false);
+    expect(files.get('brokkr/root/.ssh/authorized_keys')).toContain('AAAADEPLOY');
+  });
+
+  it('mints no token and renders no agent config on a renter rescue without deployment keys', async () => {
+    const { deps, files } = await buildImage('');
+
+    expect(deps.agentTokens.mintOrReuseDevice).not.toHaveBeenCalled();
+    expect(deps.agentTokens.mintOrReuseDiscovery).not.toHaveBeenCalled();
+    expect([...files.keys()].filter((path) => path.includes('agent.yaml'))).toEqual([]);
+    expect([...files.values()].some((content) => content.includes('test-agent-token'))).toBe(false);
+  });
+
+  it('mints the device token into the agent config when the image carries no deployment keys', async () => {
+    const { deps, files } = await buildImage(null);
+
+    expect(deps.agentTokens.mintOrReuseDevice).toHaveBeenCalledWith('dev-1', 'test-job');
+    expect(files.get('brokkr/opt/brokkr/agent.yaml')).toContain('token: "test-agent-token"');
+    expect(files.get('brokkr/root/.ssh/authorized_keys')).not.toContain('AAAADEPLOY');
   });
 });

@@ -16,6 +16,18 @@ import {
 
 const APP_CLASS = 'adapters-redfish';
 
+// A *LicenseNotPassed MessageId (e.g. Supermicro SMC.1.0.OemLicenseNotPassed) means the resource
+// exists but this BMC lacks the license to read it — expected, not a fetch failure.
+function isLicenseNotPassedError(errorBody: unknown): boolean {
+  if (!isRecord(errorBody)) return false;
+  const extendedInfo = errorBody['@Message.ExtendedInfo'];
+  if (!Array.isArray(extendedInfo)) return false;
+  return extendedInfo.some((info) => {
+    const messageId = isRecord(info) ? info['MessageId'] : undefined;
+    return typeof messageId === 'string' && messageId.endsWith('LicenseNotPassed');
+  });
+}
+
 let warnedTlsVerificationFailure = false;
 function warnRedfishTlsVerificationFailureOnce(host: string): void {
   if (warnedTlsVerificationFailure) return;
@@ -513,10 +525,18 @@ export class RedfishBaseHandler {
       const messages = (messageValues as string[]).join(' ');
       logger.info(`extended info: ${messages}`, { jobId: this.jobId, appClassName: APP_CLASS });
     } else if ('error' in entry.response) {
-      logger.error(`failed to fetch ${endpoint}: ${JSON.stringify(entry.response['error'])}`, {
-        jobId: this.jobId,
-        appClassName: APP_CLASS,
-      });
+      const errorBody = entry.response['error'];
+      if (isLicenseNotPassedError(errorBody)) {
+        logger.info(`skipping license-gated ${endpoint} (BMC not licensed to read it)`, {
+          jobId: this.jobId,
+          appClassName: APP_CLASS,
+        });
+      } else {
+        logger.error(`failed to fetch ${endpoint}: ${JSON.stringify(errorBody)}`, {
+          jobId: this.jobId,
+          appClassName: APP_CLASS,
+        });
+      }
     }
 
     return entry.response;

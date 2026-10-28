@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { CircuitTypeListQuery, CircuitTypeListResponse } from '@repo/api-client';
 import { ContextService } from 'src/common/context/context.service';
 import { CircuitTypePresenter } from './circuit-type.presenter';
 import { CircuitTypeRecord, CreateCircuitTypeInput, UpdateCircuitTypeInput } from './circuit-type.record';
@@ -7,9 +8,12 @@ import { CircuitTypeRecord, CreateCircuitTypeInput, UpdateCircuitTypeInput } fro
 export class CircuitTypeService {
   constructor(private readonly contextService: ContextService) {}
 
-  async list(search?: string) {
-    const records = await CircuitTypeRecord.list(search);
-    return records.map((r) => CircuitTypePresenter.toResponse(r));
+  async list(query: CircuitTypeListQuery): Promise<CircuitTypeListResponse> {
+    const result = await CircuitTypeRecord.listPaginated(query);
+    return {
+      ...result,
+      data: result.data.map((r) => CircuitTypePresenter.toResponse(r)),
+    };
   }
 
   async findById(id: string) {

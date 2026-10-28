@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, vi } from 'vitest';
 
+import { WS_TOKEN_PROTOCOL } from '@repo/local-lab-contract';
 import { closeDb } from '../../db/db';
 import { AuditStore } from '../../ledger/audit-store';
-import { WS_TOKEN_PROTOCOL } from '@repo/local-lab-contract';
 
 import { attemptUpgrade } from './ws-upgrade-harness';
 
@@ -42,9 +42,7 @@ describe.each(TERMINALS)('ws upgrade capability — %s', (path) => {
   });
 
   it('destroys a loopback peer whose forwarded chain carries a non-loopback hop', async () => {
-    await expect(upgrade(path, '127.0.0.1', { 'x-forwarded-for': '10.0.0.5, 127.0.0.1' })).resolves.toBe(
-      'destroyed',
-    );
+    await expect(upgrade(path, '127.0.0.1', { 'x-forwarded-for': '10.0.0.5, 127.0.0.1' })).resolves.toBe('destroyed');
   });
 
   it('destroys a loopback peer in fronted mode', async () => {

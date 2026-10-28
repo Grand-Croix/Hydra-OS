@@ -62,9 +62,7 @@ describe('ws upgrade backoff', () => {
 
   it('keeps the budget per address, so one guesser cannot lock everyone out', async () => {
     await guessTimes(5);
-    await expect(upgradeAs(OTHER_PEER, withToken('real-host-token'))).resolves.toBe(
-      'HTTP/1.1 101 Switching Protocols',
-    );
+    await expect(upgradeAs(OTHER_PEER, withToken('real-host-token'))).resolves.toBe('HTTP/1.1 101 Switching Protocols');
   });
 
   it('does not count an absent token as a guess', async () => {
@@ -87,9 +85,7 @@ describe('ws upgrade backoff', () => {
 
   it('keeps counting guesses across a valid token upgrade from the same peer', async () => {
     await guessTimes(4);
-    await expect(upgradeAs(PEER, withToken('real-host-token'))).resolves.toBe(
-      'HTTP/1.1 101 Switching Protocols',
-    );
+    await expect(upgradeAs(PEER, withToken('real-host-token'))).resolves.toBe('HTTP/1.1 101 Switching Protocols');
 
     await guessTimes(1);
 

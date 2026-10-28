@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
 import { Input } from '../input';
@@ -18,16 +19,17 @@ function FormNumberInput<T extends FieldValues>({
   className,
   ...inputProps
 }: FormNumberInputProps<T>) {
+  const id = useId();
   return (
     <Controller
       name={name}
       control={control}
       render={({ field, fieldState }) => (
         <Field data-invalid={fieldState.invalid} className={className}>
-          <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
           <Input
             {...inputProps}
-            id={field.name}
+            id={id}
             type="number"
             name={field.name}
             ref={field.ref}

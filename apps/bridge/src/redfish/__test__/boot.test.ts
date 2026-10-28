@@ -178,7 +178,7 @@ describe('findActiveInterfaces', () => {
   it('dell idrac9 filters to LinkUp', async () => {
     const h = buildHarness('dell', 'idrac9', 'r740');
     h.queue({ EthernetInterfaces: { '@odata.id': '/redfish/v1/Systems/x/EthernetInterfaces' } });
-    h.queue({ Members: [{ LinkStatus: 'LinkUp', '@odata.id': '/eth/NIC.1' }] });
+    h.queue({ Members: [{ LinkStatus: 'LinkUp', MACAddress: 'aa:bb:cc:dd:ee:01', '@odata.id': '/eth/NIC.1' }] });
 
     const result = await h.handler.findActiveInterfaces();
 

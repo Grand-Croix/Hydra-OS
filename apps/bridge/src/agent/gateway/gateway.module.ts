@@ -1,21 +1,20 @@
 import { DynamicModule, Module, Provider, type ForwardReference, type Type } from '@nestjs/common';
 
-import { AgentServicer } from './agent.servicer';
-import type { AgentServicerDeps } from './agent.servicer.types';
 import {
+  AgentServicer,
   DeviceAuthInterceptor,
-  type AuthContextBinder,
-  type AuthInterceptorLogger,
-  type TokenVerifierPort,
-} from './auth.interceptor';
-import {
   GrpcServerService,
+  GrpcTransportFactoryImpl,
+  type AgentServicerDeps,
   type AgentServicerFactory,
+  type AuthContextBinder,
   type AuthInterceptorFactory,
+  type AuthInterceptorLogger,
   type GrpcServerOptions,
   type GrpcTransportFactory,
-} from './grpc-server.service';
-import { GrpcTransportFactoryImpl, type GrpcTransportFactoryOptions } from './grpc-transport.factory';
+  type GrpcTransportFactoryOptions,
+  type TokenVerifierPort,
+} from '@repo/agent-channel-server';
 
 export interface AuthInterceptorDeps {
   tokenService: TokenVerifierPort;

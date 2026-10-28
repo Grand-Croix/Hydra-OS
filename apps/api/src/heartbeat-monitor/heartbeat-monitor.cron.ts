@@ -7,7 +7,11 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
 import { HeartbeatMonitorService } from './heartbeat-monitor.service';
-import { HEARTBEAT_MONITOR_INTERVAL_MS, HEARTBEAT_MONITOR_QUEUE } from './heartbeat-monitor.types';
+import {
+  HEARTBEAT_MONITOR_INTERVAL_MS,
+  HEARTBEAT_MONITOR_QUEUE,
+  heartbeatMonitorEnabled,
+} from './heartbeat-monitor.types';
 
 @Injectable()
 @Processor(HEARTBEAT_MONITOR_QUEUE, { telemetry: getBullMqTelemetry('brokkr-hub') })
@@ -20,7 +24,7 @@ export class HeartbeatMonitorCron extends WorkerHost implements OnApplicationBoo
     @Logger(HeartbeatMonitorCron.name) private readonly logger: LoggerService,
   ) {
     super();
-    this.enabled = this.configService.get('HEARTBEAT_MONITOR_ENABLED') !== 'false';
+    this.enabled = heartbeatMonitorEnabled(this.configService);
   }
 
   async onApplicationBootstrap(): Promise<void> {

@@ -1,3 +1,4 @@
+import type { PaginatedResponse } from '@repo/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, type RenderResult } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
@@ -30,8 +31,10 @@ export function fakeDiagnosticsApi(overrides: Partial<DiagnosticsApi> = {}): Dia
   };
 }
 
-export function diagnosticsWrapper(api: DiagnosticsApi = fakeDiagnosticsApi()) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+export function diagnosticsWrapper(
+  api: DiagnosticsApi = fakeDiagnosticsApi(),
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return function DiagnosticsWrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
@@ -41,6 +44,14 @@ export function diagnosticsWrapper(api: DiagnosticsApi = fakeDiagnosticsApi()) {
   };
 }
 
-export function renderWithDiagnostics(ui: ReactElement, api: DiagnosticsApi = fakeDiagnosticsApi()): RenderResult {
-  return render(ui, { wrapper: diagnosticsWrapper(api) });
+export function renderWithDiagnostics(
+  ui: ReactElement,
+  api: DiagnosticsApi = fakeDiagnosticsApi(),
+  queryClient?: QueryClient,
+): RenderResult {
+  return render(ui, { wrapper: diagnosticsWrapper(api, queryClient) });
+}
+
+export function pageOf<T>(rows: T[]): PaginatedResponse<T> {
+  return { data: rows, meta: { page: 1, pageSize: 20, totalItems: rows.length, totalPages: 1 } };
 }

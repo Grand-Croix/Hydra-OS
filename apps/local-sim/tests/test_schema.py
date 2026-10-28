@@ -206,19 +206,59 @@ def test_resolved_node_model_also_guards_name():
             bmc_ip=None,
             console_port=None,
             zone="sim-zone",
+            seed="server",
             seed_as_server=True,
             network_type=None,
         )
 
 
-def test_seed_as_server_defaults_true_and_carries_override():
-    data = {
-        **VALID_FLEET,
-        "nodes": [{**VALID_FLEET["nodes"][0], "seed_as_server": False}, VALID_FLEET["nodes"][1]],
-    }
-    fleet = Fleet.model_validate(data)
+def _with_first_node(**fields) -> Fleet:
+    return Fleet.model_validate(
+        {**VALID_FLEET, "nodes": [{**VALID_FLEET["nodes"][0], **fields}, VALID_FLEET["nodes"][1]]}
+    )
+
+
+def test_seed_defaults_to_server_and_carries_override():
+    fleet = _with_first_node(seed="none")
+    assert fleet.nodes[0].seed == "none"
     assert fleet.nodes[0].seed_as_server is False
+    assert fleet.nodes[1].seed == "server"
     assert fleet.nodes[1].seed_as_server is True
+
+
+def test_seed_commissioning_reports_not_a_server():
+    node = _with_first_node(seed="commissioning").nodes[0]
+    assert node.seed == "commissioning"
+    assert node.seed_as_server is False
+
+
+@pytest.mark.parametrize(
+    "alias,expected",
+    [(False, "commissioning"), (True, "server")],
+)
+def test_seed_as_server_alias_maps_onto_seed(alias, expected):
+    node = _with_first_node(seed_as_server=alias).nodes[0]
+    assert node.seed == expected
+    assert node.seed_as_server is alias
+
+
+def test_seed_and_agreeing_alias_are_accepted():
+    node = _with_first_node(seed="commissioning", seed_as_server=False).nodes[0]
+    assert node.seed == "commissioning"
+
+
+@pytest.mark.parametrize(
+    "seed,alias",
+    [("none", False), ("none", True), ("server", False), ("commissioning", True)],
+)
+def test_seed_contradicting_alias_is_rejected(seed, alias):
+    with pytest.raises(ValidationError, match="contradicts seed_as_server"):
+        _with_first_node(seed=seed, seed_as_server=alias)
+
+
+def test_seed_rejects_unknown_mode():
+    with pytest.raises(ValidationError):
+        _with_first_node(seed="discoverable")
 
 
 def test_network_type_defaults_none_and_normalizes():
@@ -259,7 +299,6 @@ def test_rendered_netplan_defaults_off_and_allows_single_zone():
 
 
 def test_rendered_netplan_rejected_with_dhcp():
-    """46-prefixes takes the DHCP branch (no Gateway) while 50-devices still clears the override."""
     data = {**VALID_FLEET, "network": {**VALID_FLEET["network"], "rendered_netplan": True, "dhcp": True}}
     with pytest.raises(ValidationError, match="mutually exclusive"):
         Fleet.model_validate(data)

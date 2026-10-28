@@ -1,8 +1,10 @@
+import { Global, Module } from '@nestjs/common';
 import { ContextIdFactory, ModuleRef } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { bmcCredentials, type BmcCredentials } from '../../../common/bmc.types';
+import { RedisService } from '../../../common/redis/redis.service';
 import { DeviceSensorsModule } from '../device-sensors.module';
 import { DeviceSensorsService } from '../device-sensors.service';
 import type { DeviceVendorHints, RedfishProbeClient, ScrapePlanDeps, VendorHints } from '../device-sensors.types';
@@ -17,6 +19,11 @@ const HINTS: VendorHints = {
   gpuCount: 0,
   gpuSlots: [],
   gpuChassisIds: [],
+  gpuProcessorPaths: [],
+  gpuTempSensorPaths: [],
+  cpuProcessorPaths: [],
+  drivePaths: [],
+  nicPaths: [],
 };
 
 class FixedHints implements DeviceVendorHints {
@@ -27,9 +34,29 @@ class FixedHints implements DeviceVendorHints {
 
 const SINGLE_PROBE_PLAN: ScrapePlanDeps = {
   buildScrapePlan: () => [{ url: '/probe', extracts: [], tags: {} }],
+  buildGroupedScrapePlan: () => ({ sensors: [{ url: '/probe', extracts: [], tags: {} }], health: [], inventory: [] }),
   extractPoints: () => ({}),
   allMeasurements: [],
 };
+
+// The module only reaches Redis through the plan-cache atom, which this suite never exercises: it
+// asserts Nest request-scope isolation. A live client would make a unit test need a running server.
+@Global()
+@Module({
+  providers: [
+    {
+      provide: RedisService,
+      useValue: {
+        get: vi.fn().mockResolvedValue(null),
+        set: vi.fn().mockResolvedValue('OK'),
+        delete: vi.fn().mockResolvedValue(0),
+        expire: vi.fn().mockResolvedValue(true),
+      },
+    },
+  ],
+  exports: [RedisService],
+})
+class StubRedisModule {}
 
 describe('DeviceSensorsService: request scope', () => {
   let moduleRef: Awaited<ReturnType<ReturnType<typeof Test.createTestingModule>['compile']>> | null = null;
@@ -42,7 +69,7 @@ describe('DeviceSensorsService: request scope', () => {
   });
 
   it('resolves a fresh service instance per request context', async () => {
-    moduleRef = await Test.createTestingModule({ imports: [DeviceSensorsModule] }).compile();
+    moduleRef = await Test.createTestingModule({ imports: [StubRedisModule, DeviceSensorsModule] }).compile();
 
     const ref = moduleRef.get(ModuleRef, { strict: false });
     const ctxA = ContextIdFactory.create();
@@ -62,8 +89,8 @@ describe('DeviceSensorsService: authRejected isolation', () => {
     const releaseBad = new Deferred<void>();
     const releaseOk = new Deferred<void>();
 
-    const badProbe = new GatedProbe(releaseBad.promise,  true);
-    const okProbe = new GatedProbe(releaseOk.promise,  false);
+    const badProbe = new GatedProbe(releaseBad.promise, true);
+    const okProbe = new GatedProbe(releaseOk.promise, false);
 
     const badRequestService = new DeviceSensorsService(new FixedHints(), () => badProbe, SINGLE_PROBE_PLAN);
     const okRequestService = new DeviceSensorsService(new FixedHints(), () => okProbe, SINGLE_PROBE_PLAN);

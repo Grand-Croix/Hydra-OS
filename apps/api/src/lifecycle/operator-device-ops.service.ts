@@ -4,7 +4,6 @@ import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { RescueModeService } from 'src/deployments/rescue-mode.service';
-import { RESCUE_OS_SLUG } from 'src/provision/provision.types';
 
 // Operator equivalents of `DeploymentsService`'s customer-facing discovery/benchmarks/rescue
 // actions, keyed by deviceId and unscoped by tenant — the caller (operator-lifecycle plugin) gates on instance-operator identity.
@@ -26,7 +25,11 @@ export class OperatorDeviceOpsService {
     return this.benchmarkService.runBenchmarks(deviceId);
   }
 
-  async activateRescueMode(deviceId: string, rescueOsSlug: string = RESCUE_OS_SLUG): Promise<void> {
+  async runInferenceBenchmarks(deviceId: string, suites?: string[]) {
+    return this.benchmarkService.runInferenceBenchmarks(deviceId, suites);
+  }
+
+  async activateRescueMode(deviceId: string, rescueOsSlug?: string): Promise<void> {
     const aggregate = await this.requireActiveDeploymentAggregate(deviceId);
     const record = await DeploymentRecord.findOneUnscoped({ where: { id: aggregate.id, endDate: null } });
     if (!record) {
@@ -37,6 +40,7 @@ export class OperatorDeviceOpsService {
       aggregate,
       record,
       rescueOsSlug,
+      access: 'operator',
       opLabel: 'admin rescue activate',
     });
   }

@@ -32,6 +32,10 @@ let
       base = 9082;
       step = 1;
     }; # spoke i -> 9082 + i
+    telegrafManager = {
+      base = 18090;
+      step = 1;
+    }; # telegraf-manager i -> 18090 + i (one per bridge; scrape target once telegraf flips in hydra-zlt.5)
     nginx = 8888; # OS-layer cache
     mailpitSmtp = 1025; # local email catcher (processes.mailpit) — SMTP ingest
     mailpitWeb = 8025; # mailpit web UI / API (view captured email)
@@ -244,6 +248,8 @@ let
       "SPOKE_PORT_STEP=${toString ports.spoke.step}"
       "SPOKE_GRPC_BASE=${toString ports.spokeGrpc.base}"
       "SPOKE_GRPC_STEP=${toString ports.spokeGrpc.step}"
+      "TELEGRAF_MANAGER_PORT_BASE=${toString ports.telegrafManager.base}"
+      "TELEGRAF_MANAGER_PORT_STEP=${toString ports.telegrafManager.step}"
       "NGINX_PORT=${toString ports.nginx}"
       "THANOS_QUERY_HTTP_PORT=${toString ports.thanosQueryHttp}"
       "PG_PORT=${toString ports.postgres}"
@@ -297,6 +303,9 @@ let
         };
         spokeGrpc = ports.spokeGrpc // {
           base = B + 40;
+        };
+        telegrafManager = ports.telegrafManager // {
+          base = B + 160;
         };
         otlpGrpc = B + 80;
         otlpHttp = B + 81;

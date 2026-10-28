@@ -10,7 +10,7 @@ const TEMPLATE_HEADER =
   '# without the agent baked into their initrd. Once every device ships with\n' +
   '# the agent + config in the brokkr-live initrd, this template will be\n' +
   '# rendered at image-build time and the SSH path will go away. The schema\n' +
-  '# below is the Zod-validated ``AgentConfig`` in ``apps/live-agent/src/config.ts`` —\n' +
+  '# below is the Zod-validated ``AgentConfig`` in ``packages/agent-channel-client/src/config.ts`` —\n' +
   '# keep fields in sync regardless of which channel delivers the file.\n';
 
 const INSECURE_COMMENT =

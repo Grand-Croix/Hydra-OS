@@ -1,73 +1,39 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { asnLabel } from '@repo/utils';
 import { createFileRoute } from '@tanstack/react-router';
+import { entityIcon } from '~/components/entity-chip';
+import { FactCard } from '~/components/fact-card';
+import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
+
+const AsnIcon = entityIcon('asn');
 
 export const Route = createFileRoute('/_app/ipam/asns/$asnId/')({
   component: AsnOverview,
 });
 
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="border-border-dim flex justify-between border-b py-1.5 last:border-b-0">
-      <span className="text-muted-foreground text-sm">{label}</span>
-      <span className="text-sm font-medium">{value ?? <span className="text-muted-foreground">--</span>}</span>
-    </div>
-  );
-}
-
 function AsnOverview() {
   const { asnId } = Route.useParams();
-
-  const { data, isPending } = tsr.getAsn.useQuery({
+  const { data } = tsr.getAsn.useQuery({
     queryKey: ['asn', asnId],
     queryData: { params: { id: asnId } },
   });
-
-  if (isPending) {
-    return (
-      <div className="grid gap-6 md:grid-cols-2">
-        {[1, 2].map((i) => (
-          <Card key={i}>
-            <CardContent className="space-y-3 pt-6">
-              {[1, 2, 3].map((j) => (
-                <Skeleton key={j} className="h-4 w-full" />
-              ))}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    );
-  }
-
-  if (!data || data.status !== 200) {
-    return null;
-  }
-
+  if (data?.status !== 200) return null;
   const asn = data.body;
 
   return (
-    <div className="grid gap-6 md:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>Details</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="ASN" value={<span className="font-mono">{asn.asn}</span>} />
-          <InfoRow label="Description" value={asn.description} />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Metadata</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Organization ID" value={asn.organizationId} />
-          <InfoRow label="Created" value={new Date(asn.createdAt).toLocaleDateString()} />
-          <InfoRow label="Updated" value={new Date(asn.updatedAt).toLocaleDateString()} />
-        </CardContent>
-      </Card>
+    <div className="grid gap-4 sm:grid-cols-2">
+      <FactCard icon={AsnIcon} title="ASN" description="The number in both notations and who owns it.">
+        <SummaryRow label="ASN">
+          <span className="font-mono">{asnLabel(asn.asn)}</span>
+        </SummaryRow>
+        <SummaryRow label="Asdot">{asn.asdot && <span className="font-mono">{asn.asdot}</span>}</SummaryRow>
+        <SummaryRow label="Description">{asn.description}</SummaryRow>
+        <SummaryRow label="Organization">
+          <SummaryChip kind="organization" summary={asn.organization} empty={null} />
+        </SummaryRow>
+        <SummaryRow label="Sessions">{asn.sessionCount}</SummaryRow>
+      </FactCard>
     </div>
   );
 }

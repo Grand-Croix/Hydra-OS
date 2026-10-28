@@ -167,6 +167,36 @@ describe('useDeviceEventInvalidation', () => {
     ]);
   });
 
+  it('follows every device in a set and ignores the rest', () => {
+    const onMetadata = vi.fn();
+    const { invalidateQueries, source } = renderInvalidation({ deviceId: new Set(['dev-1', 'dev-3']), onMetadata });
+
+    source.emit(healthFrame('dev-1'));
+    source.emit(healthFrame('dev-2'));
+    source.emit(healthFrame('dev-3'));
+    source.emit(metadataFrame('dev-2'));
+    source.emit(metadataFrame('dev-3'));
+
+    expect(invalidatedKeys(invalidateQueries)).toEqual([
+      ['device-health', 'dev-1'],
+      ['device-health-checks', 'dev-1'],
+      ['device-health', 'dev-3'],
+      ['device-health-checks', 'dev-3'],
+    ]);
+    expect(onMetadata).toHaveBeenCalledTimes(1);
+    expect(onMetadata).toHaveBeenCalledWith(metadataFrame('dev-3'));
+  });
+
+  it('follows nothing for an empty set', () => {
+    const { invalidateQueries, source } = renderInvalidation({ deviceId: new Set() });
+
+    source.emit(healthFrame('dev-1'));
+    source.emit(jobFrame('job-1'));
+    act(() => vi.advanceTimersByTime(JOB_INVALIDATION_DEBOUNCE_MS));
+
+    expect(invalidateQueries).not.toHaveBeenCalled();
+  });
+
   it('drops pending job invalidations and closes the stream on unmount', () => {
     const { invalidateQueries, source, unmount } = renderInvalidation({ deviceId: 'dev-1' });
 

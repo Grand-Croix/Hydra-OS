@@ -1,5 +1,4 @@
-import { ConnectionRegistry } from '../agent/connection-registry/connection-registry.service.js';
-import { getGrpcConfig } from '../agent/gateway/grpc.config.js';
+import { ConnectionRegistry, getGrpcConfig } from '@repo/agent-channel-server';
 import {
   adaptConnectionRegistryForBroadcaster,
   type TopologyBroadcasterModuleOptions,

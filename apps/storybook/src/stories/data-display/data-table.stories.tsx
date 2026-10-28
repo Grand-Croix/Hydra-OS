@@ -3,13 +3,7 @@ import { DataTable, DataTableSelectColumn, DataTableSortHeader } from '@repo/ui/
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { ColumnDef } from '@tanstack/react-table';
 
-import { people, type Person } from '../../lib/fixtures';
-
-const statusVariant = {
-  active: 'online',
-  invited: 'warning',
-  disabled: 'offline',
-} as const;
+import { people, personStatusVariant, type Person } from '../../lib/fixtures';
 
 // Pin the generic so meta args typecheck against Person rows.
 const PersonDataTable = DataTable<Person, unknown>;
@@ -31,7 +25,7 @@ const columns: ColumnDef<Person>[] = [
     header: 'Status',
     filterFn: (row, id, value: string[]) => value.length === 0 || value.includes(row.getValue(id)),
     cell: ({ row }) => (
-      <Badge size="sm" variant={statusVariant[row.original.status]}>
+      <Badge size="sm" variant={personStatusVariant[row.original.status]}>
         {row.original.status}
       </Badge>
     ),

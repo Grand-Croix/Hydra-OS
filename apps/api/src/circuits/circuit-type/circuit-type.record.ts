@@ -1,6 +1,10 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
+import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
+import { paginateQuery } from '@repo/database/pagination';
 import { z } from 'zod';
+import { CircuitRecord } from '../circuit/circuit.record';
+import { circuitTypePaginationConfig } from './circuit-type.pagination';
 
 const CircuitTypePersistenceSchema = z.object({
   id: z.string(),
@@ -8,9 +12,14 @@ const CircuitTypePersistenceSchema = z.object({
   slug: z.string(),
   color: z.string().nullable(),
   description: z.string().nullable(),
+  _count: z.object({ circuits: z.number() }).optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
+
+function circuitTypeInclude() {
+  return { _count: { select: { circuits: { where: CircuitRecord.scopedWhere() } } } };
+}
 
 export interface CreateCircuitTypeInput {
   name: string;
@@ -29,24 +38,23 @@ export interface UpdateCircuitTypeInput {
 export class CircuitTypeRecord extends createActiveRecord(CircuitTypePersistenceSchema, 'circuitType', {
   actions: { read: 'network:read' },
 }) {
-  static async list(search?: string): Promise<CircuitTypeRecord[]> {
+  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<CircuitTypeRecord>> {
     this.requireAction('read');
-    return this.findMany({
-      where: search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { slug: { contains: search, mode: 'insensitive' } },
-            ],
-          }
-        : undefined,
-      orderBy: { name: 'asc' },
-    });
+    const result = await paginateQuery<z.infer<typeof CircuitTypePersistenceSchema>>(
+      this._delegate(),
+      query,
+      circuitTypePaginationConfig,
+      { include: circuitTypeInclude() },
+    );
+    return {
+      ...result,
+      data: result.data.map((row) => this.fromRow(row)),
+    };
   }
 
   static async findByIdOrThrow(id: string): Promise<CircuitTypeRecord> {
     this.requireAction('read');
-    const record = await this.findById(id);
+    const record = await this.findOne({ where: { id }, include: circuitTypeInclude() });
     if (!record) {
       throw new NotFoundException('Circuit type not found');
     }
@@ -80,7 +88,7 @@ export class CircuitTypeRecord extends createActiveRecord(CircuitTypePersistence
       await this.ensureSlugUnique(input.slug, id);
     }
 
-    const updated = await delegate.update({ where: { id }, data: input });
+    const updated = await delegate.update({ where: { id }, data: input, include: circuitTypeInclude() });
     return new this(updated, 'persisted');
   }
 

@@ -121,8 +121,8 @@ describe('routes/monitoring — icmp', () => {
           packets_received: 5,
         },
       };
-      const resolveIp = vi.fn().mockResolvedValue('172.16.32.10');
-      resolverMock.mockReturnValue({ resolveIp } as never);
+      const resolveAddress = vi.fn().mockResolvedValue('172.16.32.10');
+      resolverMock.mockReturnValue({ resolveAddress } as never);
       const { controller, service } = makeController({
         executePingTest: vi.fn().mockResolvedValue(pingResult),
       });
@@ -131,13 +131,13 @@ describe('routes/monitoring — icmp', () => {
       await controller.pingMetricsSecure({ device_id: '190' }, { headers: {} }, reply);
 
       expect(recorded.status).toBe(200);
-      expect(resolveIp).toHaveBeenCalledWith('190');
+      expect(resolveAddress).toHaveBeenCalledWith('190', 'ipmi');
       expect(service.executePingTest.mock.calls[0][0].ip).toBe('172.16.32.10');
     });
 
     it('returns 400 when the device_id is unresolvable and never pings', async () => {
-      const resolveIp = vi.fn().mockResolvedValue(null);
-      resolverMock.mockReturnValue({ resolveIp } as never);
+      const resolveAddress = vi.fn().mockResolvedValue(null);
+      resolverMock.mockReturnValue({ resolveAddress } as never);
       const { controller, service } = makeController();
       const { reply, recorded } = recordingReply();
 

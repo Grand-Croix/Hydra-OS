@@ -17,6 +17,14 @@ export interface VendorHints {
   readonly gpuCount: number;
   readonly gpuSlots: readonly number[];
   readonly gpuChassisIds: readonly string[];
+  /** ProcessorMetrics member paths (utilization/activity), independent of gpuLayout. Empty on most models. */
+  readonly gpuProcessorPaths: readonly string[];
+  // Per-GPU thermal sensor paths aligned by GPU index (element i is GPU i+1), '' where none. Only
+  // Lenovo XCC fills it: its GPU thermal is the opaque-id PCIe-slot sensor resolved at discovery.
+  readonly gpuTempSensorPaths: readonly string[];
+  readonly cpuProcessorPaths: readonly string[];
+  readonly drivePaths: readonly string[];
+  readonly nicPaths: readonly string[];
 }
 
 export function defaultVendorHints(): VendorHints {
@@ -27,6 +35,11 @@ export function defaultVendorHints(): VendorHints {
     gpuCount: 0,
     gpuSlots: Object.freeze([]) as readonly number[],
     gpuChassisIds: Object.freeze([]) as readonly string[],
+    gpuProcessorPaths: Object.freeze([]) as readonly string[],
+    gpuTempSensorPaths: Object.freeze([]) as readonly string[],
+    cpuProcessorPaths: Object.freeze([]) as readonly string[],
+    drivePaths: Object.freeze([]) as readonly string[],
+    nicPaths: Object.freeze([]) as readonly string[],
   });
 }
 

@@ -1,6 +1,13 @@
-import { ClusterProviderRegistry, PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import {
+  ClusterProviderRegistry,
+  EastWestProviderRegistry,
+  PLUGIN_EVENT_BUS,
+  type ClusterAttachResult,
+  type ClusterNetworkProvider,
+  type PluginEventBus,
+} from '@hydrahost/plugin-sdk';
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { ZoneNetworkType } from '@repo/database';
+import { ZoneInfinibandPartitionManager, ZoneNetworkType } from '@repo/database';
 
 import { Logger } from '../common/decorators/logger.decorator';
 import { getErrorMessage } from '../common/error-utils';
@@ -13,6 +20,11 @@ interface ClusterNetworkTarget {
   provider: string;
 }
 
+export interface ClusterNetworkAttachOutcome {
+  /** Why the provision must wait before it reaches the bridge; null once every fabric write has verified. */
+  pendingReason: string | null;
+}
+
 @Injectable()
 export class ClusterNetworkService {
   constructor(
@@ -21,8 +33,32 @@ export class ClusterNetworkService {
     @Logger(ClusterNetworkService.name) private readonly logger: LoggerService,
   ) {}
 
+  // The east-west fabric attaches first, so its refusal lands before any SDN state exists; a later SDN failure undoes it.
+  async attach(deploymentId: string, deviceId: string): Promise<ClusterNetworkAttachOutcome> {
+    const fabric = await this.attachEastWest(deploymentId, deviceId);
+    try {
+      await this.attachSdn(deploymentId, deviceId);
+    } catch (error) {
+      if (fabric !== null) await this.detachEastWest(deploymentId, deviceId);
+      throw error;
+    }
+    return { pendingReason: fabric?.pendingReason ?? null };
+  }
+
+  // Each detach is independent: a lookup error on one side must not leave the other side's membership behind.
+  async detach(deploymentId: string, deviceId: string): Promise<void> {
+    try {
+      await this.detachSdn(deploymentId, deviceId);
+    } catch (error) {
+      this.logger.error(
+        `SDN detach failed for device ${deviceId} (deployment ${deploymentId}): ${getErrorMessage(error)}`,
+      );
+    }
+    await this.detachEastWest(deploymentId, deviceId);
+  }
+
   // Fail-closed on a provider error (dispatch/provision fails); clusterable with no SDN provider registered (BOSS without the plugin) warns and proceeds rather than bricking provisions.
-  async attach(deploymentId: string, deviceId: string): Promise<void> {
+  private async attachSdn(deploymentId: string, deviceId: string): Promise<void> {
     const target = await this.resolveTarget(deploymentId, deviceId, {
       requireDeployment: true,
       operation: 'attach',
@@ -52,7 +88,7 @@ export class ClusterNetworkService {
     });
   }
 
-  async detach(deploymentId: string, deviceId: string): Promise<void> {
+  private async detachSdn(deploymentId: string, deviceId: string): Promise<void> {
     const target = await this.resolveTarget(deploymentId, deviceId, {
       requireDeployment: false,
       operation: 'detach',
@@ -77,6 +113,69 @@ export class ClusterNetworkService {
       clusterId: null,
       organizationId: target.organizationId,
     });
+  }
+
+  // Keyed on the zone's east-west type and only when brokkr is that zone's partition manager, independent of the SDN
+  // provider above. With no fabric provider registered this returns before any query.
+  private async attachEastWest(deploymentId: string, deviceId: string): Promise<ClusterAttachResult | null> {
+    const target = await this.resolveEastWestTarget(deploymentId, deviceId, true);
+    if (!target) return null;
+    return target.provider.attach({
+      deploymentId,
+      deviceId,
+      organizationId: target.organizationId,
+      zoneId: target.zoneId,
+    });
+  }
+
+  // Like SDN detach, a fabric failure is logged and never blocks the wipe.
+  private async detachEastWest(deploymentId: string, deviceId: string): Promise<void> {
+    try {
+      const target = await this.resolveEastWestTarget(deploymentId, deviceId, false);
+      if (!target) return;
+      await target.provider.detach({ deploymentId, deviceId, organizationId: target.organizationId });
+    } catch (error) {
+      this.logger.error(
+        `East-west fabric detach failed for device ${deviceId} (deployment ${deploymentId}): ${getErrorMessage(error)}`,
+      );
+    }
+  }
+
+  private async resolveEastWestTarget(
+    deploymentId: string,
+    deviceId: string,
+    requireDeployment: boolean,
+  ): Promise<{ provider: ClusterNetworkProvider; zoneId: string; organizationId: string } | null> {
+    if (EastWestProviderRegistry.isEmpty()) return null;
+
+    const device = await this.prisma.device.findUnique({
+      where: { id: deviceId },
+      select: { zoneId: true, zone: { select: { eastWestNetworkType: true, infinibandPartitionManager: true } } },
+    });
+    const eastWestNetworkType = device?.zone?.eastWestNetworkType;
+    if (!device?.zoneId || !eastWestNetworkType) return null;
+    const provider = EastWestProviderRegistry.resolve(eastWestNetworkType);
+    if (!provider) return null;
+    if (device.zone?.infinibandPartitionManager !== ZoneInfinibandPartitionManager.BROKKR) {
+      this.logger.log(
+        `Zone ${device.zoneId} is ${eastWestNetworkType} but its partitions are managed by ` +
+          `${device.zone?.infinibandPartitionManager ?? 'nobody'}; brokkr leaves the fabric alone for device ${deviceId}`,
+      );
+      return null;
+    }
+
+    const deployment = deploymentId
+      ? await this.prisma.deployment.findUnique({ where: { id: deploymentId }, select: { customerId: true } })
+      : null;
+    if (!deployment) {
+      if (requireDeployment) {
+        throw new NotFoundException(
+          `No deployment ${deploymentId} found for ${eastWestNetworkType} networking on device ${deviceId}`,
+        );
+      }
+      return null;
+    }
+    return { provider, zoneId: device.zoneId, organizationId: deployment.customerId };
   }
 
   private async resolveTarget(

@@ -283,7 +283,7 @@ describe('VerifyFindingsCard disclosure', () => {
           code: 'PXE-102',
           detail: 'PXE-102 (error): This prefix serves no DHCP.',
         },
-        { node: 'metal-1', kind: 'boot-readiness', healable: false, code: 'PXE-106', detail: 'no DHCP lease seen' },
+        { node: 'metal-1', kind: 'boot-readiness', healable: false, code: 'PXE-106', detail: 'split identity' },
       ],
     });
     expect(screen.getAllByText(/PXE-102/)).toHaveLength(1);

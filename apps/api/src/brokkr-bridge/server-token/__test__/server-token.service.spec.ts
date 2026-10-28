@@ -1,19 +1,16 @@
 import { BadRequestException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
 import { ConfigAtomWriter } from 'src/common/redis';
+import { DeviceSecretAtomSchema } from 'src/device-secret/device-secret-atom.schema';
+import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { DeviceContextService } from '../../device-context.service';
-import {
-  DeployTokenSchema,
-  ServerTokenSchema,
-  ServerTokenService,
-  TTL_DEPLOY_TOKEN_SECONDS,
-  TTL_SERVER_TOKEN_SECONDS,
-} from '../server-token.service';
+import { ServerTokenService, TTL_DEPLOY_TOKEN_SECONDS, TTL_SERVER_TOKEN_SECONDS } from '../server-token.service';
 
 const DEVICE_UUID = '550e8400-e29b-41d4-a716-446655440042';
-const ZONE_ID = '1-1-1';
+const ZONE_ID = '00000000-0000-0000-0000-000000000001';
 const REQUEST_ID = '11111111-1111-1111-1111-111111111111';
 
 const LIVE_MATERIAL = {
@@ -26,6 +23,23 @@ const DEPLOY_MATERIAL = {
   deployment_os_token: 'test-deploy-token',
   endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
 };
+
+const SYSTEM_ACTOR = { type: DeviceSecretActorType.SYSTEM, id: null };
+
+// Shaped like DeviceSecretService.sealEphemeral's envelope; the opaque fields stand in for real ciphertext.
+function fakeEnvelope(zoneId: string, deviceId: string, purpose: DeviceSecretPurpose, kind: DeviceSecretKind) {
+  return {
+    zoneId,
+    zoneKeyId: '00000000-0000-0000-0000-0000000000e1',
+    deviceId,
+    purpose,
+    kind,
+    keyGen: 1,
+    ephPub: 'ZXBo',
+    ciphertext: 'Y2lwaGVy',
+    tag: 'dGFn',
+  };
+}
 
 function makeCtx() {
   return {
@@ -40,6 +54,7 @@ describe('ServerTokenService', () => {
   let mockIssueBrokkrLiveToken: Mock;
   let mockIssueDeploymentOsToken: Mock;
   let mockWriteAtomJson: Mock;
+  let mockSealEphemeral: Mock;
   let mockLogger: { log: Mock; warn: Mock; error: Mock; debug: Mock; verbose: Mock; setContext: Mock };
 
   beforeEach(async () => {
@@ -59,6 +74,10 @@ describe('ServerTokenService', () => {
       reused: false,
     });
     mockWriteAtomJson = vi.fn().mockResolvedValue({ written: true });
+    mockSealEphemeral = vi.fn(
+      (zoneId: string, deviceId: string, purpose: DeviceSecretPurpose, kind: DeviceSecretKind) =>
+        Promise.resolve(fakeEnvelope(zoneId, deviceId, purpose, kind)),
+    );
     mockLogger = {
       log: vi.fn(),
       warn: vi.fn(),
@@ -90,6 +109,7 @@ describe('ServerTokenService', () => {
           provide: `LoggerService${ServerTokenService.name}`,
           useValue: mockLogger,
         },
+        { provide: DeviceSecretService, useValue: { sealEphemeral: mockSealEphemeral } },
       ],
     }).compile();
 
@@ -99,15 +119,15 @@ describe('ServerTokenService', () => {
   afterEach(() => vi.clearAllMocks());
 
   describe('writeForDevice', () => {
-    it('writes the atom at device:{uuid}:server_token with TTL=86400 and the canonical envelope', async () => {
+    it('writes the sealed atom at device:{uuid}:server_token with TTL=86400 and the canonical envelope', async () => {
       await service.writeForDevice(DEVICE_UUID, { requestId: REQUEST_ID });
 
       expect(mockWriteAtomJson).toHaveBeenCalledOnce();
       expect(mockWriteAtomJson).toHaveBeenCalledWith(
         ZONE_ID,
         `device:${DEVICE_UUID}:server_token`,
-        LIVE_MATERIAL,
-        ServerTokenSchema,
+        fakeEnvelope(ZONE_ID, DEVICE_UUID, DeviceSecretPurpose.BROKKR_LIVE, DeviceSecretKind.TOKEN),
+        DeviceSecretAtomSchema,
         TTL_SERVER_TOKEN_SECONDS,
         { request_id: REQUEST_ID },
       );
@@ -166,20 +186,48 @@ describe('ServerTokenService', () => {
       await expect(service.mintForCtx(makeCtx())).rejects.toBeInstanceOf(InternalServerErrorException);
     });
 
-    it('writeAtomForCtx writes the pre-minted atom without a device lookup', async () => {
-      const ctx = makeCtx();
-      const atom = { ...LIVE_MATERIAL, brokkr_live_token: 'test-live-token-other' };
-
-      await service.writeAtomForCtx(ctx, atom, { requestId: REQUEST_ID });
+    it('writeAtomForCtx seals the pre-minted atom as a BROKKR_LIVE TOKEN without a device lookup', async () => {
+      await service.writeAtomForCtx(makeCtx(), LIVE_MATERIAL, { requestId: REQUEST_ID });
 
       expect(mockResolveZoneContext).not.toHaveBeenCalled();
-      expect(mockWriteAtomJson).toHaveBeenCalledWith(
+      expect(mockSealEphemeral).toHaveBeenCalledWith(
         ZONE_ID,
-        `device:${DEVICE_UUID}:server_token`,
-        atom,
-        ServerTokenSchema,
-        TTL_SERVER_TOKEN_SECONDS,
-        { request_id: REQUEST_ID },
+        DEVICE_UUID,
+        DeviceSecretPurpose.BROKKR_LIVE,
+        DeviceSecretKind.TOKEN,
+        { ...LIVE_MATERIAL, exp: String(LIVE_MATERIAL.exp) },
+        SYSTEM_ACTOR,
+      );
+      const written: unknown = mockWriteAtomJson.mock.calls[0]?.[2];
+      expect(DeviceSecretAtomSchema.safeParse(written).success).toBe(true);
+      expect(JSON.stringify(written)).not.toContain(LIVE_MATERIAL.brokkr_live_token);
+    });
+
+    it('writeAtomForCtx rejects a malformed atom before sealing', async () => {
+      await expect(service.writeAtomForCtx(makeCtx(), { ...LIVE_MATERIAL, exp: 1.5 })).rejects.toThrow();
+      expect(mockSealEphemeral).not.toHaveBeenCalled();
+      expect(mockWriteAtomJson).not.toHaveBeenCalled();
+    });
+
+    it('writeAtomForCtx propagates a seal failure and writes nothing', async () => {
+      mockSealEphemeral.mockRejectedValueOnce(new SecretStorageUnavailableError('zone not enrolled'));
+
+      await expect(service.writeAtomForCtx(makeCtx(), LIVE_MATERIAL)).rejects.toBeInstanceOf(
+        SecretStorageUnavailableError,
+      );
+      expect(mockWriteAtomJson).not.toHaveBeenCalled();
+    });
+
+    it('writeAtomBestEffort swallows a seal failure without writing plaintext', async () => {
+      mockSealEphemeral.mockRejectedValueOnce(new SecretStorageUnavailableError('hub crypto dormant'));
+
+      await expect(
+        service.writeAtomBestEffort(makeCtx(), LIVE_MATERIAL, { requestId: REQUEST_ID, opLabel: 'provisioning' }),
+      ).resolves.toBeUndefined();
+      expect(mockWriteAtomJson).not.toHaveBeenCalled();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to write server-token atom for provisioning'),
+        REQUEST_ID,
       );
     });
   });
@@ -208,18 +256,36 @@ describe('ServerTokenService', () => {
       await expect(service.mintDeployForCtx(makeCtx())).rejects.toBeInstanceOf(InternalServerErrorException);
     });
 
-    it('writeDeployAtomForCtx writes the pre-minted atom at device:{uuid}:deploy_token with TTL=86400', async () => {
+    it('writeDeployAtomForCtx seals the atom as a DEPLOYMENT_OS TOKEN at device:{uuid}:deploy_token with TTL=86400', async () => {
       await service.writeDeployAtomForCtx(makeCtx(), DEPLOY_MATERIAL, { requestId: REQUEST_ID });
 
       expect(mockResolveZoneContext).not.toHaveBeenCalled();
+      expect(mockSealEphemeral).toHaveBeenCalledWith(
+        ZONE_ID,
+        DEVICE_UUID,
+        DeviceSecretPurpose.DEPLOYMENT_OS,
+        DeviceSecretKind.TOKEN,
+        DEPLOY_MATERIAL,
+        SYSTEM_ACTOR,
+      );
       expect(mockWriteAtomJson).toHaveBeenCalledWith(
         ZONE_ID,
         `device:${DEVICE_UUID}:deploy_token`,
-        DEPLOY_MATERIAL,
-        DeployTokenSchema,
+        fakeEnvelope(ZONE_ID, DEVICE_UUID, DeviceSecretPurpose.DEPLOYMENT_OS, DeviceSecretKind.TOKEN),
+        DeviceSecretAtomSchema,
         TTL_DEPLOY_TOKEN_SECONDS,
         { request_id: REQUEST_ID },
       );
+      expect(JSON.stringify(mockWriteAtomJson.mock.calls)).not.toContain(DEPLOY_MATERIAL.deployment_os_token);
+    });
+
+    it('writeDeployAtomForCtx propagates a seal failure and writes nothing', async () => {
+      mockSealEphemeral.mockRejectedValueOnce(new SecretStorageUnavailableError('zone not enrolled'));
+
+      await expect(service.writeDeployAtomForCtx(makeCtx(), DEPLOY_MATERIAL)).rejects.toBeInstanceOf(
+        SecretStorageUnavailableError,
+      );
+      expect(mockWriteAtomJson).not.toHaveBeenCalled();
     });
 
     it('writeDeployAtomForCtx defaults request_id to null when no opts are passed', async () => {

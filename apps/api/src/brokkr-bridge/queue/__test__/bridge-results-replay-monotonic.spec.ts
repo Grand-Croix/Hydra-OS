@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ServerLifecycleStatus } from '@repo/database';
+import { LifecycleJobRecord } from '@repo/lifecycle';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -10,7 +11,7 @@ import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
 import { ZoneCryptoConfig } from 'src/zone-crypto/zone-crypto.config';
-import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { DeviceRecordPublisher } from '../../device-record/device-record-publisher.service';
 import { DiscoveryIngressService } from '../../discovery/discovery-ingress.service';
 import { JobLogWriterService } from '../../job-logs/job-log-writer.service';
@@ -64,6 +65,7 @@ describe('BridgeResultsConsumer — monotonic lifecycle application', () => {
         createMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
     };
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(null);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -121,6 +123,8 @@ describe('BridgeResultsConsumer — monotonic lifecycle application', () => {
     consumer = module.get(BridgeResultsConsumer);
     processResult = (consumer as any).processResult.bind(consumer);
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   it('skips a lifecycle write whose plan predates the device’s last applied job (stale replay)', async () => {
     prisma.device.findUnique.mockResolvedValue({ id: DEVICE_UUID, lastJobId: 'plan-new' });

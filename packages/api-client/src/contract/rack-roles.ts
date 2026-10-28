@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   CreateDcimRackRoleRequestSchema,
   DcimRackRoleListQuerySchema,
+  DcimRackRoleListResponseSchema,
   DcimRackRoleSchema,
   UpdateDcimRackRoleRequestSchema,
 } from '../schemas/rack-roles';
@@ -18,9 +19,9 @@ export const rackRolesRoutes = c.router({
     method: 'GET',
     path: '/dcim/rack-roles',
     query: DcimRackRoleListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(DcimRackRoleSchema) },
+    responses: { ...authedErrorResponses, 200: DcimRackRoleListResponseSchema },
     summary: 'List rack roles',
-    description: 'Returns a list of rack roles, optionally filtered by search term.',
+    description: 'Returns a paginated list of rack roles, searchable by name or slug.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getDcimRackRole: {

@@ -20,6 +20,7 @@ const CONFIG: RedisConfig = {
   socketConnectTimeout: 5,
   retryOnError: true,
   maxConnections: 50,
+  scanCount: 100,
   encryptionKey: 'wmjZhYLXlEQTYtwCVFNg1Q4k+5yQEQHLa87eDmf0Tmo=',
   ttls: {
     deviceNetplan: 120,
@@ -144,5 +145,25 @@ describe('RedisClient — reconnect & error wrapping', () => {
     if (!(error instanceof Error)) throw new Error('expected get() to reject with an Error');
     expect(error.message).toBe('totally-unrelated');
     expect(error).not.toBeInstanceOf(RedisOperationError);
+  });
+});
+
+class CountRecordingRedis extends FakeCasRedis {
+  readonly scanCounts: (number | undefined)[] = [];
+
+  override scanMatch(_match?: string, count?: number): AsyncIterable<string> {
+    this.scanCounts.push(count);
+    return super.scanMatch();
+  }
+}
+
+describe('RedisClient — scan page size', () => {
+  it('pages SCAN with the configured scanCount so high-latency bridges can cut round trips', async () => {
+    const backend = new CountRecordingRedis();
+    const client = new RedisClient({ ...CONFIG, scanCount: 10_000 }, async () => backend);
+    await client.set('bridge:instance:a', '1');
+
+    expect(await client.scan('bridge:instance:*')).toEqual(['bridge:instance:a']);
+    expect(backend.scanCounts).toEqual([10_000]);
   });
 });

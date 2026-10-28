@@ -1,8 +1,10 @@
-import type { BaseLayer, CustomizationLayer } from '@repo/api-client';
+import { DeviceRoleValues, type BaseLayer, type CustomizationLayer } from '@repo/api-client';
 import type { PaginationMeta } from '../../ui/table.js';
 import type { CliApiClient } from '../client.js';
 import type { DiskLayout } from '../deployments/deployments.js';
 import { coerceDefaultDiskLayouts } from '../deployments/schemas.js';
+
+export type DeviceRole = (typeof DeviceRoleValues)[number];
 
 export interface ServerListItem {
   id: string;
@@ -79,7 +81,8 @@ export async function listServers(
     pageSize: number;
     sort?: string;
     search?: string;
-    role?: string;
+    role?: DeviceRole;
+    decommissioned?: boolean;
     status?: string;
     filters?: string;
   },
@@ -88,7 +91,8 @@ export async function listServers(
     query: {
       page: query.page,
       pageSize: query.pageSize,
-      role: query.role ?? 'Baremetal',
+      role: query.role ?? 'Server',
+      ...(query.decommissioned ? { decommissioned: true } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.sort ? { sort: query.sort } : {}),
       ...(query.search ? { search: query.search } : {}),

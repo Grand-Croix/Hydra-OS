@@ -1,0 +1,48 @@
+import type { AsnSummary, CableEndCircuit, DeviceRoleSummary, IpAddressSummary } from '@repo/api-client';
+import { deviceKindForRole } from '@repo/domain-ui/components/tag-counts';
+import { asdot, asnLabel } from '@repo/utils';
+import type { ReactNode } from 'react';
+import { EmptyCell } from '~/components/empty-cell';
+import { EntityChip, type EntityKind } from '~/components/entity-chip';
+
+interface ChipProps<T> {
+  summary: T | null;
+  /** Rendered for a missing value; defaults to the table dash, pass `null` where the surrounding row supplies its own. */
+  empty?: ReactNode;
+}
+
+export function SummaryChip({
+  kind,
+  summary,
+  empty = <EmptyCell />,
+}: ChipProps<{ id: string; name: string }> & { kind: EntityKind }) {
+  return summary ? <EntityChip kind={kind} id={summary.id} label={summary.name} /> : empty;
+}
+
+export function DeviceChip({ summary, empty = <EmptyCell /> }: ChipProps<DeviceRoleSummary>) {
+  return summary ? <EntityChip kind={deviceKindForRole(summary.role)} id={summary.id} label={summary.name} /> : empty;
+}
+
+export function EndOwnerChip({
+  end,
+  empty = <EmptyCell />,
+}: {
+  end: { device: DeviceRoleSummary | null; circuit: CableEndCircuit | null } | null;
+  empty?: ReactNode;
+}) {
+  if (end?.circuit) return <EntityChip kind="circuit" id={end.circuit.id} label={end.circuit.cid} />;
+  return <DeviceChip summary={end?.device ?? null} empty={empty} />;
+}
+
+export function AddressChip({ summary, empty = <EmptyCell /> }: ChipProps<IpAddressSummary>) {
+  return summary ? <EntityChip kind="ipAddress" id={summary.id} label={summary.address} /> : empty;
+}
+
+/** Asplain (`AS4200001006`) with the asdot form (`64086.60910`) as the trailing detail for 4-byte numbers. */
+export function AsnChip({ summary, empty = <EmptyCell /> }: ChipProps<AsnSummary>) {
+  return summary ? (
+    <EntityChip kind="asn" id={summary.id} label={asnLabel(summary.asn)} secondary={asdot(summary.asn) ?? undefined} />
+  ) : (
+    empty
+  );
+}

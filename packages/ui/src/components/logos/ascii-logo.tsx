@@ -35,7 +35,7 @@ export function AsciiLogo({ className, logoIndex }: AsciiLogoProps) {
   const lines = logo.split('\n');
 
   return (
-    <pre className={cn('overflow-hidden font-mono text-[0.5rem] leading-tight whitespace-pre select-none', className)}>
+    <pre className={cn('font-ascii overflow-hidden text-[0.5rem] leading-tight whitespace-pre select-none', className)}>
       {lines.map((line, index) => (
         <div key={index} className={getLineColor(index, lines.length)}>
           {line}
@@ -56,7 +56,7 @@ export function AsciiLogoCompact({ className, logoIndex }: AsciiLogoProps) {
 
   return (
     <pre
-      className={cn('overflow-hidden font-mono text-[0.45rem] leading-[0.5rem] whitespace-pre select-none', className)}
+      className={cn('font-ascii overflow-hidden text-[0.45rem] leading-[0.5rem] whitespace-pre select-none', className)}
     >
       {lines.map((line, index) => (
         <div key={index} className={getLineColor(index, lines.length)}>

@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 
 import { getIpamStatusBadgeVariant } from '@repo/utils';
+import { keepPreviousData } from '@tanstack/react-query';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { tsr } from '~/lib/api';
 
@@ -49,7 +50,6 @@ const columns: ServerColumnDef<IpAddress>[] = [
 ];
 
 export const Route = createFileRoute('/_app/ipam/ip-addresses/')({
-  staticData: { breadcrumb: 'IP Addresses' },
   component: IpAddressesPage,
 });
 
@@ -59,11 +59,13 @@ function IpAddressesPage() {
   const table = useServerTable<IpAddress>({ name: 'ip-addresses', columns });
 
   const ipAddressesQuery = tsr.listIpAddresses.useQuery({
-    queryKey: ['ip-addresses'],
-    queryData: { query: {} },
+    queryKey: ['ip-addresses', table.query],
+    queryData: { query: table.query },
+    placeholderData: keepPreviousData,
   });
 
-  const rows = ipAddressesQuery.data?.status === 200 ? ipAddressesQuery.data.body : [];
+  const rows = ipAddressesQuery.data?.status === 200 ? ipAddressesQuery.data.body.data : [];
+  const meta = ipAddressesQuery.data?.status === 200 ? ipAddressesQuery.data.body.meta : undefined;
 
   return (
     <div className="space-y-6">
@@ -83,9 +85,12 @@ function IpAddressesPage() {
           <ServerDataTable
             table={table}
             data={rows}
+            meta={meta}
             isPending={ipAddressesQuery.isPending}
+            isFetching={ipAddressesQuery.isFetching && !ipAddressesQuery.isLoading}
             searchPlaceholder="Search IP addresses..."
             searchLabel="Search IP addresses"
+            searchableFields={['Address', 'DNS name']}
             emptyMessage="No IP addresses found"
             onRowClick={(row) => {
               void navigate({

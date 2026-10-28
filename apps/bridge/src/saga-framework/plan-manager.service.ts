@@ -1,8 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { isRecord } from '@repo/utils';
+import { ENRICH_PLAN_TTL_S, isRecord } from '@repo/utils';
 import { getErrorMessage } from '../common/error-utils';
 
-import type { RedisEncryptor } from '../common/redis/redis-client/redis-encryptor';
+import type { AtRestEncryptor } from '@repo/crypto';
 import { SagaLoggerLike } from './notifications.service';
 import type { LifecyclePlan, LifecyclePlanStep, LifecyclePlanStepResult } from './plan.types';
 import { getSagaDef } from './saga-registry';
@@ -36,6 +36,7 @@ function defaultLogger(name: string): SagaLoggerLike {
 const PLAN_TTL_OVERRIDES: Record<string, number> = {
   device_health_check: 60,
   inventory_collection: 3300,
+  enrich_via_pxe: ENRICH_PLAN_TTL_S,
 };
 
 const ENCRYPTED_PAYLOAD_KEY = '_enc_original_payload';
@@ -342,7 +343,7 @@ export class PlanManagerService {
     config: PlanManagerConfig,
     redis: RedisLike,
     logger?: SagaLoggerLike,
-    private readonly encryptor?: RedisEncryptor,
+    private readonly encryptor?: AtRestEncryptor,
   ) {
     if (redis === null || redis === undefined) {
       throw new Error(
@@ -474,7 +475,7 @@ export class PlanManagerService {
   private warnMissingEncryptor(): void {
     if (warnedMissingEncryptor) return;
     warnedMissingEncryptor = true;
-    this.logger.warn('Plan payload encryption is unavailable because no RedisEncryptor is configured');
+    this.logger.warn('Plan payload encryption is unavailable because no encryptor is configured');
   }
 
   async createPlanFromSaga(args: {

@@ -168,7 +168,7 @@ export function ServerPriceForm<T extends ServerPriceFormServer>({
   const hasMixedGpus = bulkDerived?.hasMixedGpus ?? false;
 
   return (
-    <form onSubmit={form.handleSubmit(handleSubmit)} className="max-w-lg space-y-6">
+    <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-6">
       {hasMixedGpus && (
         <div className="flex items-center gap-2 rounded-sm border border-amber-200 bg-amber-50 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
           <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" />
@@ -255,7 +255,7 @@ export function ServerPriceForm<T extends ServerPriceFormServer>({
         )}
       </div>
 
-      <div className="flex items-center gap-2 pt-4">
+      <div className="flex justify-end">
         {onCancel && (
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel

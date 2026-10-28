@@ -25,8 +25,14 @@ const createIpAddressSchema = z.object({
 
 type CreateIpAddressFormData = z.infer<typeof createIpAddressSchema>;
 
+const searchSchema = z.object({
+  vrfId: z.string().uuid().optional(),
+  prefixId: z.string().uuid().optional(),
+});
+
 export const Route = createFileRoute('/_app/ipam/ip-addresses/create')({
   staticData: { breadcrumb: 'Create' },
+  validateSearch: searchSchema,
   component: CreateIpAddressPage,
 });
 
@@ -34,6 +40,7 @@ function CreateIpAddressPage() {
   useDocumentTitle('Create IP Address');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { vrfId, prefixId } = Route.useSearch();
   const { mutateAsync: createIpAddress, isPending } = tsr.createIpAddress.useMutation({
     meta: { successMessage: 'IP address created' },
   });
@@ -53,11 +60,20 @@ function CreateIpAddressPage() {
         address: data.address,
         status: data.status as 'ACTIVE' | 'RESERVED' | 'DEPRECATED' | 'DHCP',
         dnsName: data.dnsName || undefined,
+        vrfId,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['ip-addresses'] });
-    navigate({ to: '/ipam/ip-addresses' });
+    if (prefixId) {
+      await queryClient.invalidateQueries({ queryKey: ['prefix', prefixId] });
+    }
+    leave();
   };
+
+  const leave = () =>
+    prefixId
+      ? navigate({ to: '/ipam/prefixes/$prefixId/ip-addresses', params: { prefixId } })
+      : navigate({ to: '/ipam/ip-addresses' });
 
   return (
     <div className="space-y-6">
@@ -88,7 +104,7 @@ function CreateIpAddressPage() {
           <Button type="submit" disabled={isPending}>
             {isPending ? 'Creating...' : 'Create IP Address'}
           </Button>
-          <Button type="button" variant="outline" onClick={() => navigate({ to: '/ipam/ip-addresses' })}>
+          <Button type="button" variant="outline" onClick={leave}>
             Cancel
           </Button>
         </div>

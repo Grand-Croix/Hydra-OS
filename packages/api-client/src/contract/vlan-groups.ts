@@ -5,6 +5,7 @@ import {
   CreateVlanGroupRequestSchema,
   UpdateVlanGroupRequestSchema,
   VlanGroupListQuerySchema,
+  VlanGroupListResponseSchema,
   VlanGroupSchema,
 } from '../schemas/vlan-groups';
 import { type RouteMetadata } from './metadata';
@@ -21,9 +22,9 @@ export const vlanGroupsRoutes = c.router({
     method: 'GET',
     path: '/ipam/vlan-groups',
     query: VlanGroupListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(VlanGroupSchema) },
+    responses: { ...authedErrorResponses, 200: VlanGroupListResponseSchema },
     summary: 'List VLAN groups',
-    description: 'Returns a list of VLAN groups, optionally filtered by zone.',
+    description: 'Returns a paginated list of VLAN groups, searchable by name and optionally filtered by zone.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getVlanGroup: {

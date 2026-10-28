@@ -1,6 +1,7 @@
 // Bridge Heartbeat and Device Health Check Schema
 // Stores per-instance bridge presence data captured from Redis registration keys
-// One record per bridge instance per heartbeat cycle (every minute, 7-day retention)
+// One record per bridge instance per observation interval: each sweep extends lastSeenAt while the
+// state holds, and a state change or a gap opens a new record (7-day retention on lastSeenAt)
 
 model BridgeHeartbeat {
   id String @id @default(uuid())
@@ -17,13 +18,14 @@ model BridgeHeartbeat {
   brokkrLiveVersion   String // brokkr-live OS version
   osImageVersion      String // OS image version
 
-  // Metadata
-  receivedAt DateTime @default(now())
+  // Observation interval
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
 
   // Indexes for query performance
-  @@index([zoneId, receivedAt(sort: Desc)]) // Most recent per zone
-  @@index([instanceId, receivedAt(sort: Desc)]) // Instance timeline
-  @@index([receivedAt]) // Retention cleanup
+  @@index([zoneId, lastSeenAt(sort: Desc)]) // Most recent per zone
+  @@index([instanceId, lastSeenAt(sort: Desc)]) // Instance timeline
+  @@index([lastSeenAt]) // Retention cleanup
 }
 
 model DeviceHealthCheck {

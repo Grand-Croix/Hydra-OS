@@ -1,5 +1,5 @@
 import type { LifecycleJobSummary } from '@repo/api-client';
-import { Badge } from '@repo/ui/components/badge';
+import { Badge, type BadgeProps } from '@repo/ui/components/badge';
 import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { JobTypeBadge } from '@repo/ui/components/job-type-badge';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -7,21 +7,21 @@ import { Clock } from 'lucide-react';
 import { diagnosticsKeys, useDiagnosticsApi, type LifecycleJobsScope } from '../hooks/use-diagnostics-api';
 import type { ServerColumnDef, useServerTable } from '../hooks/use-server-table';
 
-const PHASE_STYLES: Record<string, string> = {
-  COMPLETED: 'border-green-600/30 bg-green-600/10 text-green-600',
-  FAILED: 'border-red-600/30 bg-red-600/10 text-red-600',
-  ABORTED: 'border-red-600/30 bg-red-600/10 text-red-600',
-  RUNNING: 'border-yellow-600/30 bg-yellow-600/10 text-yellow-600',
-  DISPATCHED: 'border-yellow-600/30 bg-yellow-600/10 text-yellow-600',
-  AWAITING_PHONE_HOME: 'border-yellow-600/30 bg-yellow-600/10 text-yellow-600',
+const PHASE_VARIANTS: Partial<Record<string, NonNullable<BadgeProps['variant']>>> = {
+  COMPLETED: 'success',
+  FAILED: 'destructive',
+  ABORTED: 'outline',
+  RUNNING: 'info',
+  DISPATCHED: 'info',
+  AWAITING_PHONE_HOME: 'info',
 };
 
 export const PENDING_PHASES = new Set(['RUNNING', 'DISPATCHED', 'AWAITING_PHONE_HOME']);
 
 export function PhaseBadge({ phase }: { phase: string }) {
   return (
-    <Badge variant="outline" className={PHASE_STYLES[phase] ?? 'text-muted-foreground'}>
-      {PENDING_PHASES.has(phase) && <Clock className="mr-1 h-3 w-3" />}
+    <Badge variant={PHASE_VARIANTS[phase] ?? 'outline'}>
+      {PENDING_PHASES.has(phase) && <Clock className="mr-1 h-3 w-3" aria-hidden />}
       {phase}
     </Badge>
   );
@@ -104,5 +104,7 @@ export function useLifecycleJobs(
     isPending: jobsQuery.isPending,
     isFetching: jobsQuery.isFetching,
     isError: jobsQuery.isError,
+    error: jobsQuery.error,
+    failureCount: jobsQuery.failureCount,
   };
 }

@@ -7,6 +7,13 @@ import { z } from 'zod';
 
 import { deployOS, installLuksScripts } from '../operations/deploy.js';
 import { operations } from '../operations/index.js';
+import {
+  BootstrapCaCertificate,
+  BootstrapHostVolume,
+  NON_KEYPAIR_SECRET_KINDS,
+  SetupSecretKind,
+  operations as setupOperations,
+} from '../operations/setup.js';
 import { DiskLayout, DiskReport, EncryptedVolume, ResolvedDiskLayout, wipeDisks } from '../operations/storage.js';
 
 function repoRoot(): string {
@@ -77,6 +84,18 @@ function protoMessageFields(protoText: string, messageName: string): string[] {
     if (fm) fields.push(fm[1]!);
   }
   return fields;
+}
+
+// Union-aware key extraction: a discriminated union's field set is the union of its options' keys.
+function zodFieldKeys(schema: z.ZodTypeAny): string[] {
+  if (schema instanceof z.ZodDiscriminatedUnion) {
+    const keys = new Set<string>();
+    for (const option of schema.options as z.ZodTypeAny[]) {
+      for (const key of zodObjectKeys(option)) keys.add(key);
+    }
+    return [...keys];
+  }
+  return zodObjectKeys(schema);
 }
 
 function zodObjectKeys(schema: z.ZodTypeAny): string[] {
@@ -241,5 +260,119 @@ describe('proto ↔ zod field parity (disk-options reusable messages)', () => {
     const wipeError = (DiskReport as z.ZodObject<z.ZodRawShape>).shape['wipe_error'];
     const zodFields = new Set(zodObjectKeys(wipeError as z.ZodTypeAny));
     expect([...zodFields].sort()).toEqual([...protoFields].sort());
+  });
+});
+
+describe('proto ↔ zod field parity (setup.* inputs)', () => {
+  const setupProto = readFileSync(
+    join(repoRoot(), 'proto', 'brokkr', 'agent', 'v1', 'operations', 'setup.proto'),
+    'utf-8',
+  );
+
+  const cases: Array<{ proto: string; zod: z.ZodTypeAny; label: string }> = [
+    { proto: 'SetupBootstrapHostInput', zod: setupOperations.bootstrapHost.input, label: 'bootstrapHost' },
+    // The reusable bootstrap sub-messages, so drift inside shared_volumes /
+    // ca_certificates entries is caught, not just the opaque parent field names.
+    { proto: 'SetupHostVolume', zod: BootstrapHostVolume, label: 'BootstrapHostVolume' },
+    { proto: 'SetupCaCertificate', zod: BootstrapCaCertificate, label: 'BootstrapCaCertificate' },
+    { proto: 'SetupDeliverZoneFactsInput', zod: setupOperations.deliverZoneFacts.input, label: 'deliverZoneFacts' },
+    {
+      proto: 'SetupDeliverStaticSecretsInput',
+      zod: setupOperations.deliverStaticSecrets.input,
+      label: 'deliverStaticSecrets',
+    },
+    {
+      proto: 'SetupDeliverNetbirdSetupKeyInput',
+      zod: setupOperations.deliverNetbirdSetupKey.input,
+      label: 'deliverNetbirdSetupKey',
+    },
+    {
+      proto: 'SetupDeliverVaultCredentialsInput',
+      zod: setupOperations.deliverVaultCredentials.input,
+      label: 'deliverVaultCredentials',
+    },
+    {
+      proto: 'SetupEnsureVaultSessionInput',
+      zod: setupOperations.ensureVaultSession.input,
+      label: 'ensureVaultSession',
+    },
+    { proto: 'SetupRotateSecretInput', zod: setupOperations.rotateSecret.input, label: 'rotateSecret' },
+  ];
+
+  for (const { proto, zod, label } of cases) {
+    it(`${label}: proto field set equals the Zod field set`, () => {
+      const protoFields = new Set(protoMessageFields(setupProto, proto));
+      const zodFields = new Set(zodFieldKeys(zod));
+
+      const missingFromProto = [...zodFields].filter((f) => !protoFields.has(f));
+      const missingFromZod = [...protoFields].filter((f) => !zodFields.has(f));
+
+      expect(
+        missingFromProto,
+        `${label}: Zod fields with no matching ${proto} proto field: ${missingFromProto.join(', ')}`,
+      ).toEqual([]);
+      expect(
+        missingFromZod,
+        `${label}: ${proto} proto fields with no matching Zod field: ${missingFromZod.join(', ')}`,
+      ).toEqual([]);
+    });
+  }
+
+  // The other setup outputs are single sentinel booleans; this one carries four named
+  // fields (two with a datetime contract), so a rename would silently break deserialization.
+  it('ensureVaultSession: proto output field set equals the Zod output field set', () => {
+    const protoFields = new Set(protoMessageFields(setupProto, 'SetupEnsureVaultSessionOutput'));
+    const zodFields = new Set(zodFieldKeys(setupOperations.ensureVaultSession.output));
+    expect([...zodFields].filter((f) => !protoFields.has(f))).toEqual([]);
+    expect([...protoFields].filter((f) => !zodFields.has(f))).toEqual([]);
+  });
+
+  it('SetupBootstrapStepStatusKind: proto members mirror the Zod status enum', () => {
+    const steps = (setupOperations.bootstrapHost.output as z.ZodObject<z.ZodRawShape>).shape['steps'];
+    const step = (steps as z.ZodArray<z.ZodObject<z.ZodRawShape>>).element;
+    const status = step.shape['status'] as z.ZodEnum<[string, ...string[]]>;
+    expect(status.options.length).toBeGreaterThan(0);
+    for (const value of status.options) {
+      expect(setupProto, `setup.proto must declare SETUP_BOOTSTRAP_STEP_STATUS_KIND_${value.toUpperCase()}`).toContain(
+        `SETUP_BOOTSTRAP_STEP_STATUS_KIND_${value.toUpperCase()}`,
+      );
+    }
+    const protoMembers = [...setupProto.matchAll(/SETUP_BOOTSTRAP_STEP_STATUS_KIND_([A-Z0-9_]+)/g)]
+      .map((m) => m[1]!)
+      .filter((name) => name !== 'UNSPECIFIED');
+    const zodOptions = new Set(status.options.map((v) => v.toUpperCase()));
+    for (const member of protoMembers) {
+      expect(zodOptions, `proto declares STEP_STATUS_KIND_${member} but the Zod enum has no member`).toContain(member);
+    }
+  });
+
+  it('SetupSecretKind: every Zod member has a SETUP_SECRET_KIND_* proto member', () => {
+    expect(SetupSecretKind.options.length).toBeGreaterThan(0);
+    for (const value of SetupSecretKind.options) {
+      expect(setupProto, `setup.proto must declare SETUP_SECRET_KIND_${value.toUpperCase()}`).toContain(
+        `SETUP_SECRET_KIND_${value.toUpperCase()}`,
+      );
+    }
+  });
+
+  it('SetupSecretKind: the Zod enum has no member for UNSPECIFIED', () => {
+    expect(SetupSecretKind.options.map((v) => v.toUpperCase())).not.toContain('UNSPECIFIED');
+  });
+
+  it('SetupSecretKind: the rotateSecret union branches cover exactly the enum', () => {
+    expect([...NON_KEYPAIR_SECRET_KINDS, 'ssh_keypair'].sort()).toEqual([...SetupSecretKind.options].sort());
+  });
+
+  it('SetupSecretKind: every SETUP_SECRET_KIND_* proto member has a Zod member', () => {
+    const protoMembers = [...setupProto.matchAll(/SETUP_SECRET_KIND_([A-Z0-9_]+)/g)]
+      .map((m) => m[1]!)
+      .filter((name) => name !== 'UNSPECIFIED');
+    expect(protoMembers.length).toBeGreaterThan(0);
+    const zodOptions = new Set(SetupSecretKind.options.map((v) => v.toUpperCase()));
+    for (const member of protoMembers) {
+      expect(zodOptions, `setup.proto declares SETUP_SECRET_KIND_${member} but the Zod enum has no member`).toContain(
+        member,
+      );
+    }
   });
 });

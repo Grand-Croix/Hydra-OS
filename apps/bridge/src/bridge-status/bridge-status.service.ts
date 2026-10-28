@@ -11,21 +11,12 @@ import { getBridgeSshConfig } from './bridge-ssh.config.js';
 import type {
   bridgeStatusResponseSchema,
   dhcpPrimaryInterfaceSchema,
-  dhcpStandbyHealthSchema,
   discoverySyncStatusSchema,
 } from './bridge-status.schema.js';
 import { getBridgeVersion } from './bridge.config.js';
+import { projectDhcpStandbyHealth, sanitizeStatusError } from './dhcp-standby-health.projection.js';
 
 const APP_CLASS_NAME = 'services-bridge-status';
-
-// /api/status is unauthenticated: a raw Redis or transport error (may embed hostnames/ports) must not leak.
-const STATUS_ERROR_MAX_LEN = 120;
-
-function sanitizeStatusError(raw: string | null): string | null {
-  if (raw === null) return null;
-  const collapsed = raw.replace(/\s+/g, ' ').trim();
-  return collapsed.length > STATUS_ERROR_MAX_LEN ? `${collapsed.slice(0, STATUS_ERROR_MAX_LEN)}…` : collapsed;
-}
 
 export class BridgeStatusServiceError extends Error {
   constructor(message: string) {
@@ -34,7 +25,6 @@ export class BridgeStatusServiceError extends Error {
   }
 }
 
-export type DhcpStandbyHealthPayload = z.infer<typeof dhcpStandbyHealthSchema>;
 export type DiscoverySyncStatusPayload = z.infer<typeof discoverySyncStatusSchema>;
 export type DhcpPrimaryInterfacePayload = z.infer<typeof dhcpPrimaryInterfaceSchema>;
 
@@ -98,15 +88,7 @@ export class BridgeStatusService {
       try {
         const standby = getDhcpStandbyHealth();
         if (standby !== null) {
-          payload.dhcp_standby_health = {
-            is_leader: standby.isLeader,
-            hydrated: standby.hydrated,
-            answering: standby.answering,
-            pxe_port_bound: standby.pxePortBound,
-            claim_failure_count: standby.claimFailureCount,
-            last_claim_error: sanitizeStatusError(standby.lastClaimError),
-            hydrate_stalled_since: standby.hydrateStalledSince,
-          };
+          payload.dhcp_standby_health = projectDhcpStandbyHealth(standby);
           payload.primary_interface = standby.primaryInterface;
         }
       } catch (error) {

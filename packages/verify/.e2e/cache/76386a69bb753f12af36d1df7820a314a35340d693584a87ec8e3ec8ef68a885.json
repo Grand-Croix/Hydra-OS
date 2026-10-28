@@ -1,0 +1,121 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-27T20:41:18.195Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "tap",
+        "summary": "tap link \"Servers Available\"",
+        "target": {
+          "role": "link",
+          "name": "Servers Available"
+        }
+      },
+      {
+        "name": "tap",
+        "summary": "tap link \"B300 NVIDIA logo NVIDIA AI Acceleration…\"",
+        "target": {
+          "role": "link",
+          "name": "B300 NVIDIA logo NVIDIA AI Acceleration Advanced Architecture NVLink Switch System High-Performance Computing (HPC) Scalable Multi-Node Training FP8 Precision Efficient AI Infrastructure On demand Reserve Pre-order from $0.00 /hr"
+        }
+      },
+      {
+        "name": "tap",
+        "summary": "tap link \"Rent Now\"",
+        "target": {
+          "role": "link",
+          "name": "Rent Now"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/ssh-key-delete.e2e.ts::a%20deleted%20ssh%20key%20leaves%20the%20key%20list%20and%20the%20deploy%20form%20key%20picker",
+      "targetId": "web",
+      "instructionDigest": "b3b45d58a9e2bd3153b819fc79980c61fb0bd39d248452bb71aa284997a9fa4c",
+      "paramsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=0.940, confidence 0.910).",
+    "startPath": "/account/ssh-keys",
+    "endPath": "/inventory/00000000-0000-0000-0000-000000000004",
+    "endAnchors": [
+      {
+        "text": "██████╗ ██████╗ ██████╗ ██╗ ██╗██╗ ██╗██████╗"
+      },
+      {
+        "text": "██╔══██╗██╔══██╗██╔═══██╗██║ ██╔╝██║ ██╔╝██╔══██╗"
+      },
+      {
+        "text": "██████╔╝██████╔╝██║ ██║█████╔╝ █████╔╝ ██████╔╝"
+      },
+      {
+        "text": "██╔══██╗██╔══██╗██║ ██║██╔═██╗ ██╔═██╗ ██╔══██╗"
+      },
+      {
+        "text": "██████╔╝██║ ██║╚██████╔╝██║ ██╗██║ ██╗██║ ██║"
+      },
+      {
+        "text": "╚═════╝ ╚═╝ ╚═╝ ╚═════╝ ╚═╝ ╚═╝╚═╝ ╚═╝╚═╝ ╚═╝"
+      },
+      {
+        "text": "Device"
+      },
+      {
+        "role": "link",
+        "name": "Back To Inventory"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "text": "Account"
+      },
+      {
+        "role": "link",
+        "name": "Account Settings"
+      },
+      {
+        "text": "Manage your profile, SSH keys, and preferences"
+      },
+      {
+        "role": "tab",
+        "name": "User Profile"
+      },
+      {
+        "role": "tab",
+        "name": "SSH Keys",
+        "states": ["selected"]
+      },
+      {
+        "role": "tab",
+        "name": "Theme"
+      },
+      {
+        "text": "Setup and control access to your deployments with secure shell keys."
+      },
+      {
+        "role": "link",
+        "name": "Add Key"
+      }
+    ],
+    "endWaitMs": 11705,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "13b51de7baff3123d337bf969946f2bf835d38b71cbb77cfc3c59ee82eea77c5",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

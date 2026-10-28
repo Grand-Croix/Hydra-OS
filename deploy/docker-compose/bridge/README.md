@@ -36,6 +36,13 @@ docker compose exec redis redis-cli KEYS '*:bridge:instance:*'
   them and writes results to the shared `results:inbox`.
 - Crypto enrollment is dormant (no `BROKKR_HUB_URL`), so no admin-minted token is
   needed - the bus runs in plaintext.
+- Telemetry defaults to **telegraf** (managed bridges use zabbix via the hub's Nomad
+  orchestration instead). This stack runs three services: `brokkr-bridge` pushes its
+  owned-device set to `telegraf-manager`, which renders telegraf's per-device input config into a
+  shared volume; the `telegraf` agent loads that config and ships metrics to your Prometheus
+  `remote_write` endpoint. **Set `METRICS_REMOTE_WRITE_URL`** in `.env` — the agent has nowhere to
+  write without it. To turn telemetry off, set `TELEGRAF_ENABLED=false` and drop the
+  `telegraf-manager` + `telegraf` services.
 
 ## Caveats
 

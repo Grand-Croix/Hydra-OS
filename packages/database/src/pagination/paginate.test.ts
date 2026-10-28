@@ -31,7 +31,7 @@ function makeDelegate(rows: unknown[] = [], total = rows.length) {
 const config: PaginationConfig = {
   searchableFields: ['name', 'user.email'],
   numericSearchFields: ['memory'],
-  filterFields: { status: 'status', zone: 'zone.slug' },
+  filterFields: { status: 'status', zone: 'zone.slug', side: ['localId', 'remoteId'] },
   sortableFields: {
     name: 'name',
     email: 'user.email',
@@ -225,6 +225,11 @@ describe('paginateQuery: search and simple filters', () => {
     const empty = await args({ status: '' });
     expect(empty.where).toEqual({});
   });
+
+  it('ORs a filterField that lists several paths', async () => {
+    const a = await args({ side: 'x-1' });
+    expect(a.where).toEqual({ AND: [{ OR: [{ localId: 'x-1' }, { remoteId: 'x-1' }] }] });
+  });
 });
 
 describe('paginateQuery: advanced filters', () => {
@@ -282,6 +287,22 @@ describe('paginateQuery: advanced filters', () => {
     const a = await args({ filters: 'memory:neq:64' }, cfg);
     expect(a.where).toEqual({
       AND: [{ NOT: { memoryConfig: { totalSizeMb: { gte: 65024, lt: 66048 } } } }],
+    });
+  });
+
+  it('compiles an absent pill to a to-one relation null check', async () => {
+    const cfg: PaginationConfig = {
+      ...config,
+      advancedFilterFields: { unracked: { prismaField: 'rackAssignment', type: 'absent' } },
+    };
+    expect((await args({ filters: 'unracked:eq:Yes' }, cfg)).where).toEqual({
+      AND: [{ rackAssignment: { is: null } }],
+    });
+    expect((await args({ filters: 'unracked:eq:No' }, cfg)).where).toEqual({
+      AND: [{ rackAssignment: { isNot: null } }],
+    });
+    expect((await args({ filters: 'unracked:neq:Yes' }, cfg)).where).toEqual({
+      AND: [{ rackAssignment: { isNot: null } }],
     });
   });
 

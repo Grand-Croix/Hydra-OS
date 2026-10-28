@@ -7,5 +7,6 @@ model Manufacturer {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  contacts Contact[]
+  contacts   Contact[]
+  spareParts SparePart[]
 }

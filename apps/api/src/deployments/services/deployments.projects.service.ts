@@ -4,10 +4,10 @@ import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
+import { hydrateDeploymentCatalogs } from '../deployment-catalogs';
 import { DeploymentProjectAggregate, DeploymentProjectRecord } from '../deployment-project.record';
 import { DeploymentPresenter } from '../deployment.presenter';
 import { DeploymentRecord } from '../deployment.record';
-import { DeploymentAggregate } from '../types/deployments.types';
 
 @Injectable()
 export class DeploymentsProjectsService {
@@ -16,21 +16,29 @@ export class DeploymentsProjectsService {
     private readonly contextService: ContextService,
   ) {}
 
-  private mapProjectDeployments(project: DeploymentProjectAggregate) {
-    return {
+  private async mapProjects(projects: DeploymentProjectAggregate[]) {
+    const kept = projects.map((project) => ({
+      project,
+      deployments: project.deployments.filter((deployment) => {
+        if (!deployment.server?.device) {
+          this.logger.warn(
+            `Skipping deployment ${deployment.id} (serverId ${deployment.serverId}): server/device is missing`,
+          );
+          return false;
+        }
+        return true;
+      }),
+    }));
+    const catalogs = await hydrateDeploymentCatalogs(
+      kept.flatMap(({ deployments }) => deployments),
+      this.logger,
+    );
+    return kept.map(({ project, deployments }) => ({
       ...project,
-      deployments: (project.deployments as DeploymentAggregate[])
-        .filter((deployment) => {
-          if (!deployment.server?.device) {
-            this.logger.warn(
-              `Skipping deployment ${deployment.id} (serverId ${deployment.serverId}): server/device is missing`,
-            );
-            return false;
-          }
-          return true;
-        })
-        .map((deployment) => DeploymentPresenter.toResponse(deployment)),
-    };
+      deployments: deployments.map((deployment) =>
+        DeploymentPresenter.toResponse(deployment, catalogs.get(deployment.id)),
+      ),
+    }));
   }
 
   async createProject({ name, isDefault = false }: { name: string; isDefault?: boolean }) {
@@ -45,7 +53,7 @@ export class DeploymentsProjectsService {
       const aggregate = await DeploymentProjectRecord.createForCaller({ name: name.trim(), isDefault });
 
       this.logger.log(`Successfully created deployment project ${aggregate.id}`);
-      return this.mapProjectDeployments(aggregate);
+      return (await this.mapProjects([aggregate]))[0];
     } catch (error) {
       this.logger.error(`Failed to create deployment project: ${getErrorMessage(error)}`);
       throw error;
@@ -57,7 +65,7 @@ export class DeploymentsProjectsService {
     try {
       const projects = await DeploymentProjectRecord.findActiveAggregates();
       this.logger.log(`Found ${projects.length} deployment projects`);
-      const responses = projects.map((project) => this.mapProjectDeployments(project));
+      const responses = await this.mapProjects(projects);
       return paginateArray(responses, query, { searchableFields: [] });
     } catch (error) {
       this.logger.error(`Failed to fetch deployment projects: ${getErrorMessage(error)}`);
@@ -75,7 +83,7 @@ export class DeploymentsProjectsService {
         throw new NotFoundException(`Project ${projectId} not found`);
       }
 
-      return this.mapProjectDeployments(project);
+      return (await this.mapProjects([project]))[0];
     } catch (error) {
       this.logger.error(`Failed to fetch deployment project: ${getErrorMessage(error)}`);
       throw error;
@@ -111,7 +119,7 @@ export class DeploymentsProjectsService {
       }
 
       this.logger.log(`Successfully updated deployment project ${projectId}`);
-      return this.mapProjectDeployments(aggregate);
+      return (await this.mapProjects([aggregate]))[0];
     } catch (error) {
       this.logger.error(`Failed to update deployment project: ${getErrorMessage(error)}`);
       throw error;
@@ -147,7 +155,7 @@ export class DeploymentsProjectsService {
       await record.save();
 
       this.logger.log(`Successfully deleted deployment project ${projectId}`);
-      return this.mapProjectDeployments({ ...aggregate, deployments: [] });
+      return (await this.mapProjects([{ ...aggregate, deployments: [] }]))[0];
     } catch (error) {
       this.logger.error(`Failed to delete deployment project: ${getErrorMessage(error)}`);
       throw error;
@@ -173,7 +181,7 @@ export class DeploymentsProjectsService {
 
       const updated = await record.addDeployment(deployment.id);
       this.logger.log(`Successfully added deployment to project ${projectId}`);
-      return this.mapProjectDeployments(updated);
+      return (await this.mapProjects([updated]))[0];
     } catch (error) {
       this.logger.error(`Failed to add deployments to project: ${getErrorMessage(error)}`);
       throw error;
@@ -213,7 +221,7 @@ export class DeploymentsProjectsService {
       this.logger.log(
         `Successfully moved ${deploymentIds.length} deployments from project ${sourceProjectId} to ${targetProjectId}`,
       );
-      const responses = updatedProjects.map((project) => this.mapProjectDeployments(project));
+      const responses = await this.mapProjects(updatedProjects);
       return paginateArray(responses, {}, { searchableFields: [] });
     } catch (error) {
       this.logger.error(`Failed to move deployments between projects: ${getErrorMessage(error)}`);

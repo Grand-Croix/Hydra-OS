@@ -24,7 +24,7 @@ def test_cmd_init_records_typed_steps_in_order(monkeypatch):
         "preflight",
         "ensure_sudo_cached",
         "ensure_state_dirs",
-        "wait_for_spoke",
+        "wait_for_spoke_on_host",
         "assert_discovery_images_served",
         "build_grub_binaries",
         "prefetch_node_discovery_initrd",
@@ -62,7 +62,7 @@ def test_cmd_init_records_error_on_failure_then_reraises(monkeypatch):
     monkeypatch.setattr(fleet, "preflight", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(fleet, "ensure_sudo_cached", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(fleet, "ensure_state_dirs", lambda *a, **k: None, raising=False)
-    monkeypatch.setattr(fleet, "wait_for_spoke", lambda *a, **k: True, raising=False)
+    monkeypatch.setattr(fleet, "wait_for_spoke_on_host", lambda *a, **k: True, raising=False)
     monkeypatch.setattr(fleet, "assert_discovery_images_served", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(fleet, "build_live_initrd", lambda: (Path("/dev/null"), False))
     monkeypatch.setattr(fleet, "build_bridge_agent_initrd", lambda: (Path("/dev/null"), False))
@@ -135,7 +135,7 @@ def test_cmd_init_stamps_the_accelerator_on_its_first_record(monkeypatch):
         "preflight",
         "ensure_sudo_cached",
         "ensure_state_dirs",
-        "wait_for_spoke",
+        "wait_for_spoke_on_host",
         "assert_discovery_images_served",
         "build_grub_binaries",
         "prefetch_node_discovery_initrd",
@@ -177,9 +177,12 @@ def test_vm_ops_up_stamps_the_accelerator_on_its_first_record(monkeypatch):
         "write_bootptab",
         "grant_bpf",
         "ensure_data_plane_bridge",
+        "add_bmc_reject_route",
         "add_lo_alias",
         "_recover_orphaned_nics",
         "_prepare_console_logs",
+        "wait_for_spoke",
+        "_log_guest_path_addrs",
         "per_node_setup",
         "_make_console_logs_readable",
     ):

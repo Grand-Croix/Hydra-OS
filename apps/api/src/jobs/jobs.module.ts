@@ -6,5 +6,6 @@ import { LifecycleJobEventsService } from './lifecycle-job-events.service';
 @Module({
   controllers: [JobsController],
   providers: [JobsService, LifecycleJobEventsService],
+  exports: [LifecycleJobEventsService],
 })
 export class JobsModule {}

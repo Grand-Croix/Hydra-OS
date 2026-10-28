@@ -1,12 +1,8 @@
 import { join } from 'node:path';
 
-import { type BootFinding, bootCodeSpec } from '@repo/utils';
-import type { DiscoveryFlavor } from '../download/discovery.config.js';
+import { BOOT_CODE, bootCodeSpec, type BootFinding, type DiscoveryFlavor, REQUIRED_DISCOVERY_FILES } from '@repo/utils';
 
 import type { StartupLogger } from './startup-deps.types.js';
-
-// Must mirror the literal names hard-referenced in assets/ipxe/brokkr_live.ipxe.njk.
-export const REQUIRED_DISCOVERY_FILES: readonly string[] = ['vmlinuz', 'initrd.img', 'brokkr-discovery.iso'];
 
 export interface DiscoveryImageInput {
   discoveryDir: string;
@@ -21,7 +17,7 @@ export async function evaluateDiscoveryImages(
   fileExists: FileExists,
 ): Promise<BootFinding[]> {
   const findings: BootFinding[] = [];
-  const spec = bootCodeSpec('PXE-06');
+  const spec = bootCodeSpec(BOOT_CODE.bootFilesMissing);
   for (const flavor of input.flavors) {
     for (const arch of input.architectures) {
       const archDir = join(input.discoveryDir, flavor, arch);
@@ -33,7 +29,7 @@ export async function evaluateDiscoveryImages(
       }
       if (missing.length > 0) {
         findings.push({
-          code: 'PXE-06',
+          code: BOOT_CODE.bootFilesMissing,
           severity: spec.severity,
           message:
             `${spec.title}: flavor=${flavor} arch=${arch} is missing ${missing.join(', ')} under ${archDir}, and the ` +

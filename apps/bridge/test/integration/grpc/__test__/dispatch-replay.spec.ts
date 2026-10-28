@@ -3,18 +3,16 @@ import path from 'node:path';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { ConnectionRegistry } from '../../../../src/agent/connection-registry/connection-registry.service';
 import {
-  type CancelSignal,
-  type SessionHandle,
-} from '../../../../src/agent/connection-registry/connection-registry.types';
-import {
+  ConnectionRegistry,
   Dispatcher,
+  WorkResponseStatus,
   type AgentVersionGate,
+  type CancelSignal,
   type CancelWorkEncoder,
   type DispatchLogger,
-} from '../../../../src/agent/dispatch/dispatcher.service';
-import { WorkResponseStatus } from '../../../../src/agent/dispatch/protobuf-codec';
+  type SessionHandle,
+} from '@repo/agent-channel-server';
 import {
   ResultPublisherService,
   type RedisPipeline,
@@ -84,7 +82,7 @@ function encodeWorkResponse(args: { workId: string; status: WorkResponseStatus; 
   if (args.workId !== '') {
     parts.push(...encodeLenDelimited(1, TEXT_ENCODER.encode(args.workId)));
   }
-  if (args.status !== WorkResponseStatus.UNSPECIFIED) {
+  if (args.status !== WorkResponseStatus.STATUS_UNSPECIFIED) {
     parts.push(...encodeTag(2, 0), ...encodeVarint(args.status));
   }
   if (args.output.length !== 0) {
@@ -107,6 +105,11 @@ class InMemoryRedis implements ResultPublisherRedis {
 
   async del(key: string): Promise<number> {
     return this.store.delete(key) ? 1 : 0;
+  }
+
+  async scan(pattern: string): Promise<string[]> {
+    const re = new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+    return [...this.store.keys()].filter((key) => re.test(key));
   }
 
   async hgetall(): Promise<Record<string, string>> {
@@ -342,7 +345,7 @@ function spawnFakeAgent(args: {
 
       const responseBytes = encodeWorkResponse({
         workId: decoded.workId,
-        status: WorkResponseStatus.SUCCESS,
+        status: WorkResponseStatus.STATUS_SUCCESS,
         output: TEXT_ENCODER.encode(JSON.stringify(expected.response)),
       });
       await args.publisher.publishResult(decoded.workId, Buffer.from(responseBytes));

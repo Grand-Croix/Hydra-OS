@@ -3,6 +3,8 @@ import { getErrorMessage } from '../common/error-utils';
 
 import { Injectable } from '@nestjs/common';
 
+import type { AuthSubject } from '@repo/agent-channel-server';
+
 import { ContextLogger } from '../logger/logger.service';
 
 import { type AgentAuthConfig, getAgentAuthConfig } from './agent-auth.config';
@@ -21,20 +23,8 @@ export interface AgentTokenCache {
   releaseLock(lockKey: string, token: string, jobId?: string): Promise<boolean>;
 }
 
-export interface DeviceSubject {
-  kind: 'device';
-  deviceId: string;
-  issuedAt: number;
-}
-
-export interface DiscoverySubject {
-  kind: 'discovery';
-  discoveryId: string;
-  issuedAt: number;
-  expiresAt: number;
-}
-
-export type AuthSubject = DeviceSubject | DiscoverySubject;
+// Subject shapes moved to the shared agent-channel package (the auth interceptor consumes them); re-exported for app consumers.
+export type { AuthSubject, DeviceSubject, DiscoverySubject } from '@repo/agent-channel-server';
 
 export class AgentTokenMintContentionError extends Error {
   constructor(message: string) {

@@ -55,6 +55,8 @@ model Device {
   serial          String?
   // Baseboard serial reported by discovery (`ghw_baseboard`). Legacy field
   // — most callers should treat `systemSerial` as the canonical identifier.
+  // All four serials have raw lower(<field>) indexes `Device_<field>_lower_idx`
+  // (case-insensitive exact search); Prisma can't express them, so no @@index.
   baseboardSerial String?
 
   // ── Classification ─────────────────────────────────────────────────
@@ -85,9 +87,11 @@ model Device {
   // (WHERE "deletedAt" IS NULL) — see migration 20260625150000. A plain `@unique` would
   // span tombstones, so re-commissioning a soft-deleted box would collide on its SMBIOS UUID.
   // Prisma can't express partial indexes, so this field is intentionally NOT `@unique`.
-  systemUuid String?
-  productSku String?
-  assetTag   String?
+  systemUuid  String?
+  productSku  String?
+  assetTag    String?
+  // NetBox import writes Description, then Comments after a blank line.
+  description String?
 
   // Firmware / boot mode (efi + efivars + kernel_params)
   secureBootEnabled Boolean?
@@ -115,12 +119,14 @@ model Device {
   skuId         String?
   deviceModel   DeviceModel?  @relation(fields: [deviceModelId], references: [id])
   deviceModelId String?
-
-  // Per-device config template link. Null means "fall back to the
-  // purpose-tagged default" — the renderer resolves this at render time,
-  // not here.
-  configTemplate   ConfigTemplate? @relation(fields: [configTemplateId], references: [id], onDelete: SetNull)
-  configTemplateId String?
+  // One live device per IP (NetBox OneToOne): `Device_active_*_unique` partial indexes
+  // (WHERE deletedAt IS NULL) in the migration, so a soft-deleted device releases its claim.
+  primaryIp4    IpAddress?    @relation("DevicePrimaryIp4", fields: [primaryIp4Id], references: [id], onDelete: SetNull)
+  primaryIp4Id  String?
+  primaryIp6    IpAddress?    @relation("DevicePrimaryIp6", fields: [primaryIp6Id], references: [id], onDelete: SetNull)
+  primaryIp6Id  String?
+  oobIp         IpAddress?    @relation("DeviceOobIp", fields: [oobIpId], references: [id], onDelete: SetNull)
+  oobIpId       String?
 
   // Last lifecycle/saga plan id dispatched for this device — correlation token
   // matched against bridge job results.
@@ -159,28 +165,28 @@ model Device {
   discoveryRuns DiscoveryRun[]
 
   // Relations
-  deviceDocuments     DeviceDocument[]
-  interfaces          Interface[]
-  rackAssignment      DeviceRackAssignment?
-  consolePorts        ConsolePort[]
-  consoleServerPorts  ConsoleServerPort[]
-  powerPorts          PowerPort[]
-  powerOutlets        PowerOutlet[]
-  frontPorts          FrontPort[]
-  rearPorts           RearPort[]
-  bgpSessions         BgpSession[]
-  deviceTokens        DeviceToken[]
-  jobs                Job[]
-  lifecycleJobs       LifecycleJob[]
-  deviceHealthChecks  DeviceHealthCheck[]
-  deviceTestRuns      DeviceTestRun[]
-  sanitizationReports SanitizationReport[]
-  deviceSecrets       DeviceSecret[]
+  deviceDocuments    DeviceDocument[]
+  interfaces         Interface[]
+  rackAssignment     DeviceRackAssignment?
+  consolePorts       ConsolePort[]
+  consoleServerPorts ConsoleServerPort[]
+  powerPorts         PowerPort[]
+  powerOutlets       PowerOutlet[]
+  frontPorts         FrontPort[]
+  rearPorts          RearPort[]
+  bgpSessions        BgpSession[]
+  deviceTokens       DeviceToken[]
+  bridgeAgentTokens  BridgeAgentToken[]
+  jobs               Job[]
+  lifecycleJobs      LifecycleJob[]
+  deviceHealthChecks DeviceHealthCheck[]
+  deviceTestRuns     DeviceTestRun[]
+  deviceSecrets      DeviceSecret[]
   // Per-bridge VRRP VIP bindings (this device, when role=Bridge, binds a prefix's
   // VIP on the named iface). See PrefixVrrpBinding.
-  vrrpBindings        PrefixVrrpBinding[]
-  dnsRecords          DnsRecord[]
-  maintenance         DeviceMaintenance[]
+  vrrpBindings       PrefixVrrpBinding[]
+  dnsRecords         DnsRecord[]
+  maintenance        DeviceMaintenance[]
 
   // Timestamps
   createdAt DateTime  @default(now())
@@ -192,9 +198,11 @@ model Device {
   @@unique([id, zoneId])
   @@index([zoneId])
   @@index([supplierId])
-  @@index([configTemplateId])
   @@index([deletedAt])
   @@index([role])
+  @@index([primaryIp4Id])
+  @@index([primaryIp6Id])
+  @@index([oobIpId])
 }
 
 // Tracks each maintenance period for a device. Active maintenance = disabledAt IS NULL.

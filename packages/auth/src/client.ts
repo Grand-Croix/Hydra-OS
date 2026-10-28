@@ -1,5 +1,5 @@
 import { API_PREFIX } from '@repo/api-client';
-import { adminClient, inferAdditionalFields, twoFactorClient } from 'better-auth/client/plugins';
+import { adminClient, emailOTPClient, inferAdditionalFields, twoFactorClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
 import type { AuthClient } from './index.ts';
 
@@ -19,6 +19,7 @@ export const authClient = createAuthClient({
   },
   plugins: [
     adminClient(),
+    emailOTPClient(),
     twoFactorClient({
       onTwoFactorRedirect() {
         const url = new URL('/auth/two-factor', window.location.origin);
@@ -38,6 +39,7 @@ export const {
   useSession,
   admin,
   twoFactor,
+  emailOtp,
   requestPasswordReset,
   resetPassword,
   revokeOtherSessions,

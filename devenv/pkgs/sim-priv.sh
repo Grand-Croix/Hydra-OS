@@ -150,6 +150,16 @@ _valid_ipv4() {
   return 0
 }
 
+# <ipv4>/<prefixlen 1..32>; the network part goes through _valid_ipv4.
+_valid_cidr() {
+  local cidr="$1" net plen
+  case "$cidr" in */*) ;; *) return 1 ;; esac
+  net="${cidr%/*}"
+  plen="${cidr#*/}"
+  _valid_ipv4 "$net" || return 1
+  [[ $plen =~ ^[0-9]+$ ]] && [ "$plen" -ge 1 ] && [ "$plen" -le 32 ]
+}
+
 # Escape regex metacharacters so `pkill -f` matches the path literally (covers BRE + ERE).
 _ere_escape() {
   printf '%s' "$1" | "$SED" 's/[][(){}.^$*+?|\\]/\\&/g'
@@ -194,6 +204,28 @@ lo-add | lo-del)
   else
     ipbin=$(_abs /usr/sbin/ip /sbin/ip /bin/ip)
     if [ "$verb" = lo-add ]; then "$ipbin" addr add "$ip/32" dev lo; else "$ipbin" addr del "$ip/32" dev lo; fi
+  fi
+  ;;
+
+bmc-route-add | bmc-route-del)
+  # reject the whole BMC plane at the host so a subnet scan fails fast on the unaliased
+  # addresses instead of forwarding them to the LAN gateway; the /32 loopback aliases are
+  # more specific and keep winning.
+  [ $# -eq 1 ] || die "usage: $verb <ipv4-cidr>" 64
+  cidr="$1"
+  _valid_cidr "$cidr" || die "invalid IPv4 CIDR: $cidr"
+  if is_macos; then
+    route=$(_abs /sbin/route /usr/sbin/route)
+    if [ "$verb" = bmc-route-add ]; then
+      # a re-run hits EEXIST on add; change then rewrites the same route in place
+      "$route" -n add -net "$cidr" 127.0.0.1 -reject >/dev/null 2>&1 ||
+        "$route" -n change -net "$cidr" 127.0.0.1 -reject >/dev/null
+    else
+      "$route" -n delete -net "$cidr" >/dev/null
+    fi
+  else
+    ipbin=$(_abs /usr/sbin/ip /sbin/ip /bin/ip)
+    if [ "$verb" = bmc-route-add ]; then "$ipbin" route replace unreachable "$cidr"; else "$ipbin" route del unreachable "$cidr"; fi
   fi
   ;;
 

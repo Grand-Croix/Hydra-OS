@@ -16,7 +16,7 @@ import {
   type HubReadinessSession,
 } from '../boot-readiness.service';
 import { resolveRoster, type RosterNode } from '../fleet-roster';
-import { containingPrefix, type HubPrefix } from '../hub-prefix';
+import { containingPrefix, PREFIXES_PATH, prefixListPagePath, type HubPrefix } from '../hub-prefix';
 
 const node = (name: string, pxeMac: string | null, bmcIp: string | null = null): RosterNode => ({
   name,
@@ -25,6 +25,7 @@ const node = (name: string, pxeMac: string | null, bmcIp: string | null = null):
   pxeMac,
   bmcIp,
   zone: null,
+  dormant: false,
 });
 
 const vmNode = (name: string, pxeMac: string | null): RosterNode => ({ ...node(name, pxeMac), kind: 'vm' });
@@ -64,15 +65,16 @@ const hubSession = (
   return () => Promise.resolve(session);
 };
 
-const PREFIXES = '/api/v1/ipam/prefixes';
+const PREFIXES = prefixListPagePath(1);
+const page = (data: unknown[]) => ({ data, meta: { page: 1, pageSize: 100, totalItems: data.length, totalPages: 1 } });
 const UPLINK_ID = '11111111-1111-4111-8111-111111111111';
 const SIM_ID = '22222222-2222-4222-8222-222222222222';
 const WIDE_ID = '33333333-3333-4333-8333-333333333333';
 const OTHER_ID = '44444444-4444-4444-8444-444444444444';
 const ZONE_ID = '55555555-5555-4555-8555-555555555555';
-const READINESS = `${PREFIXES}/${UPLINK_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A01`;
-const READINESS_2 = `${PREFIXES}/${UPLINK_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A02`;
-const DHCP_CONFIG = `${PREFIXES}/${UPLINK_ID}/dhcp/config`;
+const READINESS = `${PREFIXES_PATH}/${UPLINK_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A01`;
+const READINESS_2 = `${PREFIXES_PATH}/${UPLINK_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A02`;
+const DHCP_CONFIG = `${PREFIXES_PATH}/${UPLINK_ID}/dhcp/config`;
 const P_UPLINK: HubPrefix = { id: UPLINK_ID, prefix: '172.16.12.0/22', role: null, zoneId: ZONE_ID };
 const P_PRIMARY: HubPrefix = { id: SIM_ID, prefix: '192.168.200.0/24', role: 'PRIMARY', zoneId: ZONE_ID };
 const PROXY_PEER = { dhcpMode: 'PROXY', dhcpProxyPeerAuthoritative: true };
@@ -100,7 +102,7 @@ const trails =
 const transport = (over: Partial<BootReadinessTransport> = {}): BootReadinessTransport => ({
   bridge: () => Promise.resolve(cleanBridge),
   hub: hubSession({
-    [PREFIXES]: { code: 200, body: [P_PRIMARY, P_UPLINK] },
+    [PREFIXES]: { code: 200, body: page([P_PRIMARY, P_UPLINK]) },
     [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
     [READINESS]: { code: 200, body: { findings: [] } },
     [READINESS_2]: { code: 200, body: { findings: [] } },
@@ -140,7 +142,7 @@ describe('composeBootReadiness', () => {
       sources(),
       transport({
         hub: hubSession({
-          [PREFIXES]: { code: 200, body: [P_UPLINK] },
+          [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
           [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
           [READINESS]: {
             code: 200,
@@ -157,7 +159,7 @@ describe('composeBootReadiness', () => {
   });
 
   it('carries the hub code and prefix id on each node finding', async () => {
-    const path = `${PREFIXES}/${OTHER_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A01`;
+    const path = `${PREFIXES_PATH}/${OTHER_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A01`;
     const report = await composeBootReadiness(
       sources(),
       transport({
@@ -167,8 +169,8 @@ describe('composeBootReadiness', () => {
             counts: { error: 1, warn: 0, unevaluated: 0 },
           }),
         hub: hubSession({
-          [PREFIXES]: { code: 200, body: [{ ...P_UPLINK, id: OTHER_ID }] },
-          [`${PREFIXES}/${OTHER_ID}/dhcp/config`]: { code: 200, body: PROXY_PEER },
+          [PREFIXES]: { code: 200, body: page([{ ...P_UPLINK, id: OTHER_ID }]) },
+          [`${PREFIXES_PATH}/${OTHER_ID}/dhcp/config`]: { code: 200, body: PROXY_PEER },
           [path]: { code: 200, body: { findings: [{ code: 'PXE-102', severity: 'error', message: 'no dhcp' }] } },
         }),
       }),
@@ -188,7 +190,7 @@ describe('composeBootReadiness', () => {
       transport({
         hub: hubSession(
           {
-            [PREFIXES]: { code: 200, body: [P_UPLINK] },
+            [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
             [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
             [path]: {
               code: 200,
@@ -214,7 +216,7 @@ describe('composeBootReadiness', () => {
             counts: { error: 1, warn: 0, unevaluated: 0 },
           }),
         hub: hubSession({
-          [PREFIXES]: { code: 200, body: [P_UPLINK] },
+          [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
           [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
           [READINESS]: {
             code: 200,
@@ -266,7 +268,7 @@ describe('composeBootReadiness', () => {
         bridges: [{ proc: 'spoke', port: 8000 }],
       }),
       transport({
-        hub: hubSession({ [PREFIXES]: { code: 200, body: [P_PRIMARY] } }, seen),
+        hub: hubSession({ [PREFIXES]: { code: 200, body: page([P_PRIMARY]) } }, seen),
       }),
     );
 
@@ -279,7 +281,7 @@ describe('composeBootReadiness', () => {
   it('reports the planes the sources carry', async () => {
     const report = await composeBootReadiness(
       sources({ planes: { vm: true, baremetal: true }, roster: [node('node1', null)] }),
-      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: [P_PRIMARY] } }) }),
+      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: page([P_PRIMARY]) } }) }),
     );
 
     expect(report.planes).toEqual({ vm: true, baremetal: true });
@@ -292,7 +294,7 @@ describe('composeBootReadiness', () => {
       transport({
         hub: hubSession(
           {
-            [PREFIXES]: { code: 200, body: [P_UPLINK] },
+            [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
             [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
             [READINESS]: { code: 200, body: { findings: [] } },
           },
@@ -309,7 +311,7 @@ describe('composeBootReadiness', () => {
   it('reports a fleet-level PXE-107 when the hub holds no primary prefix for a vm node', async () => {
     const report = await composeBootReadiness(
       sources({ roster: [vmNode('vm-1', 'aa:bb:cc:dd:ee:01')] }),
-      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: [{ ...P_PRIMARY, role: 'MANAGEMENT' }] } }) }),
+      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: page([{ ...P_PRIMARY, role: 'MANAGEMENT' }]) } }) }),
     );
 
     expect(report.findings).toHaveLength(1);
@@ -395,7 +397,7 @@ describe('composeBootReadiness', () => {
       sources(),
       transport({
         hub: hubSession({
-          [PREFIXES]: { code: 200, body: [P_UPLINK] },
+          [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
           [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
           [READINESS]: { code: 400, body: { message: 'bad mac' } },
         }),
@@ -410,7 +412,7 @@ describe('composeBootReadiness', () => {
 });
 
 describe('composeBootReadiness — the prefix containing the bare-metal uplink', () => {
-  const READINESS_SIM = `${PREFIXES}/${SIM_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A01`;
+  const READINESS_SIM = `${PREFIXES_PATH}/${SIM_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A01`;
 
   it('selects the hub prefix containing the uplink ip for a bare-metal node and ignores the PRIMARY prefix', async () => {
     const seen: string[] = [];
@@ -419,7 +421,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       transport({
         hub: hubSession(
           {
-            [PREFIXES]: { code: 200, body: [P_PRIMARY, P_UPLINK] },
+            [PREFIXES]: { code: 200, body: page([P_PRIMARY, P_UPLINK]) },
             [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
             [READINESS]: { code: 200, body: { findings: [] } },
           },
@@ -442,7 +444,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       transport({
         hub: hubSession(
           {
-            [PREFIXES]: { code: 200, body: [wide, P_UPLINK] },
+            [PREFIXES]: { code: 200, body: page([wide, P_UPLINK]) },
             [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
             [READINESS]: { code: 200, body: { findings: [] } },
           },
@@ -460,7 +462,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
     const seen: string[] = [];
     const report = await composeBootReadiness(
       sources({ roster: [node('bm-1', 'aa:bb:cc:dd:ee:01'), node('bm-2', 'aa:bb:cc:dd:ee:02')] }),
-      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: [P_PRIMARY] } }, seen) }),
+      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: page([P_PRIMARY]) } }, seen) }),
     );
 
     expect(seen).toEqual([PREFIXES]);
@@ -477,7 +479,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
   it('reports a node-level PXE-102 when the containing prefix is the simulator own network', async () => {
     const report = await composeBootReadiness(
       sources({ simCidrs: ['172.16.12.0/22'] }),
-      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: [P_UPLINK, P_PRIMARY] } }) }),
+      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: page([P_UPLINK, P_PRIMARY]) } }) }),
     );
 
     expect(report.findings.map((f) => [f.node, f.code, f.ref])).toEqual([['bm-1', 'PXE-102', UPLINK_ID]]);
@@ -492,7 +494,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       transport({
         hub: hubSession(
           {
-            [PREFIXES]: { code: 200, body: [{ ...P_UPLINK, zoneId: null }] },
+            [PREFIXES]: { code: 200, body: page([{ ...P_UPLINK, zoneId: null }]) },
             [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
             [READINESS]: { code: 200, body: { findings: [] } },
           },
@@ -513,7 +515,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       sources(),
       transport({
         hub: hubSession({
-          [PREFIXES]: { code: 200, body: [P_UPLINK] },
+          [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
           [DHCP_CONFIG]: { code: 200, body: { dhcpMode: 'AUTHORITATIVE', dhcpProxyPeerAuthoritative: false } },
           [READINESS]: { code: 200, body: { findings: [] } },
         }),
@@ -530,7 +532,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       sources(),
       transport({
         hub: hubSession({
-          [PREFIXES]: { code: 200, body: [P_UPLINK] },
+          [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
           [DHCP_CONFIG]: { code: 200, body: { dhcpMode: 'PROXY', dhcpProxyPeerAuthoritative: false } },
           [READINESS]: { code: 200, body: { findings: [] } },
         }),
@@ -546,7 +548,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       sources(),
       transport({
         hub: hubSession({
-          [PREFIXES]: { code: 200, body: [P_PRIMARY, P_UPLINK] },
+          [PREFIXES]: { code: 200, body: page([P_PRIMARY, P_UPLINK]) },
           [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
           [READINESS]: {
             code: 200,
@@ -566,7 +568,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       transport({
         hub: hubSession(
           {
-            [PREFIXES]: { code: 200, body: [P_UPLINK] },
+            [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
             [DHCP_CONFIG]: { code: 500, body: { message: 'boom' } },
             [READINESS]: { code: 200, body: { findings: [] } },
           },
@@ -585,7 +587,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
     const seen: string[] = [];
     const report = await composeBootReadiness(
       sources({ uplink: null }),
-      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: [P_UPLINK] } }, seen) }),
+      transport({ hub: hubSession({ [PREFIXES]: { code: 200, body: page([P_UPLINK]) } }, seen) }),
     );
 
     expect(seen).toEqual([PREFIXES]);
@@ -604,7 +606,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       transport({
         hub: hubSession(
           {
-            [PREFIXES]: { code: 200, body: [P_PRIMARY, P_UPLINK] },
+            [PREFIXES]: { code: 200, body: page([P_PRIMARY, P_UPLINK]) },
             [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
             [READINESS_SIM]: { code: 200, body: { findings: [] } },
             [READINESS_2]: { code: 200, body: { findings: [] } },
@@ -634,7 +636,7 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
       }),
       transport({
         hub: hubSession({
-          [PREFIXES]: { code: 200, body: [P_PRIMARY] },
+          [PREFIXES]: { code: 200, body: page([P_PRIMARY]) },
           [READINESS_SIM]: { code: 200, body: { findings: [] } },
         }),
       }),
@@ -651,11 +653,14 @@ describe('composeBootReadiness — the prefix containing the bare-metal uplink',
     const seen: string[] = [];
     const macs = ['aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02', 'aa:bb:cc:dd:ee:03'];
     const routes: Record<string, { code: number; body: unknown }> = {
-      [PREFIXES]: { code: 200, body: [P_UPLINK] },
+      [PREFIXES]: { code: 200, body: page([P_UPLINK]) },
       [DHCP_CONFIG]: { code: 200, body: PROXY_PEER },
     };
     for (const mac of macs)
-      routes[`${PREFIXES}/${UPLINK_ID}/boot-readiness?mac=${encodeURIComponent(mac)}`] = { code: 200, body: { findings: [] } };
+      routes[`${PREFIXES_PATH}/${UPLINK_ID}/boot-readiness?mac=${encodeURIComponent(mac)}`] = {
+        code: 200,
+        body: { findings: [] },
+      };
     const report = await composeBootReadiness(
       sources({ roster: macs.map((mac, i) => node(`bm-${i + 1}`, mac)) }),
       transport({ hub: hubSession(routes, seen) }),
@@ -683,7 +688,7 @@ describe('BootReadinessService live transport', () => {
       (url: string | URL | Request, init?: RequestInit) => Promise<ReturnType<typeof hubResponse>>
     >((url) => {
       const path = new URL(String(url)).pathname;
-      if (path.endsWith(PREFIXES)) return Promise.resolve(hubResponse([P_UPLINK]));
+      if (path.endsWith(PREFIXES_PATH)) return Promise.resolve(hubResponse(page([P_UPLINK])));
       if (path.endsWith('/dhcp/config')) return Promise.resolve(hubResponse(PROXY_PEER));
       return Promise.resolve(hubResponse({ findings: [] }));
     });
@@ -706,9 +711,9 @@ describe('BootReadinessService live transport', () => {
     expect(liveFetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
       '/api/v1/auth/sign-in/email',
       '/api/v1/organizations/00000000-0000-0000-0000-000000000000/set-active',
-      PREFIXES,
+      PREFIXES_PATH,
       DHCP_CONFIG,
-      `${PREFIXES}/${UPLINK_ID}/boot-readiness`,
+      `${PREFIXES_PATH}/${UPLINK_ID}/boot-readiness`,
     ]);
     for (const [, init] of liveFetch.mock.calls) expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
@@ -724,7 +729,7 @@ describe('BootReadinessService live transport', () => {
       const path = new URL(String(url)).pathname;
       if (path === '/api/discovery/inventory') return Promise.resolve(bridgeResponse(bothFlavors));
       if (path === '/api/boot-readiness') return Promise.resolve(bridgeResponse(cleanBridge));
-      if (path.endsWith(PREFIXES)) return Promise.resolve(hubResponse([P_UPLINK]));
+      if (path.endsWith(PREFIXES_PATH)) return Promise.resolve(hubResponse(page([P_UPLINK])));
       if (path.endsWith('/dhcp/config')) return Promise.resolve(hubResponse(PROXY_PEER));
       return Promise.resolve(hubResponse({ findings: [] }));
     });
@@ -877,7 +882,7 @@ describe('BootReadinessService.forMachine', () => {
       {
         roster: () =>
           resolveRoster({
-            vmNodeNames: () => (planes.vm ? ['node1'] : []),
+            vmNodes: () => (planes.vm ? [{ name: 'node1', seed: 'server' }] : []),
             baremetalNodes: () => (planes.baremetal ? [bmNode] : []),
           }),
       },

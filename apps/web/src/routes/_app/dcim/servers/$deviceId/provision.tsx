@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, getRouteApi, useNavigate, useRouter } from '@tanstack/react-router';
 import { load } from 'js-yaml';
-import { Loader2, PlusCircle } from 'lucide-react';
+import { Loader2, PlusCircle, Rocket } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -20,10 +20,11 @@ import {
   applyDirectModeToSubmission,
   diskLayoutSizeToBytes,
   getDefaultDiskLayouts,
+  validateDiskLayoutPresence,
   validateDiskLayoutSizeInputs,
 } from '@repo/domain-ui/provision/disk-layout-selector';
 import { ProvisionAdvancedSettings } from '@repo/domain-ui/provision/provision-advanced-settings';
-import { Alert, AlertDescription } from '@repo/ui/components/alert';
+import { Alert, AlertDescription, AlertTitle } from '@repo/ui/components/alert';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -34,7 +35,7 @@ import {
   AlertDialogTitle,
 } from '@repo/ui/components/alert-dialog';
 import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardHeader } from '@repo/ui/components/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormMultiSelect } from '@repo/ui/form/form-multi-select';
@@ -134,6 +135,7 @@ const provisionFormSchema = ProvisionServerRequestSchema.omit({ customizations: 
     }
 
     validateDiskLayoutEncryption(data.diskLayouts, ctx, 'provision');
+    validateDiskLayoutPresence(data.diskLayouts, ctx);
     validateDiskLayoutSizeInputs(data.diskLayouts, ctx);
   });
 
@@ -271,88 +273,82 @@ function ProvisionDeviceForm() {
 
   return (
     <>
-      <div className="relative">
+      <div className="relative space-y-4">
         <DecommissionedServerOverlay deletedAt={device.deletedAt} />
         <BootReadinessVerdict deviceId={device.id} />
+        {interruptibleOnly && (
+          <Alert variant="warning">
+            <AlertDescription>
+              This device is interruptible-only and cannot be provisioned with Reserved Rolling until commerce billing
+              is ready.
+            </AlertDescription>
+          </Alert>
+        )}
+        {hasOtherProvisionBlocks && (
+          <Alert variant="warning">
+            <AlertTitle>This server is not available for provisioning.</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-4">
+                {hasNoOs && (
+                  <li>
+                    No operating system images are available for this server. Please contact support or seed the layer
+                    catalog.
+                  </li>
+                )}
+                {!!device.deployment && (
+                  <li>This server has an active deployment. End the current deployment before provisioning.</li>
+                )}
+                {device.status?.label?.toLowerCase() !== 'inventory' && (
+                  <li>This server is not in inventory status.</li>
+                )}
+                {!!device.reservationInvite && <li>This server has a pending reservation invite.</li>}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        )}
         <Card>
           <CardHeader>
-            <h2 className="text-base leading-7 font-semibold">Provision</h2>
-            <p className="text-muted-foreground mt-1 text-sm leading-6">
+            <CardTitle className="flex items-center gap-2">
+              <Rocket className="h-5 w-5" />
+              Provision
+            </CardTitle>
+            <CardDescription>
               Provisioning installs the operating system and configures the server for use. This action is irreversible.
-            </p>
-            {interruptibleOnly && (
-              <Alert variant="warning" className="mt-4">
-                <AlertDescription>
-                  This device is interruptible-only and cannot be provisioned with Reserved Rolling until commerce
-                  billing is ready.
-                </AlertDescription>
-              </Alert>
-            )}
-            {hasOtherProvisionBlocks && (
-              <div className="bg-muted mt-4 rounded-lg p-4 font-semibold">
-                <p>This server is not available for provisioning.</p>
-                <ul className="list-disc pl-4 text-sm text-amber-500">
-                  {hasNoOs && (
-                    <li>
-                      <p className="mt-2">
-                        No operating system images are available for this server. Please contact support or seed the
-                        layer catalog.
-                      </p>
-                    </li>
-                  )}
-                  {!!device.deployment && (
-                    <li>
-                      <p className="mt-2">
-                        This server has an active deployment. End the current deployment before provisioning.
-                      </p>
-                    </li>
-                  )}
-                  {device.status?.label?.toLowerCase() !== 'inventory' && (
-                    <li>
-                      <p className="mt-2">This server is not in inventory status.</p>
-                    </li>
-                  )}
-                  {!!device.reservationInvite && (
-                    <li>
-                      <p className="mt-2">This server has a pending reservation invite.</p>
-                    </li>
-                  )}
-                </ul>
-              </div>
-            )}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             {showAddSshKeyForm ? (
               <AddSshKeyInlineForm
                 onCancel={() => setShowAddSshKeyForm(false)}
                 onSuccess={async () => {
-                  queryClient.removeQueries({ queryKey: ['organization-ssh-keys'] });
                   await router.invalidate();
                   setShowAddSshKeyForm(false);
                 }}
               />
             ) : (
-              <form onSubmit={form.handleSubmit(handleFormSubmit)} className="max-w-4xl space-y-6">
-                <FormInput
-                  control={form.control}
-                  name="deploymentName"
-                  label="Name"
-                  placeholder="Add a name for your deployment"
-                  disabled={isNotProvisionable}
-                />
+              <form onSubmit={form.handleSubmit(handleFormSubmit)} className="space-y-6">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <FormInput
+                    control={form.control}
+                    name="deploymentName"
+                    label="Name"
+                    placeholder="Add a name for your deployment"
+                    disabled={isNotProvisionable}
+                  />
 
-                <FormSelect
-                  control={form.control}
-                  name="operatingSystem"
-                  label="Operating System"
-                  placeholder="Select an operating system"
-                  options={osOptions}
-                  disabled={isNotProvisionable}
-                  onValueChange={() => {
-                    form.setValue('customizations', { ...EMPTY_CUSTOMIZATIONS });
-                    form.setValue('tee', false);
-                  }}
-                />
+                  <FormSelect
+                    control={form.control}
+                    name="operatingSystem"
+                    label="Operating System"
+                    placeholder="Select an operating system"
+                    options={osOptions}
+                    disabled={isNotProvisionable}
+                    onValueChange={() => {
+                      form.setValue('customizations', { ...EMPTY_CUSTOMIZATIONS });
+                      form.setValue('tee', false);
+                    }}
+                  />
+                </div>
 
                 {isIpxeCustomOs(operatingSystem) && (
                   <FormInput
@@ -422,7 +418,7 @@ function ProvisionDeviceForm() {
                   />
                 )}
 
-                <div className="pt-4">
+                <div className="flex justify-end">
                   <FormSubmitButton pending={isPending} disabled={isNotProvisionable}>
                     Provision Server
                   </FormSubmitButton>

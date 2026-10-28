@@ -10,6 +10,7 @@ import type { RenderRequest } from '../ipxe-renderer.helpers';
 import {
   IpxeController,
   type ChainHitRecorder,
+  type GiveupRecorder,
   type PendingDeviceFacts,
   type PendingDeviceRegistrar,
 } from '../ipxe.controller';
@@ -127,12 +128,14 @@ function buildController(
   registrar?: PendingDeviceRegistrar,
   results?: StubResults,
   recordChainHit?: ChainHitRecorder,
+  recordGiveup?: GiveupRecorder,
 ): IpxeController {
   return new IpxeController(
     stub as unknown as ChainService,
     registrar,
     results as unknown as import('../../bullmq/results.service').ResultsService | undefined,
     recordChainHit,
+    recordGiveup,
   );
 }
 
@@ -427,7 +430,40 @@ describe('iPXE controller — /api/chain', () => {
     expect(recorded.status).toBe(200);
     expect(registrar).not.toHaveBeenCalled();
     expect(recordChainHit).toHaveBeenCalledTimes(1);
-    expect(recordChainHit.mock.calls[0]?.slice(1)).toEqual(['00-11-22-33-44-55', record.id]);
+    expect(recordChainHit.mock.calls[0]?.slice(1)).toEqual(['00-11-22-33-44-55', record.id, null]);
+  });
+
+  it('writes the chain marker again with the handoff the render reported', async () => {
+    const record = realRecord();
+    const stub = stubChain({ resolveResult: record, renderResult: '#!ipxe\nboot' });
+    const handoff = {
+      flavor: 'light',
+      flavorReason: 'tag',
+      kernelNetwork: 'static',
+      kernelIp: '10.20.30.40',
+      casperParams: 2,
+      jobId: 'job-9',
+    };
+    stub.renderForRecord.mockImplementation(
+      async (
+        _record: unknown,
+        _request: unknown,
+        _jobId: string,
+        _pending: boolean,
+        onHandoff?: (h: unknown) => void,
+      ) => {
+        onHandoff?.(handoff);
+        return '#!ipxe\nboot';
+      },
+    );
+    const recordChainHit = vi.fn(async () => {});
+    const controller = buildController(stub, undefined, undefined, recordChainHit);
+    const { reply, recorded } = recordingReply();
+    await controller.chainEndpoint({ buildarch: 'x86_64', mac: '00-11-22-33-44-55' }, makeRequest(), reply);
+    expect(recorded.status).toBe(200);
+    expect(recordChainHit).toHaveBeenCalledTimes(2);
+    expect(recordChainHit.mock.calls[0]?.slice(1)).toEqual(['00-11-22-33-44-55', record.id, null]);
+    expect(recordChainHit.mock.calls[1]?.slice(1)).toEqual(['00-11-22-33-44-55', record.id, handoff]);
   });
 
   it('records a chain hit for an unknown device before registering it pending', async () => {
@@ -439,7 +475,7 @@ describe('iPXE controller — /api/chain', () => {
     await controller.chainEndpoint({ buildarch: 'x86_64', mac: '00:11:22:33:44:55' }, makeRequest(), reply);
     expect(recorded.status).toBe(200);
     expect(recordChainHit).toHaveBeenCalledTimes(1);
-    expect(recordChainHit.mock.calls[0]?.slice(1)).toEqual(['00:11:22:33:44:55', null]);
+    expect(recordChainHit.mock.calls[0]?.slice(1)).toEqual(['00:11:22:33:44:55', null, null]);
     expect(registrar).toHaveBeenCalledTimes(1);
     const hitOrder = recordChainHit.mock.invocationCallOrder[0];
     const registrarOrder = registrar.mock.invocationCallOrder[0];
@@ -462,7 +498,7 @@ describe('iPXE controller — /api/chain', () => {
     expect(recorded.status).toBe(200);
     expect(registrar).not.toHaveBeenCalled();
     expect(recordChainHit).toHaveBeenCalledTimes(1);
-    expect(recordChainHit.mock.calls[0]?.slice(1)).toEqual(['00:11:22:33:44:55', null]);
+    expect(recordChainHit.mock.calls[0]?.slice(1)).toEqual(['00:11:22:33:44:55', null, null]);
   });
 
   it('still boots (200) and warns when the chain-hit write rejects', async () => {
@@ -571,6 +607,47 @@ describe('iPXE controller — /api/chain-unreachable beacon', () => {
     const message = vi.mocked(logWarning).mock.calls[0]?.[0];
     expect(message).toContain('(unknown)');
     expect(message).not.toContain('evil');
+  });
+
+  it('records the give-up marker with the attempt count for the beaconing mac', async () => {
+    const recordGiveup = vi.fn(async (_jobId: string, _mac: string, _attempts: number) => {});
+    const controller = buildController(stubChain({}), undefined, undefined, undefined, recordGiveup);
+    const { reply, recorded } = recordingReply();
+    await controller.chainUnreachable(
+      { mac: '00-11-22-33-44-55', attempts: '8' },
+      makeRequestWithQuery({ mac: '00-11-22-33-44-55', attempts: '8' }),
+      reply,
+    );
+    expect(recorded.status).toBe(200);
+    expect(recordGiveup).toHaveBeenCalledTimes(1);
+    expect(recordGiveup.mock.calls[0]?.slice(1)).toEqual(['00-11-22-33-44-55', 8]);
+  });
+
+  it('records no give-up marker when the beacon carries no mac', async () => {
+    const recordGiveup = vi.fn(async (_jobId: string, _mac: string, _attempts: number) => {});
+    const controller = buildController(stubChain({}), undefined, undefined, undefined, recordGiveup);
+    const { reply, recorded } = recordingReply();
+    await controller.chainUnreachable({ attempts: '3' }, makeRequestWithQuery({ attempts: '3' }), reply);
+    expect(recorded.status).toBe(200);
+    expect(recordGiveup).not.toHaveBeenCalled();
+  });
+
+  it('still beacons 200 and warns when the give-up marker write fails', async () => {
+    const recordGiveup = vi.fn(async () => {
+      throw new Error('redis down');
+    });
+    const controller = buildController(stubChain({}), undefined, undefined, undefined, recordGiveup);
+    const { reply, recorded } = recordingReply();
+    await controller.chainUnreachable(
+      { mac: '00:11:22:33:44:55', attempts: '2' },
+      makeRequestWithQuery({ mac: '00:11:22:33:44:55', attempts: '2' }),
+      reply,
+    );
+    expect(recorded.status).toBe(200);
+    expect(vi.mocked(logWarning)).toHaveBeenCalledWith(
+      expect.stringContaining('ipxe:giveup marker write failed'),
+      expect.anything(),
+    );
   });
 
   it('(1) does not signal the hub when no ResultsService is injected (pre-fix baseline)', async () => {

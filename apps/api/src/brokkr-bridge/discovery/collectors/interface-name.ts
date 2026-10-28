@@ -1,10 +1,29 @@
+import { ipASchema, ipInterfaceSchema } from './ip_a/ip_a.schema';
+
+export type InterfaceNameResolver = (name: string) => string;
+
 // detect bmc usb nic
 export function isUsbIpmiNicName(name: string): boolean {
   return /^enx[0-9a-f]{12}$/i.test(name);
 }
 
-// udev name from kernel name
-export function osInterfaceName(ifname: string, altnames: readonly string[] = []): string {
-  if (!/^eth\d+$/.test(ifname)) return ifname;
-  return altnames.find((name) => name && !isUsbIpmiNicName(name)) ?? ifname;
+// every name a NIC answers to (kernel name, udev altnames) -> its kernel name, the one its row carries.
+// never an altname: the live initramfs cannot rename a NIC onto one, so the device could not boot Brokkr Live
+export function buildInterfaceNameMap(rawIpA: unknown): ReadonlyMap<string, string> {
+  const map = new Map<string, string>();
+  const ipA = ipASchema.safeParse(rawIpA);
+  if (!ipA.success) return map;
+  for (const entry of ipA.data) {
+    const parsed = ipInterfaceSchema.safeParse(entry);
+    if (!parsed.success) continue;
+    const { ifname, altnames } = parsed.data;
+    map.set(ifname, ifname);
+    for (const altname of altnames) if (altname) map.set(altname, ifname);
+  }
+  return map;
+}
+
+export function interfaceNameResolver(rawIpA: unknown): InterfaceNameResolver {
+  const map = buildInterfaceNameMap(rawIpA);
+  return (name) => map.get(name) ?? name;
 }

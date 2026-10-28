@@ -27,7 +27,8 @@ vi.mock('~/lib/nav', async (importOriginal) => {
 });
 
 import { AppSearch, AppSearchProvider, AppSearchTrigger } from '../app-search';
-import { openNavPopup, type FlatLeaf } from '~/lib/nav';
+import type { FlatLeaf } from '@repo/ui/lib/nav';
+import { openNavPopup } from '~/lib/nav';
 
 const Icon = () => null;
 

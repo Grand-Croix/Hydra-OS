@@ -10,12 +10,13 @@ import {
 import { Button } from '@repo/ui/components/button';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { cableLabel } from '@repo/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/cables/$cableId/delete')({
-  staticData: { breadcrumb: 'Delete' },
+  staticData: { breadcrumb: 'Disconnect' },
   component: DeleteCableRoute,
 });
 
@@ -31,10 +32,10 @@ function DeleteCableRoute() {
 
   const cable = data?.status === 200 ? data.body : null;
 
-  useDocumentTitle(cable ? `Delete ${cable.label || 'Cable'}` : 'Delete Cable');
+  useDocumentTitle(cable ? `Disconnect ${cableLabel(cable)}` : 'Disconnect cable');
 
   const { mutateAsync: deleteCable, isPending } = tsr.deleteDcimCable.useMutation({
-    meta: { successMessage: 'Cable deleted' },
+    meta: { successMessage: 'Cable disconnected' },
   });
 
   const onClose = () => {
@@ -80,15 +81,15 @@ function DeleteCableRoute() {
     <AlertDialog open={true} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="sm:max-w-[425px]">
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete Cable: {cable.label || 'Unnamed Cable'}</AlertDialogTitle>
+          <AlertDialogTitle>Disconnect cable {cableLabel(cable)}</AlertDialogTitle>
           <AlertDialogDescription>
-            Are you sure you want to delete this cable? This action cannot be undone.
+            This deletes the cable and frees both ports. This action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
           <Button variant="destructive" onClick={onDelete} disabled={isPending}>
-            {isPending ? 'Deleting...' : 'Delete Cable'}
+            {isPending ? 'Disconnecting...' : 'Disconnect'}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

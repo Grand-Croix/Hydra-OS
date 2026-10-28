@@ -21,10 +21,6 @@ export function awaitBullmqProcessor(): Promise<BullmqProcessorService> {
   });
 }
 
-export function peekBullmqProcessor(): BullmqProcessorService | null {
-  return instance;
-}
-
 export function resetBullmqProcessorForTests(): void {
   instance = null;
   waiters = [];

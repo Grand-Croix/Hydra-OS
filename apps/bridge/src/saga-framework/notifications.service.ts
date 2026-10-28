@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { getErrorMessage } from '../common/error-utils';
+import type { StepDeadline, StepWarning } from './saga.types';
 
 import { JobStatus } from './state.types';
 
@@ -46,6 +47,8 @@ export interface StepTransitionEvent {
   error?: string | null;
   result?: unknown;
   attempt?: number;
+  deadline?: StepDeadline | null;
+  warning?: StepWarning | null;
   metadata: Record<string, unknown>;
 }
 
@@ -61,6 +64,8 @@ export interface ResultsQueueProducer {
     result?: unknown;
     error?: string | null;
     attempt: number;
+    deadline?: StepDeadline | null;
+    warning?: StepWarning | null;
     metadata: Record<string, unknown>;
   }): Promise<boolean>;
   enqueueJobCompleted(args: {
@@ -121,6 +126,8 @@ export class NotificationsService {
           result: event.result ?? null,
           error: event.error ?? null,
           attempt,
+          deadline: event.deadline ?? null,
+          warning: event.warning ?? null,
           metadata: meta,
         });
       }

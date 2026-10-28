@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   BadgeCheck,
   Bookmark,
+  BookmarkCheck,
   BookOpen,
   Building,
   Building2,
@@ -10,7 +11,9 @@ import {
   Check,
   Cpu,
   Database,
+  Earth,
   EthernetPort,
+  Factory,
   FlaskConical,
   Globe,
   KeyRound,
@@ -19,17 +22,18 @@ import {
   Layers3,
   LayoutDashboard,
   List,
-  ListChecks,
   Loader2,
   LogOut,
   MapPin,
   Network,
+  Paintbrush,
   Palette,
   PanelBottom,
   PanelTop,
   Plug,
   PlugZap,
   Plus,
+  RectangleEllipsis,
   Rocket,
   Route as RouteIcon,
   Router,
@@ -59,6 +63,7 @@ import { signOut, useSession } from '@repo/auth/client';
 import { ApiMonitorContext, BottomBar, useApiMonitorProvider } from '@repo/ui/bottom-bar';
 import { Avatar, AvatarFallback } from '@repo/ui/components/avatar';
 import { Badge } from '@repo/ui/components/badge';
+import { BreadcrumbTypewriter } from '@repo/ui/components/breadcrumb-typewriter';
 import { Button } from '@repo/ui/components/button';
 import {
   DropdownMenu,
@@ -70,10 +75,12 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@repo/ui/components/dropdown-menu';
+import { PageDescription } from '@repo/ui/components/page-description';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@repo/ui/components/sidebar';
+import { getSectionForPathname, getVisibleLeaves, type NavFlatSection, type NavSection } from '@repo/ui/lib/nav';
 import { ThemeSelector } from '@repo/ui/theme-selector';
 import { NotificationsBell } from '~/components/notifications-bell';
-import { getSectionForPathname, getVisibleLeaves, mergeNavSections, type NavSection } from '~/lib/nav';
+import { mergeNavSections } from '~/lib/nav';
 import { AppSidebar } from './-components/app-sidebar';
 
 import { useNavigationShortcuts } from '@repo/ui/hooks/use-navigation-shortcuts';
@@ -134,8 +141,12 @@ function AppLayout() {
     );
   }
 
+  // This layout stays mounted while its own redirect to /auth is pending; a second Navigate would drop the target.
+  if (location.pathname.startsWith('/auth')) return null;
+
   if (!session || !session.user) {
-    return <Navigate to="/auth/login" />;
+    const redirect = sanitizeRedirect(location.pathname);
+    return <Navigate to="/auth/login" search={redirect ? { redirect } : {}} />;
   }
 
   if (!session.user.twoFactorEnabled && !import.meta.env.DEV && !isLocalSimulationEnabled()) {
@@ -199,10 +210,6 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
   const [isSwitchingOrg, setIsSwitchingOrg] = useState(false);
   const [acceptingInvitationId, setAcceptingInvitationId] = useState<string | null>(null);
   const [rejectingInvitationId, setRejectingInvitationId] = useState<string | null>(null);
-  const [typewriterKey, setTypewriterKey] = useState(0);
-  React.useEffect(() => {
-    setTypewriterKey((k) => k + 1);
-  }, [location.pathname]);
 
   const user = session.user as { id: string; name: string; email: string; firstName?: string; lastName?: string };
   const firstName = user.firstName || user.name?.split(' ')[0] || '';
@@ -281,7 +288,7 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
     });
   };
 
-  const platformNav: NavSection[] = [];
+  const platformNav: NavFlatSection[] = [];
 
   if (isSupplier) {
     platformNav.push(
@@ -290,12 +297,16 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
         icon: Database,
         items: [
           { title: 'Zones', url: '/dcim/zones', icon: Warehouse },
+          { title: 'Regions', url: '/dcim/regions', icon: Earth },
+          { title: 'Facilities', url: '/dcim/facilities', icon: Building2 },
           { title: 'Bridges', url: '/dcim/bridges', icon: Router },
           { title: 'Servers', url: '/dcim/servers', icon: Laptop },
           { title: 'Switches', url: '/dcim/switches', icon: Network },
           { title: 'Routers', url: '/dcim/routers', icon: RouteIcon },
           { title: 'PDUs', url: '/dcim/pdus', icon: Zap },
           { title: 'CDUs', url: '/dcim/cdus', icon: Snowflake },
+          { title: 'Patch Panels', url: '/dcim/patch-panels', icon: RectangleEllipsis },
+          { title: 'Rack Brushes', url: '/dcim/rack-brushes', icon: Paintbrush },
           { title: 'Test Runs', url: '/dcim/test-runs', icon: FlaskConical },
         ],
       },
@@ -319,7 +330,9 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
         icon: Building2,
         items: [
           { title: 'Racks', url: '/dcim/racks', icon: Rows3 },
+          { title: 'Rack Roles', url: '/dcim/rack-roles', icon: BookmarkCheck },
           { title: 'Interfaces', url: '/dcim/interfaces', icon: EthernetPort },
+          { title: 'Connections', url: '/dcim/connections', icon: Cable },
           { title: 'Cables', url: '/dcim/cables', icon: Cable },
           { title: 'Console Ports', url: '/dcim/console-ports', icon: Terminal },
           { title: 'Console Server Ports', url: '/dcim/console-server-ports', icon: SquareTerminal },
@@ -333,6 +346,7 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
         title: 'Catalog',
         icon: Shapes,
         items: [
+          { title: 'Manufacturers', url: '/manufacturers', icon: Factory },
           { title: 'Device Models', url: '/device-models', icon: Cpu },
           { title: 'Tags', url: '/tags', icon: Tag },
         ],
@@ -355,7 +369,6 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
           { title: 'Sessions', url: '/bgp/sessions', icon: ArrowLeftRight },
           { title: 'Peer Groups', url: '/bgp/peer-groups', icon: Users },
           { title: 'Prefix Lists', url: '/bgp/prefix-lists', icon: List },
-          { title: 'Prefix List Rules', url: '/bgp/prefix-list-rules', icon: ListChecks },
         ],
       },
     );
@@ -405,7 +418,7 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
     <>
       <AppSidebar sections={sections} dashboard={{ title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard }} />
 
-      <SidebarInset className="content-plus-pattern bg-bg-primary relative flex min-w-0 flex-col">
+      <SidebarInset className="bg-bg-primary relative flex min-w-0 flex-col">
         {isSwitchingOrg && (
           <div className="bg-background/80 absolute inset-0 z-50 flex items-center justify-center backdrop-blur-sm">
             <div className="flex flex-col items-center gap-3">
@@ -417,7 +430,7 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
         <header className="border-sidebar-border bg-bg-primary flex h-16 w-full shrink-0 items-center gap-3 border-b px-4">
           <SidebarTrigger />
           <div className="min-w-0 flex-1">
-            <AppBreadcrumbs sections={sections} typewriterKey={typewriterKey} />
+            <AppBreadcrumbs sections={sections} />
           </div>
           <div className="flex items-center gap-1">
             <NotificationsBell organizationId={activeOrgId} />
@@ -608,149 +621,20 @@ function nonNavSectionLabel(pathname: string): string | null {
   return null;
 }
 
-function AppBreadcrumbs({ sections, typewriterKey }: { sections: NavSection[]; typewriterKey: number }) {
+function AppBreadcrumbs({ sections }: { sections: NavSection[] }) {
   const matches = useMatches();
   const location = useLocation();
 
-  const crumbs = matches
-    .filter((match) => match.staticData?.breadcrumb)
-    .map((match) => {
-      const breadcrumb = match.staticData.breadcrumb!;
-      const label = typeof breadcrumb === 'function' ? breadcrumb(match.loaderData) : breadcrumb;
-      return { id: match.id, label: label as string, path: match.pathname };
-    });
-
-  const section = getSectionForPathname(sections, location.pathname)?.title ?? nonNavSectionLabel(location.pathname);
-
-  if (crumbs.length === 0 && !section) return null;
-
-  return <BreadcrumbTypewriter breadcrumbs={crumbs} section={section} typewriterKey={typewriterKey} />;
-}
-
-function PageDescription() {
-  const matches = useMatches();
-  const match = [...matches].reverse().find((m) => m.staticData?.description);
-  if (!match?.staticData?.description) return null;
-  const desc = match.staticData.description;
-  const text = typeof desc === 'function' ? (desc(match.loaderData) as string) : desc;
-  return <p className="text-text-dim mb-3 truncate font-mono text-xs">{text}</p>;
-}
-
-function BreadcrumbTypewriter({
-  breadcrumbs,
-  section,
-  typewriterKey,
-}: {
-  breadcrumbs: Array<{ id: string; label: string; path: string }>;
-  section: string | null;
-  typewriterKey: number;
-}) {
-  const allCrumbs = React.useMemo(() => {
-    const result: Array<{ id: string; label: string; path: string; isSection?: boolean }> = [];
-    if (section) {
-      result.push({ id: '__section', label: section, path: '', isSection: true });
-    }
-    result.push(...breadcrumbs);
-    return result;
-  }, [section, breadcrumbs]);
-
-  const fullText = allCrumbs.map((item) => `/ ${item.label}`).join(' ');
-
-  const [count, setCount] = React.useState(0);
-
-  React.useEffect(() => {
-    setCount(0);
-  }, [fullText, typewriterKey]);
-
-  React.useEffect(() => {
-    if (count < fullText.length) {
-      const timer = setTimeout(() => setCount((c) => c + 1), 30);
-      return () => clearTimeout(timer);
-    }
-  }, [count, fullText.length]);
-
-  const segments: Array<{
-    start: number;
-    slashEnd: number;
-    labelStart: number;
-    labelEnd: number;
-    item: (typeof allCrumbs)[0];
-    isLast: boolean;
-  }> = [];
-  let pos = 0;
-  allCrumbs.forEach((item, index) => {
-    const isLast = index === allCrumbs.length - 1;
-    const segText = `/ ${item.label}`;
-    const start = pos;
-    const slashEnd = start + 1;
-    const labelStart = start + 2;
-    const labelEnd = start + segText.length;
-    segments.push({ start, slashEnd, labelStart, labelEnd, item, isLast });
-    pos = labelEnd + (isLast ? 0 : 1);
+  const crumbs = matches.flatMap((match) => {
+    const breadcrumb = match.staticData?.breadcrumb;
+    if (!breadcrumb) return [];
+    const value = typeof breadcrumb === 'function' ? breadcrumb(match.loaderData) : breadcrumb;
+    const items = typeof value === 'string' ? [{ label: value, path: match.pathname }] : value;
+    return items.map((item, index) => ({ id: `${match.id}:${index}`, ...item }));
   });
 
-  const cursor = (
-    <span
-      data-slot="crumb-cursor"
-      className="bg-accent relative top-[1px] left-[2px] inline-block h-[12px] w-[6px] shadow-[0_0_4px_var(--color-accent-glow)]"
-    />
-  );
+  const section = getSectionForPathname(sections, location.pathname)?.title ?? nonNavSectionLabel(location.pathname);
+  const sectionCrumb = section ? [{ id: '__section', label: section, muted: true }] : [];
 
-  if (allCrumbs.length === 0) return null;
-
-  return (
-    <div className="flex items-center overflow-hidden font-mono text-sm leading-tight font-bold">
-      {segments.map((seg) => {
-        const slashVisible = Math.max(0, Math.min(count - seg.start, 1));
-        const labelVisible = Math.max(0, Math.min(count - seg.labelStart, seg.item.label.length));
-        const labelHidden = seg.item.label.length - labelVisible;
-
-        const segRangeEnd = seg.isLast ? seg.labelEnd : seg.labelEnd + 1;
-        const cursorAfterSlash = count >= seg.start + 1 && count < seg.labelStart;
-        const cursorInLabel = count >= seg.labelStart && count <= segRangeEnd;
-
-        const isSection = seg.item.isSection;
-
-        return (
-          <React.Fragment key={seg.item.id}>
-            <span className="text-accent-glow mx-0.5">
-              {slashVisible > 0 ? '/' : <span className="invisible">/</span>}
-            </span>
-            {cursorAfterSlash && cursor}
-            {isSection ? (
-              <span className="text-muted-foreground">
-                {seg.item.label.slice(0, labelVisible)}
-                {cursorInLabel && cursor}
-                {labelHidden > 0 && (
-                  <span className="invisible" aria-hidden="true">
-                    {seg.item.label.slice(labelVisible)}
-                  </span>
-                )}
-              </span>
-            ) : !seg.isLast ? (
-              <Link to={seg.item.path as string} className="text-muted-foreground hover:text-foreground">
-                {seg.item.label.slice(0, labelVisible)}
-                {cursorInLabel && cursor}
-                {labelHidden > 0 && (
-                  <span className="invisible" aria-hidden="true">
-                    {seg.item.label.slice(labelVisible)}
-                  </span>
-                )}
-              </Link>
-            ) : (
-              <span className="text-accent-glow">
-                {seg.item.label.slice(0, labelVisible)}
-                {cursorInLabel && cursor}
-                {labelHidden > 0 && (
-                  <span className="invisible" aria-hidden="true">
-                    {seg.item.label.slice(labelVisible)}
-                  </span>
-                )}
-              </span>
-            )}
-          </React.Fragment>
-        );
-      })}
-    </div>
-  );
+  return <BreadcrumbTypewriter crumbs={[...sectionCrumb, ...crumbs]} />;
 }

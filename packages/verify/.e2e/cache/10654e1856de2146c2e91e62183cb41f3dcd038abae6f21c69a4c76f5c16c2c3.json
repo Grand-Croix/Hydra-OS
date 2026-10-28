@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-26T18:10:41.880Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "tap",
+        "summary": "tap button \"Can't scan? Enter key manually\"",
+        "target": {
+          "role": "button",
+          "name": "Can't scan? Enter key manually"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/two-factor.e2e.ts::two-factor%20rejects%20a%20wrong%20code%20and%20accepts%20a%20valid%20one",
+      "targetId": "web",
+      "instructionDigest": "3dddca2ee1399827edcfd5ef55bc924ed3a5d5593969e4d5159cf7e5192ca3a6",
+      "paramsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=0.970, confidence 0.950).",
+    "startPath": "/auth/setup-two-factor",
+    "endPath": "/auth/setup-two-factor",
+    "endAnchors": [
+      {
+        "role": "button",
+        "name": "Hide manual entry key"
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ○● ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ○● │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "button",
+        "name": "Can't scan? Enter key manually"
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ○○ ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ●● │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "endWaitMs": 10119,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "c840cb9706b31787443e64b2845fff62ae1833779ff79b190f7cb5ebb7a996d0",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

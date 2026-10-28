@@ -1,5 +1,4 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import { type DeviceInterfaceWithIps, DcimInterfaceTypeSchema, IpStatusSchema } from '@repo/api-client';
+import { type DcimInterface, DcimInterfaceTypeSchema } from '@repo/api-client';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,20 +13,21 @@ import { Badge } from '@repo/ui/components/badge';
 import { Button, buttonVariants } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Input } from '@repo/ui/components/input';
-import { Popover, PopoverContent, PopoverTrigger } from '@repo/ui/components/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { Switch } from '@repo/ui/components/switch';
-import { FormInput } from '@repo/ui/form/form-input';
-import { FormSelect } from '@repo/ui/form/form-select';
 import { cn } from '@repo/ui/utils';
 import { pickDataInterface, unwrapErrorMessage } from '@repo/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { z } from 'zod';
 
+import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import { CableCell, FarEndCell } from '~/components/connection-card';
+import { EmptyCell } from '~/components/empty-cell';
+import { AddIpPopover } from '~/components/interfaces/add-ip-form';
+import { SetPrimaryIpsDialog } from '~/components/interfaces/set-primary-ips-dialog';
+import { SummaryChip } from '~/components/summary-chips';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import {
@@ -42,12 +42,43 @@ import {
   validateEdits,
 } from './device-interfaces.utils';
 
-type InterfaceIp = DeviceInterfaceWithIps['ipAddresses'][number];
+type InterfaceIp = DcimInterface['ipAddresses'][number];
 
 const TYPE_OPTIONS = [
   { label: '—', value: NONE },
   ...DcimInterfaceTypeSchema.options.map((value) => ({ label: value, value })),
 ];
+
+const CONNECTION_COLUMNS = ['Cable', 'Far end', 'Tags'];
+const ETHERNET_RELATION_COLUMNS = ['LAG', 'Parent', 'Mode', ...CONNECTION_COLUMNS];
+
+/** Read-only relation cells after the editable ones; the bulk editor never changes them. */
+function RelationCells({ iface, isEthernet }: { iface: DcimInterface; isEthernet: boolean }) {
+  return (
+    <>
+      {isEthernet && (
+        <>
+          <td className="py-2 pr-4">
+            <SummaryChip kind="interface" summary={iface.lag} />
+          </td>
+          <td className="py-2 pr-4">
+            <SummaryChip kind="interface" summary={iface.parent} />
+          </td>
+          <td className="py-2 pr-4 text-xs">{iface.mode ?? <EmptyCell />}</td>
+        </>
+      )}
+      <td className="py-2 pr-4">
+        <CableCell connection={iface} />
+      </td>
+      <td className="py-2 pr-4">
+        <FarEndCell connection={iface} />
+      </td>
+      <td className="py-2 pr-4">
+        <TagChips tags={iface.tags} />
+      </td>
+    </>
+  );
+}
 
 function interfacesQueryKey(deviceId: string) {
   return ['device-interfaces', deviceId];
@@ -88,11 +119,9 @@ export function DeviceInterfaces({ deviceId, description, emptyDescription }: De
       </Card>
     );
   }
-  // default sort by interface name (natural order so eth2 precedes eth10)
-  const interfaces = [...data.body].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const interfaces = data.body;
 
-  const isInfiniBand = (i: DeviceInterfaceWithIps) =>
-    i.linkType === 'INFINIBAND' || (!!i.guid && i.linkType !== 'ETHERNET');
+  const isInfiniBand = (i: DcimInterface) => i.linkType === 'INFINIBAND' || (!!i.guid && i.linkType !== 'ETHERNET');
   const ethInterfaces = interfaces.filter((i) => !isInfiniBand(i));
   const ibInterfaces = interfaces.filter(isInfiniBand);
 
@@ -122,8 +151,8 @@ function InterfaceTable({
   emptyDescription,
 }: {
   variant: 'ethernet' | 'infiniband';
-  interfaces: DeviceInterfaceWithIps[];
-  allInterfaces: DeviceInterfaceWithIps[];
+  interfaces: DcimInterface[];
+  allInterfaces: DcimInterface[];
   deviceId: string;
   description?: string;
   emptyDescription?: string;
@@ -131,6 +160,7 @@ function InterfaceTable({
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canEdit = can('dcim', 'update');
+  const canSetPrimaryIps = can('device', 'update');
   const canAssignIp = can('ipam', 'create');
   const canUnassignIp = can('ipam', 'update');
   const pxe = pickDataInterface(allInterfaces);
@@ -228,7 +258,7 @@ function InterfaceTable({
     ? (description ?? `${interfaces.length} interface${interfaces.length !== 1 ? 's' : ''}`)
     : `${interfaces.length} port${interfaces.length !== 1 ? 's' : ''} — ${interfaces.filter((i) => i.enabled).length} active`;
 
-  const columnCount = 9;
+  const columnCount = isEthernet ? 9 + ETHERNET_RELATION_COLUMNS.length : 9 + CONNECTION_COLUMNS.length;
 
   return (
     <Card>
@@ -237,22 +267,27 @@ function InterfaceTable({
           <CardTitle>{title}</CardTitle>
           <CardDescription>{cardDescription}</CardDescription>
         </div>
-        {canEdit &&
-          (editing ? (
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={cancel} disabled={isBusy}>
-                Cancel
+        <div className="flex gap-2">
+          {!editing && isEthernet && canSetPrimaryIps && (
+            <SetPrimaryIpsDialog deviceId={deviceId} interfaces={allInterfaces} />
+          )}
+          {canEdit &&
+            (editing ? (
+              <>
+                <Button variant="outline" size="sm" onClick={cancel} disabled={isBusy}>
+                  Cancel
+                </Button>
+                <Button size="sm" onClick={save} disabled={isBusy || validation.hasErrors}>
+                  {isBusy ? 'Saving...' : 'Save'}
+                </Button>
+              </>
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => start()}>
+                <Pencil className="size-3" />
+                &nbsp;Edit
               </Button>
-              <Button size="sm" onClick={save} disabled={isBusy || validation.hasErrors}>
-                {isBusy ? 'Saving...' : 'Save'}
-              </Button>
-            </div>
-          ) : (
-            <Button variant="outline" size="sm" onClick={() => start()}>
-              <Pencil className="size-3" />
-              &nbsp;Edit
-            </Button>
-          ))}
+            ))}
+        </div>
       </CardHeader>
       {bulkError && (
         <div className="px-6 pb-2">
@@ -274,7 +309,12 @@ function InterfaceTable({
                     <th className="pr-4 pb-2 font-medium">IPs</th>
                     <th className="pr-4 pb-2 font-medium">Status</th>
                     <th className="pr-4 pb-2 font-medium">Connected</th>
-                    <th className="pb-2 font-medium">LLDP Neighbor</th>
+                    <th className="pr-4 pb-2 font-medium">LLDP Neighbor</th>
+                    {ETHERNET_RELATION_COLUMNS.map((label) => (
+                      <th key={label} className="pr-4 pb-2 font-medium">
+                        {label}
+                      </th>
+                    ))}
                   </>
                 ) : (
                   <>
@@ -286,7 +326,12 @@ function InterfaceTable({
                     <th className="pr-4 pb-2 font-medium">IPs</th>
                     <th className="pr-4 pb-2 font-medium">State</th>
                     <th className="pr-4 pb-2 font-medium">Status</th>
-                    <th className="pb-2 font-medium">Connected</th>
+                    <th className="pr-4 pb-2 font-medium">Connected</th>
+                    {CONNECTION_COLUMNS.map((label) => (
+                      <th key={label} className="pr-4 pb-2 font-medium">
+                        {label}
+                      </th>
+                    ))}
                   </>
                 )}
                 {editing && <th className="pb-2" />}
@@ -435,7 +480,7 @@ function InterfaceTable({
                     </td>
 
                     {isEthernet && (
-                      <td className="py-2">
+                      <td className="py-2 pr-4">
                         {iface.lldpNeighborName ? (
                           <span className="text-xs">
                             {iface.lldpNeighborName}
@@ -448,6 +493,8 @@ function InterfaceTable({
                         )}
                       </td>
                     )}
+
+                    <RelationCells iface={iface} isEthernet={isEthernet} />
 
                     {editing && (
                       <td className="py-2">
@@ -545,7 +592,13 @@ function InterfaceTable({
                         />
                       </td>
 
-                      {isEthernet && <td className="py-2">{dash}</td>}
+                      {isEthernet && <td className="py-2 pr-4">{dash}</td>}
+
+                      {(isEthernet ? ETHERNET_RELATION_COLUMNS : CONNECTION_COLUMNS).map((label) => (
+                        <td key={label} className="py-2 pr-4">
+                          {dash}
+                        </td>
+                      ))}
 
                       <td className="py-2">
                         <button
@@ -648,14 +701,13 @@ function IpCell({
   canAssign,
   canUnassign,
 }: {
-  iface: DeviceInterfaceWithIps;
+  iface: DcimInterface;
   editing: boolean;
   deviceId: string;
   canAssign: boolean;
   canUnassign: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [addOpen, setAddOpen] = useState(false);
   const [unassignError, setUnassignError] = useState<string | null>(null);
   const unassignMutation = tsr.updateIpAddress.useMutation();
 
@@ -729,114 +781,17 @@ function IpCell({
         </AlertDialogContent>
       </AlertDialog>
       {editing && canAssign && (
-        <Popover open={addOpen} onOpenChange={setAddOpen}>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className="h-6 px-2">
-              <Plus className="size-3" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-72">
-            <p className="text-muted-foreground mb-2 text-xs">
-              IP assignments apply immediately — they are not part of Save/Cancel.
-            </p>
-            <AddIpForm interfaceId={iface.id} deviceId={deviceId} onSuccess={() => setAddOpen(false)} />
-          </PopoverContent>
-        </Popover>
+        <AddIpPopover
+          interfaceId={iface.id}
+          note="IP assignments apply immediately — they are not part of Save/Cancel."
+          onAssigned={() => queryClient.invalidateQueries({ queryKey: interfacesQueryKey(deviceId) })}
+        >
+          <Button type="button" variant="outline" size="sm" className="h-6 px-2" aria-label={`Add IP to ${iface.name}`}>
+            <Plus className="size-3" />
+          </Button>
+        </AddIpPopover>
       )}
       {unassignError && <span className="text-destructive w-full text-xs">{unassignError}</span>}
     </div>
-  );
-}
-
-const addIpSchema = z.object({
-  address: z
-    .string()
-    .trim()
-    .min(1, 'Address is required')
-    // Accept a bare IP (v4/v6) or CIDR notation; the column is Postgres inet.
-    .refine(
-      (v) => z.string().ip().or(z.string().cidr()).safeParse(v).success,
-      'Enter a valid IP or CIDR (e.g. 10.0.0.5 or 10.0.0.5/24)',
-    ),
-  status: IpStatusSchema,
-  vrfId: z.string(),
-});
-type AddIpFormData = z.infer<typeof addIpSchema>;
-
-function AddIpForm({
-  interfaceId,
-  deviceId,
-  onSuccess,
-}: {
-  interfaceId: string;
-  deviceId: string;
-  onSuccess: () => void;
-}) {
-  const queryClient = useQueryClient();
-
-  const { data: vrfsData } = tsr.listVrfs.useQuery({
-    queryKey: ['vrfs', 'ip-assign'],
-    queryData: { query: {} },
-  });
-
-  const createMutation = tsr.createIpAddress.useMutation();
-
-  const vrfList = vrfsData?.status === 200 ? vrfsData.body : [];
-  const vrfOptions = [{ label: 'None', value: NONE }, ...vrfList.map((v) => ({ label: v.name, value: v.id }))];
-
-  const { control, handleSubmit, reset, setValue } = useForm<AddIpFormData>({
-    resolver: zodResolver(addIpSchema),
-    defaultValues: { address: '', status: 'ACTIVE', vrfId: NONE },
-  });
-
-  // when the org has exactly one VRF, preselect it instead of "None"
-  const soleVrfId = vrfList.length === 1 ? vrfList[0].id : null;
-  useEffect(() => {
-    if (soleVrfId) setValue('vrfId', soleVrfId);
-  }, [soleVrfId, setValue]);
-
-  const [submitError, setSubmitError] = useState<string | null>(null);
-
-  const onSubmit = async (form: AddIpFormData) => {
-    setSubmitError(null);
-    let result;
-    try {
-      result = await createMutation.mutateAsync({
-        body: {
-          address: form.address,
-          status: form.status,
-          vrfId: form.vrfId === NONE ? undefined : form.vrfId,
-          interfaceId,
-        },
-      });
-    } catch (error) {
-      setSubmitError(unwrapErrorMessage(error, 'Failed to assign IP address'));
-      return;
-    }
-    // ts-rest resolves contract error statuses instead of throwing, so a non-201 is a failed create.
-    if (result.status !== 201) {
-      setSubmitError(unwrapErrorMessage(result, 'Failed to assign IP address'));
-      return;
-    }
-    await queryClient.invalidateQueries({ queryKey: interfacesQueryKey(deviceId) });
-    reset({ address: '', status: 'ACTIVE', vrfId: soleVrfId ?? NONE });
-    onSuccess();
-  };
-
-  return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-3">
-      {submitError && <p className="text-destructive text-sm">{submitError}</p>}
-      <FormInput control={control} name="address" label="Address (CIDR)" placeholder="10.0.0.5/24" />
-      <FormSelect
-        control={control}
-        name="status"
-        label="Status"
-        options={IpStatusSchema.options.map((s) => ({ label: s, value: s }))}
-      />
-      <FormSelect control={control} name="vrfId" label="VRF" options={vrfOptions} />
-      <Button type="submit" size="sm" disabled={createMutation.isPending}>
-        {createMutation.isPending ? 'Assigning...' : 'Assign IP'}
-      </Button>
-    </form>
   );
 }

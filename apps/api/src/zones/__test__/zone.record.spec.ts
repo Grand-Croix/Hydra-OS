@@ -11,6 +11,8 @@ describe('ZoneRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
+    groupBy: vi.fn(),
   };
 
   const orgId = 'org-1';
@@ -47,6 +49,75 @@ describe('ZoneRecord', () => {
           orderBy: { name: 'asc' },
         }),
       );
+    });
+
+    it('pushes region and colocation filters into the where and counts live devices and racks', async () => {
+      mockDelegate.findMany.mockResolvedValue([{ ...fullZone, _count: { contacts: 1, devices: 3, racks: 2 } }]);
+      const [zone] = await ZoneRecord.findAllActive({ regionId: 'r-1', colocationId: 'c-1' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { deletedAt: null, regionId: 'r-1', colocationId: 'c-1', organizationId: orgId },
+          include: expect.objectContaining({
+            _count: { select: { contacts: { where: { deletedAt: null } }, devices: { where: { deletedAt: null } }, racks: true } },
+          }),
+        }),
+      );
+      expect(zone.toListItem()).toMatchObject({ deviceCount: 3, rackCount: 2 });
+    });
+  });
+
+  describe('countByRegionIds / countByColocationIds', () => {
+    it('groups tenant-scoped live zones by the parent id and skips the lookup for no ids', async () => {
+      mockDelegate.groupBy.mockResolvedValue([
+        { regionId: 'r-1', _count: { _all: 4 } },
+        { regionId: null, _count: { _all: 9 } },
+      ]);
+
+      const counts = await ZoneRecord.countByRegionIds(['r-1', 'r-2']);
+
+      expect(mockDelegate.groupBy).toHaveBeenCalledWith({
+        by: ['regionId'],
+        where: { regionId: { in: ['r-1', 'r-2'] }, deletedAt: null, organizationId: orgId },
+        _count: { _all: true },
+      });
+      expect([...counts]).toEqual([['r-1', 4]]);
+
+      mockDelegate.groupBy.mockClear();
+      expect(await ZoneRecord.countByColocationIds([])).toEqual(new Map());
+      expect(mockDelegate.groupBy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('listPaginatedInColocation', () => {
+    it('pins the org and colocation, sorts by name then id and maps the counts', async () => {
+      mockDelegate.findMany.mockResolvedValue([
+        { id: 'zone-1', name: 'phx-az1', createdAt: fullZone.createdAt, _count: { devices: 5, racks: 1 } },
+      ]);
+      mockDelegate.count.mockResolvedValue(1);
+
+      const page = await ZoneRecord.listPaginatedInColocation('c-1', { page: 1 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { colocationId: 'c-1', deletedAt: null, organizationId: orgId },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        }),
+      );
+      expect(page.data).toEqual([
+        { id: 'zone-1', name: 'phx-az1', deviceCount: 5, rackCount: 1, createdAt: fullZone.createdAt },
+      ]);
+    });
+  });
+
+  describe('setColocation', () => {
+    it('requires zone:update', () => {
+      ActiveRecordRegistry.configureForTest({ zone: mockDelegate }, () => ({
+        organizationId: orgId,
+        permissions: new Set(['zone:read']),
+      }));
+
+      expect(() => ZoneRecord.fromRow(fullZone).setColocation('c-1')).toThrow(ForbiddenException);
     });
   });
 

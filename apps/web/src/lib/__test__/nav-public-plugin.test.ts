@@ -1,15 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { followInternalNavClick, getVisibleLeaves, mergeNavSections, type NavSection } from '../nav';
+import { getVisibleLeaves, type NavFlatSection } from '@repo/ui/lib/nav';
+import { followInternalNavClick, mergeNavSections } from '../nav';
 
 const Icon = () => null;
 
 describe('mergeNavSections', () => {
   it('appends plugin leaves onto a host section with the same title', () => {
-    const host: NavSection[] = [
-      { title: 'Rentals', icon: Icon, items: [{ title: 'Servers Available', url: '/inventory/categories', icon: Icon }] },
+    const host: NavFlatSection[] = [
+      {
+        title: 'Rentals',
+        icon: Icon,
+        items: [{ title: 'Servers Available', url: '/inventory/categories', icon: Icon }],
+      },
     ];
-    const plugin: NavSection[] = [
+    const plugin: NavFlatSection[] = [
       { title: 'Rentals', icon: Icon, items: [{ title: 'Plugin Listings', url: '/ext/example/listings', icon: Icon }] },
     ];
     const merged = mergeNavSections(host, plugin);
@@ -18,8 +23,10 @@ describe('mergeNavSections', () => {
   });
 
   it('keeps an unmatched plugin section instead of dropping it', () => {
-    const host: NavSection[] = [{ title: 'Rentals', icon: Icon, items: [] }];
-    const plugin: NavSection[] = [{ title: 'Plugins', icon: Icon, items: [{ title: 'Thing', url: '/plugins/thing', icon: Icon }] }];
+    const host: NavFlatSection[] = [{ title: 'Rentals', icon: Icon, items: [] }];
+    const plugin: NavFlatSection[] = [
+      { title: 'Plugins', icon: Icon, items: [{ title: 'Thing', url: '/plugins/thing', icon: Icon }] },
+    ];
     expect(mergeNavSections(host, plugin).map((section) => section.title)).toEqual(['Rentals', 'Plugins']);
   });
 });
@@ -46,7 +53,7 @@ describe('followInternalNavClick', () => {
 
 describe('getVisibleLeaves', () => {
   it('stamps each leaf with its section title', () => {
-    const sections: NavSection[] = [
+    const sections: NavFlatSection[] = [
       { title: 'Rentals', icon: Icon, items: [{ title: 'Servers', url: '/servers', icon: Icon }] },
       { title: 'Account', icon: Icon, items: [{ title: 'Settings', url: '/settings', icon: Icon }] },
     ];
@@ -61,7 +68,7 @@ describe('getVisibleLeaves', () => {
   });
 
   it('skips sections with no items', () => {
-    const sections: NavSection[] = [{ title: 'Empty', icon: Icon, items: [] }];
+    const sections: NavFlatSection[] = [{ title: 'Empty', icon: Icon, items: [] }];
     expect(getVisibleLeaves(sections)).toEqual([]);
   });
 });

@@ -1,4 +1,3 @@
-
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { clearSagaRegistry, listSagaDefs, registerSagaDef, SagaRegistryService } from '../saga-registry';
@@ -12,11 +11,11 @@ describe('saga-registry single-path contract', () => {
     clearSagaRegistry();
   });
 
-  it('registers all 16 builtin saga defs exactly once', () => {
+  it('registers all 17 builtin saga defs exactly once', () => {
     for (const saga of BUILTIN_SAGAS) {
       registerSagaDef(saga);
     }
-    expect(listSagaDefs()).toHaveLength(16);
+    expect(listSagaDefs()).toHaveLength(17);
     const names = listSagaDefs()
       .map((s) => s.name)
       .sort();
@@ -29,11 +28,11 @@ describe('saga-registry single-path contract', () => {
     expect(() => registerSagaDef(POWER_ON_SAGA)).toThrow(`Saga '${POWER_ON_SAGA.name}' is already registered`);
   });
 
-  it('full registry is reusable across containers — clear, then re-register all 16 with no throw', () => {
+  it('full registry is reusable across containers — clear, then re-register all 17 with no throw', () => {
     for (const saga of BUILTIN_SAGAS) {
       registerSagaDef(saga);
     }
-    expect(listSagaDefs()).toHaveLength(16);
+    expect(listSagaDefs()).toHaveLength(17);
 
     clearSagaRegistry();
     expect(listSagaDefs()).toHaveLength(0);
@@ -43,7 +42,7 @@ describe('saga-registry single-path contract', () => {
         registerSagaDef(saga);
       }
     }).not.toThrow();
-    expect(listSagaDefs()).toHaveLength(16);
+    expect(listSagaDefs()).toHaveLength(17);
   });
 });
 

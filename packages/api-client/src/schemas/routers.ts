@@ -1,6 +1,8 @@
 import { RouterPowerStatus } from '@repo/database/enums';
 import { z } from 'zod';
+import { ASN_MAX, ASN_MIN, ASN_RANGE_MESSAGE } from './asn';
 import { BooleanQueryParamSchema } from './common';
+import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
 
@@ -11,14 +13,10 @@ export const RouterSchema = z.object({
   deviceId: z.string().uuid().describe('Device UUID — the identifier for the Router-role device.'),
   name: z.string().describe('Device hostname.'),
   nickname: z.string().nullable().describe('Operator-supplied display nickname.'),
-  status: z.string().describe('Coarse device lifecycle status (e.g. ACTIVE, MAINTENANCE).'),
   powerStatus: RouterPowerStatusSchema.nullable().describe('Observed power state; null when never reported.'),
   routerType: z.string().nullable().describe('Router type: edge, core, border, or internal.'),
   bgpAsn: z.number().int().nullable().describe('BGP autonomous system number this router announces from.'),
-  zoneId: z.string().uuid().nullable().describe('Zone (data center) UUID the router sits in.'),
-  zoneName: z.string().nullable().describe('Zone (data center) display name.'),
-  supplierId: z.string().uuid().nullable().describe('Owning supplier organization UUID (tenant scope).'),
-  supplierName: z.string().nullable().describe('Owning supplier organization name.'),
+  ...DeviceCoreSchema.shape,
   deletedAt: z.coerce
     .date()
     .nullable()
@@ -30,21 +28,21 @@ export type Router = z.infer<typeof RouterSchema>;
 
 export const UpdateRouterRequestSchema = z.object({
   nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
+  description: DeviceDescriptionUpdateSchema,
   routerType: z.string().trim().min(1).nullable().optional().describe('Router type: edge, core, border, or internal.'),
   bgpAsn: z
     .number()
     .int()
-    .min(1)
-    .max(2147483647)
+    .min(ASN_MIN, ASN_RANGE_MESSAGE)
+    .max(ASN_MAX, ASN_RANGE_MESSAGE)
     .nullable()
     .optional()
-    .describe('BGP autonomous system number this router announces from.'),
+    .describe(`BGP autonomous system number this router announces from (${ASN_MIN}-${ASN_MAX}, RFC 6793).`),
   powerStatus: RouterPowerStatusSchema.nullable().optional().describe('Observed power state.'),
 });
 export type UpdateRouterRequest = z.infer<typeof UpdateRouterRequestSchema>;
 
-export const RoutersQuerySchema = PaginationQuerySchema.extend({
-  zoneId: z.string().uuid().optional().describe('Filter by zone (data center) UUID.'),
+export const RoutersQuerySchema = PaginationQuerySchema.merge(DeviceListFiltersSchema).extend({
   decommissioned: BooleanQueryParamSchema.optional().describe(
     'When true, list decommissioned (soft-deleted) routers instead.',
   ),

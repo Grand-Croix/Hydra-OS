@@ -13,3 +13,11 @@ declare module '*.css' {
   const content: string;
   export default content;
 }
+
+// The verify-email address arrives in router history state, not the URL, so it never lands in browser
+// history, access logs, or the Referer header. Reachable from signup and login-recovery navigations only.
+declare module '@tanstack/history' {
+  interface HistoryState {
+    email?: string;
+  }
+}

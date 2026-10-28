@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { DiscoveryFlavor } from '@repo/utils';
 import { bridgeInstanceVersion } from '../../common/redis/redis-keys.js';
 import { getDiscoverySyncRecord, resetDiscoverySyncRecordForTests } from '../../composition/discovery-sync-holder.js';
-import type { DiscoveryFlavor } from '../../download/discovery.config.js';
 import { resetDiscoveryFileConfig } from '../../download/discovery.config.js';
 import { resetLeaderConfigForTests } from '../../leader-election/leader-election.config.js';
 import type { FetchLike } from '../brokkr-live-https-sync.service.js';
@@ -21,6 +22,12 @@ import {
 import type { SyncVersionCache } from '../discovery-sync.js';
 import { discoverySyncVersionKey, resetDiscoverySyncQueueForTests, syncDiscoveryImages } from '../discovery-sync.js';
 import { resetPersistentStorageConfig, resetStorageConfig, resetSyncConfig } from '../sync.config.js';
+import { logError, logInfo } from '../sync.logger.js';
+
+vi.mock('../sync.logger.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../sync.logger.js')>();
+  return { ...actual, logError: vi.fn(actual.logError), logInfo: vi.fn(actual.logInfo) };
+});
 
 function sha256Hex(data: string): string {
   return createHash('sha256').update(data, 'utf8').digest('hex');
@@ -65,13 +72,51 @@ describe('pure sync helpers', () => {
     expect(classifyDownloadVerification(10, 'aa', 0, '')).toBe('ok');
   });
 
-  it('decideCacheAction requires manifest sha, matching cache, and an existing file to skip', () => {
-    expect(decideCacheAction(null, { sha256sum: 'x' }, true)).toBe('download');
-    expect(decideCacheAction({}, { sha256sum: 'x' }, true)).toBe('download');
-    expect(decideCacheAction({ sha256sum: 'x' }, null, true)).toBe('download');
-    expect(decideCacheAction({ sha256sum: 'x' }, { sha256sum: 'y' }, true)).toBe('download');
-    expect(decideCacheAction({ sha256sum: 'x' }, { sha256sum: 'x' }, false)).toBe('download');
-    expect(decideCacheAction({ sha256sum: 'x' }, { sha256sum: 'x' }, true)).toBe('skip');
+  describe('decideCacheAction', () => {
+    const disk = { size: 10, mtimeMs: 1000 };
+    const cached = { sha256sum: 'x', mtime_ms: 1000 };
+
+    it('downloads when there is no trustworthy manifest sha, a different recorded sha, or no file', () => {
+      expect(decideCacheAction({ size: 10 }, cached, disk, false)).toBe('download');
+      expect(decideCacheAction({ sha256sum: 'x', size: 10 }, null, disk, false)).toBe('download');
+      expect(decideCacheAction({ sha256sum: 'x', size: 10 }, { ...cached, sha256sum: 'y' }, disk, false)).toBe(
+        'download',
+      );
+      expect(decideCacheAction({ sha256sum: 'x', size: 10 }, cached, null, false)).toBe('download');
+    });
+
+    it('downloads without judging the cached file when the manifest size is not numeric', () => {
+      for (const size of ['abc', '10', {}, [], null]) {
+        expect(decideCacheAction({ sha256sum: 'x', size }, cached, disk, false)).toBe('download');
+      }
+    });
+
+    it('marks the cache stale when metadata claims the manifest sha but the on-disk size disagrees', () => {
+      expect(decideCacheAction({ sha256sum: 'x', size: 11 }, cached, disk, false)).toBe('stale');
+      expect(decideCacheAction({ sha256sum: 'x', size: 11 }, cached, disk, true)).toBe('stale');
+    });
+
+    it('verifies by hash when asked to, or when the recorded mtime is missing or drifted', () => {
+      expect(decideCacheAction({ sha256sum: 'x', size: 10 }, cached, disk, true)).toBe('verify');
+      expect(decideCacheAction({ sha256sum: 'x', size: 10 }, { sha256sum: 'x' }, disk, false)).toBe('verify');
+      expect(decideCacheAction({ sha256sum: 'x', size: 10 }, cached, { size: 10, mtimeMs: 2000 }, false)).toBe(
+        'verify',
+      );
+    });
+
+    it('skips only when sha, on-disk size and recorded mtime all agree', () => {
+      expect(decideCacheAction({ sha256sum: 'x', size: 10 }, cached, disk, false)).toBe('skip');
+    });
+
+    it('treats an absent or zero manifest size as unchecked', () => {
+      expect(decideCacheAction({ sha256sum: 'x' }, cached, disk, false)).toBe('skip');
+      expect(decideCacheAction({ sha256sum: 'x', size: 0 }, cached, disk, false)).toBe('skip');
+    });
+
+    it('coerces boolean sizes the same way download verification does', () => {
+      expect(decideCacheAction({ sha256sum: 'x', size: false }, cached, disk, false)).toBe('skip');
+      expect(decideCacheAction({ sha256sum: 'x', size: true }, cached, disk, false)).toBe('stale');
+    });
   });
 });
 
@@ -568,6 +613,245 @@ describe('BrokkrLiveHTTPSSyncService', () => {
 
     expect(await readFile(join(legacyDir, 'stale'), 'utf-8')).toBe('x');
   });
+
+  describe('on-disk cache verification', () => {
+    const GOOD = 'good-bytes';
+    const archDir = (): string => join(baseDir, 'brokkr-live', 'full', 'amd64');
+    const dest = (): string => join(archDir(), 'vmlinuz');
+    const metadataPath = (): string => join(archDir(), '.cache_metadata.json');
+    const manifest = { files: [{ name: 'vmlinuz', size: GOOD.length, sha256sum: sha256Hex(GOOD) }] };
+
+    beforeEach(() => {
+      process.env.DISCOVERY_ARCHITECTURES = 'amd64';
+      resetDiscoveryFileConfig();
+      vi.mocked(logError).mockClear();
+      vi.mocked(logInfo).mockClear();
+    });
+
+    async function seed(diskContent: string, entry: Record<string, unknown>): Promise<void> {
+      await mkdir(archDir(), { recursive: true });
+      await writeFile(dest(), diskContent);
+      await writeFile(metadataPath(), JSON.stringify({ vmlinuz: { filename: 'vmlinuz', ...entry } }));
+    }
+
+    async function readMetadata(): Promise<Record<string, Record<string, unknown>>> {
+      return JSON.parse(await readFile(metadataPath(), 'utf-8'));
+    }
+
+    function errorLinesNaming(name: string): string[] {
+      return vi
+        .mocked(logError)
+        .mock.calls.map(([message]) => message)
+        .filter((message) => message.includes(name));
+    }
+
+    function infoLinesNaming(name: string): string[] {
+      return vi
+        .mocked(logInfo)
+        .mock.calls.map(([message]) => message)
+        .filter((message) => message.includes(name));
+    }
+
+    function countingFetch(
+      body: () => string,
+      onFetch: () => void = () => {},
+    ): { fetchFn: FetchLike; count: () => number } {
+      let downloads = 0;
+      const fetchFn = makeFetch({
+        '/amd64/manifest.json': () => new Response(JSON.stringify(manifest), { status: 200 }),
+        '/amd64/vmlinuz': () => {
+          downloads += 1;
+          onFetch();
+          return new Response(body(), { status: 200 });
+        },
+      });
+      return { fetchFn, count: () => downloads };
+    }
+
+    it('deletes and re-downloads a cached file whose bytes no longer match even though metadata claims the manifest sha', async () => {
+      await seed('stale', { sha256sum: sha256Hex(GOOD), size: GOOD.length });
+      const staleStat = await stat(dest());
+      await writeFile(
+        metadataPath(),
+        JSON.stringify({
+          vmlinuz: { filename: 'vmlinuz', sha256sum: sha256Hex(GOOD), size: GOOD.length, mtime_ms: staleStat.mtimeMs },
+        }),
+      );
+      const { fetchFn, count } = countingFetch(() => GOOD);
+
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+
+      expect(count()).toBe(1);
+      expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
+      expect(errorLinesNaming('vmlinuz')).toHaveLength(1);
+      const entry = (await readMetadata()).vmlinuz;
+      expect(entry?.size).toBe(GOOD.length);
+      expect(entry?.mtime_ms).toBe((await stat(dest())).mtimeMs);
+    });
+
+    it('hashes and replaces same-size stale bytes when the on-disk mtime drifted from the recorded one', async () => {
+      const sameLength = 'evil-bytes';
+      await seed(sameLength, { sha256sum: sha256Hex(GOOD), size: GOOD.length });
+      const drifted = (await stat(dest())).mtimeMs - 5000;
+      await writeFile(
+        metadataPath(),
+        JSON.stringify({ vmlinuz: { sha256sum: sha256Hex(GOOD), size: GOOD.length, mtime_ms: drifted } }),
+      );
+      const { fetchFn, count } = countingFetch(() => GOOD);
+
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+
+      expect(count()).toBe(1);
+      expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
+      expect(errorLinesNaming('vmlinuz')).toHaveLength(1);
+    });
+
+    it('only catches same-size same-mtime corruption when the caller asks for an on-disk verify', async () => {
+      await seed('evil-bytes', {});
+      const fixed = new Date('2026-01-01T00:00:00Z');
+      await utimes(dest(), fixed, fixed);
+      const recorded = (await stat(dest())).mtimeMs;
+      await writeFile(
+        metadataPath(),
+        JSON.stringify({ vmlinuz: { sha256sum: sha256Hex(GOOD), size: GOOD.length, mtime_ms: recorded } }),
+      );
+      const { fetchFn, count } = countingFetch(() => GOOD);
+
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      expect(count()).toBe(0);
+      expect(await readFile(dest(), 'utf-8')).toBe('evil-bytes');
+
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full', { verifyOnDisk: true });
+      expect(count()).toBe(1);
+      expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
+      expect(errorLinesNaming('vmlinuz')).toHaveLength(1);
+    });
+
+    it('serves nothing rather than stale bytes while the replacement downloads', async () => {
+      await seed('stale', { sha256sum: sha256Hex(GOOD), size: GOOD.length, mtime_ms: 0 });
+      let destExistedDuringFetch: boolean | null = null;
+      let metadataKeysDuringFetch: string[] | null = null;
+      const { fetchFn } = countingFetch(
+        () => GOOD,
+        () => {
+          destExistedDuringFetch = existsSync(dest());
+          const persisted: Record<string, unknown> = JSON.parse(readFileSync(metadataPath(), 'utf-8'));
+          metadataKeysDuringFetch = Object.keys(persisted);
+        },
+      );
+
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+
+      expect(destExistedDuringFetch).toBe(false);
+      expect(metadataKeysDuringFetch).toEqual([]);
+    });
+
+    it('leaves a contradicted file absent when its re-download fails so the next sync fetches it fresh', async () => {
+      await seed('stale', { sha256sum: sha256Hex(GOOD), size: GOOD.length, mtime_ms: 0 });
+      let body = 'evil-bytes';
+      const { fetchFn, count } = countingFetch(() => body);
+
+      await expect(new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toBeInstanceOf(
+        HTTPSSyncError,
+      );
+      expect(existsSync(dest())).toBe(false);
+      expect((await readMetadata()).vmlinuz).toBeUndefined();
+
+      body = GOOD;
+      vi.mocked(logError).mockClear();
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+
+      expect(count()).toBe(2);
+      expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
+      expect(errorLinesNaming('vmlinuz')).toEqual([]);
+    });
+
+    it('keeps serving the previous version until the new one is renamed in on a normal version change', async () => {
+      await seed('old-version', { sha256sum: sha256Hex('old-version'), size: 'old-version'.length });
+      let destExistedDuringFetch: boolean | null = null;
+      const { fetchFn, count } = countingFetch(
+        () => GOOD,
+        () => {
+          destExistedDuringFetch = existsSync(dest());
+        },
+      );
+
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+
+      expect(count()).toBe(1);
+      expect(destExistedDuringFetch).toBe(true);
+      expect(errorLinesNaming('vmlinuz')).toEqual([]);
+    });
+
+    it('fails the sync loudly on a non-numeric manifest size without deleting the cached file', async () => {
+      await seed(GOOD, { sha256sum: sha256Hex(GOOD), size: GOOD.length });
+      const fetchFn = makeFetch({
+        '/amd64/manifest.json': () =>
+          new Response(JSON.stringify({ files: [{ name: 'vmlinuz', size: 'abc', sha256sum: sha256Hex(GOOD) }] }), {
+            status: 200,
+          }),
+        '/amd64/vmlinuz': () => new Response(GOOD, { status: 200 }),
+      });
+
+      await expect(new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toThrow(
+        'expected_size must be a number',
+      );
+      expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
+    });
+
+    it('hashes a legacy entry without mtime once, then trusts size and mtime on later hub-triggered syncs', async () => {
+      await seed(GOOD, { sha256sum: sha256Hex(GOOD) });
+      const { fetchFn, count } = countingFetch(() => GOOD);
+
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+
+      expect(count()).toBe(0);
+      const entry = (await readMetadata()).vmlinuz;
+      expect(entry?.size).toBe(GOOD.length);
+      expect(entry?.mtime_ms).toBe((await stat(dest())).mtimeMs);
+      expect(infoLinesNaming('sha256 verified on disk')).toHaveLength(1);
+
+      vi.mocked(logInfo).mockClear();
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+
+      expect(count()).toBe(0);
+      expect(infoLinesNaming('size+mtime match')).toHaveLength(1);
+      expect(infoLinesNaming('sha256 verified on disk')).toEqual([]);
+    });
+
+    it('persists metadata for each finished file so a later failure cannot orphan it', async () => {
+      const aContent = 'a-content';
+      const bContent = 'b-content';
+      const twoFiles = {
+        files: [
+          { name: 'a', size: aContent.length, sha256sum: sha256Hex(aContent) },
+          { name: 'b', size: bContent.length, sha256sum: sha256Hex(bContent) },
+        ],
+      };
+      const fetchFn = makeFetch({
+        '/amd64/manifest.json': () => new Response(JSON.stringify(twoFiles), { status: 200 }),
+        '/amd64/a': () => new Response(aContent, { status: 200 }),
+        '/amd64/b': () => new Response('b-corrupt', { status: 200 }),
+      });
+
+      await expect(new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toBeInstanceOf(
+        HTTPSSyncError,
+      );
+
+      const entry = (await readMetadata()).a;
+      expect(entry?.sha256sum).toBe(sha256Hex(aContent));
+      expect(entry?.mtime_ms).toBe((await stat(join(archDir(), 'a'))).mtimeMs);
+    });
+
+    it('writes metadata atomically, leaving no temp file and valid json', async () => {
+      const { fetchFn } = countingFetch(() => GOOD);
+
+      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+
+      expect(await readdir(archDir())).not.toContain('.cache_metadata.json.tmp');
+      expect((await readMetadata()).vmlinuz?.sha256sum).toBe(sha256Hex(GOOD));
+    });
+  });
 });
 
 describe('syncDiscoveryImages orchestration', () => {
@@ -654,6 +938,15 @@ describe('syncDiscoveryImages orchestration', () => {
 
     expect(syncService.syncDiscoveryImages).toHaveBeenCalledWith('full');
     expect(cache.store.get(VERSION_REDIS_KEY)).toBe('9.9.9');
+  });
+
+  it('asks the sync service for an on-disk verify when the caller requests one', async () => {
+    const cache = new FakeVersionCache();
+    const syncService = { syncDiscoveryImages: vi.fn(async () => 1) };
+
+    await syncDiscoveryImages(cache, 'j', { verifyOnDisk: true, syncService });
+
+    expect(syncService.syncDiscoveryImages).toHaveBeenCalledWith('full', { verifyOnDisk: true });
   });
 
   it('skips a flavor whose version is cached and syncs the one that is not', async () => {

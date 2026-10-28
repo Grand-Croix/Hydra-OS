@@ -2,12 +2,14 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { signUp, useSession } from '@repo/auth/client';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { FormInput } from '@repo/ui/form/form-input';
+import { FormPasswordInput } from '@repo/ui/form/form-password-input';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { useMutation } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
+import { toast } from 'sonner';
 import { z } from 'zod';
 
 import { BRAND_NAME } from '~/lib/branding';
@@ -17,7 +19,7 @@ const signupSchema = z.object({
   firstName: z.string().min(1, 'First Name is required'),
   lastName: z.string().min(1, 'Last Name is required'),
   email: z.string().min(1, 'Email is required').email('Invalid email address'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: z.string().min(12, 'Password must be at least 12 characters'),
 });
 
 type SignupFormData = z.infer<typeof signupSchema>;
@@ -31,7 +33,7 @@ export const Route = createFileRoute('/auth/signup')({
   validateSearch: searchSchema,
 });
 
-function SignupPage() {
+export function SignupPage() {
   const navigate = useNavigate();
   const { refetch: refetchSession } = useSession();
   const { redirect } = useSearch({ from: '/auth/signup' });
@@ -61,30 +63,39 @@ function SignupPage() {
         throw new Error(response.error.message || 'Failed to create account');
       }
 
-      // Generic message to avoid leaking account existence.
-      if (!response.data?.token) {
-        throw new Error('Failed to create account');
-      }
-
-      return response.data;
+      // A session token only comes back when email verification is relaxed (local/e2e bypass);
+      // strict mode returns no token and must go verify the emailed code first.
+      return { email: data.email, verified: Boolean(response.data?.token) };
     },
-    meta: { successMessage: 'Account created successfully!' },
   });
 
   useEffect(() => {
-    if (!signupMutation.isSuccess) return;
-    void refetchSession();
+    const result = signupMutation.data;
+    if (!result) return;
+    if (result.verified) {
+      toast.success('Account created!');
+      void refetchSession();
+      navigate({
+        to: '/auth/setup-two-factor',
+        search: safeRedirect ? { redirect: safeRedirect } : {},
+      });
+      return;
+    }
+    toast.success('Account created! Check your email for a verification code.');
     navigate({
-      to: '/auth/setup-two-factor',
+      to: '/auth/verify-email',
       search: safeRedirect ? { redirect: safeRedirect } : {},
+      state: (prev) => ({ ...prev, email: result.email }),
     });
-  }, [signupMutation.isSuccess, navigate, safeRedirect, refetchSession]);
+  }, [signupMutation.data, navigate, safeRedirect, refetchSession]);
 
   if (signupMutation.isSuccess) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 py-16">
         <Loader2 className="text-text-muted h-8 w-8 animate-spin" />
-        <p className="text-text-muted font-mono text-sm">Setting up your account...</p>
+        <p className="text-text-muted font-mono text-sm">
+          {signupMutation.data?.verified ? 'Finishing sign-in...' : 'Sending your verification code...'}
+        </p>
       </div>
     );
   }
@@ -105,12 +116,11 @@ function SignupPage() {
 
         <FormInput control={form.control} name="email" label="Email" type="email" placeholder="m@example.com" />
 
-        <FormInput
+        <FormPasswordInput
           control={form.control}
           name="password"
           label="Password"
-          type="password"
-          placeholder="Create a password (min 8 characters)"
+          placeholder="Create a password (min 12 characters)"
         />
 
         {signupMutation.isError && (

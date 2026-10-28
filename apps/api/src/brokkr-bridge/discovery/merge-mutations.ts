@@ -1,7 +1,12 @@
-import type { DeviceMutation, MutationUpserts } from './collectors/collector.types';
+import type { DeviceMutation, InterfaceUpsert, MutationUpserts } from './collectors/collector.types';
+import type { InterfaceNameResolver } from './collectors/interface-name';
 
-// Later writer wins on the shallow merges (handlers must not emit `null` unless null is intended); duplicate array entries are resolved in `applyMutations`.
-export function mergeMutations(buffered: DeviceMutation, next: DeviceMutation): DeviceMutation {
+// Later writer wins on the shallow merges (handlers must not emit `null` unless null is intended); duplicate array entries are resolved in `applyMutations`, except interfaces, which coalesce here by resolved name.
+export function mergeMutations(
+  buffered: DeviceMutation,
+  next: DeviceMutation,
+  resolveInterfaceName: InterfaceNameResolver = (name) => name,
+): DeviceMutation {
   if (next.deviceUpdate) {
     buffered.deviceUpdate = { ...(buffered.deviceUpdate ?? {}), ...next.deviceUpdate };
   }
@@ -16,6 +21,9 @@ export function mergeMutations(buffered: DeviceMutation, next: DeviceMutation): 
     mergeArrayBucket(buffered.upserts, next.upserts, 'gpus');
     mergeArrayBucket(buffered.upserts, next.upserts, 'storageDrives');
     mergeArrayBucket(buffered.upserts, next.upserts, 'interfaces');
+    if (next.upserts.interfaces?.length) {
+      buffered.upserts.interfaces = coalesceInterfaces(buffered.upserts.interfaces ?? [], resolveInterfaceName);
+    }
     mergeArrayBucket(buffered.upserts, next.upserts, 'firmwares');
     mergeArrayBucket(buffered.upserts, next.upserts, 'pciDevices');
     mergeArrayBucket(buffered.upserts, next.upserts, 'uefiBootEntries');
@@ -49,6 +57,18 @@ function mergeArrayBucket<K extends keyof MutationUpserts>(
   } else {
     (buffered[key] as unknown[]) = [...nextArr];
   }
+}
+
+// one NIC reported under its kernel name and its udev altname lands on one row: later fields win, addresses accumulate
+function coalesceInterfaces(upserts: InterfaceUpsert[], resolve: InterfaceNameResolver): InterfaceUpsert[] {
+  const byName = new Map<string, InterfaceUpsert>();
+  for (const upsert of upserts) {
+    const name = resolve(upsert.name);
+    const prior = byName.get(name);
+    const ipAddresses = [...(prior?.ipAddresses ?? []), ...(upsert.ipAddresses ?? [])];
+    byName.set(name, { ...prior, ...upsert, name, ...(ipAddresses.length ? { ipAddresses } : {}) });
+  }
+  return [...byName.values()];
 }
 
 export function countUpserts(upserts: MutationUpserts | undefined): Record<string, number> {

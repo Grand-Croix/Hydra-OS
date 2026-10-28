@@ -1,6 +1,13 @@
-import { ZoneAddressType, ZoneContactType, ZoneNetworkType } from '@repo/database/enums';
+import {
+  ZoneAddressType,
+  ZoneContactType,
+  ZoneEastWestNetworkType,
+  ZoneInfinibandPartitionManager,
+  ZoneNetworkType,
+} from '@repo/database/enums';
 import { z } from 'zod';
 import { DhcpModeSchema, IpamRoleSchema } from './ipam';
+import { PaginationQuerySchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
 
 export const E164PhoneSchema = z
@@ -40,6 +47,12 @@ export type { ZoneContactType };
 
 export const ZoneNetworkTypeSchema = zodEnumFromPrisma(ZoneNetworkType);
 export type { ZoneNetworkType };
+
+export const ZoneEastWestNetworkTypeSchema = zodEnumFromPrisma(ZoneEastWestNetworkType);
+export type { ZoneEastWestNetworkType };
+
+export const ZoneInfinibandPartitionManagerSchema = zodEnumFromPrisma(ZoneInfinibandPartitionManager);
+export type { ZoneInfinibandPartitionManager };
 
 export const ZoneContactSchema = z.object({
   id: z.string().describe('Unique identifier for the contact'),
@@ -85,10 +98,19 @@ export const ZoneListItemSchema = z.object({
   organizationId: z.string().describe('ID of the organization that owns this zone'),
   primaryAddress: ZoneAddressSchema.nullable().describe('Primary physical address of the zone'),
   contactCount: z.number().describe('Number of active contacts for this zone'),
+  deviceCount: z.number().int().nonnegative().describe('Live devices in the zone'),
+  rackCount: z.number().int().nonnegative().describe('Racks in the zone'),
   createdAt: z.coerce.date().describe('Timestamp when the zone was created'),
 });
 
 export type ZoneListItem = z.infer<typeof ZoneListItemSchema>;
+
+export const ZoneListQuerySchema = PaginationQuerySchema.extend({
+  regionId: z.string().uuid().optional().describe('Only zones assigned to this region'),
+  colocationId: z.string().uuid().optional().describe('Only zones attached to this colocation'),
+});
+
+export type ZoneListQuery = z.infer<typeof ZoneListQuerySchema>;
 
 const IANA_TIMEZONES = new Set(Intl.supportedValuesOf('timeZone'));
 const regionDisplayNames = new Intl.DisplayNames(['en'], { type: 'region' });

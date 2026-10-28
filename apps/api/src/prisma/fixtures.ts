@@ -12,7 +12,6 @@ import {
   DeviceStatus,
   Member,
   Organization,
-  OrganizationApiKey,
   OrganizationMembershipRole,
   RequestSource,
   Reservation,
@@ -27,12 +26,11 @@ import {
 } from '@repo/database';
 
 import { randomUUID } from 'crypto';
-import { UserWithOrganizations } from 'src/users/users.types';
 
-export const mockUbuntuRescueOS = {
+export const mockRescueLiveOs = {
   id: randomUUID(),
-  name: 'Ubuntu Rescue OS',
-  slug: 'ubuntu-rescue-os',
+  name: 'Brokkr Live OS Bundle',
+  slug: 'brokkr-live',
 };
 
 export const mockUsers: User[] = [0, 1].map(
@@ -181,6 +179,7 @@ export const mockDevice: Device & {
   systemUuid: null,
   productSku: null,
   assetTag: null,
+  description: null,
   chassisSerial: null,
   baseboardSerial: null,
   secureBootEnabled: null,
@@ -193,7 +192,9 @@ export const mockDevice: Device & {
   supplier: mockSupplyOrganization,
   skuId: randomUUID(),
   deviceModelId: null,
-  configTemplateId: null,
+  primaryIp4Id: null,
+  primaryIp6Id: null,
+  oobIpId: null,
   lastJobId: null,
   ipmiBootDeviceOverride: null,
   bootFilename: null,
@@ -209,7 +210,7 @@ export const mockDeviceMetadata = {
   status: 'provisioned',
   powerStatus: 'on',
   serial: '1234567890',
-  role: DeviceRole.Baremetal,
+  role: DeviceRole.Server,
   regionName: 'US East - N. Virginia',
   clusterId: 1,
   clusterName: 'Test Cluster',
@@ -262,13 +263,6 @@ export const mockDeploymentLifecycleActionWithUser: DeploymentLifecycleAction & 
   user: mockUser,
 };
 
-export const mockDeviceAggregate = {
-  ...mockDevice,
-  supplier: mockSupplyOrganization,
-  deployment: [mockDeployment],
-  server: null,
-};
-
 export const mockSshKeys: SshKeys[] = [0, 1].map((keyNumber) => ({
   id: randomUUID(),
   name: `Test SSH Key ${keyNumber}`,
@@ -306,17 +300,6 @@ export const mockServersInReservationInvite: ServersInReservationInvite & {
   reservationInvite: mockReservationInvite,
 };
 
-export const mockReservationDTO = {
-  id: randomUUID(),
-  createdAt: new Date(),
-  reserverId: randomUUID(),
-  customerId: randomUUID(),
-  endDate: new Date(),
-  updatedAt: new Date(),
-  notes: 'Test notes',
-  internalProvision: true,
-};
-
 export const mockCustomerOrganization: Organization & {
   members: Member[];
 } = {
@@ -349,18 +332,6 @@ export const mockCustomerOrganizationMembership: Member = {
   updatedAt: new Date(),
 };
 mockCustomerOrganization.members.push(mockCustomerOrganizationMembership);
-
-export const mockApiKey: OrganizationApiKey & { createdBy: User } = {
-  id: randomUUID(),
-  name: 'Test API Key',
-  value: 'test-salt:test-hash',
-  organizationId: mockCustomerOrganization.id,
-  createdById: mockUser.id,
-  createdAt: new Date(),
-  expiresAt: new Date(Date.now() + 7 * 24 * 3.6e6),
-  deletedAt: null,
-  createdBy: mockUser,
-};
 
 export const mockWebhook: Webhook = {
   id: randomUUID(),
@@ -502,16 +473,6 @@ export const mockPendingWebhookDelivery: WebhookDelivery = {
   deliveredAt: null,
 };
 
-export const mockIntegrationSshKey: SshKeys = {
-  id: randomUUID(),
-  name: 'Integration Test SSH Key',
-  dateCreated: new Date(),
-  dateDeleted: null,
-  fingerprint: 'integration-test-fingerprint',
-  key: 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7vbqajDVdU... integration-test-key',
-  userId: mockUser.id,
-};
-
 export const mockDeploymentInterruptedWebhook: Webhook = {
   id: randomUUID(),
   organizationId: mockSupplyOrganization.id,
@@ -544,98 +505,6 @@ export const mockMultiEventWebhook: Webhook = {
   createdAt: new Date(),
   updatedAt: new Date(),
   deletedAt: null,
-};
-
-export const mockDeploymentInterruptedDelivery: WebhookDelivery = {
-  id: randomUUID(),
-  webhookId: mockDeploymentInterruptedWebhook.id,
-  eventType: WebhookEventType.DEPLOYMENT_INTERRUPTED,
-  payload: {
-    eventType: WebhookEventType.DEPLOYMENT_INTERRUPTED,
-    data: {
-      id: 999,
-      location: 'US East - New York',
-      status: { value: 'provisioned', label: 'Provisioned' },
-      powerStatus: { value: 'on', label: 'on' },
-      isInterruptible: true,
-      scheduledInterruptionTime: new Date().toISOString(),
-      role: { slug: 'compute' },
-      customer: {
-        deviceName: 'Test Deployment',
-        organizationId: mockSupplyOrganization.id,
-        provisionedDate: new Date().toISOString(),
-        sshPubKeys: '',
-        sshPubKeysIds: '',
-        userId: mockUser.id,
-      },
-      listing: {
-        price: {
-          per_month: 720000,
-          per_week: 168000,
-          per_hour: 1000,
-          gpu_per_hour: null,
-        },
-      },
-      networking: {
-        ipv4: '10.0.0.1',
-        ipv6: '2001:db8::1',
-        mac: null,
-      },
-      sshKeys: [],
-      specs: {
-        operating_system: 'Ubuntu 22.04',
-        cpu: {
-          coresPerCpu: 16,
-          count: 1,
-          model: null,
-          threadsPerCore: 2,
-          threadsPerCpu: 32,
-          totalCores: 16,
-          totalThreads: 32,
-        },
-        gpu: {
-          count: 0,
-          model: null,
-        },
-        memory: { total: 64 },
-        storage: {
-          hddCount: 0,
-          hddSize: 0,
-          nvmeCount: 0,
-          nvmeSize: 0,
-          ssdCount: 1,
-          ssdSize: 1000,
-          total: 1000,
-        },
-      },
-      storageLayouts: null,
-      defaultDiskLayouts: [],
-      lifecycleActions: [],
-    },
-    timestamp: new Date().toISOString(),
-  },
-  status: DeliveryStatus.PENDING,
-  attempts: 0,
-  idempotencyKey: `deployment-interrupted-${randomUUID()}`,
-  httpStatus: null,
-  responseBody: null,
-  errorMessage: null,
-  nextRetryAt: null,
-  processingLockedBy: null,
-  processingLockedAt: null,
-  processingLockExpires: null,
-  createdAt: new Date(),
-  deliveredAt: null,
-};
-
-export const mockUserWithOrganizations: UserWithOrganizations = {
-  ...mockUser,
-  members: [
-    {
-      ...mockSupplyOrganizationMembership,
-      organization: mockSupplyOrganization,
-    },
-  ],
 };
 
 export const mockProjectWithDeployments = {

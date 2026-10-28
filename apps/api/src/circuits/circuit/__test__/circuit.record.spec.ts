@@ -1,6 +1,6 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { CircuitStatus } from '@repo/database';
+import { CircuitStatus, TagObjectType } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CircuitRecord } from '../circuit.record';
 
@@ -12,10 +12,8 @@ describe('CircuitRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
   };
-
-  const mockProviderDelegate = { findFirst: vi.fn() };
-  const mockCircuitTypeDelegate = { findFirst: vi.fn() };
 
   const orgId = 'org-1';
 
@@ -31,77 +29,166 @@ describe('CircuitRecord', () => {
     providerId: 'p-1',
     circuitTypeId: 'ct-1',
     organizationId: orgId,
+    provider: { id: 'p-1', name: 'Cogent' },
+    circuitType: { id: 'ct-1', name: 'Transit', color: 'aa1409' },
+    organization: { id: orgId, name: 'Acme' },
+    terminations: [],
     createdAt: new Date(),
     updatedAt: new Date(),
   };
 
-  const fullProvider = {
-    id: 'p-1',
-    name: 'Cogent',
-    slug: 'cogent',
-    description: null,
-    comments: null,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  const fullCircuitType = {
-    id: 'ct-1',
-    name: 'Transit',
-    slug: 'transit',
-    color: null,
-    description: null,
-    createdAt: new Date(),
-    updatedAt: new Date(),
+  const summaryInclude = {
+    provider: { select: { id: true, name: true } },
+    circuitType: { select: { id: true, name: true, color: true } },
+    organization: { select: { id: true, name: true } },
+    terminations: {
+      include: {
+        zone: { select: { id: true, name: true, region: { select: { id: true, name: true } } } },
+        providerNetwork: { select: { id: true, name: true } },
+      },
+      orderBy: { termSide: 'asc' },
+    },
   };
 
   beforeEach(() => {
     vi.resetAllMocks();
-    ActiveRecordRegistry.configureForTest(
-      {
-        circuit: mockDelegate,
-        provider: mockProviderDelegate,
-        circuitType: mockCircuitTypeDelegate,
-      },
-      () => ({
-        organizationId: orgId,
-        permissions: new Set(['network:read', 'network:create', 'network:update', 'network:delete']),
-      }),
-    );
+    ActiveRecordRegistry.configureForTest({ circuit: mockDelegate }, () => ({
+      organizationId: orgId,
+      permissions: new Set(['network:read', 'network:create', 'network:update', 'network:delete']),
+    }));
   });
 
   afterEach(() => vi.resetAllMocks());
 
-  describe('list', () => {
-    it('auto-scopes by ctx.organizationId', async () => {
+  describe('listPaginated', () => {
+    it('applies default sort + page size + scoped where to both findMany and count', async () => {
+      mockDelegate.findMany.mockResolvedValue([fullCircuit]);
+      mockDelegate.count.mockResolvedValue(1);
+
+      const result = await CircuitRecord.listPaginated({ page: 1 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: orgId },
+          orderBy: [{ cid: 'asc' }],
+          skip: 0,
+          take: 50,
+        }),
+      );
+      expect(mockDelegate.count).toHaveBeenCalledWith({ where: { organizationId: orgId } });
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].data.id).toBe('c-1');
+      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
+    });
+
+    it('selects provider, circuit type, organization and terminations on list reads', async () => {
+      mockDelegate.findMany.mockResolvedValue([fullCircuit]);
+      mockDelegate.count.mockResolvedValue(1);
+
+      const result = await CircuitRecord.listPaginated({ page: 1 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ include: summaryInclude }));
+      expect(result.data[0].data.provider).toEqual({ id: 'p-1', name: 'Cogent' });
+      expect(result.data[0].data.circuitType).toEqual({ id: 'ct-1', name: 'Transit', color: 'aa1409' });
+    });
+
+    it('merges discrete filter params (providerId, circuitTypeId, status) into the scoped where', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
-      await CircuitRecord.list({});
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { organizationId: orgId },
-        orderBy: { cid: 'asc' },
+
+      await CircuitRecord.listPaginated({
+        page: 1,
+        providerId: 'p-1',
+        circuitTypeId: 'ct-1',
+        status: CircuitStatus.OFFLINE,
+      });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [{ providerId: 'p-1' }, { circuitTypeId: 'ct-1' }, { status: CircuitStatus.OFFLINE }],
+          },
+        }),
+      );
+    });
+
+    it('filters by zone on either termination side', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await CircuitRecord.listPaginated({ page: 1, zoneId: 'z-1' });
+
+      expect(mockDelegate.findMany.mock.calls[0][0].where.AND).toContainEqual({
+        terminations: { some: { zoneId: 'z-1' } },
       });
     });
 
-    it('layers filter args on top of the tenant scope', async () => {
+    it('matches a zone and a provider network on separate terminations', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
-      await CircuitRecord.list({ providerId: 'p-1', circuitTypeId: 'ct-1', status: CircuitStatus.OFFLINE });
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: {
-          organizationId: orgId,
-          providerId: 'p-1',
-          circuitTypeId: 'ct-1',
-          status: CircuitStatus.OFFLINE,
-        },
-        orderBy: { cid: 'asc' },
+
+      await CircuitRecord.listPaginated({ page: 1, zoneId: 'z-1', providerNetworkId: 'pn-1' });
+
+      const { AND } = mockDelegate.findMany.mock.calls[0][0].where;
+      expect(AND).toContainEqual({ terminations: { some: { zoneId: 'z-1' } } });
+      expect(AND).toContainEqual({ terminations: { some: { providerNetworkId: 'pn-1' } } });
+    });
+
+    it('turns a zone filter pill into a match on either termination side', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await CircuitRecord.listPaginated({ page: 1, filters: 'zone:eq:AMS1' });
+
+      expect(mockDelegate.findMany.mock.calls[0][0].where.AND).toContainEqual({
+        terminations: { some: { zone: { name: { equals: 'AMS1', mode: 'insensitive' } } } },
       });
     });
 
-    it('applies a case-insensitive cid search', async () => {
+    it('translates `search` into OR across cid and description with case-insensitive contains', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
-      await CircuitRecord.list({ search: 'ACME-42' });
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { organizationId: orgId, cid: { contains: 'ACME-42', mode: 'insensitive' } },
-        orderBy: { cid: 'asc' },
+
+      await CircuitRecord.listPaginated({ page: 1, search: 'ACME-42' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [
+              {
+                OR: [
+                  { cid: { contains: 'ACME-42', mode: 'insensitive' } },
+                  { description: { contains: 'ACME-42', mode: 'insensitive' } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('honors page + pageSize and reports the right meta', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(25);
+
+      const result = await CircuitRecord.listPaginated({ page: 2, pageSize: 10 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 10 }));
+      expect(result.meta).toEqual({ page: 2, pageSize: 10, totalItems: 25, totalPages: 3 });
+    });
+  });
+
+  describe('findById', () => {
+    it('loads the provider and circuit type summaries like every other read', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullCircuit);
+      const result = await CircuitRecord.findById('c-1');
+      expect(result?.data.provider).toEqual({ id: 'p-1', name: 'Cogent' });
+      expect(mockDelegate.findFirst).toHaveBeenCalledWith({
+        where: { id: 'c-1', organizationId: orgId },
+        include: summaryInclude,
       });
+    });
+
+    it('resolves null when the circuit is not visible', async () => {
+      mockDelegate.findFirst.mockResolvedValue(null);
+      await expect(CircuitRecord.findById('c-1')).resolves.toBeNull();
     });
   });
 
@@ -112,6 +199,7 @@ describe('CircuitRecord', () => {
       expect(result.data.id).toBe('c-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'c-1', organizationId: orgId },
+        include: summaryInclude,
       });
     });
 
@@ -129,14 +217,13 @@ describe('CircuitRecord', () => {
       await expect(CircuitRecord.findByIdOrThrow('c-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'c-1', organizationId: orgId },
+        include: summaryInclude,
       });
     });
   });
 
   describe('create', () => {
     it('stamps organizationId from ctx', async () => {
-      mockProviderDelegate.findFirst.mockResolvedValue(fullProvider);
-      mockCircuitTypeDelegate.findFirst.mockResolvedValue(fullCircuitType);
       mockDelegate.create.mockResolvedValue(fullCircuit);
 
       await CircuitRecord.create({ cid: 'CKT-001', providerId: 'p-1', circuitTypeId: 'ct-1' });
@@ -148,24 +235,8 @@ describe('CircuitRecord', () => {
           circuitTypeId: 'ct-1',
           organizationId: orgId,
         }),
+        include: summaryInclude,
       });
-    });
-
-    it('rejects when provider does not exist', async () => {
-      mockProviderDelegate.findFirst.mockResolvedValue(null);
-      await expect(CircuitRecord.create({ cid: 'x', providerId: 'nope', circuitTypeId: 'ct-1' })).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(mockDelegate.create).not.toHaveBeenCalled();
-    });
-
-    it('rejects when circuit type does not exist', async () => {
-      mockProviderDelegate.findFirst.mockResolvedValue(fullProvider);
-      mockCircuitTypeDelegate.findFirst.mockResolvedValue(null);
-      await expect(CircuitRecord.create({ cid: 'x', providerId: 'p-1', circuitTypeId: 'nope' })).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(mockDelegate.create).not.toHaveBeenCalled();
     });
   });
 
@@ -178,10 +249,12 @@ describe('CircuitRecord', () => {
 
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'c-1', organizationId: orgId },
+        include: summaryInclude,
       });
       expect(mockDelegate.update).toHaveBeenCalledWith({
         where: { id: 'c-1', organizationId: orgId },
         data: { cid: 'CKT-002' },
+        include: summaryInclude,
       });
       expect(result.data.cid).toBe('CKT-002');
     });
@@ -201,12 +274,55 @@ describe('CircuitRecord', () => {
   });
 
   describe('deleteById', () => {
-    it('deletes within the scoped org', async () => {
+    it('deletes within the scoped org and drops the circuit tag assignments', async () => {
+      const tx = { tagAssignment: { deleteMany: vi.fn() }, circuit: mockDelegate };
+      ActiveRecordRegistry.configureForTest(
+        {
+          circuit: mockDelegate,
+          cableTermination: { findFirst: vi.fn().mockResolvedValue(null) },
+          $transaction: vi.fn((callback: (client: typeof tx) => Promise<void>) => callback(tx)),
+        },
+        () => ({ organizationId: orgId, permissions: new Set(['network:read', 'network:delete']) }),
+      );
       mockDelegate.findFirst.mockResolvedValue(fullCircuit);
       await CircuitRecord.deleteById('c-1');
+      expect(tx.tagAssignment.deleteMany).toHaveBeenCalledWith({
+        where: { objectType: TagObjectType.CIRCUIT, objectId: 'c-1' },
+      });
       expect(mockDelegate.delete).toHaveBeenCalledWith({
         where: { id: 'c-1', organizationId: orgId },
       });
+    });
+
+    it('refuses to delete a circuit with a cable on one of its terminations', async () => {
+      const cableTermination = { findFirst: vi.fn().mockResolvedValue({ id: 'end-1' }) };
+      ActiveRecordRegistry.configureForTest({ circuit: mockDelegate, cableTermination }, () => ({
+        organizationId: orgId,
+        permissions: new Set(['network:read', 'network:delete']),
+      }));
+      const sideA = {
+        id: 'ct-a',
+        termSide: 'A',
+        portSpeed: null,
+        upstreamSpeed: null,
+        xconnectId: null,
+        description: null,
+        circuitId: 'c-1',
+        zoneId: null,
+        zone: null,
+        providerNetworkId: null,
+        providerNetwork: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      mockDelegate.findFirst.mockResolvedValue({ ...fullCircuit, terminations: [sideA] });
+
+      await expect(CircuitRecord.deleteById('c-1')).rejects.toThrow(ConflictException);
+      expect(cableTermination.findFirst).toHaveBeenCalledWith({
+        where: { terminationType: 'CIRCUIT_TERMINATION', terminationId: { in: ['ct-a'] } },
+        select: { id: true },
+      });
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
     });
   });
 });

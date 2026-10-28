@@ -1,6 +1,6 @@
-import { discoveryRootUrl } from '@repo/utils';
+import { type DiscoveryFlavor, discoveryRootUrl } from '@repo/utils';
 
-import { parseDiscoveryFlavors, type DiscoveryFlavor } from '../download/discovery.config.js';
+import { parseDiscoveryFlavors } from '../download/discovery.config.js';
 import { getBrokkrEnv, isLocalSimulationEnabled } from '../redfish/redfish.config.js';
 
 const STRICT_INT_PATTERN = /^\s*[+-]?\d+(?:_\d+)*\s*$/;
@@ -76,7 +76,7 @@ export function buildSyncConfig(env: NodeJS.ProcessEnv = process.env): SyncConfi
     osLayerUrl: envString(env, 'OS_LAYER_URL', defaultOsLayerUrl),
     discoveryBaseUrl: discoveryRootUrl(envString(env, 'DISCOVERY_BASE_URL', defaultBrokkrLiveUrl)),
     // same parser as the download side, so the synced and the served flavor lists cannot disagree;
-    // a lone entry is served to every device, and the discovery-light tag picks light only when both are listed
+    // a lone entry is served to every device, and the record's live_os picks the flavor only when both are listed
     discoveryFlavors: parseDiscoveryFlavors(env.DISCOVERY_FLAVORS),
     environment,
     localSimulationEnabled: isLocalSimulationEnabled(env),
@@ -175,10 +175,6 @@ export function getSyncConfig(): SyncConfig {
     cached = buildSyncConfig();
   }
   return cached;
-}
-
-export function resetSyncConfigForTests(): void {
-  cached = null;
 }
 
 export function resetSyncConfig(): void {

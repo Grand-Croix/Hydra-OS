@@ -6,6 +6,7 @@ import { LoggerService } from 'src/logger/logger.service';
 import { afterEach, describe, expect, it, Mock, vi } from 'vitest';
 import { z } from 'zod';
 import { BaseApiClient } from '../base-api-client';
+import { SandboxOutboundBlockedException } from '../errors/sandbox-outbound-blocked.exception';
 
 const BodySchema = z.object({ ok: z.boolean() });
 
@@ -222,5 +223,19 @@ describe('BaseApiClient upstream errors', () => {
       message: 'Unable to fetch data from external service',
       status: HttpStatus.INTERNAL_SERVER_ERROR,
     });
+  });
+});
+
+describe('BaseApiClient sandbox mode', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('refuses the call before any request leaves the process', async () => {
+    vi.stubEnv('BROKKR_SANDBOX', 'true');
+    const { client, request } = makeClient();
+
+    await expect(client.call('GET')).rejects.toBeInstanceOf(SandboxOutboundBlockedException);
+    expect(request).not.toHaveBeenCalled();
   });
 });

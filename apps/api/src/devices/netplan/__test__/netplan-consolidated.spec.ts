@@ -106,13 +106,13 @@ describe('derivePopulation', () => {
   });
 
   it('routes VPC zones to vpc, and ROCE east-west to vpc-roce', () => {
-    expect(derivePopulation(buildContext({ role: DeviceRole.Baremetal, zoneNetworkType: ZoneNetworkType.VPC }))).toBe(
+    expect(derivePopulation(buildContext({ role: DeviceRole.Server, zoneNetworkType: ZoneNetworkType.VPC }))).toBe(
       'vpc',
     );
     expect(
       derivePopulation(
         buildContext({
-          role: DeviceRole.Baremetal,
+          role: DeviceRole.Server,
           zoneNetworkType: ZoneNetworkType.VPC,
           eastWest: ZoneEastWestNetworkType.ROCE,
         }),
@@ -121,7 +121,7 @@ describe('derivePopulation', () => {
   });
 
   it('routes everything else to flat, including zoneless devices', () => {
-    expect(derivePopulation(buildContext({ role: DeviceRole.Baremetal, zoneNetworkType: ZoneNetworkType.FLAT }))).toBe(
+    expect(derivePopulation(buildContext({ role: DeviceRole.Server, zoneNetworkType: ZoneNetworkType.FLAT }))).toBe(
       'flat',
     );
     expect(derivePopulation(buildContext({ role: null }))).toBe('flat');
@@ -172,13 +172,13 @@ describe('population pin', () => {
   });
 
   it('leaves derivation alone when unpinned', () => {
-    expect(derivePopulation(buildContext({ role: DeviceRole.Baremetal }))).toBe('flat');
+    expect(derivePopulation(buildContext({ role: DeviceRole.Server }))).toBe('flat');
   });
 });
 
 describe('empty-IPAM guard', () => {
   it('refuses to render a device that has addresses but resolved no prefixes', () => {
-    const ctx = buildContext({ role: DeviceRole.Baremetal, ips: [['10.1.0.5/24', null]], prefixes: [] });
+    const ctx = buildContext({ role: DeviceRole.Server, ips: [['10.1.0.5/24', null]], prefixes: [] });
 
     expect(() => renderNetplanYaml(ctx, { phase: 'live' })).toThrow(/would be dropped and the device would boot/);
     expect(() => renderNetplanYaml(ctx, { phase: 'live' })).toThrow(/supplier organization/);
@@ -191,7 +191,7 @@ describe('empty-IPAM guard', () => {
   });
 
   it('leaves an addressless device alone so the wildcard DHCP fallback still renders', () => {
-    const yaml = renderNetplanYaml(buildContext({ role: DeviceRole.Baremetal, prefixes: [] }), { phase: 'live' });
+    const yaml = renderNetplanYaml(buildContext({ role: DeviceRole.Server, prefixes: [] }), { phase: 'live' });
 
     expect(yaml).toContain('all-interfaces:');
     expect(yaml).toContain('dhcp4: true');
@@ -199,7 +199,7 @@ describe('empty-IPAM guard', () => {
 
   it('does not fire when prefixes are present', () => {
     const ctx = buildContext({
-      role: DeviceRole.Baremetal,
+      role: DeviceRole.Server,
       ips: [['10.1.0.5/24', null]],
       prefixes: [['10.1.0.0/24', null, null]],
     });
@@ -219,13 +219,13 @@ describe('renderNetplanYaml dispatch', () => {
   });
 
   it('reaches the flat module (wildcard DHCP fallback for an addressless device)', () => {
-    const yaml = renderNetplanYaml(buildContext({ role: DeviceRole.Baremetal }), { phase: 'live' });
+    const yaml = renderNetplanYaml(buildContext({ role: DeviceRole.Server }), { phase: 'live' });
     expect(yaml).toContain('all-interfaces:');
     expect(yaml).toContain('dhcp4: true');
   });
 
   it('reaches the vpc module (its wildcard fallback carries the template offset)', () => {
-    const yaml = renderNetplanYaml(buildContext({ role: DeviceRole.Baremetal, zoneNetworkType: ZoneNetworkType.VPC }), {
+    const yaml = renderNetplanYaml(buildContext({ role: DeviceRole.Server, zoneNetworkType: ZoneNetworkType.VPC }), {
       phase: 'live',
     });
     expect(yaml).toContain('        ethernets:');

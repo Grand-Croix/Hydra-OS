@@ -1,6 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,10 +10,9 @@ import {
   getPartitioner,
   installPartitioner as installPartitionerSingleton,
 } from '../../monitoring/common/partitioning';
-import { TelegrafConfigWriterService } from '../../monitoring/telegraf/telegraf-config-writer.service';
 import { TelegrafRuntimeService } from '../../monitoring/telegraf/telegraf-runtime.service';
 import { TelegrafModule } from '../../monitoring/telegraf/telegraf.module';
-import { buildTelegrafFactory, getTelegrafConfig, type TelegrafCache } from '../telegraf-factory';
+import { buildTelegrafFactory, type TelegrafCache } from '../telegraf-factory';
 import { resetTelegrafFactoryForTests } from '../telegraf-singleton';
 
 @Global()
@@ -71,9 +70,7 @@ describe('telegraf factory composition', () => {
       imports: [LoggerStubModule, TelegrafModule.forRoot(handle.moduleOptions)],
     }).compile();
     try {
-      const writer = moduleRef.get(TelegrafConfigWriterService);
       const runtime = moduleRef.get(TelegrafRuntimeService);
-      expect(writer).toBeInstanceOf(TelegrafConfigWriterService);
       expect(runtime).toBeInstanceOf(TelegrafRuntimeService);
     } finally {
       await moduleRef.close();
@@ -96,49 +93,17 @@ describe('telegraf factory composition', () => {
     expect(typeof after?.owns).toBe('function');
   });
 
-  it(
-    'telegrafEnabled=true wires TelegrafModule lifecycle hooks, writes config file, shuts down cleanly',
-    { timeout: 15_000 },
-    async () => {
-      const outputPath = join(tmpDir, 'owned.conf');
-      const env = {
-        TELEGRAF_ENABLED: 'true',
-        TELEGRAF_OWNED_CONF_PATH: outputPath,
-        TELEGRAF_WRITER_DEBOUNCE: '0.0',
-        TELEGRAF_WRITER_POLL_INTERVAL: '0.05',
-      };
-      const handle = buildTelegrafFactory({
-        cacheProvider: () => new EmptyCache(),
-        env,
-      });
-      expect(handle.telegrafEnabled).toBe(true);
-      expect(getTelegrafConfig(env).outputPath).toBe(outputPath);
+  it('reports telegrafEnabled from TELEGRAF_ENABLED', () => {
+    const enabled = buildTelegrafFactory({
+      cacheProvider: () => new EmptyCache(),
+      env: { TELEGRAF_ENABLED: 'true', TELEGRAF_OWNED_CONF_PATH: join(tmpDir, 'owned.conf') },
+    });
+    expect(enabled.telegrafEnabled).toBe(true);
 
-      const moduleRef = await Test.createTestingModule({
-        imports: [LoggerStubModule, TelegrafModule.forRoot(handle.moduleOptions)],
-      }).compile();
-      moduleRef.enableShutdownHooks();
-      await moduleRef.init();
-
-      try {
-        const deadline = Date.now() + 5_000;
-        let exists = false;
-        while (Date.now() < deadline) {
-          try {
-            const body = readFileSync(outputPath, 'utf8');
-            if (typeof body === 'string') {
-              exists = true;
-              break;
-            }
-          } catch (error) {
-            void error;
-          }
-          await new Promise((r) => setTimeout(r, 50));
-        }
-        expect(exists).toBe(true);
-      } finally {
-        await moduleRef.close();
-      }
-    },
-  );
+    const disabled = buildTelegrafFactory({
+      cacheProvider: () => new EmptyCache(),
+      env: { TELEGRAF_OWNED_CONF_PATH: join(tmpDir, 'owned.conf') },
+    });
+    expect(disabled.telegrafEnabled).toBe(false);
+  });
 });

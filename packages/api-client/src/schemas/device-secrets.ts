@@ -7,6 +7,12 @@ export const DeviceSecretPurposeSchema = zodEnumFromPrisma(DeviceSecretPurpose).
   'What the secret authenticates to (scales: SWITCH, PDU…).',
 );
 
+// Operator-managed purposes stored as DeviceSecret versions; BROKKR_LIVE / DEPLOYMENT_OS are only ever sealed ephemerally into token atoms.
+export const PersistedDeviceSecretPurposeSchema = z
+  .enum([DeviceSecretPurpose.BMC, DeviceSecretPurpose.CONSOLE])
+  .describe('Operator-managed secret purpose stored as versioned device secrets.');
+export type PersistedDeviceSecretPurpose = z.infer<typeof PersistedDeviceSecretPurposeSchema>;
+
 export const DeviceSecretKindSchema = z
   .enum(['USER', 'KEY', 'TOKEN', 'CERT'])
   .describe('Decrypted shape: USER={user,pass}, KEY={public?,private}, TOKEN={token}, CERT={cert,key?}.');
@@ -17,7 +23,7 @@ export const DeviceSecretDeviceParamsSchema = z.object({
 
 export const DeviceSecretVersionParamsSchema = z.object({
   deviceId: z.string().uuid('deviceId must be a valid UUID').describe('UUID of the Device.'),
-  purpose: DeviceSecretPurposeSchema,
+  purpose: PersistedDeviceSecretPurposeSchema,
   version: z.coerce.number().int().positive().describe('1-based version within (device, purpose).'),
 });
 
@@ -32,7 +38,7 @@ export const DeviceSecretVersionMetaSchema = z.object({
     .int()
     .positive()
     .describe('Monotonic version; current = highest non-invalidated for the purpose.'),
-  purpose: DeviceSecretPurposeSchema,
+  purpose: PersistedDeviceSecretPurposeSchema,
   kind: DeviceSecretKindSchema,
   createdAt: z.string().datetime().describe('When this version was written.'),
   createdBy: z.string().describe('Email of the user who wrote it (or user id when no email).'),
@@ -48,7 +54,7 @@ export const DeviceSecretVersionListSchema = z
   .describe('Secret version history for the device, newest first per purpose. Metadata only — no plaintext.');
 
 export const DeviceSecretWriteRequestSchema = z.object({
-  purpose: DeviceSecretPurposeSchema,
+  purpose: PersistedDeviceSecretPurposeSchema,
   kind: DeviceSecretKindSchema,
   secret: z
     .record(z.string())

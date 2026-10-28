@@ -227,3 +227,63 @@ describe('deriveFleetStatus — bare-metal vocabulary and unreachable machines',
     expect(s.detail).toContain('the machines have no boot chain');
   });
 });
+
+describe('deriveFleetStatus — dormant discoverable nodes', () => {
+  it('names the dormant nodes after the running count and carries the count through', () => {
+    const s = deriveFleetStatus(
+      proc({ is_ready: 'Ready' }),
+      prog({ step: 'ready', stepOrdinal: 8 }),
+      4,
+      4,
+      NOW,
+      undefined,
+      [],
+      { dormant: 2 },
+    );
+
+    expect(s.health).toBe('ready');
+    expect(s.detail).toBe('ready · 4/4 VMs running · 2 dormant');
+    expect(s.machinesDormant).toBe(2);
+    expect(s.machinesDormantOn).toBe(0);
+  });
+
+  it('names how many dormant nodes are on after the dormant count', () => {
+    const s = deriveFleetStatus(
+      proc({ is_ready: 'Ready' }),
+      prog({ step: 'ready', stepOrdinal: 8 }),
+      4,
+      4,
+      NOW,
+      undefined,
+      [],
+      { dormant: 2, dormantOn: 1 },
+    );
+
+    expect(s.detail).toBe('ready · 4/4 VMs running · 2 dormant (1 on)');
+    expect(s.machinesDormantOn).toBe(1);
+  });
+
+  it('says nothing about dormant nodes when there are none', () => {
+    const s = deriveFleetStatus(proc({ is_ready: 'Ready' }), prog({}), 4, 4, NOW);
+
+    expect(s.detail).not.toContain('dormant');
+    expect(s.machinesDormant).toBe(0);
+    expect(s.machinesDormantOn).toBe(0);
+  });
+
+  it('keeps the dormant count in the degraded boot-chain detail', () => {
+    const s = deriveFleetStatus(proc({ is_ready: 'Ready' }), prog({}), 4, 4, NOW, undefined, ['spoke'], {
+      dormant: 1,
+    });
+
+    expect(s.health).toBe('degraded');
+    expect(s.detail).toContain('4/4 VMs running · 1 dormant');
+  });
+
+  it('carries the dormant count while the fleet is still coming up', () => {
+    const s = deriveFleetStatus(proc({ is_ready: 'Not Ready' }), prog({}), 4, 0, NOW, undefined, [], { dormant: 2 });
+
+    expect(s.health).toBe('coming-up');
+    expect(s.machinesDormant).toBe(2);
+  });
+});

@@ -6,7 +6,7 @@ import {
   NotFoundException,
   forwardRef,
 } from '@nestjs/common';
-import { contract } from '@repo/api-client';
+import { PersistedDeviceSecretPurposeSchema, contract, type PersistedDeviceSecretPurpose } from '@repo/api-client';
 import {
   DeviceSecretActorType,
   DeviceSecretAuditEventType,
@@ -95,14 +95,21 @@ export class DeviceSecretAccessService {
     await this.assertDeviceExists(deviceId);
     const rows = await this.deviceSecretService.listVersions(deviceId);
     const emails = await this.resolveEmails(rows.map((r) => r.createdById));
-    return rows.map((r) => ({
-      version: r.version,
-      purpose: r.purpose,
-      kind: r.kind,
-      createdAt: r.createdAt.toISOString(),
-      createdBy: emails.get(r.createdById) ?? r.createdById,
-      invalidatedAt: r.invalidatedAt ? r.invalidatedAt.toISOString() : null,
-    }));
+    // DeviceSecretService.write never stores token purposes; the parse only narrows the row type.
+    return rows.flatMap((r) => {
+      const purpose = PersistedDeviceSecretPurposeSchema.safeParse(r.purpose);
+      if (!purpose.success) return [];
+      return [
+        {
+          version: r.version,
+          purpose: purpose.data,
+          kind: r.kind,
+          createdAt: r.createdAt.toISOString(),
+          createdBy: emails.get(r.createdById) ?? r.createdById,
+          invalidatedAt: r.invalidatedAt ? r.invalidatedAt.toISOString() : null,
+        },
+      ];
+    });
   }
 
   async listAuditEvents(deviceId: string, query: AuditQuery): Promise<AuditListResponse> {
@@ -157,7 +164,7 @@ export class DeviceSecretAccessService {
 
   async write(
     deviceId: string,
-    input: { purpose: DeviceSecretPurpose; kind: DeviceSecretKind; secret: Record<string, string> },
+    input: { purpose: PersistedDeviceSecretPurpose; kind: DeviceSecretKind; secret: Record<string, string> },
   ): Promise<VersionMeta> {
     const handle = this.assertInteractiveAdmin('Writing a device secret');
     await this.assertDeviceExists(deviceId);
@@ -201,7 +208,7 @@ export class DeviceSecretAccessService {
 
     return {
       version: meta.version,
-      purpose: meta.purpose,
+      purpose: input.purpose,
       kind: meta.kind,
       createdAt: meta.createdAt.toISOString(),
       createdBy: audit.triggeredByEmail,
@@ -211,7 +218,7 @@ export class DeviceSecretAccessService {
 
   async requestReveal(
     deviceId: string,
-    purpose: DeviceSecretPurpose,
+    purpose: PersistedDeviceSecretPurpose,
     version: number,
   ): Promise<{ requestId: string; status: 'pending' }> {
     const handle = this.assertInteractiveAdmin('Revealing a device secret');

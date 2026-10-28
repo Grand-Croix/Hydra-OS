@@ -1,10 +1,9 @@
 import { INestApplicationContext, Logger } from '@nestjs/common';
-import { hashPassword } from '@repo/auth';
-import { requireSystemRoleId } from '@repo/auth/rbac';
 import { OrganizationMembershipRole, TenantType } from '@repo/database';
 import { PrismaClient } from '../../prisma/prisma.client';
 import { OPERATOR_POLICY, type OperatorPolicy } from '../authz/operator-policy';
 import { BRAND_NAME } from '../branding';
+import { seedAccount } from './seed-account';
 
 // SECURITY: the default credential is a well-known first-boot login — set BROKKR_ADMIN_PASSWORD or rotate after first login on any internet-reachable deployment.
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000000';
@@ -47,37 +46,15 @@ export async function bootstrapInstanceOperator(app: INestApplicationContext): P
     });
   });
 
-  const user = await prisma.user.upsert({
-    where: { email },
-    update: {},
-    create: { email, emailVerified: true, name: 'Admin', firstName: 'Admin', lastName: 'User' },
-  });
-
-  const existingCredential = await prisma.account.findFirst({
-    where: { userId: user.id, providerId: 'credential' },
-  });
-  if (!existingCredential) {
-    await prisma.account.create({
-      data: {
-        userId: user.id,
-        accountId: user.id,
-        providerId: 'credential',
-        password: await hashPassword(password),
-      },
-    });
-  }
-
-  const ownerRoleId = await requireSystemRoleId(prisma, OrganizationMembershipRole.Owner);
-  await prisma.member.upsert({
-    where: { userId_organizationId: { userId: user.id, organizationId: org.id } },
-    update: { assignedRoleId: ownerRoleId, deletedAt: null },
-    create: {
-      userId: user.id,
-      organizationId: org.id,
-      role: OrganizationMembershipRole.Owner,
-      assignedRoleId: ownerRoleId,
-      isDefaultOrg: true,
-    },
+  await seedAccount(prisma, {
+    email,
+    name: 'Admin',
+    firstName: 'Admin',
+    lastName: 'User',
+    organizationId: org.id,
+    role: OrganizationMembershipRole.Owner,
+    password,
+    rotateCredential: false,
   });
 
   logger.log(`Instance operator ready: org "${orgName}" (${org.id}), admin Owner ${email}`);

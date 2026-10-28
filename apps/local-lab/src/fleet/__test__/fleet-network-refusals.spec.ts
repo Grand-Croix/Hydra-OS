@@ -63,10 +63,7 @@ const svcFor = (tombstones: FleetTombstone[] = [], rejections: RejectedEntry[] =
 
 const emptyBaremetal = { nics: [], arch: 'amd64' as const, bmcDefaults: { username: '', password: '' }, nodes: [] };
 
-const put = (
-  svc: FleetTopologyService,
-  over: { nodes?: FleetNode[]; network?: FleetNetwork; prune?: string[] } = {},
-) =>
+const put = (svc: FleetTopologyService, over: { nodes?: FleetNode[]; network?: FleetNetwork; prune?: string[] } = {}) =>
   svc.putConfig({
     nodes: over.nodes ?? [node()],
     network: over.network,

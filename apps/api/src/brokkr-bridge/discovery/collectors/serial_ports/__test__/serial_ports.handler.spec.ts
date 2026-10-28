@@ -6,13 +6,38 @@ import { SerialPortsHandler } from '../serial_ports.handler';
 const fixture = (name: string) =>
   JSON.parse(readFileSync(resolve(__dirname, '../../../__fixtures__/serial_ports', `${name}.json`), 'utf8'));
 
+const unmatchedSolInfoReport = {
+  hardware_platform: { manufacturer: 'Supermicro', model: 'SYS-1029P', architecture: 'x86_64' },
+  detected_ports: {
+    ttyS0: { hardware_line: 0, hardware_status: 'inactive', physically_accessible: true },
+    ttyS1: { hardware_line: 1, hardware_status: 'active', base_baud: 115200, physically_accessible: true },
+  },
+  bmc_sol_hardware: {
+    sol_capable: true,
+    sol_enabled: false,
+    hardware_channel: null,
+    hardware_baud_rate: null,
+    hardware_port: null,
+    encryption_capable: false,
+    authentication_capable: false,
+  },
+  ports: { ttyS1: { hardware_line: 1, hardware_status: 'active', base_baud: 115200 } },
+  resolved: {
+    port: 'ttyS1',
+    baud: 115200,
+    source: 'modem_hint',
+    confirmed: false,
+    notes: ['BMC SOL reported no baud; using 115200', 'single active UART ttyS1'],
+  },
+};
+
 describe('SerialPortsHandler', () => {
   const handler = new SerialPortsHandler();
 
   it('upserts a DeviceSolConfig from a SOL-capable fixture', async () => {
     const parsed = handler.schema.parse(fixture('happy'));
     const mutation = await handler.handle(parsed);
-    expect(mutation.upserts?.solConfig).toEqual({
+    expect(mutation.upserts?.solConfig).toStrictEqual({
       solCapable: true,
       solEnabled: true,
       hardwareChannel: 1,
@@ -25,28 +50,57 @@ describe('SerialPortsHandler', () => {
       resolvedBaud: null,
       resolvedSource: null,
       resolvedConfirmed: null,
-      availablePorts: [],
     });
   });
 
-  it('emits all-null config when bmc_sol_hardware and recommendations are empty', async () => {
+  it('upserts the BMC fields without optimalPort, bmcChannelMapping or availablePorts when nothing was found', async () => {
     const parsed = handler.schema.parse(fixture('empty-sol'));
     const mutation = await handler.handle(parsed);
-    expect(mutation.upserts?.solConfig).toEqual({
+    expect(mutation.upserts?.solConfig).toStrictEqual({
       solCapable: null,
       solEnabled: null,
       hardwareChannel: null,
       baudRate: null,
       port: null,
       encryptionCapable: null,
-      optimalPort: null,
-      bmcChannelMapping: null,
       resolvedPort: null,
       resolvedBaud: null,
       resolvedSource: null,
       resolvedConfirmed: null,
-      availablePorts: [],
     });
+    expect(mutation.upserts?.solConfig).not.toHaveProperty('bmcChannelMapping');
+  });
+
+  it('omits availablePorts when the ports map is empty', async () => {
+    const parsed = handler.schema.parse({ bmc_sol_hardware: { sol_capable: false }, ports: {} });
+    const sol = (await handler.handle(parsed)).upserts?.solConfig;
+    expect(sol?.solCapable).toBe(false);
+    expect(sol).not.toHaveProperty('optimalPort');
+    expect(sol).not.toHaveProperty('availablePorts');
+  });
+
+  it('carries availablePorts and no optimalPort when ports come without a recommendation', async () => {
+    const parsed = handler.schema.parse({
+      bmc_sol_hardware: { sol_capable: false },
+      ports: { ttyAMA0: { hardware_line: 0 } },
+    });
+    const sol = (await handler.handle(parsed)).upserts?.solConfig;
+    expect(sol?.availablePorts).toEqual(['ttyAMA0']);
+    expect(sol).not.toHaveProperty('optimalPort');
+    expect(sol?.solCapable).toBe(false);
+  });
+
+  it('persists the resolved answer without touching optimalPort when the ports map is empty', async () => {
+    const parsed = handler.schema.parse({
+      bmc_sol_hardware: { sol_capable: true, hardware_baud_rate: 115200 },
+      ports: {},
+      resolved: { port: 'ttyS0', baud: 115200, source: 'modem_hint', confirmed: false },
+    });
+    const sol = (await handler.handle(parsed)).upserts?.solConfig;
+    expect(sol?.resolvedPort).toBe('ttyS0');
+    expect(sol?.resolvedSource).toBe('modem_hint');
+    expect(sol).not.toHaveProperty('optimalPort');
+    expect(sol).not.toHaveProperty('availablePorts');
   });
 
   it('falls back to recommended_baud when sol hardware does not report one', async () => {
@@ -70,5 +124,27 @@ describe('SerialPortsHandler', () => {
     expect(sol?.resolvedSource).toBe('vendor_table');
     expect(sol?.resolvedConfirmed).toBe(false);
     expect(sol?.availablePorts).toEqual(['ttyS0', 'ttyS1']);
+  });
+
+  it('accepts null hardware_channel, hardware_baud_rate and hardware_port', () => {
+    expect(handler.schema.safeParse(unmatchedSolInfoReport).success).toBe(true);
+  });
+
+  it('stores the resolved console and ports when the sol hardware fields are null', async () => {
+    const parsed = handler.schema.parse(unmatchedSolInfoReport);
+    const mutation = await handler.handle(parsed);
+    expect(mutation.upserts?.solConfig).toMatchObject({
+      solCapable: true,
+      solEnabled: false,
+      hardwareChannel: null,
+      baudRate: null,
+      port: null,
+      encryptionCapable: false,
+      resolvedPort: 'ttyS1',
+      resolvedBaud: 115200,
+      resolvedSource: 'modem_hint',
+      resolvedConfirmed: false,
+      availablePorts: ['ttyS1'],
+    });
   });
 });

@@ -1,5 +1,8 @@
 """Build brokkr-live.img and bridge-agent.img — the two cpio overlays the chain script loads
-alongside vmlinuz + initrd.img. Requires host cpio, a bridge-api checkout, and a built agent bundle."""
+alongside vmlinuz + initrd.img. Requires host cpio, a bridge-api checkout, and a built agent bundle.
+
+An overlay must carry no top-level bin/sbin/lib* entry: the kernel unpacks it over the base initrd
+and replaces the merged-usr symlink of that name with a directory, hiding every base binary behind it."""
 
 from __future__ import annotations
 
@@ -20,32 +23,9 @@ _AGENT_SERVICE_REL = Path(
 
 _LIVE_SRC = "apps/bridge/boot/initrd-live"
 
-_DHCLIENT_SHIM = """#!/bin/sh
-for _a in "$@"; do
-case "$_a" in -6) exit 0;; esac
-done
-_iface=
-for _a in "$@"; do
-case "$_a" in
--*) ;;
-*) [ -d "/sys/class/net/$_a" ] && _iface="$_a";;
-esac
-done
-[ -n "$_iface" ] || exit 0
-exec ipconfig -t 20 "$_iface"
-"""
-
 
 class LiveInitrdBuildError(RuntimeError):
     pass
-
-
-def _inject_dhcp_client_shim(staging: Path) -> None:
-    sbin = staging / "sbin"
-    sbin.mkdir(parents=True, exist_ok=True)
-    shim = sbin / "dhclient"
-    shim.write_text(_DHCLIENT_SHIM)
-    shim.chmod(0o755)
 
 
 def _check_repo() -> None:
@@ -104,12 +84,13 @@ _AGENT_OVERLAY_PATHS = frozenset(
     }
 )
 
+MERGED_USR_TOP_LEVEL = frozenset({"bin", "sbin", "lib", "lib32", "lib64", "libx32"})
 
-def _live_img_has_stale_agent_overlay(output: Path) -> bool:
-    """True if ``brokkr-live.img`` still embeds the pre-split agent overlay (duplicated once loaded
-    alongside ``bridge-agent.img``) → force rebuild. Uses ``cpio -t`` for exact entries, not a substring scan."""
+
+def _cpio_entries(output: Path) -> list[str]:
+    """Exact entry list of a packed overlay via ``cpio -t`` (not a substring scan); empty when unreadable."""
     if not output.is_file():
-        return False
+        return []
     try:
         with open(output, "rb") as fh:
             proc = subprocess.run(
@@ -120,10 +101,23 @@ def _live_img_has_stale_agent_overlay(output: Path) -> bool:
                 check=False,
             )
     except OSError:
-        return False
+        return []
     if proc.returncode != 0:
-        return False
-    return bool(_AGENT_OVERLAY_PATHS.intersection(proc.stdout.splitlines()))
+        return []
+    return proc.stdout.splitlines()
+
+
+def merged_usr_top_level(entries: list[str]) -> set[str]:
+    """The merged-usr names an overlay lists at its top level."""
+    return {e.removeprefix("./").split("/", 1)[0] for e in entries} & MERGED_USR_TOP_LEVEL
+
+
+def _live_img_is_stale(output: Path) -> bool:
+    """True if ``brokkr-live.img`` embeds something the current build no longer produces, so its
+    mtime cannot be trusted: the pre-split agent overlay (duplicated once loaded alongside
+    ``bridge-agent.img``) or a merged-usr top-level entry."""
+    entries = _cpio_entries(output)
+    return bool(_AGENT_OVERLAY_PATHS.intersection(entries)) or bool(merged_usr_top_level(entries))
 
 
 def _cpio_pack(staging: Path, output: Path, label: str) -> None:
@@ -167,14 +161,13 @@ def build_live_initrd(force: bool = False) -> tuple[Path, bool]:
     if not inputs:
         raise LiveInitrdBuildError("no input files found for initrd build")
 
-    if not force and not _needs_rebuild(output, inputs) and not _live_img_has_stale_agent_overlay(output):
+    if not force and not _needs_rebuild(output, inputs) and not _live_img_is_stale(output):
         return output, False
 
     src_dir = s.bridge.api_repo / _LIVE_SRC
     with tempfile.TemporaryDirectory(prefix="local-live-initrd-") as tmp:
         staging = Path(tmp)
         shutil.copytree(src_dir, staging, dirs_exist_ok=True, symlinks=True)
-        _inject_dhcp_client_shim(staging)
         _cpio_pack(staging, output, "brokkr-live.img")
 
     if not output.is_file():

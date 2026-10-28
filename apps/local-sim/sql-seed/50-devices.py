@@ -7,23 +7,24 @@ via subqueries against the ``Zone`` row (seeded by ``45-zone``)."""
 from __future__ import annotations
 
 import ipaddress
-import uuid
 
 from local.config import get_settings
 from local.derived import effective_bmc_ip, effective_node_ip, node_serial, node_wwn, sim_device_uuid
 from local.schema import require_fleet
 from local.seed.interfaces import (
-    DATA_NIC,
     IPMI_NIC,
+    data_nic_where,
+    emit_data_nic,
     emit_device_name_clear,
     emit_device_zone_move_prep,
+    emit_ip_on_data_nic,
     emit_ip_on_interface,
     emit_role_trigger,
 )
+from local.seed.live_os import SIM_VM_LIVE_OS
 from local.seed.netplan import sim_dhcp_netplan, sim_static_netplan
 from local.seed.storage import build_storage_layouts
-from local.seed.tags import emit_tag, emit_tag_assign
-from local.sqlemit import header, logs_to_stderr, q, qj
+from local.sqlemit import header, logs_to_stderr, q, qe, qj
 from local.zones import zone_uuid
 
 
@@ -35,10 +36,21 @@ def _gateway_ip(data_cidr: str) -> str:
 # outside address the DCIM list renders blank (a NAT device shows its public IP, not the private one).
 NAT_PUBLIC_CIDR = "198.51.100.0/24"
 
-# The bridge boots the light brokkr-live image for a device tagged discovery-light; a simulated
-# VM cannot boot the full image, so the seed tags every VM.
-DISCOVERY_LIGHT_TAG = "discovery-light"
-DISCOVERY_LIGHT_TAG_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "brokkr-sim:platform-tag:discovery-light"))
+# nvidia-smi name of an HGX B300 GPU; layer rules and inventory categories key on its "b300" token.
+GPU_MODEL = "NVIDIA B300 SXM6 AC"
+GPU_COUNT = 8
+GPU_MEMORY_MB = 288 * 1024
+
+_VM_DATA_NIC_LINK = {
+    "speed": "1000",
+    "mtu": "1500",
+    "linkType": qe("ETHERNET", "InterfaceLinkType"),
+    "driver": q("virtio_net"),
+    "operstate": q("up"),
+    "linkOperUp": "true",
+    "linkPhysicalUp": "true",
+    "markConnected": "true",
+}
 
 
 def generate() -> str:
@@ -64,11 +76,17 @@ def generate() -> str:
         header("50-devices.py"),
         "BEGIN;\n",
         emit_role_trigger(on=False),
-        emit_tag(DISCOVERY_LIGHT_TAG_ID, DISCOVERY_LIGHT_TAG, DISCOVERY_LIGHT_TAG, "#38bdf8", s.sim.hydrahost_org_id),
+        # the live OS a commissioning device inherits; each seeded VM and bare-metal server sets its own
+        *(
+            f"""UPDATE "Zone" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = {q(SIM_VM_LIVE_OS)}),
+    "updatedAt" = NOW()
+WHERE id = {q(zone_uuid(z.index))} AND "liveLayerId" IS NULL;"""
+            for z in sorted(fleet.zones, key=lambda zz: zz.index)
+        ),
     ]
 
     for i, n in enumerate(fleet.nodes):
-        if not n.seed_as_server:
+        if n.seed != "server":
             continue
         device_id = sim_device_uuid(i)
         # Identity (device UUID, IPs) stays keyed on flat list position `i`; the zone is metadata
@@ -143,6 +161,11 @@ WHERE "deviceId" = {q(device_id)};"""
             f"""UPDATE "Server" SET "netplanOverride" = {q(netplan)}, "updatedAt" = NOW()
 WHERE "deviceId" = {q(device_id)};"""
         )
+        out.append(
+            f"""UPDATE "Server" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = {q(SIM_VM_LIVE_OS)}),
+    "updatedAt" = NOW()
+WHERE "deviceId" = {q(device_id)} AND "liveLayerId" IS NULL;"""
+        )
         out.append(f'DELETE FROM "StorageDrive" WHERE "deviceId" = {q(device_id)};')
         out.append(
             f"""INSERT INTO "StorageDrive" (id, name, type, serial, wwn, "sizeBytes", "deviceId", "updatedAt")
@@ -197,16 +220,18 @@ VALUES
 ON CONFLICT ("deviceId", type) DO UPDATE SET
     vendor = EXCLUDED.vendor, version = EXCLUDED.version, "updatedAt" = NOW();"""
         )
-        # One synthetic GPU so the Hardware GPUs table is exercisable on every sim server.
-        out.append(
-            f"""INSERT INTO "Gpu" (
+        # Synthetic HGX B300 GPUs so the Hardware GPUs table is exercisable on every sim server.
+        out.append(f'DELETE FROM "Gpu" WHERE "deviceId" = {q(device_id)};')
+        for gpu_index in range(GPU_COUNT):
+            out.append(
+                f"""INSERT INTO "Gpu" (
     id, index, model, vendor, serial, "memoryTotalMb",
     "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
     "deviceId", "updatedAt"
 ) VALUES (
-    gen_random_uuid(), 0, 'NVIDIA GeForce RTX 4090', 'NVIDIA'::"GpuVendor",
-    {q(f"SIM-GPU-{i + 1:04d}")}, 24576,
-    false, 4, 16, 'sim-vbios-1.0',
+    gen_random_uuid(), {gpu_index}, {q(GPU_MODEL)}, 'NVIDIA'::"GpuVendor",
+    {q(f"SIM-GPU-{i + 1:04d}-{gpu_index}")}, {GPU_MEMORY_MB},
+    true, 5, 16, 'sim-vbios-1.0',
     {q(device_id)}, NOW()
 )
 ON CONFLICT ("deviceId", index) DO UPDATE SET
@@ -216,7 +241,7 @@ ON CONFLICT ("deviceId", index) DO UPDATE SET
     "pcieLinkGen" = EXCLUDED."pcieLinkGen", "pcieLinkWidth" = EXCLUDED."pcieLinkWidth",
     "vbiosVersion" = EXCLUDED."vbiosVersion",
     "updatedAt" = NOW();"""
-        )
+            )
         # SOL/serial console: the hub derives serial_port_recommended (which gates console=<port> in the
         # discovery iPXE cmdline) from this DeviceSolConfig row. Without it, boot output stays dark.
         out.append(
@@ -230,21 +255,7 @@ ON CONFLICT ("deviceId") DO UPDATE SET
     "baudRate" = EXCLUDED."baudRate", "optimalPort" = EXCLUDED."optimalPort",
     "availablePorts" = EXCLUDED."availablePorts", "updatedAt" = NOW();"""
         )
-        out.append(
-            f"""INSERT INTO "Interface"
-    (id, name, type, enabled, "macAddress", "mgmtOnly", "deviceId", description,
-     speed, mtu, "linkType", driver, operstate, "linkOperUp", "linkPhysicalUp", "markConnected", "updatedAt")
-VALUES (gen_random_uuid(), 'eth0', 'ETHERNET_1G'::"InterfaceType", true,
-    {q(n.data_mac)}, false, {q(device_id)}, 'Primary data NIC',
-    1000, 1500, 'ETHERNET'::"InterfaceLinkType", 'virtio_net', 'up', true, true, true, NOW())
-ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
-    type = EXCLUDED.type, "macAddress" = EXCLUDED."macAddress",
-    "mgmtOnly" = EXCLUDED."mgmtOnly", description = EXCLUDED.description,
-    speed = EXCLUDED.speed, mtu = EXCLUDED.mtu, "linkType" = EXCLUDED."linkType",
-    driver = EXCLUDED.driver, operstate = EXCLUDED.operstate,
-    "linkOperUp" = EXCLUDED."linkOperUp", "linkPhysicalUp" = EXCLUDED."linkPhysicalUp",
-    "markConnected" = EXCLUDED."markConnected", "updatedAt" = NOW();"""
-        )
+        out.extend(emit_data_nic(device_id, n.data_mac, _VM_DATA_NIC_LINK))
         out.append(
             f"""INSERT INTO "Interface"
     (id, name, type, enabled, "macAddress", "mgmtOnly", "deviceId", description,
@@ -279,11 +290,10 @@ ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
     "linkOperUp" = EXCLUDED."linkOperUp", "linkPhysicalUp" = EXCLUDED."linkPhysicalUp",
     "markConnected" = EXCLUDED."markConnected", "updatedAt" = NOW();"""
         )
-        out.append(emit_tag_assign(DISCOVERY_LIGHT_TAG_ID, "DEVICE", q(device_id)))
         out.extend(emit_ip_on_interface(device_id, IPMI_NIC, ipmi, org))
         # The device's reachable IPv4 comes from the first IpAddress on a non-mgmtOnly interface
-        # (DeviceSpecHelper.firstDataIp), not the decommissioned Device.primaryIp4 scalar. Attach it to eth0.
-        out.extend(emit_ip_on_interface(device_id, DATA_NIC, f"{primary}/{data_prefixlen}", org))
+        # (DeviceSpecHelper.firstDataIp), not the decommissioned Device.primaryIp4 scalar. Attach it to the data NIC.
+        out.extend(emit_ip_on_data_nic(device_id, n.data_mac, f"{primary}/{data_prefixlen}", org))
         # NAT outside address: an unattached public IpAddress whose natInsideId points at the eth0
         # private IP. Recreated AFTER the eth0 IP above so the natInsideId subquery resolves to the fresh id.
         out.append(
@@ -296,7 +306,7 @@ WHERE address = {q(f"{public_ip}/32")}::inet AND "organizationId" = {org};"""
 SELECT gen_random_uuid(), {q(f"{public_ip}/32")}::inet, 'ACTIVE'::"IpStatus", {org}, a.id, NOW()
 FROM "IpAddress" a
     JOIN "Interface" i ON i.id = a."interfaceId"
-WHERE i."deviceId" = {q(device_id)} AND i.name = 'eth0' AND i."deletedAt" IS NULL
+WHERE {data_nic_where(device_id, n.data_mac, alias="i")}
 LIMIT 1;"""
             )
         out.append("")

@@ -15,7 +15,11 @@ import {
   HEALTH_CHECK_ELIGIBLE_WHERE,
   healthCheckDeviceSelect,
 } from './device-health-check.dispatch';
-import { DEVICE_HEALTH_CHECK_INTERVAL_MS, DEVICE_HEALTH_CHECK_QUEUE } from './device-health-check.types';
+import {
+  DEVICE_HEALTH_CHECK_INTERVAL_MS,
+  DEVICE_HEALTH_CHECK_QUEUE,
+  deviceHealthCheckEnabled,
+} from './device-health-check.types';
 
 @Injectable()
 @Processor(DEVICE_HEALTH_CHECK_QUEUE, { telemetry: getBullMqTelemetry('brokkr-hub') })
@@ -30,7 +34,7 @@ export class DeviceHealthCheckCron extends WorkerHost implements OnApplicationBo
     @Logger(DeviceHealthCheckCron.name) private readonly logger: LoggerService,
   ) {
     super();
-    this.enabled = this.configService.get('DEVICE_HEALTH_CHECK_ENABLED') !== 'false';
+    this.enabled = deviceHealthCheckEnabled(this.configService);
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -69,6 +73,13 @@ export class DeviceHealthCheckCron extends WorkerHost implements OnApplicationBo
       let enqueued = 0;
 
       for (const [zoneId, zoneDeviceList] of zoneDevices) {
+        if (!(await this.bridgeQueueService.isZoneEnrolled(zoneId))) {
+          this.logger.warn(
+            `Skipping ${zoneDeviceList.length} devices in zone ${zoneId}: zone not enrolled for sealed transport`,
+          );
+          continue;
+        }
+
         for (const device of zoneDeviceList) {
           const jobId = `health-cron-${randomUUID()}`;
 

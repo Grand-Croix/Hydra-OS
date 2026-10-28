@@ -5,6 +5,7 @@ import type { ResultsService } from '../bullmq/results.service';
 import { getErrorMessage } from '../common/error-utils';
 import { extractClientIpFromRequest } from '../common/job-id.service';
 import { extractJobIdFromRequest } from '../common/middleware/job-id.middleware';
+import type { BootHandoff } from '../common/redis/boot-markers.schema';
 import { BULLMQ_RESULTS_SERVICE } from '../composition/composition-tokens';
 import { isPlaceholder } from '../device-record/device-record.schema';
 import { isResolveOutcome, ResolveOutcome } from '../device-record/device-record.service';
@@ -43,7 +44,16 @@ export type PendingDeviceRegistrar = (jobId: string, facts: PendingDeviceFacts) 
 
 export const IPXE_CHAIN_HIT_RECORDER = Symbol('IpxeChainHitRecorder');
 
-export type ChainHitRecorder = (jobId: string, mac: string, deviceId: string | null) => Promise<void>;
+export type ChainHitRecorder = (
+  jobId: string,
+  mac: string,
+  deviceId: string | null,
+  handoff: BootHandoff | null,
+) => Promise<void>;
+
+export const IPXE_GIVEUP_RECORDER = Symbol('IpxeGiveupRecorder');
+
+export type GiveupRecorder = (jobId: string, mac: string, attempts: number) => Promise<void>;
 
 const APP_CLASS_NAME = 'routes-chain';
 
@@ -60,6 +70,9 @@ export class IpxeController {
     @Optional()
     @Inject(IPXE_CHAIN_HIT_RECORDER)
     private readonly recordChainHit?: ChainHitRecorder,
+    @Optional()
+    @Inject(IPXE_GIVEUP_RECORDER)
+    private readonly recordGiveup?: GiveupRecorder,
   ) {}
 
   @Post('api/chain')
@@ -109,17 +122,11 @@ export class IpxeController {
       // renderFacts feed the hub's placeholder atom; they never reach discovery:pending — the enrichment write below is what the commissioning grid reads.
       const renderFacts = { ip: params.ip, ipmi_ip: params.ipmi_ip, manufacturer: params.manufacturer };
       const record = await this.chain.resolveRecord(identifiers, params.buildarch, jobId, renderFacts);
+      const deviceId = isResolveOutcome(record) ? null : record.id;
 
-      if (params.mac && this.recordChainHit) {
-        try {
-          await this.recordChainHit(jobId, params.mac, isResolveOutcome(record) ? null : record.id);
-        } catch (error) {
-          await logWarning(`ipxe:chain marker write failed for ${params.mac}: ${getErrorMessage(error)}`, {
-            jobId,
-            appClassName: APP_CLASS_NAME,
-          });
-        }
-      }
+      // the bare marker lands before the pending record so the hub never sees a pending device without its
+      // chain hit; what the script handed the machine is known only after the render and is written then
+      await this.recordChainMarker(jobId, params.mac, deviceId, null);
 
       const hasIdentifier = Boolean(params.mac || params.system_uuid || params.serial);
       const notYetRealDevice =
@@ -151,7 +158,11 @@ export class IpxeController {
         }
       }
 
-      const ipxeScript = await this.chain.renderForRecord(record, ipxeRequest, jobId, pendingRegistered);
+      const served: { handoff: BootHandoff | null } = { handoff: null };
+      const ipxeScript = await this.chain.renderForRecord(record, ipxeRequest, jobId, pendingRegistered, (handoff) => {
+        served.handoff = handoff;
+      });
+      if (served.handoff !== null) await this.recordChainMarker(jobId, params.mac, deviceId, served.handoff);
       reply.status(HttpStatus.OK).header('content-type', 'text/plain').send(ipxeScript);
     } catch (error) {
       if (error instanceof IpxeServiceError) {
@@ -165,6 +176,23 @@ export class IpxeController {
         .status(HttpStatus.INTERNAL_SERVER_ERROR)
         .header('content-type', 'text/plain')
         .send('Error: Unable to generate iPXE script');
+    }
+  }
+
+  private async recordChainMarker(
+    jobId: string,
+    mac: string,
+    deviceId: string | null,
+    handoff: BootHandoff | null,
+  ): Promise<void> {
+    if (!mac || !this.recordChainHit) return;
+    try {
+      await this.recordChainHit(jobId, mac, deviceId, handoff);
+    } catch (error) {
+      await logWarning(`ipxe:chain marker write failed for ${mac}: ${getErrorMessage(error)}`, {
+        jobId,
+        appClassName: APP_CLASS_NAME,
+      });
     }
   }
 
@@ -182,6 +210,17 @@ export class IpxeController {
       jobId,
       appClassName: APP_CLASS_NAME,
     });
+
+    if (mac && this.recordGiveup) {
+      try {
+        await this.recordGiveup(jobId, mac, attempts);
+      } catch (error) {
+        await logWarning(`ipxe:giveup marker write failed for ${mac}: ${getErrorMessage(error)}`, {
+          jobId,
+          appClassName: APP_CLASS_NAME,
+        });
+      }
+    }
 
     if (mac && this.results) {
       try {

@@ -264,7 +264,7 @@ export class FleetPowerService {
 
   roster(): RosterNode[] {
     return resolveRoster({
-      vmNodeNames: () => this.topology.nodeNames(),
+      vmNodes: () => this.topology.nodeSeeds(),
       baremetalNodes: () => this.topology.baremetalView().nodes,
     });
   }

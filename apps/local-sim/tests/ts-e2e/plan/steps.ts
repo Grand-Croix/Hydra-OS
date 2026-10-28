@@ -8,6 +8,11 @@
  * Add a step by calling `register(defineStep({...}))`.
  */
 
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { expect } from 'vitest';
 import { z } from 'zod';
 
@@ -456,6 +461,47 @@ const verifyDiskStep: Step = {
 // Action steps — rescue activate / deactivate
 // ---------------------------------------------------------------------------
 
+const execFileAsync = promisify(execFile);
+
+async function createThrowawayKey(): Promise<{ privateKeyPath: string; publicKey: string; fingerprint: string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'e2e-rescue-key-'));
+  const privateKeyPath = join(dir, 'id_ed25519');
+  await execFileAsync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'e2e-renter', '-f', privateKeyPath]);
+  const publicKey = (await readFile(`${privateKeyPath}.pub`, 'utf8')).trim();
+  const { stdout } = await execFileAsync('ssh-keygen', ['-lf', `${privateKeyPath}.pub`]);
+  return { privateKeyPath, publicKey, fingerprint: stdout.split(' ')[1] ?? '' };
+}
+
+async function sshAsRootWithOnly(ip: string, keyPath: string): Promise<{ ok: boolean; detail: string }> {
+  try {
+    await execFileAsync(
+      'ssh',
+      [
+        '-F',
+        'none',
+        '-o',
+        'IdentitiesOnly=yes',
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'StrictHostKeyChecking=no',
+        '-o',
+        'UserKnownHostsFile=/dev/null',
+        '-o',
+        'ConnectTimeout=10',
+        '-i',
+        keyPath,
+        `root@${ip}`,
+        'true',
+      ],
+      { timeout: 20_000, env: { ...process.env, SSH_AUTH_SOCK: '' } },
+    );
+    return { ok: true, detail: '' };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 const rescueActivateParamsSchema = z.object({ rescueOs: z.string().optional() }).strict();
 type RescueActivateParams = z.infer<typeof rescueActivateParamsSchema>;
 
@@ -469,6 +515,8 @@ const rescueActivateStep: Step<RescueActivateParams> = {
     const ip = ctx.dataIp;
     const depId = await ctx.hubDb.getActiveDeploymentId(ctx.deviceId);
     expect(depId, `no active deployment for ${ctx.deviceId} -- cannot activate rescue`).toBeTruthy();
+    const renterKey = await createThrowawayKey();
+    await ctx.hubDb.attachDeploymentSshKey(depId!, renterKey.publicKey, renterKey.fingerprint);
 
     step('rescue-activate: firing rescue activate...');
     const res = await ctx.hubAdmin.rescueActivate(depId!, params.rescueOs);
@@ -483,7 +531,13 @@ const rescueActivateStep: Step<RescueActivateParams> = {
     expect(boot, `device did not boot the rescue live OS (got ${boot})`).toBe('brokkr-live');
     const rootCheck = await new VMClient(ip, 'root').run('true');
     expect(rootCheck.returncode, 'rescue live OS not reachable as root').toBe(0);
-    step('rescue-activate: live rescue OS reachable as root');
+    const renterLogin = await pollUntil(
+      () => sshAsRootWithOnly(ip, renterKey.privateKeyPath),
+      (r) => r.ok,
+      { timeout: 120_000, interval: 10_000 },
+    );
+    expect(renterLogin.ok, `rescue live OS refused the deployment key: ${renterLogin.detail}`).toBe(true);
+    step('rescue-activate: live rescue OS reachable as root with the deployment key');
   },
 };
 

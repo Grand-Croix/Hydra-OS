@@ -6,6 +6,7 @@ export interface AuthBypassPolicy {
   skipEntraLink: boolean;
   relaxOrigins: boolean;
   relaxPasswordPolicy: boolean;
+  relaxEmailVerification: boolean;
   relaxRateLimit: boolean;
   seedBypassUser: boolean;
 }
@@ -33,6 +34,7 @@ export function resolveAuthBypassPolicy(env: NodeJS.ProcessEnv = process.env): A
     skipEntraLink: enabled,
     relaxOrigins: enabled,
     relaxPasswordPolicy: enabled,
+    relaxEmailVerification: enabled,
     relaxRateLimit: enabled,
     seedBypassUser: enabled,
   };
@@ -61,6 +63,8 @@ export function describeAuthBypass(policy: AuthBypassPolicy): string[] {
     policy.skipEntraLink ? '  • Microsoft Entra account-link requirement skipped' : '',
     policy.relaxOrigins ? '  • CSRF disabled + all origins trusted' : '',
     policy.relaxPasswordPolicy ? `  • minimum password length lowered to ${BYPASS_MIN_PASSWORD_LENGTH}` : '',
+    policy.relaxPasswordPolicy ? '  • breached-password screening disabled' : '',
+    policy.relaxEmailVerification ? '  • email verification requirement skipped' : '',
     policy.relaxRateLimit ? '  • auth rate limiter disabled' : '',
     policy.seedBypassUser ? '  • local BoSS test identities + organizations seeded' : '',
   ].filter(Boolean);

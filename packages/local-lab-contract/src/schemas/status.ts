@@ -13,7 +13,12 @@ export const StatusFleetNodeSchema = z.object({
   name: z.string(),
   power: z.enum(['on', 'off', 'unknown']),
   lifecycleStatus: z.string().nullable().describe('Server.lifecycleStatus from the hub DB'),
-  deviceId: z.string().nullable().describe('Index-derived hub Device.id'),
+  deviceId: z
+    .string()
+    .nullable()
+    .describe(
+      'Hub Device.id of the live (not soft-deleted) row with this node name; null when the hub holds none, as for a dormant seed: none node or a retired position',
+    ),
   gpuModel: z.string().nullable().describe('Model of the lowest-indexed Gpu row for this device in the hub DB'),
 });
 export const HttpProbeResultSchema = z.discriminatedUnion('ok', [

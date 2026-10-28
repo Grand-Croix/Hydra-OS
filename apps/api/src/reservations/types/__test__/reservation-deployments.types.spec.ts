@@ -31,7 +31,7 @@ const validMetadata = {
   name: 'Test Device',
   status: 'PROVISIONED',
   serial: 'SERIAL123',
-  role: DeviceRole.Baremetal,
+  role: DeviceRole.Server,
   regionName: 'North America',
   clusterId: 1,
   clusterName: 'Test Cluster',

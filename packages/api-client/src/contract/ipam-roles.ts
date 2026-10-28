@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   CreateIpamPrefixVlanRoleRequestSchema,
   IpamPrefixVlanRoleListQuerySchema,
+  IpamPrefixVlanRoleListResponseSchema,
   IpamPrefixVlanRoleSchema,
   UpdateIpamPrefixVlanRoleRequestSchema,
 } from '../schemas/ipam-roles';
@@ -18,9 +19,9 @@ export const ipamRolesRoutes = c.router({
     method: 'GET',
     path: '/ipam/roles',
     query: IpamPrefixVlanRoleListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(IpamPrefixVlanRoleSchema) },
+    responses: { ...authedErrorResponses, 200: IpamPrefixVlanRoleListResponseSchema },
     summary: 'List IPAM roles',
-    description: 'Returns a list of IPAM prefix/VLAN roles, optionally filtered by search term.',
+    description: 'Returns a paginated list of IPAM prefix/VLAN roles, optionally filtered by search term.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getIpamRole: {

@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { diagnosticsWrapper, fakeDiagnosticsApi } from '../../test/diagnostics-harness';
-import { OPEN_JOB_POLL_MS } from '../poll-intervals';
+import { LOG_TAIL_POLL_MS } from '../poll-intervals';
 import { LOG_TAIL_DRAIN_PAGE_CAP, LOG_TAIL_PAGE_LIMIT } from '../use-paged-log-tail';
 import { SOL_TAIL_GRACE_MS, useSolLogTail } from '../use-sol-log-tail';
 
@@ -72,13 +72,13 @@ describe('useSolLogTail', () => {
     solLogsPage.mockResolvedValueOnce(page([0, 1], null)).mockResolvedValueOnce(page([2], null));
     const { result } = renderTail(true);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0', '1']));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0', '1', '2']));
 
     solLogsPage.mockResolvedValue(page([], null));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(solLogsPage).toHaveBeenCalledTimes(3));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(solLogsPage).toHaveBeenCalledTimes(4));
     expect(requestedCursors()).toEqual([0, 2, 3, 3]);
     expect(result.current.isTailing).toBe(true);
@@ -90,23 +90,23 @@ describe('useSolLogTail', () => {
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0']));
 
     solLogsPage.mockResolvedValue(page([], null));
-    await elapse(SOL_TAIL_GRACE_MS - OPEN_JOB_POLL_MS * 2);
+    await elapse(SOL_TAIL_GRACE_MS - LOG_TAIL_POLL_MS * 2);
     expect(result.current.isTailing).toBe(true);
 
     solLogsPage.mockResolvedValue(page([1], null));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0', '1']));
     const callsAtGrowth = solLogsPage.mock.calls.length;
-    await elapse(OPEN_JOB_POLL_MS * 3);
+    await elapse(LOG_TAIL_POLL_MS * 3);
     expect(solLogsPage.mock.calls.length).toBeGreaterThan(callsAtGrowth);
     expect(result.current.isTailing).toBe(true);
 
     solLogsPage.mockResolvedValue(page([], null, true));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(result.current.complete).toBe(true));
     expect(result.current.isTailing).toBe(false);
     const callsAtComplete = solLogsPage.mock.calls.length;
-    await elapse(OPEN_JOB_POLL_MS * 2);
+    await elapse(LOG_TAIL_POLL_MS * 2);
     expect(solLogsPage).toHaveBeenCalledTimes(callsAtComplete);
   });
 
@@ -117,13 +117,13 @@ describe('useSolLogTail', () => {
     expect(result.current.isTailing).toBe(true);
 
     solLogsPage.mockResolvedValue(page([], null));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(solLogsPage).toHaveBeenCalledTimes(2));
 
-    await elapse(SOL_TAIL_GRACE_MS + OPEN_JOB_POLL_MS);
+    await elapse(SOL_TAIL_GRACE_MS + LOG_TAIL_POLL_MS);
     expect(result.current.isTailing).toBe(false);
     const callsAfterGrace = solLogsPage.mock.calls.length;
-    await elapse(OPEN_JOB_POLL_MS * 2);
+    await elapse(LOG_TAIL_POLL_MS * 2);
     expect(solLogsPage).toHaveBeenCalledTimes(callsAfterGrace);
     expect(result.current.complete).toBe(false);
   });
@@ -134,7 +134,7 @@ describe('useSolLogTail', () => {
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0']));
     expect(result.current.complete).toBe(true);
     expect(result.current.isTailing).toBe(false);
-    await elapse(OPEN_JOB_POLL_MS * 2);
+    await elapse(LOG_TAIL_POLL_MS * 2);
     expect(solLogsPage).toHaveBeenCalledTimes(1);
   });
 
@@ -142,7 +142,7 @@ describe('useSolLogTail', () => {
     solLogsPage.mockResolvedValueOnce(page([0, 1], null)).mockResolvedValueOnce(page([1, 2], null));
     const { result } = renderTail(true);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0', '1']));
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0', '1', '2']));
     expect(requestedCursors()).toEqual([0, 2]);
   });
@@ -164,7 +164,7 @@ describe('useSolLogTail', () => {
     expect(solLogsPage).toHaveBeenCalledTimes(LOG_TAIL_DRAIN_PAGE_CAP);
     expect(result.current.hasMore).toBe(true);
     expect(result.current.isTailing).toBe(false);
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     expect(solLogsPage).toHaveBeenCalledTimes(LOG_TAIL_DRAIN_PAGE_CAP);
   });
 });

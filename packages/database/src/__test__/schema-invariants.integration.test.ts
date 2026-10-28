@@ -78,4 +78,12 @@ describe.skipIf(!connectionString)('schema invariants', () => {
     `;
     expect(enumValues.map((r) => r.enumlabel)).toEqual(['UNVERIFIED', 'FALSE', 'PATCH', 'TRUE']);
   });
+
+  it('keeps teeEnabledObservedAt nullable with no default', async () => {
+    const columns = await prisma.$queryRaw<Array<{ is_nullable: string; column_default: string | null }>>`
+      SELECT is_nullable, column_default FROM information_schema.columns
+      WHERE table_name = 'Server' AND column_name = 'teeEnabledObservedAt'
+    `;
+    expect(columns).toEqual([{ is_nullable: 'YES', column_default: null }]);
+  });
 });

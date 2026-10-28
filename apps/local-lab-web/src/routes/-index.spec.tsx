@@ -96,6 +96,8 @@ const fleetHealth = (over: Partial<FleetStatus> = {}): FleetStatus => ({
   elapsedSec: null,
   machinesExpected: 4,
   machinesRunning: 4,
+  machinesDormant: 0,
+  machinesDormantOn: 0,
   accel: 'kvm',
   accelForced: false,
   detail: 'ready · 4/4 VMs running',
@@ -294,6 +296,39 @@ describe('DashboardPage', () => {
 
     expect(screen.getByText('4/4 VMs on')).toBeTruthy();
     expect(screen.queryByText(/ready · 4\/4 VMs running/)).toBeNull();
+  });
+
+  it('names the dormant discoverable nodes after the running count', () => {
+    answer(status({ fleetHealth: fleetHealth({ machinesDormant: 2 }) }));
+
+    render(<DashboardPage />);
+
+    expect(screen.getByText('4/4 VMs on · 2 dormant')).toBeTruthy();
+  });
+
+  it('names how many dormant nodes are on in the ratio suffix', () => {
+    answer(status({ fleetHealth: fleetHealth({ machinesDormant: 2, machinesDormantOn: 1 }) }));
+
+    render(<DashboardPage />);
+
+    expect(screen.getByText('4/4 VMs on · 2 dormant (1 on)')).toBeTruthy();
+  });
+
+  it('shows the dormant count once when the detail line is visible', () => {
+    answer(
+      status({
+        fleetHealth: fleetHealth({
+          health: 'degraded',
+          machinesDormant: 2,
+          detail: 'degraded · 4/4 VMs running · 2 dormant',
+        }),
+      }),
+    );
+
+    render(<DashboardPage />);
+
+    expect(screen.getByText('4/4 VMs on')).toBeTruthy();
+    expect(screen.getAllByText(/2 dormant/)).toHaveLength(1);
   });
 
   it('distinguishes fleet-health VM counts from the fleet-summary rollup when both are present', () => {

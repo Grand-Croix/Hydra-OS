@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-26T18:10:41.879Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "typeSecret",
+        "summary": "fill secret \"test-password\" into textbox \"Confirm your password\"",
+        "target": {
+          "role": "textbox",
+          "name": "Confirm your password",
+          "placeholder": "Enter your password",
+          "inputPurpose": "password"
+        },
+        "secret": "test-password"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Continue\"",
+        "target": {
+          "role": "button",
+          "name": "Continue"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/two-factor.e2e.ts::two-factor%20rejects%20a%20wrong%20code%20and%20accepts%20a%20valid%20one",
+      "targetId": "web",
+      "instructionDigest": "749cb007627d17afb003b9c904b4bb7ee8c289793063f70f93babbaf8c3d54d5",
+      "paramsDigest": "59689f684d859746795ec601652b08a324a0e6f0462ba0388999dd380b910dc1",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=0.480, confidence 0.220).",
+    "startPath": "/auth/setup-two-factor",
+    "endPath": "/auth/setup-two-factor",
+    "endAnchors": [
+      {
+        "role": "heading",
+        "name": "Set Up Two-Factor Authentication"
+      },
+      {
+        "text": "Scan this QR code with your authenticator app (e.g. Google Authenticator, Authy, 1Password)."
+      },
+      {
+        "role": "button",
+        "name": "Can't scan? Enter key manually"
+      },
+      {
+        "text": "Enter the 6-digit code from your app"
+      },
+      {
+        "text": "-"
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ●● ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ○● │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "heading",
+        "name": "Set Up Two-Factor Authenti"
+      },
+      {
+        "text": "Confirm your password"
+      },
+      {
+        "role": "textbox",
+        "name": "Confirm your password",
+        "placeholder": "Enter your password",
+        "inputPurpose": "password"
+      },
+      {
+        "role": "button",
+        "name": "Continue"
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ●○ ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ●○ │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "endWaitMs": 10188,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "c840cb9706b31787443e64b2845fff62ae1833779ff79b190f7cb5ebb7a996d0",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

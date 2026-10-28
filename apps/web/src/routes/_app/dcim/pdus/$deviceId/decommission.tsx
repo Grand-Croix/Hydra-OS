@@ -12,6 +12,7 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { PDU_ROLE, invalidateRoleDevice } from '~/components/devices/device-roles';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/pdus/$deviceId/decommission')({
@@ -24,12 +25,7 @@ function DecommissionPduRoute() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getPduById.useQuery({
-    queryKey: ['pdu', deviceId],
-    queryData: { params: { deviceId } },
-  });
-
-  const pdu = data?.status === 200 ? data.body : null;
+  const { item: pdu, isPending: isLoading } = PDU_ROLE.useItem(deviceId);
 
   useDocumentTitle(pdu ? `Decommission ${pdu.name}` : 'Decommission PDU');
 
@@ -41,9 +37,7 @@ function DecommissionPduRoute() {
 
   const onDecommission = async () => {
     await decommissionPdu({ params: { deviceId }, body: {} });
-    await queryClient.invalidateQueries({ queryKey: ['pdu', deviceId] });
-    await queryClient.invalidateQueries({ queryKey: ['pdus-active'] });
-    await queryClient.invalidateQueries({ queryKey: ['pdus-decommissioned'] });
+    await invalidateRoleDevice(PDU_ROLE, queryClient, deviceId);
     navigate({ to: '/dcim/pdus' });
   };
 

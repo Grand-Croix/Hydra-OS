@@ -1,12 +1,18 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
+import { type PaginatedResult, type PaginationQuery, paginateQuery } from '@repo/database/pagination';
+import { NameSummaryRowSchema, nameSummarySelect } from 'src/common/summary-select';
 import { z } from 'zod';
+import { asnPaginationConfig } from './asn.pagination';
+
+const asnInclude = { organization: { select: nameSummarySelect } } as const;
 
 export const AsnPersistenceSchema = z.object({
   id: z.string(),
-  asn: z.number(),
+  asn: z.coerce.number(),
   description: z.string().nullable(),
   organizationId: z.string().nullable(),
+  organization: NameSummaryRowSchema.nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -25,14 +31,20 @@ export class AsnRecord extends createActiveRecord(AsnPersistenceSchema, 'asn', {
   tenantField: 'organizationId',
   actions: { read: 'network:read', create: 'network:create', update: 'network:update', delete: 'network:delete' },
 }) {
-  static async list(): Promise<AsnRecord[]> {
+  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<AsnRecord>> {
     this.requireAction('read');
-    return this.findMany({ orderBy: { asn: 'asc' } });
+    const result = await paginateQuery<z.infer<typeof AsnPersistenceSchema>>(
+      this._delegate(),
+      query,
+      asnPaginationConfig,
+      { include: asnInclude },
+    );
+    return { ...result, data: result.data.map((row) => this.fromRow(row)) };
   }
 
   static async findByIdOrThrow(id: string): Promise<AsnRecord> {
     this.requireAction('read');
-    const record = await this.findOne({ where: { id } });
+    const record = await this.findOne({ where: { id }, include: asnInclude });
     if (!record) {
       throw new NotFoundException('ASN not found');
     }
@@ -53,6 +65,7 @@ export class AsnRecord extends createActiveRecord(AsnPersistenceSchema, 'asn', {
         description: input.description ?? undefined,
         organizationId: ctx.organizationId,
       },
+      include: asnInclude,
     });
     return new this(created, 'persisted');
   }
@@ -64,6 +77,7 @@ export class AsnRecord extends createActiveRecord(AsnPersistenceSchema, 'asn', {
     const updated = await delegate.update({
       where: { id, organizationId: existing.data.organizationId },
       data: { ...input },
+      include: asnInclude,
     });
     return new this(updated, 'persisted');
   }

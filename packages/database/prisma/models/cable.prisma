@@ -34,6 +34,7 @@ enum CableTerminationType {
   POWER_OUTLET
   FRONT_PORT
   REAR_PORT
+  CIRCUIT_TERMINATION
 }
 
 enum CableLengthUnit {

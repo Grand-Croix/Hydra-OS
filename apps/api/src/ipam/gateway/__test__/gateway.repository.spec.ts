@@ -11,6 +11,7 @@ describe('GatewayRepository', () => {
   let mockPrisma: {
     gateway: {
       findMany: ReturnType<typeof vi.fn>;
+      count: ReturnType<typeof vi.fn>;
       findUnique: ReturnType<typeof vi.fn>;
       create: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
@@ -27,6 +28,7 @@ describe('GatewayRepository', () => {
     mockPrisma = {
       gateway: {
         findMany: vi.fn(),
+        count: vi.fn().mockResolvedValue(0),
         findUnique: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
@@ -161,23 +163,30 @@ describe('GatewayRepository', () => {
   it('customer list filters via parent prefix organizationId', async () => {
     mockPrisma.gateway.findMany.mockResolvedValue([]);
 
-    await repo.list({ prefixId: 'pfx-1' }, 'caller-org');
+    await repo.list({ page: 1, prefixId: 'pfx-1' }, 'caller-org');
 
     expect(mockPrisma.gateway.findMany).toHaveBeenCalledWith({
-      where: { prefixId: 'pfx-1', prefix: { organizationId: 'caller-org' } },
-      orderBy: { createdAt: 'desc' },
+      where: { prefix: { organizationId: 'caller-org' }, AND: [{ prefixId: 'pfx-1' }] },
+      orderBy: [{ createdAt: 'desc' }],
+      skip: 0,
+      take: 50,
       include: expectedInclude,
+    });
+    expect(mockPrisma.gateway.count).toHaveBeenCalledWith({
+      where: { prefix: { organizationId: 'caller-org' }, AND: [{ prefixId: 'pfx-1' }] },
     });
   });
 
   it('admin list (null scope) does not apply tenant filter', async () => {
     mockPrisma.gateway.findMany.mockResolvedValue([]);
 
-    await repo.list({}, null);
+    await repo.list({ page: 2, pageSize: 10, sort: 'routingPriority:asc' }, null);
 
     expect(mockPrisma.gateway.findMany).toHaveBeenCalledWith({
       where: {},
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ routingPriority: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }],
+      skip: 10,
+      take: 10,
       include: expectedInclude,
     });
   });
@@ -188,16 +197,24 @@ describe('GatewayRepository', () => {
       { id: 'gw-2', prefixId: 'pfx-1', gatewayIp: { id: 'ip-2', address: '10.0.1.3/24' }, vrf: null },
     ];
     mockPrisma.gateway.findMany.mockResolvedValue(rows);
+    mockPrisma.gateway.count.mockResolvedValue(2);
     mockPrisma.$queryRaw.mockResolvedValue([{ id: 'pfx-1', prefix: '10.0.1.0/24' }]);
 
-    const result = await repo.list({}, null);
+    const result = await repo.list({ page: 1 }, null);
 
-    expect(result).toEqual(rows.map((row) => ({ ...row, prefix: { id: 'pfx-1', prefix: '10.0.1.0/24' } })));
+    expect(result).toEqual({
+      data: rows.map((row) => ({ ...row, prefix: { id: 'pfx-1', prefix: '10.0.1.0/24' } })),
+      meta: { page: 1, pageSize: 50, totalItems: 2, totalPages: 1 },
+    });
     expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
 
     mockPrisma.$queryRaw.mockClear();
     mockPrisma.gateway.findMany.mockResolvedValue([]);
-    await expect(repo.list({}, null)).resolves.toEqual([]);
+    mockPrisma.gateway.count.mockResolvedValue(0);
+    await expect(repo.list({ page: 1 }, null)).resolves.toEqual({
+      data: [],
+      meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 },
+    });
     expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
   });
 });

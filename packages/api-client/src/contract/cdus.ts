@@ -19,7 +19,7 @@ export const cduRoutes = c.router({
     responses: { ...authedErrorResponses, 200: CduListResponseSchema },
     summary: 'List CDUs',
     description:
-      'Returns a paginated list of coolant distribution units. Supports `page`/`pageSize`/`sort`/`search`, a `zoneId` filter, and a `decommissioned` flag to list soft-deleted CDUs instead.',
+      'Returns a paginated list of coolant distribution units. Supports `page`/`pageSize`/`sort`/`search`, the shared device filters (zone, rack, model, manufacturer, status, tags, unracked), and a `decommissioned` flag to list soft-deleted CDUs instead.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getCduById: {

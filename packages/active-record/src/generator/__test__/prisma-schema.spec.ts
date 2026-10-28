@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadSchema, type ParsedField, type ParsedModel } from '../prisma-schema';
 
-
 let dir: string;
 
 const SCHEMA = `

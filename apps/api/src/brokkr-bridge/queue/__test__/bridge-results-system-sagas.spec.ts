@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { SYSTEM_JOB_SAGAS } from '@repo/lifecycle';
+import { JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
+import { LifecycleJobRecord, SYSTEM_JOB_SAGAS } from '@repo/lifecycle';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -10,7 +11,7 @@ import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
 import { ZoneCryptoConfig } from 'src/zone-crypto/zone-crypto.config';
-import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { DeviceRecordPublisher } from '../../device-record/device-record-publisher.service';
 import { DiscoveryIngressService } from '../../discovery/discovery-ingress.service';
 import { JobLogWriterService } from '../../job-logs/job-log-writer.service';
@@ -25,7 +26,31 @@ const PLAN = 'lifecycle-job-1';
 const ZONE = 'zone-uuid-1';
 const SYSTEM_SAGAS = Object.values(SYSTEM_JOB_SAGAS);
 
-function stepResultJob(actionType: string): ProcessableJob {
+function systemJob(overrides: {
+  jobType: JobType;
+  deviceId: string | null;
+  payload: Record<string, unknown>;
+}): LifecycleJobRecord {
+  return LifecycleJobRecord.build({
+    id: PLAN,
+    phase: LifecycleJobPhase.DISPATCHED,
+    deploymentId: null,
+    organizationId: null,
+    performedBy: null,
+    source: RequestSource.SYSTEM,
+    ...overrides,
+  });
+}
+
+function enrichmentJob(zoneId: string): LifecycleJobRecord {
+  return systemJob({ jobType: JobType.Enrichment, deviceId: null, payload: { source: 'manual', zoneId } });
+}
+
+function deviceJob(deviceId: string): LifecycleJobRecord {
+  return systemJob({ jobType: JobType.InventoryCollection, deviceId, payload: {} });
+}
+
+function stepResultJob(actionType: string, data: Record<string, unknown> = {}): ProcessableJob {
   return {
     id: 'r1',
     name: 'job.result',
@@ -42,11 +67,12 @@ function stepResultJob(actionType: string): ProcessableJob {
       attempt: 0,
       metadata: null,
       timestamp: Date.now(),
+      ...data,
     },
   };
 }
 
-function jobCompletedJob(sagaName: string): ProcessableJob {
+function jobCompletedJob(sagaName: string, data: Record<string, unknown> = {}): ProcessableJob {
   return {
     id: 'c1',
     name: 'job.completed',
@@ -60,6 +86,7 @@ function jobCompletedJob(sagaName: string): ProcessableJob {
       error: null,
       metadata: null,
       timestamp: Date.now(),
+      ...data,
     },
   };
 }
@@ -68,21 +95,29 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
   let consumer: TestableConsumer;
   let applyStepResult: Mock;
   let applyJobCompleted: Mock;
-  let lifecycleJobFindUnique: Mock;
+  let findByIdUnscoped: ReturnType<typeof vi.spyOn>;
   let deviceFindUnique: Mock;
+  let jobFindUnique: Mock;
+  let jobLogWrite: Mock;
   let warn: Mock;
+  let error: Mock;
+  let debug: Mock;
 
   beforeEach(async () => {
     applyStepResult = vi.fn().mockResolvedValue(true);
     applyJobCompleted = vi.fn().mockResolvedValue(true);
-    lifecycleJobFindUnique = vi.fn().mockResolvedValue({ deviceId: DEVICE_UUID });
+    findByIdUnscoped = vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(deviceJob(DEVICE_UUID));
     deviceFindUnique = vi.fn().mockResolvedValue({ id: DEVICE_UUID });
+    jobFindUnique = vi.fn().mockResolvedValue(null);
+    jobLogWrite = vi.fn().mockResolvedValue(undefined);
     warn = vi.fn();
+    error = vi.fn();
+    debug = vi.fn();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         { provide: BridgeResultsConsumer, useClass: TestableConsumer },
-        { provide: JobLogWriterService, useValue: { write: vi.fn().mockResolvedValue(undefined) } },
+        { provide: JobLogWriterService, useValue: { write: jobLogWrite } },
         {
           provide: SealedEnvelopeService,
           useValue: { isZoneEnrolled: vi.fn().mockResolvedValue(false), openBridgeToHub: vi.fn() },
@@ -94,8 +129,8 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
               update: vi.fn().mockResolvedValue({}),
               findUnique: deviceFindUnique,
             },
-            job: { findUnique: vi.fn().mockResolvedValue(null) },
-            lifecycleJob: { findUnique: lifecycleJobFindUnique },
+            job: { findUnique: jobFindUnique },
+            lifecycleJob: { findUnique: vi.fn().mockResolvedValue(null) },
           },
         },
         {
@@ -132,8 +167,8 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
           useValue: {
             log: vi.fn(),
             warn,
-            error: vi.fn(),
-            debug: vi.fn(),
+            error,
+            debug,
             verbose: vi.fn(),
             setContext: vi.fn().mockReturnThis(),
           },
@@ -143,6 +178,8 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
 
     consumer = module.get(BridgeResultsConsumer);
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   it.each(SYSTEM_SAGAS)('applies %s step results through the engine', async (saga) => {
     await consumer.invoke(stepResultJob(saga));
@@ -162,7 +199,100 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
     expect(applyJobCompleted).not.toHaveBeenCalled();
   });
 
+  describe('enrich_via_pxe for an enrichment job that has no device', () => {
+    beforeEach(() => {
+      deviceFindUnique.mockResolvedValue(null);
+      findByIdUnscoped.mockResolvedValue(enrichmentJob(ZONE));
+    });
+
+    it('writes the hub job-log line under the job id in the zone the job was started for', async () => {
+      await consumer.invoke(stepResultJob('enrich_via_pxe', { device_id: ZONE }));
+
+      expect(jobLogWrite).toHaveBeenCalledExactlyOnceWith(
+        ZONE,
+        PLAN,
+        'info',
+        'Step collect: running',
+        'BridgeResultsConsumer',
+      );
+      expect(jobFindUnique).toHaveBeenCalledOnce();
+    });
+
+    it('writes the hub job-log line when the device slot carries the plan id, as the bridge echoes it', async () => {
+      await consumer.invoke(stepResultJob('enrich_via_pxe', { device_id: PLAN }));
+
+      expect(jobLogWrite).toHaveBeenCalledExactlyOnceWith(ZONE, PLAN, 'info', 'Step collect: running', 'BridgeResultsConsumer');
+    });
+
+    it('drops the job-log line when the device slot names another zone', async () => {
+      await consumer.invoke(stepResultJob('enrich_via_pxe', { device_id: 'another-zone' }));
+
+      expect(jobLogWrite).not.toHaveBeenCalled();
+    });
+
+    it('refuses to mutate the job when the device slot names neither the plan nor the zone', async () => {
+      await consumer.invoke(stepResultJob('enrich_via_pxe', { device_id: 'another-zone' }));
+      await consumer.invoke(jobCompletedJob('enrich_via_pxe', { device_id: 'another-zone' }));
+
+      expect(applyStepResult).not.toHaveBeenCalled();
+      expect(applyJobCompleted).not.toHaveBeenCalled();
+    });
+
+    it('applies a step result carrying the zone id in the device slot', async () => {
+      await consumer.invoke(stepResultJob('enrich_via_pxe', { device_id: ZONE }));
+
+      expect(applyStepResult).toHaveBeenCalledWith(
+        expect.objectContaining({ plan_id: PLAN, action_type: 'enrich_via_pxe', device_id: ZONE }),
+      );
+    });
+
+    it('settles the completion through the engine without a Device row', async () => {
+      await consumer.invoke(jobCompletedJob('enrich_via_pxe', { device_id: ZONE }));
+
+      expect(applyJobCompleted).toHaveBeenCalledWith(
+        expect.objectContaining({ plan_id: PLAN, saga_name: 'enrich_via_pxe', status: 'complete' }),
+      );
+    });
+
+    it('forwards the step deadline to the engine', async () => {
+      await consumer.invoke(
+        stepResultJob('enrich_via_pxe', {
+          device_id: ZONE,
+          step_name: 'wait_for_dhcp_offer',
+          deadline_at_ms: 1_790_000_180_000,
+        }),
+      );
+
+      expect(applyStepResult).toHaveBeenCalledWith(expect.objectContaining({ deadline_at_ms: 1_790_000_180_000 }));
+    });
+
+    it('forwards a coded warning to the engine', async () => {
+      const warning = { code: 'PXE-117', message: 'The kernel fell back to DHCP' };
+      await consumer.invoke(
+        stepResultJob('enrich_via_pxe', {
+          device_id: ZONE,
+          step_name: 'wait_for_live_contact',
+          status: 'complete',
+          warning,
+        }),
+      );
+
+      expect(applyStepResult).toHaveBeenCalledWith(expect.objectContaining({ warning }));
+    });
+
+    it('logs and acks a warning that is not a coded finding before it reaches the engine', async () => {
+      await expect(
+        consumer.invoke(stepResultJob('enrich_via_pxe', { device_id: ZONE, warning: { message: 'no code' } })),
+      ).resolves.toBeUndefined();
+
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/job\.result: invalid payload/));
+      expect(applyStepResult).not.toHaveBeenCalled();
+    });
+  });
+
   describe('completion for a soft-deleted device', () => {
+    afterEach(() => vi.restoreAllMocks());
+
     beforeEach(() => {
       deviceFindUnique.mockResolvedValue(null);
     });
@@ -176,8 +306,20 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('settled only the lifecycle job'), PLAN);
     });
 
+    it('settles an enrich_via_pxe completion, whose device slot holds the zone, without a warning', async () => {
+      findByIdUnscoped.mockResolvedValue(enrichmentJob(ZONE));
+
+      await consumer.invoke(jobCompletedJob('enrich_via_pxe', { device_id: ZONE }));
+
+      expect(applyJobCompleted).toHaveBeenCalledWith(
+        expect.objectContaining({ plan_id: PLAN, saga_name: 'enrich_via_pxe' }),
+      );
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('settled only the lifecycle job'), PLAN);
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('settled only the lifecycle job'), PLAN);
+    });
+
     it('still runs the plan correlation gate before settling a system saga', async () => {
-      lifecycleJobFindUnique.mockResolvedValue({ deviceId: 'some-other-device' });
+      findByIdUnscoped.mockResolvedValue(deviceJob('some-other-device'));
 
       await consumer.invoke(jobCompletedJob('inventory_collection'));
 
@@ -196,13 +338,13 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
     it('correlates a plan known only to LifecycleJob and does not warn about a missing row', async () => {
       await consumer.invoke(stepResultJob('inventory_collection'));
 
-      expect(lifecycleJobFindUnique).toHaveBeenCalledWith({ where: { id: PLAN }, select: { deviceId: true } });
+      expect(findByIdUnscoped).toHaveBeenCalledWith(PLAN);
       expect(applyStepResult).toHaveBeenCalledOnce();
       expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('allowing without correlation check'), PLAN);
     });
 
     it('rejects a result whose LifecycleJob is bound to another device', async () => {
-      lifecycleJobFindUnique.mockResolvedValue({ deviceId: 'some-other-device' });
+      findByIdUnscoped.mockResolvedValue(deviceJob('some-other-device'));
 
       await consumer.invoke(stepResultJob('inventory_collection'));
       await consumer.invoke(jobCompletedJob('inventory_collection'));
@@ -212,7 +354,7 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
     });
 
     it('warns and proceeds without a correlation check when neither table knows the plan', async () => {
-      lifecycleJobFindUnique.mockResolvedValue(null);
+      findByIdUnscoped.mockResolvedValue(null);
 
       await consumer.invoke(stepResultJob('inventory_collection'));
 

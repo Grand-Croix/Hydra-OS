@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { DeviceRole, Prisma, TagObjectType, ZoneNetworkType } from '@repo/database';
+import { PersistedDeviceSecretPurposeSchema } from '@repo/api-client';
+import { DeviceRole, DeviceSecretKind, Prisma, TagObjectType, ZoneNetworkType } from '@repo/database';
+import type { ResolvedLiveOs } from '@repo/utils';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import {
@@ -8,6 +10,8 @@ import {
   deviceLookup,
   devicePointers,
   deviceRecord,
+  deviceSecret,
+  netplanConfig,
   type DeviceLookupKind,
 } from 'src/common/redis';
 import { NetplanService } from 'src/devices/netplan/netplan.service';
@@ -18,39 +22,29 @@ import { resolveLocationEastWestNetworkType } from '../common/zone-east-west-net
 import type { IpxeIdentifierBundle } from '../types/render-request.types';
 import { DeviceRecordSchema, type DeviceRecord } from './device-record.schema';
 import { identifierBundleFor, type IdentifierBundle } from './identifier-bundle';
+import { LiveOsReader } from './live-os.reader';
 import { placeholderIdFromBundle } from './placeholder-id';
 
 export const TTL_PLACEHOLDER_DEVICE_RECORD_SECONDS = 24 * 60 * 60;
 
 const trackingKeySchema = z.array(z.string());
 
-const PUBLISHED_DEVICE_ROLES: ReadonlySet<DeviceRole> = new Set([
-  DeviceRole.Server,
-  DeviceRole.Baremetal,
-  DeviceRole.DiscoveredHost,
-  DeviceRole.OffMarketplaceHost,
-  DeviceRole.Decommissioned,
-  DeviceRole.Hypervisor,
-  DeviceRole.VM,
-  DeviceRole.Cluster,
-]);
+const orphanRecordSchema = z.object({ is_placeholder: DeviceRecordSchema.shape.is_placeholder });
+
+export const PUBLISHED_DEVICE_ROLES: ReadonlySet<DeviceRole> = new Set([DeviceRole.Server]);
 
 export const MONITORED_DEVICE_ROLES: ReadonlySet<DeviceRole> = new Set([
   DeviceRole.Server,
-  DeviceRole.Baremetal,
-  DeviceRole.DiscoveredHost,
-  DeviceRole.OffMarketplaceHost,
-  DeviceRole.Decommissioned,
-  DeviceRole.Hypervisor,
   DeviceRole.PDU,
   DeviceRole.CDU,
+  // All three collapse to the 'network-switch' slug downstream. Without them a switch
+  // never gets a device:{id}:data blob, so no spoke-side scrape plan can ever see one.
+  DeviceRole.NetworkSwitch,
+  DeviceRole.Switch,
+  DeviceRole.Router,
 ]);
 
-const NETPLAN_COMPUTED_ROLES: ReadonlySet<DeviceRole> = new Set([
-  DeviceRole.Server,
-  DeviceRole.Baremetal,
-  DeviceRole.DiscoveredHost,
-]);
+const NETPLAN_COMPUTED_ROLES: ReadonlySet<DeviceRole> = new Set([DeviceRole.Server]);
 
 export type DeviceRecordWriteResult = { written: boolean; reason?: string };
 
@@ -100,6 +94,17 @@ export const deviceDataSyncSelect = {
 
 export type DeviceDataSyncRow = Prisma.DeviceGetPayload<{ select: typeof deviceDataSyncSelect }>;
 
+// Soft-deleted NICs stay in: their MACs may still be pointer keys, and the compare-and-delete makes over-listing harmless.
+const teardownIdentifierSelect = {
+  id: true,
+  zoneId: true,
+  serial: true,
+  systemUuid: true,
+  chassisSerial: true,
+  baseboardSerial: true,
+  interfaces: { select: { macAddress: true, mgmtOnly: true } },
+} as const satisfies Prisma.DeviceSelect;
+
 // Every lifecycle hook that mutates boot-relevant state goes through writeForDevice so the iPXE chain never reads stale identifiers.
 @Injectable()
 export class DeviceRecordPublisher {
@@ -107,6 +112,7 @@ export class DeviceRecordPublisher {
     private readonly prisma: PrismaClient,
     private readonly atomWriter: ConfigAtomWriter,
     private readonly netplanService: NetplanService,
+    private readonly liveOsReader: LiveOsReader,
     @Logger(DeviceRecordPublisher.name) private readonly logger: LoggerService,
   ) {}
 
@@ -157,6 +163,7 @@ export class DeviceRecordPublisher {
     const locationNetworkType = await resolveLocationEastWestNetworkType(this.prisma, device.zoneId);
     const isVpc = device.zone?.networkType === ZoneNetworkType.VPC;
     const deploymentOs = await this.resolveDeploymentOs(device.id);
+    const liveOs = await this.liveOsReader.forDevice(device.id);
     const tagAssignments = await this.loadDeviceTagAssignments(device.id);
     // The netplan YAML becomes kernel ip= options on the bridge; a render failure must not abort the boot-critical write — fall back to null (DHCP).
     const netplanEligible = isCommissioning || (device.role != null && NETPLAN_COMPUTED_ROLES.has(device.role));
@@ -177,6 +184,7 @@ export class DeviceRecordPublisher {
       isVpc,
       deploymentOs,
       netplan,
+      liveOs,
     );
     const bundle = identifierBundleFor(device);
 
@@ -254,6 +262,7 @@ export class DeviceRecordPublisher {
       throw new BadRequestException('Placeholder device_record requires at least one identifier');
     }
     const id = placeholderIdFromBundle(bundle);
+    const liveOs = await this.liveOsReader.forZone(params.zoneId);
     const record: DeviceRecord = {
       id,
       is_placeholder: true,
@@ -261,6 +270,8 @@ export class DeviceRecordPublisher {
       role: null,
       installed_os: null,
       rescue_os: null,
+      live_os: liveOs.slug,
+      live_os_source: liveOs.source,
       platform_tags: platformTagsOf(null),
       device_type: null,
       netplan: null,
@@ -290,18 +301,7 @@ export class DeviceRecordPublisher {
 
   // Must never throw — runs from a fire-and-forget listener; missing row/zoneId are logged no-ops.
   async delete(deviceId: string): Promise<void> {
-    const device = await this.prisma.device.findUnique({
-      where: { id: deviceId },
-      select: {
-        id: true,
-        zoneId: true,
-        serial: true,
-        systemUuid: true,
-        chassisSerial: true,
-        baseboardSerial: true,
-        interfaces: { where: { deletedAt: null }, select: { macAddress: true, mgmtOnly: true } },
-      },
-    });
+    const device = await this.prisma.device.findUnique({ where: { id: deviceId }, select: teardownIdentifierSelect });
     if (!device) {
       this.logger.log(`device_record teardown skipped: device ${deviceId} row not found (nothing to tear down)`);
       return;
@@ -312,30 +312,63 @@ export class DeviceRecordPublisher {
       );
       return;
     }
-    const recordKey = deviceRecord(device.id);
-    const trackingKey = devicePointers(device.id);
+    await this.teardown(device.zoneId, device.id, pointerKeysFor(identifierBundleFor(device)));
+  }
 
+  async deleteTombstones(zoneId: string, deviceIds: string[]): Promise<{ tornDown: number; failed: number }> {
+    if (deviceIds.length === 0) return { tornDown: 0, failed: 0 };
+    const rows = await this.prisma.device.findMany({
+      where: { id: { in: deviceIds } },
+      select: teardownIdentifierSelect,
+    });
+    const rowsById = new Map(rows.map((row) => [row.id, row]));
+    let tornDown = 0;
+    let failed = 0;
+    for (const deviceId of deviceIds) {
+      const row = rowsById.get(deviceId);
+      try {
+        await this.teardown(zoneId, deviceId, row ? pointerKeysFor(identifierBundleFor(row)) : []);
+        tornDown += 1;
+      } catch (error) {
+        failed += 1;
+        this.logger.warn(
+          `Failed to withdraw device atoms for tombstone ${deviceId} in zone ${zoneId}: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+    return { tornDown, failed };
+  }
+
+  // Placeholders carry a TTL and have no DB row, so the orphan sweep must never tear them down; a malformed envelope throws rather than deleting blind.
+  async deleteOrphan(zoneId: string, deviceId: string): Promise<'deleted' | 'placeholder'> {
+    const record = await this.atomWriter.readAtom(zoneId, deviceRecord(deviceId), orphanRecordSchema);
+    if (record?.is_placeholder) return 'placeholder';
+    await this.teardown(zoneId, deviceId, []);
+    return 'deleted';
+  }
+
+  // Pointers go first so a crash between the two calls leaves the tracking key for the next reconciler pass.
+  private async teardown(zoneId: string, deviceId: string, fallbackPointerKeys: string[]): Promise<void> {
     let trackedPointerKeys: string[];
     try {
-      trackedPointerKeys = (await this.atomWriter.readJson(device.zoneId, trackingKey, trackingKeySchema)) ?? [];
+      trackedPointerKeys = (await this.atomWriter.readJson(zoneId, devicePointers(deviceId), trackingKeySchema)) ?? [];
     } catch (error) {
       this.logger.warn(
-        `Tracking key for device ${device.id} unreadable; falling back to identifiers: ${getErrorMessage(error)}`,
+        `Tracking key for device ${deviceId} unreadable; falling back to identifiers: ${getErrorMessage(error)}`,
       );
       trackedPointerKeys = [];
     }
+    const pointerKeys = [...new Set([...trackedPointerKeys, ...fallbackPointerKeys])];
+    const pointersDeleted = await this.atomWriter.deleteKeysIfValue(zoneId, pointerKeys, deviceId);
 
-    const fallbackPointerKeys = pointerKeysFor(identifierBundleFor(device));
-    const allPointerKeys = [...new Set([...trackedPointerKeys, ...fallbackPointerKeys])];
-
-    const operations: Array<{ op: 'del'; key: string }> = [
-      { op: 'del', key: recordKey },
-      { op: 'del', key: deviceData(device.id) },
-      { op: 'del', key: trackingKey },
-      ...allPointerKeys.map((key) => ({ op: 'del' as const, key })),
-    ];
-    await this.atomWriter.writeMulti(device.zoneId, operations);
-    this.logger.log(`Deleted device_record + data + ${allPointerKeys.length} pointer(s) for device ${device.id}`);
+    const ownedKeys = ownedAtomKeysFor(deviceId);
+    await this.atomWriter.writeMulti(
+      zoneId,
+      ownedKeys.map((key) => ({ op: 'del' as const, key })),
+    );
+    this.logger.log(
+      `Withdrew device atoms for ${deviceId} (zone=${zoneId}, atoms=${ownedKeys.length}, pointers=${pointersDeleted}/${pointerKeys.length})`,
+    );
   }
 
   // Pointer rotation runs under WATCH/MULTI so stale pointers (NIC swap, BMC reseat) are DEL'd in the same transaction that adds new ones.
@@ -429,6 +462,7 @@ function buildRecord(
   isVpc: boolean,
   deploymentOs: { installed: string | null; rescue: string | null },
   netplan: string | null,
+  liveOs: ResolvedLiveOs,
 ): DeviceRecord {
   return {
     id: device.id,
@@ -437,6 +471,8 @@ function buildRecord(
     role: deviceRoleToBootSlug(device.role),
     installed_os: deploymentOs.installed,
     rescue_os: deploymentOs.rescue,
+    live_os: liveOs.slug,
+    live_os_source: liveOs.source,
     platform_tags: platformTagsOf(device),
     device_type: device.deviceModel?.slug ?? null,
     netplan,
@@ -477,22 +513,8 @@ function buildDeviceDataBlob(device: DeviceDataSyncRow): Record<string, unknown>
 
 function deviceRoleToBootSlug(role: DeviceRole | null): string | null {
   switch (role) {
-    case DeviceRole.Baremetal:
-      return 'marketplace-hosts';
-    case DeviceRole.Hypervisor:
-      return 'hypervisor';
-    case DeviceRole.VM:
-      return 'virtual-bmc';
     case DeviceRole.Bridge:
       return 'brokkr-bridge';
-    case DeviceRole.Decommissioned:
-      return 'decommissioned-hosts';
-    case DeviceRole.DiscoveredHost:
-      return 'discovered-hosts';
-    case DeviceRole.OffMarketplaceHost:
-      return 'off-marketplace-hosts';
-    case DeviceRole.Cluster:
-      return 'cluster';
     case DeviceRole.NetworkSwitch:
     case DeviceRole.Switch:
     case DeviceRole.Router:
@@ -516,6 +538,21 @@ const POINTER_KINDS: ReadonlyArray<{ kind: DeviceLookupKind; bundleField: keyof 
   { kind: 'chassis_serial', bundleField: 'chassis_serial' },
   { kind: 'board_serial', bundleField: 'board_serial' },
 ];
+
+// Only hub-published per-device atoms; bridge-owned and other modules' device:{id}:* keys are never touched.
+export function ownedAtomKeysFor(deviceId: string): string[] {
+  const secretKeys = PersistedDeviceSecretPurposeSchema.options.flatMap((purpose) =>
+    Object.values(DeviceSecretKind).map((kind) => deviceSecret(deviceId, purpose, kind)),
+  );
+  return [
+    deviceRecord(deviceId),
+    deviceData(deviceId),
+    devicePointers(deviceId),
+    netplanConfig(deviceId, 'live'),
+    netplanConfig(deviceId, 'deploy'),
+    ...secretKeys,
+  ];
+}
 
 function pointerKeysFor(bundle: IdentifierBundle): string[] {
   const keys = new Set<string>();

@@ -46,13 +46,17 @@ interface Overrides {
 
 interface FakeClock {
   monotonic: () => number;
+  now: () => number;
   advance: (seconds: number) => void;
 }
+
+const WALL_START_MS = 1_700_000_000_000;
 
 function makeClock(): FakeClock {
   let now = 0;
   return {
     monotonic: () => now,
+    now: () => WALL_START_MS + now * 1000,
     advance: (seconds: number) => {
       now += seconds;
     },
@@ -204,9 +208,27 @@ describe('PowerManagementService power off/on', () => {
     const { deps } = makeDeps({ powerHandlers: { powerStatus } });
     const service = new PowerManagementService('job-1', deps);
 
-    const out = await service.verifyPowerOff(CREDS);
-    expect(out['verified']).toBe(true);
-    expect(out['method']).toBe('soft');
+    expect(await service.verifyPowerOff(CREDS)).toEqual({
+      verified: true,
+      elapsed_seconds: 10,
+      method: 'soft',
+      powered_off_at_ms: WALL_START_MS + 10_000,
+    });
+  });
+
+  it('verifyPowerOff stamps the wall-clock time the chassis first read off after the hard command', async () => {
+    const powerStatus = vi.fn().mockResolvedValueOnce('on').mockResolvedValueOnce('on').mockResolvedValue('off');
+    const performIpmiWithRetry = mockRetry(async () => ({ result: 'success' }));
+    const { deps } = makeDeps({ powerHandlers: { powerStatus }, retry: { performIpmiWithRetry } });
+    const service = new PowerManagementService('job-1', deps);
+
+    expect(await service.verifyPowerOff(CREDS, { softTimeout: 20, hardTimeout: 20, pollInterval: 10 })).toEqual({
+      verified: true,
+      elapsed_seconds: 20,
+      method: 'hard',
+      powered_off_at_ms: WALL_START_MS + 20_000,
+    });
+    expect(performIpmiWithRetry.mock.calls.map((c) => c[1])).toEqual(['off']);
   });
 
   it('verifyPowerOff escalates to hard power off', async () => {
@@ -236,11 +258,53 @@ describe('PowerManagementService power off/on', () => {
     expect(performIpmiWithRetry).not.toHaveBeenCalled();
   });
 
+  it('powerOn stamps the wall-clock time before the power-on command goes out', async () => {
+    const commandSentAtMs: number[] = [];
+    const made = makeDeps({
+      powerHandlers: { powerStatus: vi.fn(async () => 'off') },
+      retry: {
+        performIpmiWithRetry: mockRetry(async () => {
+          made.clock.advance(5);
+          commandSentAtMs.push(made.clock.now());
+          return { result: 'success' };
+        }),
+      },
+    });
+    const service = new PowerManagementService('job-1', made.deps);
+
+    expect(await service.powerOn(CREDS)).toEqual({ power_state: 'on', powered_on_at_ms: WALL_START_MS });
+    expect(commandSentAtMs).toEqual([WALL_START_MS + 5_000]);
+  });
+
   it('verifyPowerOn times out when the server stays off', async () => {
     const { deps } = makeDeps({ powerHandlers: { powerStatus: vi.fn(async () => 'off') } });
     const service = new PowerManagementService('job-1', deps);
 
     await expect(service.verifyPowerOn(CREDS, { timeout: 30, pollInterval: 10 })).rejects.toThrow(/did not power on/);
+  });
+
+  it('verifyPowerOn stamps the wall-clock time the server was seen on', async () => {
+    const powerStatus = vi.fn().mockResolvedValueOnce('off').mockResolvedValueOnce('on');
+    const { deps } = makeDeps({ powerHandlers: { powerStatus } });
+    const service = new PowerManagementService('job-1', deps);
+
+    expect(await service.verifyPowerOn(CREDS, { timeout: 60, pollInterval: 10 })).toEqual({
+      verified: true,
+      elapsed_seconds: 10,
+      powered_on_at_ms: WALL_START_MS + 10_000,
+    });
+  });
+
+  it('powerStatus reports the chassis state without changing it', async () => {
+    const performIpmiWithRetry = vi.fn();
+    const { deps } = makeDeps({
+      powerHandlers: { powerStatus: vi.fn(async () => 'off') },
+      retry: { performIpmiWithRetry },
+    });
+    const service = new PowerManagementService('job-1', deps);
+
+    expect(await service.powerStatus(CREDS)).toBe('off');
+    expect(performIpmiWithRetry).not.toHaveBeenCalled();
   });
 });
 

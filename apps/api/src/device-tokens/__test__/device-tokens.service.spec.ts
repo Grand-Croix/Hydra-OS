@@ -3,6 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import {
+  DeviceSecretActorType,
+  DeviceSecretKind,
+  DeviceSecretPurpose,
   DeviceTokenAuditEventType,
   DeviceTokenContext,
   DeviceTokenRevocationReason,
@@ -11,6 +14,8 @@ import {
 import { ContextService } from 'src/common/context/context.service';
 import { ConfigAtomWriter, REDIS_CLIENT } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
+import { DeviceSecretAtomSchema } from 'src/device-secret/device-secret-atom.schema';
+import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { hashDeviceToken } from '../device-token.crypto';
@@ -73,6 +78,7 @@ describe('DeviceTokensService', () => {
   let txTokenUpdate: Mock;
   let txAuditCreate: Mock;
   let configGet: Mock;
+  let sealEphemeral: Mock;
 
   beforeEach(async () => {
     findUnique = vi.fn();
@@ -81,6 +87,7 @@ describe('DeviceTokensService', () => {
     redisSet = vi.fn().mockResolvedValue(null);
     writeAtomJson = vi.fn().mockResolvedValue(undefined);
     delKey = vi.fn().mockResolvedValue(undefined);
+    sealEphemeral = vi.fn();
 
     const rowsById = new Map<string, Record<string, unknown>>();
     const remember = (rows: Record<string, unknown>[]): Record<string, unknown>[] => {
@@ -152,6 +159,7 @@ describe('DeviceTokensService', () => {
           provide: 'LoggerServiceDeviceTokensService',
           useValue: { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
         },
+        { provide: DeviceSecretService, useValue: { sealEphemeral } },
       ],
     }).compile();
 
@@ -165,14 +173,16 @@ describe('DeviceTokensService', () => {
       }),
     } as unknown as ConfigService;
     expect(
-      () => new DeviceTokensService({} as never, config, {} as never, {} as never, {} as never, {} as never),
+      () =>
+        new DeviceTokensService({} as never, config, {} as never, {} as never, {} as never, {} as never, {} as never),
     ).toThrow('missing config: DEVICE_TOKEN_PEPPER');
   });
 
   it('fails closed when DEVICE_TOKEN_PEPPER is blank', () => {
     const config = { getOrThrow: vi.fn(() => '   ') } as unknown as ConfigService;
     expect(
-      () => new DeviceTokensService({} as never, config, {} as never, {} as never, {} as never, {} as never),
+      () =>
+        new DeviceTokensService({} as never, config, {} as never, {} as never, {} as never, {} as never, {} as never),
     ).toThrow('DEVICE_TOKEN_PEPPER must be a non-empty secret');
   });
 
@@ -251,24 +261,63 @@ describe('DeviceTokensService', () => {
     expect(redisSet).toHaveBeenCalledWith(REDIS_KEYS.deviceTokenLastUsed('token-id'), '1', 'EX', 60, 'NX');
   });
 
-  it('publishes Brokkr Live material to the device server_token atom', async () => {
-    deviceFindUnique.mockResolvedValue({ zoneId: 'zone-id' });
+  describe('publishBrokkrLiveTokenMaterial', () => {
+    const ZONE_ID = '00000000-0000-0000-0000-000000000001';
+    const DEVICE_ID = '00000000-0000-0000-0000-0000000000aa';
     const material = {
       brokkr_live_token: 'test-live-token-example',
       endpoint: 'https://hub.example/api/v1/bmc/phone-home',
       exp: 1_900_000_000,
     };
+    // Shaped like DeviceSecretService.sealEphemeral's envelope; the opaque fields stand in for real ciphertext.
+    const envelope = {
+      zoneId: ZONE_ID,
+      zoneKeyId: '00000000-0000-0000-0000-0000000000e1',
+      deviceId: DEVICE_ID,
+      purpose: DeviceSecretPurpose.BROKKR_LIVE,
+      kind: DeviceSecretKind.TOKEN,
+      keyGen: 1,
+      ephPub: 'ZXBo',
+      ciphertext: 'Y2lwaGVy',
+      tag: 'dGFn',
+    };
 
-    await service.publishBrokkrLiveTokenMaterial({ deviceId: 'device-id', material, requestId: 'rotate:token-id' });
+    beforeEach(() => {
+      deviceFindUnique.mockResolvedValue({ zoneId: ZONE_ID });
+    });
 
-    expect(writeAtomJson).toHaveBeenCalledWith(
-      'zone-id',
-      'device:device-id:server_token',
-      material,
-      expect.any(Object),
-      86_400,
-      { request_id: 'rotate:token-id' },
-    );
+    it('seals the material as a BROKKR_LIVE TOKEN and writes the envelope to the server_token atom', async () => {
+      sealEphemeral.mockResolvedValue(envelope);
+
+      await service.publishBrokkrLiveTokenMaterial({ deviceId: DEVICE_ID, material, requestId: 'rotate:token-id' });
+
+      expect(sealEphemeral).toHaveBeenCalledWith(
+        ZONE_ID,
+        DEVICE_ID,
+        DeviceSecretPurpose.BROKKR_LIVE,
+        DeviceSecretKind.TOKEN,
+        { ...material, exp: String(material.exp) },
+        { type: DeviceSecretActorType.SYSTEM, id: null },
+      );
+      expect(writeAtomJson).toHaveBeenCalledWith(
+        ZONE_ID,
+        `device:${DEVICE_ID}:server_token`,
+        envelope,
+        DeviceSecretAtomSchema,
+        86_400,
+        { request_id: 'rotate:token-id' },
+      );
+      expect(JSON.stringify(writeAtomJson.mock.calls)).not.toContain(material.brokkr_live_token);
+    });
+
+    it('propagates a seal failure and writes nothing', async () => {
+      sealEphemeral.mockRejectedValue(new SecretStorageUnavailableError('zone not enrolled'));
+
+      await expect(
+        service.publishBrokkrLiveTokenMaterial({ deviceId: DEVICE_ID, material, requestId: 'rotate:token-id' }),
+      ).rejects.toBeInstanceOf(SecretStorageUnavailableError);
+      expect(writeAtomJson).not.toHaveBeenCalled();
+    });
   });
 
   describe('phone-home endpoint base URL', () => {

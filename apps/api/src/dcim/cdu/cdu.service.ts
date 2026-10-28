@@ -1,26 +1,39 @@
 import { Injectable } from '@nestjs/common';
+import { ActiveRecordRegistry } from '@repo/active-record';
 import type { Cdu, CduListResponse, CdusQuery, UpdateCduRequest } from '@repo/api-client';
+import { loadDeviceCoreExtras } from '@repo/device-domain';
+import { TagAssignmentRepository } from '@repo/tags';
 import { CduPresenter } from './cdu.presenter';
 import { CduRecord } from './cdu.record';
 
 @Injectable()
 export class CduService {
+  constructor(private readonly tagAssignments: TagAssignmentRepository) {}
+
   async list(query: CdusQuery): Promise<CduListResponse> {
     const result = await CduRecord.listPaginated(query);
-    return { data: result.data.map((d) => CduPresenter.toResponse(d)), meta: result.meta };
+    const extras = await this.extras(result.data.map((row) => row.id));
+    return { data: result.data.map((row) => CduPresenter.toResponse(row, extras(row.id))), meta: result.meta };
   }
 
   async findByDeviceId(deviceId: string): Promise<Cdu> {
-    const record = await CduRecord.findByDeviceIdOrThrow(deviceId, { includeDeleted: true });
-    return CduPresenter.toResponse(record.data);
+    return this.present(CduRecord.findByDeviceIdOrThrow(deviceId, { includeDeleted: true }), deviceId);
   }
 
   async update(deviceId: string, body: UpdateCduRequest): Promise<Cdu> {
-    const record = await CduRecord.updateByDeviceId(deviceId, body);
-    return CduPresenter.toResponse(record.data);
+    return this.present(CduRecord.updateByDeviceId(deviceId, body), deviceId);
   }
 
   async decommission(deviceId: string): Promise<void> {
     await CduRecord.decommissionByDeviceId(deviceId);
+  }
+
+  private extras(deviceIds: string[]) {
+    return loadDeviceCoreExtras(ActiveRecordRegistry.client, this.tagAssignments, deviceIds);
+  }
+
+  private async present(pending: Promise<CduRecord>, deviceId: string): Promise<Cdu> {
+    const [record, extras] = await Promise.all([pending, this.extras([deviceId])]);
+    return CduPresenter.toResponse(record.data, extras(deviceId));
   }
 }

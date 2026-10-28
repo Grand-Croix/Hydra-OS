@@ -3,7 +3,7 @@ import hydraRoceEcmpService from './assets/hydra-roce-ecmp.service';
 import hydraRoceEcmpScript from './assets/hydra-roce-ecmp.sh';
 import hydraRoceQosService from './assets/hydra-roce-qos.service';
 
-import type { DeployRoceVars } from '../../gen/brokkr/agent/v1/operations/deploy_pb';
+import type { DeployRoceVars } from '@repo/agent-channel-client/gen/brokkr/agent/v1/operations/deploy_pb';
 
 export const HYDRA_ACS_DISABLE_SERVICE = hydraAcsDisableService;
 export const HYDRA_ROCE_ECMP_SERVICE = hydraRoceEcmpService;

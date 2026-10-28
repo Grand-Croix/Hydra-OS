@@ -150,7 +150,7 @@ describe('FleetTopologyService.addCommissioningNodesConfig — no derived-field 
     const rendered = { renderDesiredFleetYaml: () => Promise.resolve(null) };
     const svc = new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never);
 
-    await svc.addCommissioningNodesConfig(2);
+    await svc.addSeededNodesConfig('commissioning', 2);
 
     expect(setFleetConfig).toHaveBeenCalledTimes(1);
     for (const node of setFleetConfig.mock.calls[0][0].nodes) {

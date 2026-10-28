@@ -1,0 +1,9 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "env": ["HOST", "PORT", "BRIDGE_API_URL", "TELEGRAF_OWNED_CONF_PATH", "TELEGRAF_MANAGER_VERSION", "NODE_ENV"]
+    }
+  }
+}

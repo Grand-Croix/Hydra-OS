@@ -30,6 +30,7 @@ describe('RouterRecord', () => {
     systemUuid: null,
     productSku: null,
     assetTag: null,
+    description: null,
     role: DeviceRole.Router,
     status: DeviceStatus.ACTIVE,
     networkType: null,
@@ -52,7 +53,18 @@ describe('RouterRecord', () => {
       powerStatus: RouterPowerStatus.On,
     },
     supplier: { id: orgId, name: 'Acme Supply' },
-    zone: { name: 'PHX1', region: null },
+    zone: { id: 'zone-1', name: 'PHX1', region: null },
+    deviceModel: null,
+    rackAssignment: null,
+    _count: {
+      interfaces: 0,
+      consolePorts: 0,
+      consoleServerPorts: 0,
+      powerPorts: 0,
+      powerOutlets: 0,
+      frontPorts: 0,
+      rearPorts: 0,
+    },
   };
 
   const configure = (permissions: Set<string>) =>
@@ -73,6 +85,23 @@ describe('RouterRecord', () => {
       expect(record.data.id).toBe(deviceId);
       const call = mockDelegate.findFirst.mock.calls[0][0];
       expect(call.where).toMatchObject({ id: deviceId, supplierId: orgId, role: DeviceRole.Router });
+    });
+
+    it('coerces a bigint 4-byte bgpAsn to a number', async () => {
+      mockDelegate.findFirst.mockResolvedValue({
+        ...fullRouter,
+        router: { ...fullRouter.router, bgpAsn: 4_294_967_295n },
+      });
+      const record = await RouterRecord.findByDeviceIdOrThrow(deviceId);
+
+      expect(record.data.router.bgpAsn).toBe(4_294_967_295);
+    });
+
+    it('keeps a null bgpAsn as null', async () => {
+      mockDelegate.findFirst.mockResolvedValue({ ...fullRouter, router: { ...fullRouter.router, bgpAsn: null } });
+      const record = await RouterRecord.findByDeviceIdOrThrow(deviceId);
+
+      expect(record.data.router.bgpAsn).toBeNull();
     });
 
     it('throws NotFoundException when nothing matches the scope', async () => {
@@ -117,14 +146,37 @@ describe('RouterRecord', () => {
   });
 
   describe('listPaginated', () => {
-    it('restricts the live listing to ACTIVE-status devices', async () => {
+    it('lists live devices of every status by default', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
       mockDelegate.count.mockResolvedValue(0);
 
       await RouterRecord.listPaginated({ page: 1 });
 
       const call = mockDelegate.findMany.mock.calls[0][0];
-      expect(call.where).toMatchObject({ role: DeviceRole.Router, status: DeviceStatus.ACTIVE, deletedAt: null });
+      expect(call.where).toMatchObject({ role: DeviceRole.Router, deletedAt: null });
+      expect(call.where).not.toHaveProperty('status');
+    });
+
+    it('applies the shared device filters', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+
+      await RouterRecord.listPaginated({
+        page: 1,
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        status: DeviceStatus.PLANNED,
+        unracked: true,
+      });
+
+      const call = mockDelegate.findMany.mock.calls[0][0];
+      expect(call.where).toMatchObject({
+        role: DeviceRole.Router,
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        status: DeviceStatus.PLANNED,
+        rackAssignment: { is: null },
+      });
     });
 
     it('decommissioned listing shows tombstoned rows regardless of status', async () => {

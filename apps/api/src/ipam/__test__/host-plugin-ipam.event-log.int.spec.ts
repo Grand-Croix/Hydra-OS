@@ -99,6 +99,7 @@ describe.skipIf(!connectionString)('system event capture for plugin IPAM writes 
       {} as never,
       {} as never,
       logger as never,
+      {} as never,
     );
     hostPlugin = new HostPluginIpamProvisioning(
       contextService,

@@ -72,7 +72,7 @@ interface TabsOverflowTriggerProps extends React.ButtonHTMLAttributes<HTMLButton
   selected?: boolean;
 }
 
-/** A plain button in the trigger's clothing for a menu that holds the tabs the list could not fit. */
+/** A plain button in the trigger's clothing for a menu that holds the tabs the list could not fit. `selected` means the active tab is inside; give the button an `aria-label` that names it. */
 const TabsOverflowTrigger = React.forwardRef<HTMLButtonElement, TabsOverflowTriggerProps>(
   ({ className, selected = false, ...props }, ref) => (
     <button
@@ -80,6 +80,7 @@ const TabsOverflowTrigger = React.forwardRef<HTMLButtonElement, TabsOverflowTrig
       type="button"
       className={cn(tabTriggerStyles, className)}
       data-selected={selected ? '' : undefined}
+      aria-current={selected ? 'true' : undefined}
       {...props}
     />
   ),

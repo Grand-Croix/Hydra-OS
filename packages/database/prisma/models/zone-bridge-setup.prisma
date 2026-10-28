@@ -1,0 +1,40 @@
+// "The record" from the DEB / zone-service decoupling plan (phase 2):
+// per-zone bridge credentials, static secrets, and zone facts, DB-owned instead of terraform/Vault KV.
+
+// *Encrypted columns hold @repo/crypto AtRestEncryptor envelopes keyed by
+// ZONE_SECRETS_AT_REST_KEY; plaintext for these values is never persisted. Null = soft-revoked.
+
+model ZoneBridgeSetup {
+  zoneId String @id
+
+  // Vault AppRole login pair. roleId is immutable once set — the per-zone JWT
+  // role is named after it, and `nomad_create_from_role` is derived from it (never stored).
+  roleId            String  @unique
+  secretIdEncrypted String?
+
+  // Bridge static secrets (delivered by setup jobs in a later phase).
+  userPasswordEncrypted  String?
+  ipmiPasswordEncrypted  String?
+  sshPublicKey           String // OpenSSH "ssh-ed25519 ..." line, canonical form ends with exactly one "\n"
+  sshPrivateKeyEncrypted String? // OpenSSH PEM, encrypted at rest
+
+  // Which ZONE_SECRETS_AT_REST_KEY encrypted this row's columns — rotation must tell "old key"
+  // apart from "tampered" per row. No default: every writer must state the version.
+  keyVersion Int
+
+  // Zone facts the DEB reads from Vault login metadata today. nomadDatacenter holds ONE
+  // grammar for all rows — the zone UUID — never the legacy tenant/site/location slash string.
+  nomadNodePool   String
+  nomadDatacenter String
+  legacyZoneSlash String? // pre-decoupling "tenant/site/location" of imported zones; null for new zones
+
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  importedAt DateTime? // set by the one-time zone-service import; null = generated at zone creation
+
+  // A DB CHECK (in the 20260826000100 migration — Prisma can't model CHECKs) enforces all-or-nothing:
+  // all four secrets null + revokedAt set (revoked), or all four present + revokedAt null (live).
+  revokedAt DateTime? // zone deleted → secrets nulled; row (incl. roleId) kept until phase 5 Vault cleanup
+
+  zone Zone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+}

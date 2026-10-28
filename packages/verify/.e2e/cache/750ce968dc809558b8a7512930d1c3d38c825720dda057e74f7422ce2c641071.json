@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-27T20:35:02.393Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "type",
+        "summary": "type \"verify-user-1793133266195-cqwrlk@brokkr…\" into textbox \"Email Address\"",
+        "target": {
+          "role": "textbox",
+          "name": "Email Address",
+          "placeholder": "Enter your email here"
+        },
+        "value": "{{param:/email}}"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Send Reset Link\"",
+        "target": {
+          "role": "button",
+          "name": "Send Reset Link"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/password-reset.e2e.ts::a%20password%20reset%20replaces%20the%20old%20password%20and%20signs%20out%20the%20previous%20session",
+      "targetId": "web",
+      "instructionDigest": "2ae09140d2e1e1db0ea44d80d2311bf004d32b0a7b7c41cc336d862223e6c56a",
+      "paramsDigest": "7112884177195e13665e56a453d5aafb0c1d41d6a459e1ee7fc4f9b315716f3b",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=0.920, confidence 0.880).",
+    "startPath": "/auth/forgot-password",
+    "endPath": "/auth/forgot-password",
+    "endAnchors": [
+      {
+        "role": "heading",
+        "name": "Check Your Email"
+      },
+      {
+        "text": "If an account exists with that email, we've sent password reset instructions. Check your inbox and spam folder."
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ●○ ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ○● │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "heading",
+        "name": "Forgot Password"
+      },
+      {
+        "text": "Enter your email and we'll send you a reset link."
+      },
+      {
+        "text": "Email Address"
+      },
+      {
+        "role": "textbox",
+        "name": "Email Address",
+        "placeholder": "Enter your email here"
+      },
+      {
+        "role": "button",
+        "name": "Send Reset Link"
+      },
+      {
+        "text": "Remember your password?"
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ●● ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ●● │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "endWaitMs": 10113,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "58ce5c57291b431e15f294b790cc0c8a92d0b3c287c96a6fe3ebac46da9f0f58",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

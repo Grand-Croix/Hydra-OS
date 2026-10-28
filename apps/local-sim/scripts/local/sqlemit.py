@@ -74,6 +74,7 @@ def emit_upsert(
     where: str | None = None,
     do_nothing: bool = False,
     updated_at: bool = True,
+    only_if: str | None = None,
 ) -> str:
     """Build one idempotent ``INSERT … ON CONFLICT`` statement from column/value data.
 
@@ -83,7 +84,8 @@ def emit_upsert(
     ``update`` names the columns the conflict path refreshes, defaulting to every column but ``id``
     and the conflict target. ``where`` supplies a partial-index conflict predicate (``"deletedAt" IS
     NULL``), ``do_nothing`` swaps ``DO UPDATE`` for ``DO NOTHING``, and ``updated_at`` appends the
-    ``"updatedAt"`` column as ``NOW()`` on both the insert and the refresh path.
+    ``"updatedAt"`` column as ``NOW()`` on both the insert and the refresh path. ``only_if`` inserts
+    through ``SELECT … WHERE only_if`` instead of ``VALUES``, so the row is written only when it holds.
     """
     names = cols.split()
     rendered = [str(v) for v in values]
@@ -94,7 +96,10 @@ def emit_upsert(
         rendered.append("NOW()")
 
     insert = wrap_list([ident(n) for n in names], f'INSERT INTO "{table}" (', ")")
-    values_sql = wrap_list(rendered, "VALUES (", ")")
+    if only_if is None:
+        values_sql = wrap_list(rendered, "VALUES (", ")")
+    else:
+        values_sql = f"{wrap_list(rendered, 'SELECT ', '')}\nWHERE {only_if}"
 
     target = ", ".join(ident(n) for n in conflict.split())
     on_conflict = f"ON CONFLICT ({target})" + (f" WHERE {where}" if where else "")

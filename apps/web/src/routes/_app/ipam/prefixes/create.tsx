@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ca
 import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
+import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
@@ -33,12 +34,12 @@ const roleOptions = [
 const createPrefixSchema = z.object({
   prefix: z.string().min(1, 'Prefix is required'),
   status: z.string(),
-  isPool: z.boolean(),
   role: IpamRoleSchema.or(z.literal('')),
   zoneId: z.string(),
   vrfId: z.string(),
   prefixRoleId: z.string(),
   enableVlanTag: z.boolean(),
+  description: z.string(),
 });
 
 type CreatePrefixFormData = z.infer<typeof createPrefixSchema>;
@@ -61,12 +62,12 @@ function CreatePrefixPage() {
     defaultValues: {
       prefix: '',
       status: 'ACTIVE',
-      isPool: false,
       role: '',
       zoneId: '',
       vrfId: '',
       prefixRoleId: '',
       enableVlanTag: false,
+      description: '',
     },
   });
 
@@ -75,12 +76,12 @@ function CreatePrefixPage() {
       body: {
         prefix: data.prefix,
         status: data.status as 'ACTIVE' | 'RESERVED' | 'DEPRECATED' | 'CONTAINER',
-        isPool: data.isPool,
         role: data.role === '' ? null : data.role,
         zoneId: data.zoneId === '' ? null : data.zoneId,
         vrfId: data.vrfId === '' ? null : data.vrfId,
         prefixRoleId: data.prefixRoleId === '' ? null : data.prefixRoleId,
         enableVlanTag: data.enableVlanTag,
+        description: data.description || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['prefixes'] });
@@ -124,12 +125,7 @@ function CreatePrefixPage() {
               label="Always VLAN-tag"
               description="VLAN-tag IPs in this prefix in rendered netplan regardless of device role"
             />
-            <FormCheckbox
-              control={control}
-              name="isPool"
-              label="Is Pool"
-              description="Mark this prefix as an IP pool for automatic allocation"
-            />
+            <FormTextarea control={control} name="description" label="Description" />
           </CardContent>
         </Card>
 

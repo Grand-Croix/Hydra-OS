@@ -1,6 +1,6 @@
 import { DynamicModule, Module, Provider, type Type } from '@nestjs/common';
 
-import type { RedisEncryptor } from '../common/redis/redis-client/redis-encryptor';
+import type { AtRestEncryptor } from '@repo/crypto';
 import { NotificationsService, ResultsQueueProducer, SagaLoggerLike } from './notifications.service';
 import { setPlanManager } from './plan-manager-holder';
 import { PlanManagerConfig, PlanManagerService, RedisLike } from './plan-manager.service';
@@ -13,7 +13,7 @@ export interface SagaFrameworkModuleOptions {
   resultsQueueProducer?: ResultsQueueProducer | null;
   resultsQueueProducerToken?: Type<unknown> | symbol | string;
   logger?: SagaLoggerLike;
-  encryptor?: RedisEncryptor;
+  encryptor?: AtRestEncryptor;
 }
 
 @Module({})

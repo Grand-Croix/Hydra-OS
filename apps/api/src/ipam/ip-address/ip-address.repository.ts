@@ -1,11 +1,15 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { rawPage } from '@repo/active-record';
 import { IpAddress, IpAddressListQuery } from '@repo/api-client';
-import { Prisma } from '@repo/database';
+import { ADDRESS_IN_RANGE, Prisma } from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { primaryIpReassignError, releasePrimaryIpSlots } from '@repo/device-domain';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { BaseIpamRepository, type IpamQueryExecutor } from '../shared/base-ipam.repository';
 import { IpAddressRow } from '../shared/ipam.types';
 import { IpAddressEntity } from './ip-address.entity';
+import { ipAddressPaginationConfig } from './ip-address.pagination';
 
 @Injectable()
 export class IpAddressRepository extends BaseIpamRepository {
@@ -43,55 +47,53 @@ export class IpAddressRepository extends BaseIpamRepository {
     }
   }
 
-  async listIpAddresses(query: IpAddressListQuery): Promise<IpAddress[]> {
-    const clauses: Prisma.Sql[] = [Prisma.sql`ip."organizationId" = ${this.contextService.organizationId}`];
-    if (!query.includeArchived) {
-      clauses.push(Prisma.sql`ip."deletedAt" IS NULL`);
-    }
-    if (query.vrfId) {
-      clauses.push(Prisma.sql`ip."vrfId" = ${query.vrfId}`);
-    }
-    if (query.status) {
-      clauses.push(Prisma.sql`ip.status = ${query.status}::"IpStatus"`);
-    }
-    if (query.assignedObjectType) {
-      clauses.push(Prisma.sql`ip."assignedObjectType" = ${query.assignedObjectType}::"AssignedObjectType"`);
-    }
-    if (query.assignedObjectId) {
-      clauses.push(Prisma.sql`ip."assignedObjectId" = ${query.assignedObjectId}`);
-    }
-    if (query.search) {
-      clauses.push(
-        Prisma.sql`(ip.address::text ILIKE ${`%${query.search}%`} OR COALESCE(ip."dnsName", '') ILIKE ${`%${query.search}%`})`,
-      );
-    }
+  async listIpAddresses(query: IpAddressListQuery): Promise<PaginatedResult<IpAddress>> {
+    const scope = [Prisma.sql`ip."organizationId" = ${this.contextService.organizationId}`];
+    if (!query.includeArchived) scope.push(Prisma.sql`ip."deletedAt" IS NULL`);
     if (query.prefix) {
       const normalizedPrefix = await this.normalizeCidr(query.prefix);
-      clauses.push(Prisma.sql`ip.address <<= ${normalizedPrefix}::cidr`);
+      scope.push(Prisma.sql`ip.address <<= ${normalizedPrefix}::cidr`);
+    }
+    if (query.ipRangeId) {
+      scope.push(
+        Prisma.sql`EXISTS (SELECT 1 FROM "IpRange" r WHERE r.id = ${query.ipRangeId} AND ${ADDRESS_IN_RANGE})`,
+      );
+    }
+    if (query.prefixId) {
+      scope.push(Prisma.sql`EXISTS (
+        SELECT 1 FROM "Prefix" p
+        WHERE p.id = ${query.prefixId}
+          AND p."organizationId" = ip."organizationId"
+          AND p."vrfId" IS NOT DISTINCT FROM ip."vrfId"
+          AND ip.address <<= p.prefix
+      )`);
     }
 
-    const limitClause = query.pageSize ? Prisma.sql`LIMIT ${query.pageSize}` : Prisma.empty;
-
-    const rows = await this.queryRaw<IpAddressRow[]>`
-      SELECT
-        ip.id,
-        ip.address::text AS address,
-        ip.status,
-        ip."dnsName",
-        ip."organizationId",
-        ip."vrfId",
-        ip."assignedObjectType",
-        ip."assignedObjectId",
-        ip."interfaceId",
-        ip."createdAt",
-        ip."updatedAt",
-        ip."deletedAt"
-      FROM "IpAddress" ip
-      WHERE ${Prisma.join(clauses, ' AND ')}
-      ORDER BY ip.address::text ASC
-      ${limitClause}
-    `;
-    return rows.map((row) => this.toIpAddress(row));
+    return rawPage<IpAddressRow, IpAddress>(
+      this.prisma,
+      {
+        select: Prisma.sql`
+          SELECT
+            ip.id,
+            ip.address::text AS address,
+            ip.status,
+            ip."dnsName",
+            ip."organizationId",
+            ip."vrfId",
+            ip."assignedObjectType",
+            ip."assignedObjectId",
+            ip."interfaceId",
+            ip."createdAt",
+            ip."updatedAt",
+            ip."deletedAt"`,
+        from: Prisma.sql`FROM "IpAddress" ip`,
+        alias: 'ip',
+        scope,
+      },
+      query,
+      ipAddressPaginationConfig,
+      (row) => this.toIpAddress(row),
+    );
   }
 
   async normalizeAddress(input: string): Promise<string> {
@@ -129,6 +131,14 @@ export class IpAddressRepository extends BaseIpamRepository {
           await this.lockIpamIp(tx, entity.state.organizationId, entity.state.id);
           await this.ensureNotInUseAsVrrpVip(entity.state.id, tx);
         }
+        // Same TOCTOU close for the service's primary-IP pre-flight: a slot set can commit after it.
+        const reassignError = await primaryIpReassignError(
+          tx.client,
+          entity.state.id,
+          before.interfaceId,
+          entity.state.interfaceId,
+        );
+        if (reassignError) throw new BadRequestException(reassignError);
         await this.ensureNoAddressConflict(entity, entity.state.id, tx);
         return this.save(entity, before, tx);
       });
@@ -138,12 +148,21 @@ export class IpAddressRepository extends BaseIpamRepository {
   }
 
   // In-tx re-check under the shared IP lock closes the TOCTOU race with a concurrent setPrefixVrrpVip committing after the service's pre-flight check.
-  async archiveUnderLock(entity: IpAddressEntity, before: IpAddress): Promise<IpAddress> {
+  async archiveUnderLock(
+    entity: IpAddressEntity,
+    before: IpAddress,
+  ): Promise<{ archived: IpAddress; releasedDeviceIds: string[] }> {
     return this.transaction(async (tx) => {
       await this.lockIpamIp(tx, entity.state.organizationId, entity.state.id);
       await this.ensureNotInUseAsVrrpVip(entity.state.id, tx);
-      return this.save(entity, before, tx);
+      const archived = await this.save(entity, before, tx);
+      const releasedDeviceIds = await releasePrimaryIpSlots({ $queryRaw: tx.queryRaw }, [archived.id]);
+      return { archived, releasedDeviceIds };
     });
+  }
+
+  async primaryIpReassignError(id: string, current: string | null, next: string | null | undefined) {
+    return primaryIpReassignError(this.prisma, id, current, next);
   }
 
   async save(

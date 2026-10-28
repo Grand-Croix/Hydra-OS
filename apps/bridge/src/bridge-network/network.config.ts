@@ -54,7 +54,3 @@ export function getNetworkConfig(): NetworkConfig {
   }
   return cached;
 }
-
-export function resetNetworkConfigForTests(): void {
-  cached = null;
-}

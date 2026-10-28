@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { FleetConfig, FleetNodeEffective } from '@repo/local-lab-contract';
 import { FleetTopologyService } from '../fleet-topology.service';
 
 const svc = () => new FleetTopologyService({} as never, {} as never, {} as never);
@@ -112,5 +113,83 @@ describe('FleetTopologyService.hostFacts — host-info shape', () => {
 
   it('omits the lan ip field entirely', () => {
     expect(hostFacts()).not.toHaveProperty('lanIp');
+  });
+});
+
+describe('FleetTopologyService.addSeededNodesConfig — names and counts by seed mode', () => {
+  const node = (name: string, octet: number, over: Partial<FleetNodeEffective> = {}): FleetNodeEffective => ({
+    name,
+    zone: 'sim-zone',
+    ipmi_mac: `52:54:00:bc:00:${octet.toString(16).padStart(2, '0')}`,
+    data_mac: `52:54:00:da:00:${octet.toString(16).padStart(2, '0')}`,
+    cpus: null,
+    memory_mb: null,
+    disk_gb: null,
+    arch: null,
+    disks: [],
+    passthrough: [],
+    nics: [],
+    data_mtu: null,
+    network_type: null,
+    ip: null,
+    bmc_ip: null,
+    bmc: null,
+    effective_ip: null,
+    effective_bmc_ip: null,
+    effective_cpus: 2,
+    effective_memory_mb: 2048,
+    effective_disk_gb: 40,
+    ...over,
+  });
+  const config = (nodes: FleetNodeEffective[]): FleetConfig => ({
+    source: 'default',
+    planes: { vm: true, baremetal: false },
+    baremetal: { nics: [], arch: 'amd64', nodes: [] },
+    bakedChainUrl: null,
+    nodes,
+    zones: ['sim-zone'],
+    network: {
+      name: 'brokkr-net',
+      cidr: '192.168.200.0/24',
+      bmcCidr: '192.168.105.0/24',
+      domain: 'sim.local',
+      dhcp: false,
+      renderedNetplan: false,
+    },
+    tombstones: [],
+    bmcDefaults: { username: 'admin', password: 'admin' },
+    defaults: { cpus: null, memory_mb: null, disk_gb: null, arch: null },
+  });
+  const service = (nodes: FleetNodeEffective[]) => {
+    const s = svc();
+    vi.spyOn(s, 'getConfig').mockResolvedValue(config(nodes));
+    const put = vi.spyOn(s, 'putConfig').mockReturnValue([]);
+    return { s, put };
+  };
+
+  it('names discoverable nodes disc-N, writes seed none and counts only that mode as existing', async () => {
+    const { s, put } = service([node('gpu-1', 1), node('onb-1', 2, { seed: 'commissioning' })]);
+
+    expect(await s.addSeededNodesConfig('none')).toEqual({ added: ['disc-1', 'disc-2'], existing: 0 });
+
+    const written = put.mock.calls[0][0].nodes;
+    expect(written.slice(-2).map((n) => [n.name, n.seed, n.seed_as_server])).toEqual([
+      ['disc-1', 'none', undefined],
+      ['disc-2', 'none', undefined],
+    ]);
+    expect(written.slice(-2).map((n) => n.ipmi_mac)).toEqual(['52:54:00:bc:00:03', '52:54:00:bc:00:04']);
+  });
+
+  it('counts the deprecated alias as a commissioning node and is a no-op at two', async () => {
+    const { s, put } = service([node('onb-1', 1, { seed_as_server: false }), node('onb-2', 2, { seed: 'commissioning' })]);
+
+    expect(await s.addSeededNodesConfig('commissioning')).toEqual({ added: [], existing: 2 });
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('does not count commissioning nodes toward the discoverable quota', async () => {
+    const { s } = service([node('onb-1', 1, { seed: 'commissioning' }), node('onb-2', 2, { seed: 'commissioning' })]);
+
+    expect((await s.addSeededNodesConfig('none')).added).toEqual(['disc-1', 'disc-2']);
   });
 });

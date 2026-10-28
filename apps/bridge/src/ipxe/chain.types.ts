@@ -1,11 +1,11 @@
+import type { DiscoveryFlavor, KernelNetworkMode } from '@repo/utils';
+
+import type { BootHandoff } from '../common/redis/boot-markers.schema';
 import type { DeviceRecord } from '../device-record/device-record.schema';
-import type { DiscoveryFlavor } from '../download/discovery.config';
 
 import type { RenderRequest } from './ipxe-renderer.helpers';
 
 export const NIL_DEVICE_ID = '00000000-0000-0000-0000-000000000000';
-
-export const RESCUE_OS_SLUG = 'ubuntu-rescue-os';
 
 export type ResolveOutcomeKind = 'UNKNOWN' | 'KNOWN_RECORD_MISSING';
 
@@ -36,6 +36,14 @@ export interface InventoryTriggerLogger {
   warn(message: string, meta?: Record<string, unknown>): void | Promise<void>;
 }
 
+// mode is 'static' exactly when params is non-empty; the builder decides dhcp against dhcp-fallback from the netplan
+export interface KernelNetworkPlan {
+  params: string[];
+  mode: KernelNetworkMode;
+}
+
+export const NO_KERNEL_NETWORK: KernelNetworkPlan = { params: [], mode: 'dhcp' };
+
 export interface RenderForRecordContext {
   record: ResolveResult;
   request: RenderRequest;
@@ -45,9 +53,11 @@ export interface RenderForRecordContext {
   discoveryFlavors: readonly DiscoveryFlavor[];
   redisIpxeUrl?: string | null;
   redisIpxeUrlLookup?: (deviceId: string, jobId: string) => Promise<string | null>;
+  liveOsOverrideLookup?: (normalizedMac: string, jobId: string) => Promise<string | null>;
   renderer: RendererSpy;
-  triggerInventoryCollection?: (deviceId: string, jobId: string) => Promise<void> | void;
-  getKernelNetworkParams?: (record: DeviceRecord, jobId: string) => Promise<string[]> | string[];
+  triggerInventoryCollection?: (deviceId: string, jobId: string) => Promise<string | null>;
+  getKernelNetworkParams?: (record: DeviceRecord, jobId: string) => Promise<KernelNetworkPlan> | KernelNetworkPlan;
+  onHandoff?: (handoff: BootHandoff) => void;
   events?: RendererCall[];
   inventoryTriggerLogger?: InventoryTriggerLogger;
 }

@@ -1,17 +1,26 @@
-import { Prisma } from '@repo/database';
+import { type InterfaceLinkType, type InterfaceType, Prisma } from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
-import { sleep } from '@repo/utils';
+import { guidStorageForms, guidsEqual, normalizeGuid, sleep } from '@repo/utils';
 import { randomUUID } from 'node:crypto';
 import { getErrorMessage } from 'src/common/error-utils';
 import { ensureIpAddress } from 'src/common/ipam/ensure-ip-address';
 import { ensureNatMapping } from 'src/common/ipam/ensure-nat-mapping';
 import type { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import type { DeviceMutation, MutationUpserts, PciDeviceUpsert } from './collectors/collector.types';
+import type { DeviceMutation, InterfaceUpsert, MutationUpserts, PciDeviceUpsert } from './collectors/collector.types';
+import type { InterfaceNameResolver } from './collectors/interface-name';
 
 interface ApplyMutationsOptions {
   maxRetries?: number;
   baseBackoffMs?: number;
+  resolveInterfaceName?: InterfaceNameResolver;
+}
+
+// two interface names the run's name map does not relate reported one MAC: `owner` keeps it, `twin` is stored without one
+export interface InterfaceMacClash {
+  owner: string;
+  twin: string;
+  macAddress: string;
 }
 
 // Only deadlock (40P01) + serialization (40001) failures retry — Prisma surfaces them as P2034/P2024.
@@ -21,9 +30,17 @@ const RETRYABLE_PG_CODES = new Set(['40001', '40P01']);
 // 13 bind params per row; 500 rows is 6.5k, well inside Postgres's 65535 cap.
 const PCI_CHUNK = 500;
 
+export interface ApplyMutationIssue {
+  code: 'GUID_CHANGED' | 'GUID_MOVED' | 'NAME_HELD';
+  severity: 'WARN';
+  detail: string;
+}
+
 export interface ApplyMutationsResult {
   deviceUpdateKeys: string[];
   upsertCounts: Record<string, number>;
+  interfaceMacClashes: InterfaceMacClash[];
+  issues: ApplyMutationIssue[];
   attempts: number;
 }
 
@@ -36,16 +53,20 @@ export async function applyMutations(
 ): Promise<ApplyMutationsResult> {
   const maxRetries = options.maxRetries ?? 3;
   const baseBackoffMs = options.baseBackoffMs ?? 50;
+  const resolveInterfaceName = options.resolveInterfaceName ?? ((name) => name);
 
   let attempt = 0;
 
   while (true) {
     attempt += 1;
     try {
-      const result = await prisma.$transaction(async (tx) => runMutation(tx, deviceId, mutation, logger), {
-        timeout: 30_000,
-        maxWait: 10_000,
-      });
+      const result = await prisma.$transaction(
+        async (tx) => runMutation(tx, deviceId, mutation, resolveInterfaceName, logger),
+        {
+          timeout: 30_000,
+          maxWait: 10_000,
+        },
+      );
       return { ...result, attempts: attempt };
     } catch (error) {
       if (attempt > maxRetries || !isRetryable(error)) {
@@ -64,9 +85,12 @@ async function runMutation(
   tx: Prisma.TransactionClient,
   deviceId: string,
   mutation: DeviceMutation,
+  resolveInterfaceName: InterfaceNameResolver,
   logger: LoggerService,
 ): Promise<Omit<ApplyMutationsResult, 'attempts'>> {
   const upsertCounts: Record<string, number> = {};
+  const interfaceMacClashes: InterfaceMacClash[] = [];
+  const issues: ApplyMutationIssue[] = [];
 
   if (mutation.deviceUpdate && Object.keys(mutation.deviceUpdate).length > 0) {
     await tx.device.update({
@@ -80,11 +104,20 @@ async function runMutation(
     if (count === 0) upsertCounts['serverUpdate:skipped'] = 1;
   }
 
-  await upsertChildren(tx, deviceId, mutation.upserts, upsertCounts, mutation.pciDevicesPartial === true, logger);
+  await upsertChildren(tx, deviceId, mutation.upserts, {
+    counts: upsertCounts,
+    interfaceMacClashes,
+    issues,
+    pciDevicesPartial: mutation.pciDevicesPartial === true,
+    resolveInterfaceName,
+    logger,
+  });
 
   return {
     deviceUpdateKeys: Object.keys(mutation.deviceUpdate ?? {}),
     upsertCounts,
+    interfaceMacClashes,
+    issues,
   };
 }
 
@@ -92,9 +125,21 @@ async function upsertChildren(
   tx: Prisma.TransactionClient,
   deviceId: string,
   upserts: MutationUpserts | undefined,
-  counts: Record<string, number>,
-  pciDevicesPartial: boolean,
-  logger: LoggerService,
+  {
+    counts,
+    interfaceMacClashes,
+    issues,
+    pciDevicesPartial,
+    resolveInterfaceName,
+    logger,
+  }: {
+    counts: Record<string, number>;
+    interfaceMacClashes: InterfaceMacClash[];
+    issues: ApplyMutationIssue[];
+    pciDevicesPartial: boolean;
+    resolveInterfaceName: InterfaceNameResolver;
+    logger: LoggerService;
+  },
 ): Promise<void> {
   if (!upserts) return;
 
@@ -178,45 +223,106 @@ async function upsertChildren(
   };
 
   if (upserts.interfaces?.length) {
-    // Rows written earlier in this pass: a later interface reporting the same MAC must not take them over.
+    // Rows written earlier in this pass: a later interface reporting the same MAC or GUID must not take them over.
     const writtenIds = new Set<string>();
+    const reportedGuidKeys = new Set<string>();
     for (const upsert of upserts.interfaces) {
-      const { ipAddresses, ...iface } = upsert;
+      const key = upsert.keepStoredValues ? normalizeGuid(upsert.guid) : null;
+      if (key !== null) reportedGuidKeys.add(key);
+    }
+    const rowSelect = { id: true, name: true, type: true, guid: true, linkType: true } as const;
+    for (const upsert of upserts.interfaces) {
+      const { ipAddresses, keepStoredValues, ...iface } = upsert;
       const data = { ...iface };
+      const guidForms = keepStoredValues ? guidStorageForms(data.guid) : [];
 
       const byName = await tx.interface.findFirst({
         where: { deviceId, name: data.name, deletedAt: null },
-        select: { id: true },
+        select: rowSelect,
       });
-      // Canonicalised like the write extension stores it, so a hyphen/uppercase report still finds its row.
-      const byMac = data.macAddress
-        ? await tx.interface.findFirst({
-            where: {
-              deviceId,
-              deletedAt: null,
-              macAddress: { equals: formatMacAddress(data.macAddress), mode: 'insensitive' },
-              ...(byName ? { id: { not: byName.id } } : {}),
-            },
-            select: { id: true, name: true },
-          })
-        : null;
+      // In InfiniBand zones the GUID is the port's identity: after a driver renumbering the row follows its GUID,
+      // not its mlx5_N name, or descriptions, cables and IPs would silently swap between ports.
+      const byGuid =
+        guidForms.length > 0
+          ? await tx.interface.findFirst({
+              where: {
+                deviceId,
+                deletedAt: null,
+                guid: { in: guidForms, mode: 'insensitive' },
+                ...(byName ? { id: { not: byName.id } } : {}),
+              },
+              select: rowSelect,
+            })
+          : null;
+      const byMac = data.macAddress ? await findMacOwner(tx, deviceId, data.macAddress, byName?.id) : null;
 
       let target = byName;
-      if (byMac && !byName && !writtenIds.has(byMac.id)) {
+      let macOwnerId: string | null = null;
+      if (keepStoredValues) {
+        const reportedKey = normalizeGuid(data.guid);
+        const nameRowKey = normalizeGuid(byName?.guid);
+        // The name row steps aside only when its own GUID is reported later in this pass and will reclaim a name.
+        const nameRowReclaims =
+          byName !== null && nameRowKey !== null && nameRowKey !== reportedKey && reportedGuidKeys.has(nameRowKey);
+        if (byGuid && writtenIds.has(byGuid.id)) {
+          logger.warn(
+            `Interface ${data.name} on device ${deviceId} repeats GUID ${data.guid} already written this pass`,
+          );
+          data.guid = null;
+        } else if (byGuid && (!byName || nameRowReclaims)) {
+          if (byName) await tx.interface.update({ where: { id: byName.id }, data: { name: `__tmp__${byName.id}` } });
+          target = byGuid;
+        } else if (byGuid && byName) {
+          const detail =
+            `Interface ${data.name} on device ${deviceId} reports GUID ${data.guid}, stored on ${byGuid.name}; ` +
+            `${byName.name} keeps GUID ${byName.guid} until that port reports again`;
+          logger.warn(detail);
+          issues.push({ code: 'NAME_HELD', severity: 'WARN', detail });
+          data.name = byGuid.name;
+          target = byGuid;
+        } else if (nameRowReclaims) {
+          await tx.interface.update({ where: { id: byName.id }, data: { name: `__tmp__${byName.id}` } });
+          target = null;
+        }
+      }
+      if (byMac && !byName && !writtenIds.has(byMac.id) && target === null) {
         target = byMac; // the NIC was renamed since the row was written: live name wins
-      } else if (byMac) {
+      } else if (
+        byMac &&
+        !byName &&
+        target === null &&
+        resolveInterfaceName(byMac.name) === resolveInterfaceName(data.name)
+      ) {
+        // the same NIC under its kernel name and its udev altname: one row, carrying the udev name
+        target = byMac;
+        data.name = resolveInterfaceName(data.name);
+      } else if (byMac && target?.id !== byMac.id) {
         // The partial unique index (deviceId, lower(macAddress)) would abort the whole transaction.
-        logger.warn(
-          `Interfaces ${byMac.name} and ${data.name} on device ${deviceId} both report MAC ${data.macAddress} — storing ${data.name} without one`,
-        );
+        interfaceMacClashes.push({ owner: byMac.name, twin: data.name, macAddress: byMac.macAddress });
         data.macAddress = null;
+        macOwnerId = byMac.id;
+      }
+
+      if (keepStoredValues && target?.guid && data.guid && !guidsEqual(target.guid, data.guid)) {
+        const detail = `Interface ${data.name} on device ${deviceId}: guid changed ${target.guid} -> ${data.guid}`;
+        logger.warn(detail);
+        issues.push({ code: 'GUID_CHANGED', severity: 'WARN', detail });
+      }
+
+      if (guidForms.length > 0) {
+        await clearGuidHeldElsewhere(tx, deviceId, data.name, guidForms, issues, logger);
       }
 
       const row = target
-        ? await tx.interface.update({ where: { id: target.id }, data, select: { id: true } })
+        ? await tx.interface.update({
+            where: { id: target.id },
+            data: keepStoredValues ? keepStoredInterfaceValues(data, target) : data,
+            select: { id: true },
+          })
         : await tx.interface.create({ data: { deviceId, ...data }, select: { id: true } });
       writtenIds.add(row.id);
-      const interfaceId = row.id;
+      // addresses follow the MAC: a MAC-less twin never takes an address off the row netplan can match
+      const interfaceId = macOwnerId ?? row.id;
 
       if (ipAddresses?.length) {
         const orgId = await resolveIpAddressOrgId();
@@ -306,6 +412,32 @@ async function upsertChildren(
   }
 }
 
+// Canonicalised like the write extension stores it, so a hyphen/uppercase report still finds its row.
+async function findMacOwner(
+  tx: Prisma.TransactionClient,
+  deviceId: string,
+  macAddress: string,
+  excludeId: string | undefined,
+): Promise<{
+  id: string;
+  name: string;
+  macAddress: string;
+  type: InterfaceType | null;
+  guid: string | null;
+  linkType: InterfaceLinkType | null;
+} | null> {
+  const row = await tx.interface.findFirst({
+    where: {
+      deviceId,
+      deletedAt: null,
+      macAddress: { equals: formatMacAddress(macAddress), mode: 'insensitive' },
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+    },
+    select: { id: true, name: true, type: true, guid: true, linkType: true },
+  });
+  return row ? { ...row, macAddress } : null;
+}
+
 /** Batched PciDevice upsert via raw SQL. Write every EXCLUDED column; prune stale `updatedAt` only when `rows` is the whole bus. */
 async function upsertPciDevices(
   tx: Prisma.TransactionClient,
@@ -363,4 +495,48 @@ function isRetryable(error: unknown): boolean {
     if (meta?.code && RETRYABLE_PG_CODES.has(meta.code)) return true;
   }
   return false;
+}
+
+type InterfaceWrite = Omit<InterfaceUpsert, 'ipAddresses' | 'keepStoredValues'>;
+
+// A GUID is burned into one HCA: a live row on another device still carrying it is a card that moved, and
+// leaving it would put that port into the wrong tenant's partition.
+async function clearGuidHeldElsewhere(
+  tx: Prisma.TransactionClient,
+  deviceId: string,
+  name: string,
+  guidForms: string[],
+  issues: ApplyMutationIssue[],
+  logger: LoggerService,
+): Promise<void> {
+  const stale = await tx.interface.findMany({
+    where: { deletedAt: null, deviceId: { not: deviceId }, guid: { in: guidForms, mode: 'insensitive' } },
+    select: { id: true, name: true, guid: true, device: { select: { name: true } } },
+  });
+  for (const row of stale) {
+    await tx.interface.update({ where: { id: row.id }, data: { guid: null } });
+    const detail =
+      `GUID ${row.guid} reported by ${name} on device ${deviceId} was still on ${row.name} ` +
+      `of device ${row.device.name}; cleared there`;
+    logger.warn(detail);
+    issues.push({ code: 'GUID_MOVED', severity: 'WARN', detail });
+  }
+}
+
+// Identity fields survive a null report; link state is written through, nulls included, so a dead port
+// never keeps showing ACTIVE. A port that now runs Ethernet cannot keep an InfiniBand type label.
+export function keepStoredInterfaceValues(
+  data: InterfaceWrite,
+  stored: { type: InterfaceType | null; linkType?: InterfaceLinkType | null },
+): InterfaceWrite {
+  const reportedEthernet = data.linkType === 'ETHERNET';
+  const storedInfinibandType = stored.type?.startsWith('INFINIBAND_') === true;
+  return {
+    ...data,
+    guid: data.guid ?? undefined,
+    linkType: data.linkType ?? undefined,
+    type: stored.type === null ? (data.type ?? undefined) : reportedEthernet && storedInfinibandType ? null : undefined,
+    maxSpeedGbps: data.maxSpeedGbps ?? undefined,
+    pciDeviceId: data.pciDeviceId ?? undefined,
+  };
 }

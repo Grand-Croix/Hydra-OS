@@ -2,7 +2,7 @@ import type { BareMetalNode } from '@repo/local-lab-contract';
 import { describe, expect, it } from 'vitest';
 
 import { bmDeviceUuid, simDeviceUuid } from '../../common/hub-client';
-import { resolveRoster } from '../fleet-roster';
+import { resolveRoster, type RosterVmNode } from '../fleet-roster';
 
 const bmNode = (over: Partial<BareMetalNode> & { name: string }): BareMetalNode => ({
   bmc_ip: '10.10.0.5',
@@ -13,18 +13,57 @@ const bmNode = (over: Partial<BareMetalNode> & { name: string }): BareMetalNode 
   ...over,
 });
 
+const seeded = (...names: string[]): RosterVmNode[] => names.map((name) => ({ name, seed: 'server' }));
+
 describe('resolveRoster', () => {
   it('derives vm device ids from the flat node index', () => {
-    expect(resolveRoster({ vmNodeNames: () => ['node1', 'node2'], baremetalNodes: () => [] })).toEqual([
-      { name: 'node1', kind: 'vm', deviceId: simDeviceUuid(0), pxeMac: null, bmcIp: null, zone: null, systemId: null },
-      { name: 'node2', kind: 'vm', deviceId: simDeviceUuid(1), pxeMac: null, bmcIp: null, zone: null, systemId: null },
+    expect(resolveRoster({ vmNodes: () => seeded('node1', 'node2'), baremetalNodes: () => [] })).toEqual([
+      {
+        name: 'node1',
+        kind: 'vm',
+        deviceId: simDeviceUuid(0),
+        pxeMac: null,
+        bmcIp: null,
+        zone: null,
+        systemId: null,
+        dormant: false,
+      },
+      {
+        name: 'node2',
+        kind: 'vm',
+        deviceId: simDeviceUuid(1),
+        pxeMac: null,
+        bmcIp: null,
+        zone: null,
+        systemId: null,
+        dormant: false,
+      },
+    ]);
+  });
+
+  it('marks a seed: none vm dormant with no device id while later positions keep their index-derived ids', () => {
+    const roster = resolveRoster({
+      vmNodes: () => [
+        { name: 'cpu-1', seed: 'server' },
+        { name: 'onb-1', seed: 'commissioning' },
+        { name: 'disc-1', seed: 'none' },
+        { name: 'cpu-4', seed: 'server' },
+      ],
+      baremetalNodes: () => [],
+    });
+
+    expect(roster.map((n) => [n.name, n.dormant, n.deviceId])).toEqual([
+      ['cpu-1', false, simDeviceUuid(0)],
+      ['onb-1', false, simDeviceUuid(1)],
+      ['disc-1', true, null],
+      ['cpu-4', false, simDeviceUuid(3)],
     ]);
   });
 
   it('derives bare-metal device ids from the pxe mac and carries bmc ip and zone', () => {
     expect(
       resolveRoster({
-        vmNodeNames: () => [],
+        vmNodes: () => [],
         baremetalNodes: () => [bmNode({ name: 'bm-1', pxe_mac: '00:00:5e:00:53:b4', zone: 'sim-zone1' })],
       }),
     ).toEqual([
@@ -36,13 +75,14 @@ describe('resolveRoster', () => {
         bmcIp: '10.10.0.5',
         zone: 'sim-zone1',
         systemId: null,
+        dormant: false,
       },
     ]);
   });
 
   it('concatenates vm rows before bare-metal rows when both rosters carry entries', () => {
     const roster = resolveRoster({
-      vmNodeNames: () => ['node1', 'node2'],
+      vmNodes: () => seeded('node1', 'node2'),
       baremetalNodes: () => [bmNode({ name: 'bm-1' }), bmNode({ name: 'bm-2', pxe_mac: '00:00:5e:00:53:b5' })],
     });
 
@@ -61,18 +101,18 @@ describe('resolveRoster', () => {
   });
 
   it('returns the bare-metal roster alone when no vm node is enabled', () => {
-    const roster = resolveRoster({ vmNodeNames: () => [], baremetalNodes: () => [bmNode({ name: 'bm-1' })] });
+    const roster = resolveRoster({ vmNodes: () => [], baremetalNodes: () => [bmNode({ name: 'bm-1' })] });
 
     expect(roster.map((n) => n.kind)).toEqual(['baremetal']);
   });
 
   it('returns an empty roster when both planes are off', () => {
-    expect(resolveRoster({ vmNodeNames: () => [], baremetalNodes: () => [] })).toEqual([]);
+    expect(resolveRoster({ vmNodes: () => [], baremetalNodes: () => [] })).toEqual([]);
   });
 
   it('drops a bare-metal machine with a blank pxe mac, whose device id would not be derivable', () => {
     const roster = resolveRoster({
-      vmNodeNames: () => [],
+      vmNodes: () => [],
       baremetalNodes: () => [bmNode({ name: 'bm-blank', pxe_mac: '   ' }), bmNode({ name: 'bm-ok' })],
     });
 
@@ -81,7 +121,7 @@ describe('resolveRoster', () => {
 
   it('reports null zone and null bmc ip for a machine written before zone existed', () => {
     const [node] = resolveRoster({
-      vmNodeNames: () => [],
+      vmNodes: () => [],
       baremetalNodes: () => [bmNode({ name: 'bm-legacy', bmc_ip: '' })],
     });
 
@@ -90,7 +130,7 @@ describe('resolveRoster', () => {
 
   it('carries the bare-metal system id into the roster', () => {
     const [node] = resolveRoster({
-      vmNodeNames: () => [],
+      vmNodes: () => [],
       baremetalNodes: () => [bmNode({ name: 'bm-1', system_id: 'System.Embedded.1' })],
     });
 

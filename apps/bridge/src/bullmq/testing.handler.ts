@@ -4,7 +4,7 @@ import { getErrorMessage } from '../common/error-utils';
 
 import type { OperationName, OperationOutput } from '@repo/bridge-agent-protocol';
 
-import { AgentNotConnected, DispatchFailed, DispatchTimeout } from '../agent/dispatch/grpc.exceptions';
+import { AgentNotConnected, DispatchFailed, DispatchTimeout } from '@repo/agent-channel-server';
 
 import type { JobHandler, ProcessableJob } from './handlers.service';
 

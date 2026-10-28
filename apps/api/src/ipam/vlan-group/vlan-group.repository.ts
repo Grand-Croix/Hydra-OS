@@ -1,6 +1,9 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { CreateVlanGroupRequest, VLAN_VID_MAX, VLAN_VID_MIN } from '@repo/api-client';
+import { CreateVlanGroupRequest, VLAN_VID_MAX, VLAN_VID_MIN, VlanGroupListQuery } from '@repo/api-client';
+import type { Prisma } from '@repo/database';
+import { paginateQuery } from '@repo/database/pagination';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { vlanGroupPaginationConfig } from './vlan-group.pagination';
 
 export interface UpdateVlanGroupInput {
   name?: string;
@@ -10,36 +13,36 @@ export interface UpdateVlanGroupInput {
   zoneId?: string | null;
 }
 
-function customerReadWhere(organizationId: string) {
+export function customerReadWhere(organizationId: string) {
   return {
     OR: [{ zone: { organizationId } }, { zoneId: null }],
   };
 }
 
+/** Zone summary and the caller's active VLAN count; a null organization counts every tenant's VLANs. */
+function relations(organizationId: string | null) {
+  return {
+    zone: { select: { id: true, name: true } },
+    _count: { select: { vlans: { where: { deletedAt: null, ...(organizationId ? { organizationId } : {}) } } } },
+  } satisfies Prisma.VlanGroupInclude;
+}
+
+export type VlanGroupWithRelations = Prisma.VlanGroupGetPayload<{ include: ReturnType<typeof relations> }>;
+
 @Injectable()
 export class VlanGroupRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async list(query: { zoneId?: string }, organizationId: string | null) {
-    if (organizationId === null) {
-      return this.prisma.vlanGroup.findMany({
-        where: query.zoneId ? { zoneId: query.zoneId } : undefined,
-        orderBy: { name: 'asc' },
-      });
-    }
-
-    return this.prisma.vlanGroup.findMany({
-      where: {
-        ...customerReadWhere(organizationId),
-        ...(query.zoneId ? { zoneId: query.zoneId } : {}),
-      },
-      orderBy: { name: 'asc' },
+  async list(query: VlanGroupListQuery, organizationId: string | null) {
+    return paginateQuery<VlanGroupWithRelations>(this.prisma.vlanGroup, query, vlanGroupPaginationConfig, {
+      where: organizationId === null ? {} : customerReadWhere(organizationId),
+      include: relations(organizationId),
     });
   }
 
   async findById(id: string, organizationId: string | null) {
     if (organizationId === null) {
-      const group = await this.prisma.vlanGroup.findUnique({ where: { id } });
+      const group = await this.prisma.vlanGroup.findUnique({ where: { id }, include: relations(null) });
       if (!group) {
         throw new NotFoundException('VLAN group not found');
       }
@@ -48,6 +51,7 @@ export class VlanGroupRepository {
 
     const group = await this.prisma.vlanGroup.findUnique({
       where: { id, ...customerReadWhere(organizationId) },
+      include: relations(organizationId),
     });
     if (!group) {
       throw new NotFoundException('VLAN group not found');
@@ -74,6 +78,7 @@ export class VlanGroupRepository {
         maxVid: input.maxVid,
         zoneId: input.zoneId ?? undefined,
       },
+      include: relations(organizationId),
     });
     return created;
   }
@@ -89,6 +94,10 @@ export class VlanGroupRepository {
         throw new NotFoundException('VLAN group not found');
       }
       await this.assertZoneOwnership(existing.zoneId, organizationId);
+      if (input.zoneId === null) {
+        throw new BadRequestException('zoneId is required');
+      }
+      if (input.zoneId !== undefined) await this.assertZoneOwnership(input.zoneId, organizationId);
     }
 
     // After tenancy checks (denied write stays 404/403, not 400); validate the merged pair — a one-sided update must still satisfy the DB range check against the unchanged bound.
@@ -96,7 +105,11 @@ export class VlanGroupRepository {
       this.validateVidRange(input.minVid ?? existing.minVid, input.maxVid ?? existing.maxVid);
     }
 
-    const updated = await this.prisma.vlanGroup.update({ where: { id }, data: input });
+    const updated = await this.prisma.vlanGroup.update({
+      where: { id },
+      data: input,
+      include: relations(organizationId),
+    });
     return updated;
   }
 

@@ -1,21 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { CollectorContext } from '../../collector.types';
+import { makeCollectorContext } from '../../__test__/collector-test-helpers';
 import { GhwCpuHandler } from '../ghw_cpu.handler';
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(resolve(__dirname, '../../../__fixtures__/ghw_cpu', `${name}.json`), 'utf8'));
-
-function fakeCtx(rawBundle: CollectorContext['rawBundle']): CollectorContext {
-  return {
-    runId: 'run-1',
-    deviceId: 'device-1',
-    device: {} as CollectorContext['device'],
-    rawBundle,
-    logger: {} as CollectorContext['logger'],
-  };
-}
 
 describe('GhwCpuHandler', () => {
   const handler = new GhwCpuHandler();
@@ -47,14 +37,14 @@ describe('GhwCpuHandler', () => {
 
   it('pulls architecture from the sibling architecture collector when present', async () => {
     const parsed = handler.schema.parse(fixture('happy'));
-    const mutation = await handler.handle(parsed, fakeCtx({ architecture: { machine: 'x86_64' } }));
+    const mutation = await handler.handle(parsed, makeCollectorContext({ architecture: { machine: 'x86_64' } }));
 
     expect(mutation.upserts?.cpus?.every((c) => c.architecture === 'x86_64')).toBe(true);
   });
 
   it('omits architecture from the upsert when the sibling collector is missing', async () => {
     const parsed = handler.schema.parse(fixture('happy'));
-    const mutation = await handler.handle(parsed, fakeCtx({}));
+    const mutation = await handler.handle(parsed, makeCollectorContext({}));
 
     for (const cpu of mutation.upserts?.cpus ?? []) {
       expect(cpu).not.toHaveProperty('architecture');
@@ -63,7 +53,7 @@ describe('GhwCpuHandler', () => {
 
   it('omits architecture when the architecture collector payload is malformed', async () => {
     const parsed = handler.schema.parse(fixture('happy'));
-    const mutation = await handler.handle(parsed, fakeCtx({ architecture: { not_machine: 'x86_64' } }));
+    const mutation = await handler.handle(parsed, makeCollectorContext({ architecture: { not_machine: 'x86_64' } }));
 
     for (const cpu of mutation.upserts?.cpus ?? []) {
       expect(cpu).not.toHaveProperty('architecture');

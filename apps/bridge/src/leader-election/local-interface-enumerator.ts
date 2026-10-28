@@ -146,6 +146,8 @@ export class OsNetworkInterfaceEnumerator implements InterfaceEnumerator {
       if (mac) ifaceMac[name] = mac;
 
       for (const addr of addrs) {
+        // macOS names the loopback lo0, which shouldSkip misses; internal is Node's platform-neutral loopback flag
+        if (addr.internal) continue;
         if (addr.family !== 'IPv4') continue;
         if (!addr.address || !addr.netmask) continue;
         const prefix = netmaskToPrefix(addr.netmask);

@@ -3,7 +3,7 @@ import { isIPv4 } from 'node:net';
 import { getTelemetryMeter } from '@repo/telemetry';
 import { isRoutableUnicastIpv4 } from '@repo/utils';
 
-import { BOOT_CODES } from '@repo/utils';
+import { BOOT_CODE, BOOT_CODES } from '@repo/utils';
 import { getErrorMessage } from '../common/error-utils.js';
 import { logError, logWarning } from '../logger/logger.service.js';
 import { type ReplyTarget, chooseNakTarget, chooseReplyTarget } from './broadcast-socket.js';
@@ -44,7 +44,7 @@ import { InMemoryLeaseStore } from './lease-store/in-memory-lease-store.js';
 import type { LeaseRecord } from './lease-store/lease-record.js';
 import type { LeaseStore } from './lease-store/lease-store.js';
 import { type DhcpMessage, buildReply } from './protocol.js';
-import { NOOP_PXE_OBSERVER, type PxeObserver } from './pxe-decision.js';
+import { NOOP_PXE_OBSERVER, type PxeDecision, type PxeDecisionMode, type PxeObserver } from './pxe-decision.js';
 import { Subnet, type SubnetConfig, type SubnetLease } from './subnet.js';
 
 const ZERO_IP = '0.0.0.0';
@@ -59,6 +59,11 @@ const PXE_TLV_END = 0xff;
 const dhcpMessages = getTelemetryMeter('brokkr-bridge').createCounter('brokkr.dhcp.messages', {
   description: 'DHCP messages handled and replies produced by the engine, by message type',
 });
+
+// the manager drops a standby's packets before the engine sees them, so the drop is counted from outside
+export function countDroppedStandby(): void {
+  dhcpMessages.add(1, { type: 'dropped_standby' });
+}
 
 // DHCP message-type wire values -> low-cardinality metric label names.
 const MESSAGE_TYPE_NAMES: ReadonlyMap<number, string> = new Map([
@@ -313,16 +318,16 @@ export class DhcpEngine {
       if (this.isPxeRequest(request) && (request.messageType === DHCPREQUEST || request.messageType === DHCPINFORM)) {
         const subnet = this.selectSubnet(request, ingress ?? null) ?? this.allSubnets[0];
         if (subnet === undefined) {
-          this.observer.onDecision(request.chaddr, 'no-subnet');
+          this.observer.onDecision(request.chaddr, 'no-subnet', this.pxeMode(null));
           return null;
         }
         // allowlist is PROXY-only: AUTHORITATIVE also binds :4011 for its own PXE replies and must not be filtered
         if (this.subnetMode(subnet) === 'PROXY' && !this.proxyMacAllowed(subnet, request.chaddr)) {
-          this.observer.onDecision(request.chaddr, 'refused-allowlist');
+          this.observer.onDecision(request.chaddr, 'refused-allowlist', 'PROXY');
           return null;
         }
         const ack = this.buildProxyReply(request, serverId, DHCPACK, subnet);
-        this.observer.onDecision(request.chaddr, 'offered');
+        this.observer.onDecision(request.chaddr, 'offered', this.pxeMode(subnet));
         return ack;
       }
       return null;
@@ -429,16 +434,16 @@ export class DhcpEngine {
     // Ingress-selected subnet supplies the right TFTP/bootfile in a multi-subnet zone.
     const subnet = selectedSubnet ?? this.allSubnets[0];
     if (subnet === undefined) {
-      this.observer.onDecision(request.chaddr, 'no-subnet');
+      this.observer.onDecision(request.chaddr, 'no-subnet', 'PROXY');
       return null;
     }
     if (!this.proxyMacAllowed(subnet, request.chaddr)) {
-      this.observer.onDecision(request.chaddr, 'refused-allowlist');
+      this.observer.onDecision(request.chaddr, 'refused-allowlist', 'PROXY');
       return null;
     }
     if (!onPxePort && request.messageType === DHCPDISCOVER) {
       const offer = this.buildProxyReply(request, serverId, DHCPOFFER, subnet);
-      this.observer.onDecision(request.chaddr, 'offered');
+      this.observer.onDecision(request.chaddr, 'offered', 'PROXY');
       return offer;
     }
     if (onPxePort && (request.messageType === DHCPREQUEST || request.messageType === DHCPINFORM)) {
@@ -479,12 +484,16 @@ export class DhcpEngine {
 
   private onDiscover(request: DhcpMessage, serverId: string, preSelected: Subnet | null): DhcpReply | null {
     const subnet = preSelected;
-    if (subnet === null) return null;
+    if (subnet === null) {
+      if (this.isPxeRequest(request)) this.observer.onDecision(request.chaddr, 'no-subnet', this.pxeMode(null));
+      return null;
+    }
     // Consume-and-clear the address groupAllocate stashed (see lastGroupAllocFreeAddr).
     const poolHint = this.lastGroupAllocFreeAddr;
     this.lastGroupAllocFreeAddr = null;
     const address = subnet.selectAddress(request.chaddr, this.requestedIpHint(request), poolHint);
     if (address === null) {
+      if (this.isPxeRequest(request)) this.observer.onDecision(request.chaddr, 'no-address', this.pxeMode(subnet));
       return null;
     }
     const granted = this.commitLease(subnet, request, request.chaddr, address, parseClientHostname(request));
@@ -656,6 +665,12 @@ export class DhcpEngine {
     const effectiveServerId = this.effectiveServerId(subnet, serverId);
     const pxe = this.pxeFields(request, subnet);
     const boot = this.bootFields(request, subnet);
+    if (this.isPxeRequest(request)) {
+      this.observer.onDecision(request.chaddr, this.leaseOutcome(request, pxe, boot), this.pxeMode(subnet));
+    } else {
+      const outcome = messageType === DHCPACK ? 'leased' : 'offered';
+      this.observer.onClientLease?.(request.chaddr, outcome, this.pxeMode(subnet), address);
+    }
     const base = [
       ...this.commonOptions({ serverId: effectiveServerId, leaseTime: granted, broadcastFrom: address, subnet }),
       ...pxe.options,
@@ -677,6 +692,24 @@ export class DhcpEngine {
     });
     dhcpMessages.add(1, { type: messageType === DHCPACK ? 'ack' : 'offer' });
     return { reply, target: chooseReplyTarget(request), yiaddr: address, sourceIp: effectiveServerId };
+  }
+
+  // an iPXE client chains from its embedded script, so a reply without a bootfile still boots it
+  private leaseOutcome(
+    request: DhcpMessage,
+    pxe: { bootfile?: string; options: DhcpOption[] },
+    boot: { fileField?: string; options: DhcpOption[] },
+  ): PxeDecision {
+    if (isIpxeUserClass(request.options.get(OPT_USER_CLASS))) return 'leased';
+    const offersBoot =
+      (boot.fileField ?? pxe.bootfile) !== undefined ||
+      [...pxe.options, ...boot.options].some((tlv) => tlv.code === OPT_BOOTFILE);
+    return offersBoot ? 'leased' : 'leased-no-boot';
+  }
+
+  private pxeMode(subnet: Subnet | null): PxeDecisionMode {
+    const mode = subnet === null ? this.mode : this.subnetMode(subnet);
+    return mode === 'PROXY' ? 'PROXY' : 'AUTHORITATIVE';
   }
 
   private operatorOptions(request: DhcpMessage, subnet: Subnet): DhcpOption[] {
@@ -736,6 +769,8 @@ export class DhcpEngine {
   }
 
   private nak(request: DhcpMessage, serverId: string): DhcpReply {
+    // only the authoritative dispatch refuses an address, so no subnet is needed to name the mode
+    if (this.isPxeRequest(request)) this.observer.onDecision(request.chaddr, 'nak', 'AUTHORITATIVE');
     // A NAK carries no subnet-scoped options, so it needs no subnet and is always emittable.
     const reply = buildReply(request, {
       messageType: DHCPNAK,
@@ -867,7 +902,7 @@ export class DhcpEngine {
       return;
     }
     if (!latchMacWarning(this.legacyBiosWarnedMacs, mac)) return;
-    const spec = BOOT_CODES['PXE-101'];
+    const spec = BOOT_CODES[BOOT_CODE.legacyBiosClient];
     const arch = `0x${clientArch.toString(16).padStart(4, '0')}`;
     const message = `${spec.code} ${spec.title}: ${mac} requested client arch ${arch}. ${spec.remedy}`;
     if (spec.severity === 'error') this.logger.error(message);

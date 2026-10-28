@@ -1,5 +1,5 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
-import { ActiveRecordRegistry } from '@repo/active-record';
+import { ActiveRecordRegistry, TenantContextRequiredError } from '@repo/active-record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProviderRecord } from '../provider.record';
 
@@ -11,6 +11,7 @@ describe('ProviderRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
   };
 
   const fullProvider = {
@@ -23,6 +24,10 @@ describe('ProviderRecord', () => {
     updatedAt: new Date(),
   };
 
+  const countInclude = {
+    _count: { select: { circuits: { where: { organizationId: 'org-1' } }, networks: true } },
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     ActiveRecordRegistry.configureForTest({ provider: mockDelegate }, () => ({
@@ -33,24 +38,68 @@ describe('ProviderRecord', () => {
 
   afterEach(() => vi.clearAllMocks());
 
-  it('lists with no filter', async () => {
-    mockDelegate.findMany.mockResolvedValue([fullProvider]);
-    const result = await ProviderRecord.list();
-    expect(mockDelegate.findMany).toHaveBeenCalledWith({
-      where: undefined,
-      orderBy: { name: 'asc' },
-    });
-    expect(result).toHaveLength(1);
-  });
+  describe('listPaginated', () => {
+    it('applies default sort + page size to both findMany and count', async () => {
+      mockDelegate.findMany.mockResolvedValue([fullProvider]);
+      mockDelegate.count.mockResolvedValue(1);
 
-  it('lists with case-insensitive search over name and slug', async () => {
-    mockDelegate.findMany.mockResolvedValue([]);
-    await ProviderRecord.list('cog');
-    expect(mockDelegate.findMany).toHaveBeenCalledWith({
-      where: {
-        OR: [{ name: { contains: 'cog', mode: 'insensitive' } }, { slug: { contains: 'cog', mode: 'insensitive' } }],
-      },
-      orderBy: { name: 'asc' },
+      const result = await ProviderRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {}, orderBy: [{ name: 'asc' }], skip: 0, take: 50 }),
+      );
+      expect(mockDelegate.count).toHaveBeenCalledWith({ where: {} });
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].data.id).toBe('p-1');
+      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
+    });
+
+    it('scopes the circuit count to the caller org and counts every network', async () => {
+      mockDelegate.findMany.mockResolvedValue([{ ...fullProvider, _count: { circuits: 3, networks: 1 } }]);
+      mockDelegate.count.mockResolvedValue(1);
+
+      const result = await ProviderRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ include: countInclude }));
+      expect(result.data[0].data._count).toEqual({ circuits: 3, networks: 1 });
+    });
+
+    it('fails closed without a request context', async () => {
+      ActiveRecordRegistry.configureForTest({ provider: mockDelegate }, null);
+
+      await expect(ProviderRecord.listPaginated({})).rejects.toThrow(TenantContextRequiredError);
+      expect(mockDelegate.findMany).not.toHaveBeenCalled();
+    });
+
+    it('translates `search` into OR across name and slug with case-insensitive contains', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await ProviderRecord.listPaginated({ search: 'cog' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            AND: [
+              {
+                OR: [
+                  { name: { contains: 'cog', mode: 'insensitive' } },
+                  { slug: { contains: 'cog', mode: 'insensitive' } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('honors page + pageSize and reports the right meta', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(25);
+
+      const result = await ProviderRecord.listPaginated({ page: 2, pageSize: 10 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 10 }));
+      expect(result.meta).toEqual({ page: 2, pageSize: 10, totalItems: 25, totalPages: 3 });
     });
   });
 
@@ -58,6 +107,7 @@ describe('ProviderRecord', () => {
     mockDelegate.findFirst.mockResolvedValueOnce(fullProvider);
     const found = await ProviderRecord.findByIdOrThrow('p-1');
     expect(found.data.id).toBe('p-1');
+    expect(mockDelegate.findFirst).toHaveBeenCalledWith({ where: { id: 'p-1' }, include: countInclude });
 
     mockDelegate.findFirst.mockResolvedValueOnce(null);
     await expect(ProviderRecord.findByIdOrThrow('missing')).rejects.toThrow(NotFoundException);

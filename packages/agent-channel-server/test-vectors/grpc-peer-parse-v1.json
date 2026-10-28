@@ -1,0 +1,268 @@
+{
+  "version": "grpc-peer-parse-v1",
+  "comment": "Cross-language test-vector corpus for the gRPC peer-string decoder (bridge/servicers/agent_service.py::_parse_peer_ip). Test-only — never loaded by production code. Both runtimes' CI must produce byte-identical (string | null) outputs against these inputs. _parse_peer_ip feeds the subnet-match logic that drives /etc/hosts broadcasts; drift on this decoder silently breaks peer-IP attribution and the downstream hosts-table emission.",
+  "algorithm": {
+    "guard": "Returns null if peer is falsy (None/'') or not a str instance.",
+    "ipv4_branch": "If peer starts with 'ipv4:', strip the prefix and rpartition on ':'. If the separator is not found, return null. Otherwise return the left part, or null if it is the empty string.",
+    "ipv6_branch": "If peer starts with 'ipv6:', strip the prefix; if rest starts with '[' AND contains ']:', return the substring between '[' and the first ']:'. Otherwise return null.",
+    "fallthrough": "Anything else (unknown scheme, no scheme) -> null."
+  },
+  "cross_runtime_notes": {
+    "rpartition": "Python str.rpartition(':') is mirrored explicitly in the TS generator because JS has no built-in equivalent. A naive split(':') would diverge on inputs like 'ipv4:1.2.3.4:5:6'.",
+    "empty_string_ipv6": "'ipv6:[]:port' returns the EMPTY STRING '' (not null). Quirk of the implementation — preserved as a contract because callers downstream treat empty strings the same way they treat 'no match'.",
+    "case_sensitivity": "Scheme prefix check is case-sensitive ('IPV4:' is not recognized).",
+    "non_string_inputs": "Non-string peer values (int, list, dict, bool) all return null via the isinstance check. Corpus encodes these using JSON's native types; Python's json.loads round-trips them to int/list/dict/bool."
+  },
+  "vectors": [
+    {
+      "name": "peer_is_null",
+      "peer": null,
+      "expected": null,
+      "branch": "guard: `not peer` short-circuits on None"
+    },
+    {
+      "name": "peer_is_empty_string",
+      "peer": "",
+      "expected": null,
+      "branch": "guard: `not peer` short-circuits on ''"
+    },
+    {
+      "name": "peer_is_integer",
+      "peer": 42,
+      "expected": null,
+      "branch": "guard: `not isinstance(peer, str)` rejects int"
+    },
+    {
+      "name": "peer_is_list",
+      "peer": [
+        "ipv4:1.2.3.4:5"
+      ],
+      "expected": null,
+      "branch": "guard: `not isinstance(peer, str)` rejects list"
+    },
+    {
+      "name": "peer_is_object",
+      "peer": {
+        "ipv4": "1.2.3.4:5"
+      },
+      "expected": null,
+      "branch": "guard: `not isinstance(peer, str)` rejects dict"
+    },
+    {
+      "name": "peer_is_bool_true",
+      "peer": true,
+      "expected": null,
+      "branch": "guard: `not isinstance(peer, str)` rejects bool"
+    },
+    {
+      "name": "ipv4_canonical",
+      "peer": "ipv4:172.16.8.10:54321",
+      "expected": "172.16.8.10",
+      "branch": "ipv4: rpartition on ':' splits host from port"
+    },
+    {
+      "name": "ipv4_low_port",
+      "peer": "ipv4:10.0.0.1:1",
+      "expected": "10.0.0.1",
+      "branch": "ipv4: minimal-port happy path"
+    },
+    {
+      "name": "ipv4_hostname_not_address",
+      "peer": "ipv4:host.example.com:8080",
+      "expected": "host.example.com",
+      "branch": "ipv4: function does not validate that host is an IP literal — rpartition splits whatever sits before the last ':'"
+    },
+    {
+      "name": "ipv4_multi_colon_rpartition_keeps_left",
+      "peer": "ipv4:1.2.3.4:5:6",
+      "expected": "1.2.3.4:5",
+      "branch": "ipv4: rpartition splits on the LAST ':' — leading colons stay in the returned 'ip'. Cross-runtime gotcha: a naive split(':')[0] would diverge here."
+    },
+    {
+      "name": "ipv4_empty_host_with_port",
+      "peer": "ipv4::54321",
+      "expected": null,
+      "branch": "ipv4: rpartition yields ip='' — `return ip or None` collapses the empty host to None"
+    },
+    {
+      "name": "ipv4_no_port_separator",
+      "peer": "ipv4:172.16.8.10",
+      "expected": null,
+      "branch": "ipv4: rpartition finds no ':' in rest -> sep == '' -> return None"
+    },
+    {
+      "name": "ipv4_scheme_only",
+      "peer": "ipv4:",
+      "expected": null,
+      "branch": "ipv4: rest == '' -> rpartition returns ('','',''), sep falsy -> None"
+    },
+    {
+      "name": "ipv6_loopback",
+      "peer": "ipv6:[::1]:54321",
+      "expected": "::1",
+      "branch": "ipv6: canonical bracketed form, host is '::1'"
+    },
+    {
+      "name": "ipv6_full_address",
+      "peer": "ipv6:[2001:db8::1]:443",
+      "expected": "2001:db8::1",
+      "branch": "ipv6: full address with internal colons preserved inside brackets"
+    },
+    {
+      "name": "ipv6_unspecified",
+      "peer": "ipv6:[::]:0",
+      "expected": "::",
+      "branch": "ipv6: '::' all-zeros + zero port"
+    },
+    {
+      "name": "ipv6_empty_brackets_returns_empty_string",
+      "peer": "ipv6:[]:54321",
+      "expected": "",
+      "branch": "ipv6: empty brackets -> rest[1:index(']:')] is rest[1:1] == ''. NOTE: returns '' (truthy-ish empty), NOT None — this is a quirk of the implementation. Both runtimes must reproduce this exactly."
+    },
+    {
+      "name": "ipv6_no_brackets",
+      "peer": "ipv6:::1",
+      "expected": null,
+      "branch": "ipv6: rest does not start with '[' -> falls through to return None"
+    },
+    {
+      "name": "ipv6_open_bracket_no_close_port",
+      "peer": "ipv6:[::1]",
+      "expected": null,
+      "branch": "ipv6: missing ']:' delimiter -> falls through to return None"
+    },
+    {
+      "name": "ipv6_scheme_only",
+      "peer": "ipv6:",
+      "expected": null,
+      "branch": "ipv6: rest == '' -> does not start with '[' -> return None"
+    },
+    {
+      "name": "scheme_unix_socket",
+      "peer": "unix:/var/run/foo.sock",
+      "expected": null,
+      "branch": "unknown scheme: not ipv4:/ipv6: -> return None. gRPC can emit unix-domain peer strings; we treat them as 'peer unknown'."
+    },
+    {
+      "name": "scheme_unprefixed_bogus",
+      "peer": "bogus",
+      "expected": null,
+      "branch": "unknown scheme: no recognized prefix -> return None"
+    },
+    {
+      "name": "scheme_uppercase_rejected",
+      "peer": "IPV4:172.16.8.10:54321",
+      "expected": null,
+      "branch": "case-sensitive prefix: 'IPV4:' is NOT matched. Cross-runtime gotcha: do not lowercase before prefix-checking."
+    },
+    {
+      "name": "ipv6_loopback_https_port",
+      "peer": "ipv6:[::1]:443",
+      "expected": "::1",
+      "branch": "ipv6: canonical loopback with HTTPS port — second loopback vector to lock the port-independent slice"
+    },
+    {
+      "name": "ipv6_link_local_scope_id",
+      "peer": "ipv6:[fe80::1%eth0]:443",
+      "expected": "fe80::1%eth0",
+      "branch": "ipv6: link-local with RFC 6874 scope/zone id — '%eth0' is preserved verbatim inside the bracket slice"
+    },
+    {
+      "name": "ipv6_ipv4_mapped",
+      "peer": "ipv6:[::ffff:192.0.2.1]:443",
+      "expected": "::ffff:192.0.2.1",
+      "branch": "ipv6: IPv4-mapped form (RFC 4291 §2.5.5.2) — dotted-quad tail and embedded colons survive intact"
+    },
+    {
+      "name": "ipv6_full_eight_segments_uncompressed",
+      "peer": "ipv6:[2001:0db8:0000:0000:0000:0000:0000:0001]:443",
+      "expected": "2001:0db8:0000:0000:0000:0000:0000:0001",
+      "branch": "ipv6: full uncompressed 8-segment form — parser does not canonicalize; returns the literal between brackets"
+    },
+    {
+      "name": "ipv6_link_local_compressed",
+      "peer": "ipv6:[fe80::1]:443",
+      "expected": "fe80::1",
+      "branch": "ipv6: link-local without scope id — bare fe80::/10 prefix happy path"
+    },
+    {
+      "name": "ipv6_unique_local",
+      "peer": "ipv6:[fd00::1]:443",
+      "expected": "fd00::1",
+      "branch": "ipv6: unique-local (RFC 4193 fc00::/7) happy path"
+    },
+    {
+      "name": "ipv6_uppercase_hex_preserved",
+      "peer": "ipv6:[2001:DB8::1]:443",
+      "expected": "2001:DB8::1",
+      "branch": "ipv6: parser does not lowercase the host — uppercase hex digits round-trip unchanged"
+    },
+    {
+      "name": "ipv6_max_segments_all_ffff",
+      "peer": "ipv6:[ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]:1234",
+      "expected": "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+      "branch": "ipv6: maximum-value 8-segment address — confirms bracket slice has no length cap"
+    },
+    {
+      "name": "ipv6_zero_port_full_addr",
+      "peer": "ipv6:[2001:db8::1]:0",
+      "expected": "2001:db8::1",
+      "branch": "ipv6: zero port — port value is discarded, host slice survives"
+    },
+    {
+      "name": "ipv6_max_port",
+      "peer": "ipv6:[::1]:65535",
+      "expected": "::1",
+      "branch": "ipv6: max u16 port — port is not validated, only stripped"
+    },
+    {
+      "name": "ipv6_missing_close_bracket",
+      "peer": "ipv6:[::1:443",
+      "expected": null,
+      "branch": "ipv6: open bracket with no matching ']:' delimiter -> falls through to return None"
+    },
+    {
+      "name": "ipv6_close_bracket_no_colon_port",
+      "peer": "ipv6:[::1]443",
+      "expected": null,
+      "branch": "ipv6: close-bracket followed by port without ':' separator -> ']:' substring absent -> return None"
+    },
+    {
+      "name": "ipv6_leading_colon_no_bracket",
+      "peer": "ipv6::[::1]:443",
+      "expected": null,
+      "branch": "ipv6: extra ':' before '[' means rest starts with ':' not '[' -> return None. Cross-runtime gotcha: do NOT trim leading colons from rest."
+    },
+    {
+      "name": "ipv6_first_close_bracket_wins",
+      "peer": "ipv6:[a]:b]:c",
+      "expected": "a",
+      "branch": "ipv6: rest.index(']:') matches the FIRST occurrence — content after the first ']:' is discarded as 'port'. Cross-runtime gotcha: indexOf semantics, not lastIndexOf."
+    },
+    {
+      "name": "ipv6_double_colon_after_close_bracket",
+      "peer": "ipv6:[::1]::443",
+      "expected": "::1",
+      "branch": "ipv6: ']:' at first match — extra leading ':' on the port side stays in the discarded tail. Validates index() picks the FIRST ']:' offset."
+    },
+    {
+      "name": "ipv6_bracket_only_no_close",
+      "peer": "ipv6:[",
+      "expected": null,
+      "branch": "ipv6: lone '[' with no ']:' -> falls through to return None"
+    },
+    {
+      "name": "ipv6_close_bracket_first",
+      "peer": "ipv6:]:443",
+      "expected": null,
+      "branch": "ipv6: rest starts with ']' not '[' -> startswith check fails -> return None even though ']:' is present"
+    },
+    {
+      "name": "ipv6_ipv4_mapped_alternate_prefix",
+      "peer": "ipv6:[2002:c000:0204::]:8080",
+      "expected": "2002:c000:0204::",
+      "branch": "ipv6: 6to4 (RFC 3056) embedded-IPv4 form — trailing '::' compression survives"
+    }
+  ]
+}

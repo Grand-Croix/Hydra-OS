@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import type { CircuitTermination } from '@repo/api-client';
+import { CableTerminationType } from '@repo/database';
+import { ConnectedEndpointService } from 'src/dcim/connected-endpoint/connected-endpoint.service';
 import { CircuitTerminationPresenter } from './circuit-termination.presenter';
 import {
-  CircuitTerminationListQuery,
   CircuitTerminationRecord,
   CreateCircuitTerminationInput,
   UpdateCircuitTerminationInput,
@@ -9,27 +11,22 @@ import {
 
 @Injectable()
 export class CircuitTerminationService {
-  async list(query: CircuitTerminationListQuery) {
-    const records = await CircuitTerminationRecord.list(query);
-    return records.map((r) => CircuitTerminationPresenter.toResponse(r));
+  constructor(private readonly connectedEndpoints: ConnectedEndpointService) {}
+
+  async create(circuitId: string, input: CreateCircuitTerminationInput): Promise<CircuitTermination> {
+    return this.present(await CircuitTerminationRecord.createInCircuit(circuitId, input));
   }
 
-  async findById(id: string) {
-    const record = await CircuitTerminationRecord.findByIdOrThrow(id);
-    return CircuitTerminationPresenter.toResponse(record);
+  async update(circuitId: string, id: string, input: UpdateCircuitTerminationInput): Promise<CircuitTermination> {
+    return this.present(await CircuitTerminationRecord.updateInCircuit(circuitId, id, input));
   }
 
-  async create(input: CreateCircuitTerminationInput) {
-    const record = await CircuitTerminationRecord.create(input);
-    return CircuitTerminationPresenter.toResponse(record);
+  private async present(record: CircuitTerminationRecord): Promise<CircuitTermination> {
+    const connection = await this.connectedEndpoints.forPort(CableTerminationType.CIRCUIT_TERMINATION, record.data.id);
+    return CircuitTerminationPresenter.toResponse(record.data, connection);
   }
 
-  async update(id: string, input: UpdateCircuitTerminationInput) {
-    const record = await CircuitTerminationRecord.updateById(id, input);
-    return CircuitTerminationPresenter.toResponse(record);
-  }
-
-  async delete(id: string) {
-    await CircuitTerminationRecord.deleteById(id);
+  async delete(circuitId: string, id: string): Promise<void> {
+    await CircuitTerminationRecord.deleteInCircuit(circuitId, id);
   }
 }

@@ -132,6 +132,18 @@ describe('healthChanged', () => {
     const prev = { ...allHealthy(), powered_on: false } as unknown as Record<string, unknown>;
     expect(DeviceHealthService.healthChanged(prev, allHealthy() as unknown as Record<string, unknown>)).toBe(true);
   });
+
+  it('treats a field missing from the previous snapshot as equal to null so an older snapshot does not trigger a spurious hub notification', () => {
+    const { primary_reachable: _omitted, ...withoutPrimary } = allHealthy();
+    const withNullPrimary = { ...allHealthy(), primary_reachable: null };
+    expect(DeviceHealthService.healthChanged(withoutPrimary, withNullPrimary)).toBe(false);
+    expect(DeviceHealthService.healthChanged(withNullPrimary, withoutPrimary)).toBe(false);
+  });
+
+  it('still reports a change when a missing field becomes true', () => {
+    const { primary_reachable: _omitted, ...withoutPrimary } = allHealthy();
+    expect(DeviceHealthService.healthChanged(withoutPrimary, { ...allHealthy() })).toBe(true);
+  });
 });
 
 describe('HEALTH_FIELDS snapshot', () => {

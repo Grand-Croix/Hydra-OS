@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  DcimConsoleServerPort,
-  DcimConsoleServerPortListQuery,
-  DcimConsoleServerPortListResponse,
-} from '@repo/api-client';
+import type { DcimConsoleServerPort } from '@repo/api-client';
+import { TagAssignmentRepository } from '@repo/tags';
+import { ConnectedEndpointService } from '../connected-endpoint/connected-endpoint.service';
+import { CONSOLE_SERVER_PORT_TABLE } from '../connected-endpoint/port-page.query';
+import { PortService } from '../connected-endpoint/port.service';
 import { ConsoleServerPortPresenter } from './console-server-port.presenter';
 import {
   ConsoleServerPortRecord,
@@ -12,31 +12,19 @@ import {
 } from './console-server-port.record';
 
 @Injectable()
-export class ConsoleServerPortService {
-  async list(query: DcimConsoleServerPortListQuery): Promise<DcimConsoleServerPortListResponse> {
-    const result = await ConsoleServerPortRecord.listPaginated(query);
-    return {
-      ...result,
-      data: result.data.map((r) => ConsoleServerPortPresenter.toResponse(r)),
-    };
-  }
-
-  async findById(id: string): Promise<DcimConsoleServerPort> {
-    const record = await ConsoleServerPortRecord.findByIdOrThrow(id);
-    return ConsoleServerPortPresenter.toResponse(record);
-  }
-
-  async create(deviceId: string, input: CreateConsoleServerPortInput): Promise<DcimConsoleServerPort> {
-    const record = await ConsoleServerPortRecord.createForDevice(deviceId, input);
-    return ConsoleServerPortPresenter.toResponse(record);
-  }
-
-  async update(id: string, input: UpdateConsoleServerPortInput): Promise<DcimConsoleServerPort> {
-    const record = await ConsoleServerPortRecord.updateById(id, input);
-    return ConsoleServerPortPresenter.toResponse(record);
-  }
-
-  async delete(id: string) {
-    await ConsoleServerPortRecord.deleteById(id);
+export class ConsoleServerPortService extends PortService<
+  ConsoleServerPortRecord,
+  DcimConsoleServerPort,
+  CreateConsoleServerPortInput,
+  UpdateConsoleServerPortInput
+> {
+  constructor(connectedEndpoints: ConnectedEndpointService, tagAssignments: TagAssignmentRepository) {
+    super(
+      connectedEndpoints,
+      CONSOLE_SERVER_PORT_TABLE.terminationType,
+      ConsoleServerPortRecord,
+      ConsoleServerPortPresenter.toResponse,
+      { repository: tagAssignments, objectType: CONSOLE_SERVER_PORT_TABLE.tagObjectType },
+    );
   }
 }

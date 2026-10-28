@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   CreateGatewayRequestSchema,
   GatewayListQuerySchema,
+  GatewayListResponseSchema,
   GatewaySchema,
   UpdateGatewayRequestSchema,
 } from '../schemas/gateways';
@@ -18,9 +19,9 @@ export const gatewaysRoutes = c.router({
     method: 'GET',
     path: '/ipam/gateways',
     query: GatewayListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(GatewaySchema) },
+    responses: { ...authedErrorResponses, 200: GatewayListResponseSchema },
     summary: 'List gateways',
-    description: 'Returns a list of gateways, optionally filtered by prefix or VRF.',
+    description: 'Returns a paginated list of gateways, optionally filtered by prefix or VRF.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getGateway: {

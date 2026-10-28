@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { IpAddress, IpamRole } from '@repo/api-client';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -17,7 +17,7 @@ const SCOPE_IP = (vrfId: string | null) => `ipam:ip-address:${ORG_ID}:${vrfId ??
 const PREFIX_LOCK = `ipam:prefix-id:${ORG_ID}:${PREFIX_ID}`;
 const IP_LOCK = `ipam:ip-vip:${ORG_ID}:${IP_ID}`;
 
-function makeTx(queryResults: unknown[]) {
+function makeTx(queryResults: unknown[], primarySlotHolder: { id: string; primaryIp4Id: string | null } | null = null) {
   const lockKeys: string[] = [];
   let queryIdx = 0;
   const $executeRaw = vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -29,7 +29,10 @@ function makeTx(queryResults: unknown[]) {
   });
   const $queryRaw = vi.fn(() => Promise.resolve(queryResults[queryIdx++] ?? []));
   const changelog = { create: vi.fn(() => Promise.resolve({})) };
-  return { tx: { $executeRaw, $queryRaw, changelog }, lockKeys };
+  const device = primarySlotHolder && { ...primarySlotHolder, primaryIp6Id: null, oobIpId: null };
+  const ipAddress = { findUnique: vi.fn(() => Promise.resolve(device && { interface: { device } })) };
+  const iface = { findUnique: vi.fn(() => Promise.resolve({ deviceId: 'dev-other' })) };
+  return { tx: { $executeRaw, $queryRaw, changelog, ipAddress, interface: iface }, lockKeys };
 }
 
 function ipAddressRow(vrfId: string | null): IpAddress {
@@ -65,7 +68,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         id: PREFIX_ID,
         prefix: '10.0.1.0/24',
         status: 'ACTIVE',
-        isPool: false,
         role,
         organizationId: ORG_ID,
         vrfId: prefixVrfId,
@@ -75,6 +77,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         vrrpVipId: null,
         prefixRoleId: null,
         enableVlanTag: false,
+        description: null,
+        associatedPrefixId: null,
         bondParameters: null,
         zoneId: 'zone-1',
         createdAt: new Date(0),
@@ -103,7 +107,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
             id: PREFIX_ID,
             prefix: '10.0.1.0/24',
             status: 'ACTIVE',
-            isPool: false,
             organizationId: ORG_ID,
             vrfId: null,
             parentId: null,
@@ -112,6 +115,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
             vrrpVipId: IP_ID,
             prefixRoleId: null,
             enableVlanTag: false,
+            description: null,
+            associatedPrefixId: null,
             bondParameters: null,
             zoneId: 'zone-1',
             createdAt: new Date(0),
@@ -172,7 +177,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         id: PREFIX_ID,
         prefix: '10.0.1.0/24',
         status: 'ACTIVE',
-        isPool: false,
         role: 'COMMON',
         organizationId: ORG_ID,
         vrfId: null,
@@ -182,6 +186,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         vrrpVipId: IP_ID,
         prefixRoleId: null,
         enableVlanTag: false,
+        description: null,
+        associatedPrefixId: null,
         bondParameters: null,
         zoneId: 'zone-1',
         createdAt: new Date(0),
@@ -193,7 +199,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         id: PREFIX_ID,
         prefix: '10.0.1.0/24',
         status: 'ACTIVE',
-        isPool: false,
         role: 'COMMON',
         organizationId: ORG_ID,
         vrfId: null,
@@ -203,6 +208,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         vrrpVipId: null,
         prefixRoleId: null,
         enableVlanTag: false,
+        description: null,
+        associatedPrefixId: null,
         bondParameters: null,
         zoneId: 'zone-1',
         createdAt: new Date(0),
@@ -220,7 +227,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         id: PREFIX_ID,
         prefix: '10.0.1.0/24',
         status: 'ACTIVE',
-        isPool: false,
         role: 'PRIMARY',
         organizationId: ORG_ID,
         vrfId: null,
@@ -230,6 +236,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         vrrpVipId: IP_ID,
         prefixRoleId: null,
         enableVlanTag: false,
+        description: null,
+        associatedPrefixId: null,
         bondParameters: null,
         zoneId: 'zone-1',
         createdAt: new Date(0),
@@ -248,7 +256,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         id: PREFIX_ID,
         prefix: '10.0.1.0/24',
         status: 'ACTIVE',
-        isPool: false,
         role: 'PRIMARY',
         organizationId: ORG_ID,
         vrfId: 'vrf-a',
@@ -258,6 +265,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         vrrpVipId: IP_ID,
         prefixRoleId: null,
         enableVlanTag: false,
+        description: null,
+        associatedPrefixId: null,
         bondParameters: null,
         zoneId: 'zone-1',
         createdAt: new Date(0),
@@ -282,7 +291,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         id: PREFIX_ID,
         prefix: '10.0.1.0/24',
         status: 'ACTIVE',
-        isPool: false,
         role: 'PRIMARY',
         organizationId: ORG_ID,
         vrfId: 'vrf-a',
@@ -292,6 +300,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         vrrpVipId: null,
         prefixRoleId: null,
         enableVlanTag: false,
+        description: null,
+        associatedPrefixId: null,
         bondParameters: null,
         zoneId: 'zone-1',
         createdAt: new Date(0),
@@ -316,7 +326,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         id: PREFIX_ID,
         prefix: '10.0.1.0/24',
         status: 'ACTIVE',
-        isPool: false,
         role: null,
         organizationId: ORG_ID,
         vrfId: null,
@@ -326,6 +335,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         vrrpVipId: null,
         prefixRoleId: null,
         enableVlanTag: false,
+        description: null,
+        associatedPrefixId: null,
         bondParameters: null,
         zoneId: 'zone-1',
         createdAt: new Date(0),
@@ -340,7 +351,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
             id: PREFIX_ID,
             prefix: '10.0.1.0/24',
             status: 'ACTIVE',
-            isPool: false,
             organizationId: ORG_ID,
             vrfId: 'vrf-b',
             parentId: null,
@@ -349,6 +359,8 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
             vrrpVipId: null,
             prefixRoleId: null,
             enableVlanTag: false,
+            description: null,
+            associatedPrefixId: null,
             bondParameters: null,
             zoneId: 'zone-1',
             createdAt: new Date(0),
@@ -426,6 +438,18 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
       prisma.$transaction.mockImplementation((handler) => handler(tx));
 
       await expect(repo.updateWithConflictGuard(entity, entity.state, false)).rejects.toThrow(ConflictException);
+    });
+
+    it('rejects an interface move when the IP became a device primary IP after the pre-flight', async () => {
+      const before = { ...ipAddressRow(null), interfaceId: 'iface-old' };
+      const entity = IpAddressEntity.restore(before);
+      entity.applyUpdate({ interfaceId: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' });
+      const { tx } = makeTx([[]], { id: 'dev-1', primaryIp4Id: IP_ID });
+      prisma.$transaction.mockImplementation((handler) => handler(tx));
+
+      await expect(repo.updateWithConflictGuard(entity, before, false)).rejects.toThrow(BadRequestException);
+      expect(tx.ipAddress.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: IP_ID } }));
+      expect(tx.changelog.create).not.toHaveBeenCalled();
     });
 
     it('does not take the IP lock when the VRF is unchanged', async () => {

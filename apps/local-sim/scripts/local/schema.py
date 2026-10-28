@@ -23,6 +23,12 @@ IFACE_RE = re.compile(r"^[a-zA-Z0-9._-]{1,15}\Z")
 BMC_CRED_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}\Z")
 # qemu NIC device models we expose in the fleet builder.
 NIC_MODELS = ("virtio", "e1000e", "e1000", "rtl8139", "vmxnet3")
+SeedMode = Literal["server", "commissioning", "none"]
+
+
+def is_seeded_in_hub(seed: str) -> bool:
+    """``seed: none`` writes no hub row, so the sim never powers the node on: the hub does."""
+    return seed != "none"
 
 
 def _validate_node_name(v: str) -> str:
@@ -157,9 +163,9 @@ class Network(BaseModel):
     hand-written override the seed normally writes. Off, the seed writes ``Server.netplanOverride``
     and the hub skips publishing the netplan atom — the guest's address comes from a static file the
     sim controls end to end. On, the override is not written (so ``NetplanService`` falls through to
-    the renderer), the primary prefix gets a real ``Gateway`` row so a default route can resolve, and
-    the hub publishes for real. Default off: a renderer bug otherwise costs the fleet its data plane,
-    and there is no DHCP on Linux to fall back to.
+    the renderer) and the hub publishes for real; the primary prefix's ``Gateway`` row, which the
+    planner resolves the default route from, is seeded in every mode. Default off: a renderer bug
+    otherwise costs the fleet its data plane, and there is no DHCP on Linux to fall back to.
     """
 
     name: str
@@ -225,9 +231,11 @@ class NodeRaw(BaseModel):
     # Zone this node belongs to (a declared zone name). None = the fleet's single
     # default zone; required once more than one zone is declared.
     zone: str | None = None
-    # false → the seed lands a role=NULL commissioning device (sql-seed/51) instead of a
-    # role=Server device + Server row (sql-seed/50). Nothing else in the engine reads it.
-    seed_as_server: bool = True
+    # How the hub learns of this node: 'server' seeds a Server row (sql-seed/50), 'commissioning' a role=NULL
+    # onboarding device (sql-seed/51), 'none' seeds nothing and leaves the VM off for a BMC scan to find.
+    seed: SeedMode = "server"
+    # Deprecated alias for ``seed``, kept one release: false → 'commissioning', true → 'server'.
+    seed_as_server: bool | None = None
     # Seeded ``Device.networkType``; None = Public (sim data-plane IPs are host-reachable).
     network_type: Literal["nat", "public"] | None = None
 
@@ -274,6 +282,19 @@ class NodeRaw(BaseModel):
                 raise ValueError(f"invalid PCI address: {addr!r} (expected e.g. 0000:01:00.0)")
         return v
 
+    @model_validator(mode="after")
+    def _resolve_seed_alias(self) -> Self:
+        if self.seed_as_server is None:
+            return self
+        aliased: SeedMode = "server" if self.seed_as_server else "commissioning"
+        if "seed" in self.model_fields_set and self.seed != aliased:
+            raise ValueError(
+                f"node {self.name!r}: seed={self.seed!r} contradicts seed_as_server={self.seed_as_server} "
+                "(seed_as_server is a deprecated alias for seed — drop it)"
+            )
+        self.seed = aliased
+        return self
+
 
 class Node(BaseModel):
     """Fully-resolved node (defaults applied)."""
@@ -294,8 +315,13 @@ class Node(BaseModel):
     bmc_ip: str | None
     console_port: int | None
     zone: str  # resolved zone name (defaults applied)
+    seed: SeedMode
     seed_as_server: bool
     network_type: Literal["nat", "public"] | None
+
+    @property
+    def seeded_in_hub(self) -> bool:
+        return is_seeded_in_hub(self.seed)
 
     @field_validator("name")
     @classmethod
@@ -481,10 +507,10 @@ class Fleet(BaseModel):
 
     @model_validator(mode="after")
     def _check_rendered_netplan(self) -> Self:
-        """Refuse the two fleet shapes where ``rendered_netplan`` silently does not do what it says.
+        """Refuse the two fleet shapes where a toggle silently does not do what it says.
 
-        Both fail by *rendering the wildcard DHCP fallback* rather than erroring, so the fleet looks
-        like it is exercising the hub's renderer while proving nothing.
+        Neither errors at seed time: a multi-zone fleet renders the wildcard DHCP fallback, and a
+        DHCP fleet boots from the rendered static config instead of the DHCP path it claims to test.
         """
         if not self.network.rendered_netplan:
             return self
@@ -497,14 +523,13 @@ class Fleet(BaseModel):
                 f"{len(zones)} zones share one org and one cidr ({self.network.cidr}), so the hub "
                 "cannot tell their primary prefixes apart and every device would fall back to DHCP"
             )
-        # 46-prefixes routes the primary prefix down its DHCP branch (no Gateway row) while
-        # 50-devices still clears netplanOverride — so the renderer has nothing to resolve a route
-        # from and emits the DHCP fallback, testing nothing.
+        # 50-devices writes no override under rendered_netplan, so the dhcp4 override DHCP mode relies
+        # on is never written and the hub renders static config, so the DHCP path is never exercised.
         if self.network.dhcp:
             raise ValueError(
-                "network.rendered_netplan and network.dhcp are mutually exclusive: DHCP mode seeds "
-                "the primary prefix for the DHCP server instead of a routable Gateway, so the "
-                "renderer would emit the wildcard DHCP fallback rather than a rendered config"
+                "network.rendered_netplan and network.dhcp are mutually exclusive: rendered_netplan "
+                "suppresses the dhcp4 netplan override DHCP mode relies on, so the guest would boot "
+                "from the hub's rendered static config and never exercise the DHCP path"
             )
         return self
 
@@ -582,7 +607,8 @@ class Fleet(BaseModel):
                 bmc_ip=n.bmc_ip,
                 console_port=n.console_port,
                 zone=self.zone_for(n.zone).name,
-                seed_as_server=n.seed_as_server,
+                seed=n.seed,
+                seed_as_server=n.seed == "server",
                 network_type=n.network_type,
             )
             for n in self.nodes_raw

@@ -11,6 +11,7 @@ import type {
 } from '@hydrahost/plugin-sdk';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
+import { releasePrimaryIpSlots } from '@repo/device-domain';
 import { ContextService } from 'src/common/context/context.service';
 import { EventLogService } from 'src/event-log/event-log.service';
 import { IpAddressService } from './ip-address/ip-address.service';
@@ -101,6 +102,7 @@ export class HostPluginIpamProvisioning implements PluginIpamProvisioning {
                 data: { gatewayIpId: null, deletedAt: now },
               })
             : { count: 0 };
+        await releasePrimaryIpSlots(tx, input.ipAddressIds);
         const ipAddresses =
           input.ipAddressIds.length > 0
             ? await tx.ipAddress.updateMany({

@@ -1,44 +1,36 @@
 import { Module, type OnModuleInit } from '@nestjs/common';
 
-import { Dispatcher } from '../agent/dispatch/dispatcher.service';
+import { Dispatcher } from '@repo/agent-channel-server';
 import type { ResultsService } from '../bullmq/results.service';
 import { BULLMQ_RESULTS_SERVICE } from '../composition/composition-tokens';
 import { ContextLogger } from '../logger/logger.service';
 import { registerSagaDef } from '../saga-framework/saga-registry';
 
-import { BenchmarkService, type BenchmarkDispatchFn, type BenchmarkResultProducer } from './benchmark.service';
+import { BenchmarkService } from './benchmark.service';
 import { buildBenchmarksSaga } from './benchmarks.workflow';
+import { buildSagaServiceFactory } from './saga-service-factory';
 import { CheckCcModeStep } from './steps/check-cc-mode.step';
+import { CheckGpusStep } from './steps/check-gpus.step';
 import { ReportResultsStep } from './steps/report-results.step';
 import { RunBenchmarksStep } from './steps/run-benchmarks.step';
 
-function buildBenchmarkFactory(
-  dispatcher: Dispatcher,
-  results: ResultsService,
-  logger: ContextLogger,
-): {
-  create: (jobId: string, options?: { signal?: AbortSignal; workId?: string }) => Promise<BenchmarkService>;
-} {
-  const producer: BenchmarkResultProducer = {
-    enqueueResult: (args) => results.enqueueResult(args),
-  };
-  return {
-    create: async (jobId: string, sagaOptions?: { signal?: AbortSignal; workId?: string }) => {
-      let dispatchIndex = 0;
-      const dispatch: BenchmarkDispatchFn = (deviceId, operation, input, options) =>
-        dispatcher.dispatchTyped(deviceId, operation, input, {
-          jobId: options?.jobId ?? null,
-          timeoutS: options?.timeoutS ?? null,
-          signal: sagaOptions?.signal,
-          workId: sagaOptions?.workId === undefined ? undefined : `${sagaOptions.workId}:${dispatchIndex++}`,
-        });
-      return new BenchmarkService(jobId, dispatch, producer, logger);
-    },
-  };
+function buildBenchmarkFactory(dispatcher: Dispatcher, results: ResultsService, logger: ContextLogger) {
+  return buildSagaServiceFactory(
+    dispatcher,
+    results,
+    logger,
+    (jobId, dispatch, producer, log) => new BenchmarkService(jobId, dispatch, producer, log),
+  );
 }
 
 @Module({
   providers: [
+    {
+      provide: CheckGpusStep,
+      useFactory: (dispatcher: Dispatcher, results: ResultsService, logger: ContextLogger) =>
+        new CheckGpusStep(buildBenchmarkFactory(dispatcher, results, logger)),
+      inject: [Dispatcher, BULLMQ_RESULTS_SERVICE, ContextLogger],
+    },
     {
       provide: CheckCcModeStep,
       useFactory: (dispatcher: Dispatcher, results: ResultsService, logger: ContextLogger) =>
@@ -58,10 +50,11 @@ function buildBenchmarkFactory(
       inject: [Dispatcher, BULLMQ_RESULTS_SERVICE, ContextLogger],
     },
   ],
-  exports: [CheckCcModeStep, RunBenchmarksStep, ReportResultsStep],
+  exports: [CheckGpusStep, CheckCcModeStep, RunBenchmarksStep, ReportResultsStep],
 })
 export class BenchmarksModule implements OnModuleInit {
   constructor(
+    private readonly checkGpus: CheckGpusStep,
     private readonly checkCcMode: CheckCcModeStep,
     private readonly runBenchmarks: RunBenchmarksStep,
     private readonly reportResults: ReportResultsStep,
@@ -70,6 +63,7 @@ export class BenchmarksModule implements OnModuleInit {
   onModuleInit(): void {
     registerSagaDef(
       buildBenchmarksSaga({
+        checkGpus: this.checkGpus,
         checkCcMode: this.checkCcMode,
         runBenchmarks: this.runBenchmarks,
         reportResults: this.reportResults,

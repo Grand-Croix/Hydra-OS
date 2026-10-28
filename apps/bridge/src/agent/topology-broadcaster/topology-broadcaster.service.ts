@@ -1,7 +1,9 @@
 import { isIP } from 'node:net';
 
 import { Injectable } from '@nestjs/common';
+import { buildEndpoints } from '@repo/agent-channel-server';
 import { runWithConcurrency } from '@repo/utils';
+
 import { getErrorMessage } from '../../common/error-utils';
 
 import { missingBridgeHostnames, subnetMatchEntries } from '../../bridge-network/bridge-registry-reader';
@@ -23,13 +25,8 @@ export const DEFAULT_POLL_INTERVAL_MS = 30_000;
 // Bounds cold-cache anchor probes after a restart, when every session misses at once.
 const ANCHOR_RESOLVE_CONCURRENCY = 8;
 
-export function buildEndpoints(hostnames: Iterable<string>, port: number): BridgeEndpoint[] {
-  const endpoints: BridgeEndpoint[] = [];
-  for (const host of hostnames) {
-    endpoints.push({ address: `${host}:${port}`, bridgeId: host });
-  }
-  return endpoints;
-}
+// buildEndpoints moved to the shared agent-channel package; re-exported for the broadcaster's specs.
+export { buildEndpoints };
 
 export function diffTopologySnapshot(prev: ReadonlySet<string> | null, curr: ReadonlySet<string>): SnapshotDiff {
   if (prev !== null && setsEqual(prev, curr)) {

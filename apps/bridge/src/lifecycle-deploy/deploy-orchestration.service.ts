@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getErrorMessage } from '../common/error-utils';
 
 import { NODE_DESC_PATTERN, type OperationName, type OperationOutput } from '@repo/bridge-agent-protocol';
-import { isRecord, normalizeSshKey } from '@repo/utils';
+import { isRecord, normalizeSshKey, toHostname } from '@repo/utils';
 
 import { NonRetryableSagaError } from '../saga-framework/saga-runner.service.js';
 import { buildPhoneHomeCreds, CloudInitPayloadError } from './cloud-init-payload.js';
@@ -473,7 +473,7 @@ export class DeployOrchestrationService {
       const uefi = 'uefi' in storage ? hasValue(storage['uefi']) : true;
       const grubDisksRaw = 'grub_disks' in storage ? storage['grub_disks'] : [];
       const grubDisks: unknown = hasValue(grubDisksRaw) ? grubDisksRaw : [];
-      const hostname = (hasValue(osPayload.hostname) ? osPayload.hostname : 'brokkr-host') as string;
+      const hostname = toHostname(typeof osPayload.hostname === 'string' ? osPayload.hostname : '');
 
       const userData = osPayload.user_data;
       const infinibandVars = this.buildInfinibandVars(params.nodeDesc ?? null, params.deviceNetworkType ?? null);

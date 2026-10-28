@@ -1,6 +1,11 @@
 import { DhcpMode, IpamRole, ZoneNetworkType } from '@repo/database/enums';
 import { describe, expect, it } from 'vitest';
-import { ZoneDhcpPrefixSummarySchema, ZoneNetworkTypeSchema, ZoneVrrpPrefixSummarySchema } from '../zones';
+import {
+  ZoneDhcpPrefixSummarySchema,
+  ZoneListQuerySchema,
+  ZoneNetworkTypeSchema,
+  ZoneVrrpPrefixSummarySchema,
+} from '../zones';
 
 describe('ZoneDhcpPrefixSummarySchema', () => {
   const validSummary = {
@@ -130,5 +135,14 @@ describe('ZoneNetworkTypeSchema', () => {
 
   it('rejects an unknown value', () => {
     expect(() => ZoneNetworkTypeSchema.parse('VLAN')).toThrow();
+  });
+});
+
+describe('ZoneListQuerySchema', () => {
+  it('accepts region and colocation filters as uuids', () => {
+    const regionId = '11111111-1111-4111-8111-111111111111';
+
+    expect(ZoneListQuerySchema.parse({ regionId }).regionId).toBe(regionId);
+    expect(ZoneListQuerySchema.safeParse({ colocationId: 'not-a-uuid' }).success).toBe(false);
   });
 });

@@ -1,16 +1,21 @@
-import { createFileRoute, Link, Outlet, useMatches } from '@tanstack/react-router';
-import { Edit2Icon, Pencil, Plus } from 'lucide-react';
+import { createFileRoute, Outlet, useLocation, useMatches } from '@tanstack/react-router';
+import { Edit2Icon, Plus } from 'lucide-react';
 
 import type { Zone } from '@repo/api-client';
 
-import { Button } from '@repo/ui/components/button';
+import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tabs';
+import { activeTab, tabHref } from '@repo/domain-ui/hooks/server-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { Card, CardContent } from '@repo/ui/components/card';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
+import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
+import { ZONE_TABS } from './-zone-tabs';
 
 export class ZoneLoadError extends Error {
   constructor(readonly status: number) {
@@ -55,48 +60,34 @@ function ZoneLayout() {
     queryKey: ['zone', zoneId],
     queryData: { params: { zoneId } },
   });
+  const zone = data?.status === 200 ? data.body : undefined;
 
-  if (hideHeader) {
-    return (
-      <div className="space-y-6">
+  useDocumentTitle(zone?.name ?? 'Zone');
+
+  return (
+    <div className="space-y-6">
+      {hideHeader ? (
         <Outlet />
-      </div>
-    );
-  }
-
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Card>
-          <CardHeader>
+      ) : isPending ? (
+        <>
+          <div className="space-y-3">
             <Skeleton className="h-8 w-48" />
-          </CardHeader>
-          <CardContent>
-            <Skeleton className="h-24 w-full" />
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  if (!data || data.status !== 200) {
-    return (
-      <div className="space-y-6">
+            <Skeleton className="h-4 w-96" />
+          </div>
+          <Skeleton className="h-64 w-full" />
+        </>
+      ) : !zone ? (
         <Card>
           <CardContent className="py-8 text-center">
             <p className="text-muted-foreground">Zone not found.</p>
           </CardContent>
         </Card>
-      </div>
-    );
-  }
-
-  const zone = data.body;
-
-  return (
-    <div className="space-y-6">
-      <ZoneHeader zone={zone} />
-      <Outlet />
+      ) : (
+        <>
+          <ZoneHeader zone={zone} />
+          <Outlet />
+        </>
+      )}
     </div>
   );
 }
@@ -104,26 +95,26 @@ function ZoneLayout() {
 function ZoneHeader({ zone }: { zone: Zone }) {
   const { can } = usePermissions();
   const addr = zone.primaryAddress;
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const basePath = `/dcim/zones/${zone.id}`;
+  const active = activeTab(pathname, basePath, ZONE_TABS);
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between space-y-0">
-        <div className="space-y-2">
-          <CardTitle className="text-2xl">
-            <TypewriterText text={zone.name} />
-          </CardTitle>
-          <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs">
-            <span>ID: {zone.id}</span>
-            {addr?.timezone && <span>Timezone: {addr.timezone}</span>}
-            {addr?.latitude != null && addr?.longitude != null && (
-              <span>
-                Coords: {addr.latitude.toFixed(4)}, {addr.longitude.toFixed(4)}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
+    <PageHeader
+      title={<TypewriterText text={zone.name} />}
+      meta={
+        <>
+          <ClickToCopyString value={zone.id} />
+          {addr?.timezone && <span>Timezone: {addr.timezone}</span>}
+          {addr?.latitude != null && addr?.longitude != null && (
+            <span>
+              Coords: {addr.latitude.toFixed(4)}, {addr.longitude.toFixed(4)}
+            </span>
+          )}
+        </>
+      }
+      actions={
+        <>
           {can('device', 'create') && (
             <ButtonLink size="sm" to="/dcim/zones/$zoneId/commission" params={{ zoneId: zone.id }}>
               <Plus className="mr-2 h-4 w-4" />
@@ -134,40 +125,13 @@ function ZoneHeader({ zone }: { zone: Zone }) {
             <Edit2Icon className="mr-2 h-4 w-4" />
             Edit
           </ButtonLink>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="border-border rounded-lg border p-4">
-            <div className="mb-2 flex items-center justify-between">
-              <h4 className="text-sm font-medium">Primary Address</h4>
-              <Button variant="ghost" size="sm" className="h-7 px-2" asChild>
-                <Link to="/dcim/zones/$zoneId/primary-address-edit" params={{ zoneId: zone.id }}>
-                  <Pencil className="mr-1 h-3 w-3" />
-                  Edit
-                </Link>
-              </Button>
-            </div>
-            <p className="text-muted-foreground text-sm">
-              {zone.primaryAddress?.formattedAddress || 'No address on file'}
-            </p>
-          </div>
-          <div className="border-border rounded-lg border p-4">
-            <div className="mb-2 flex items-center justify-between">
-              <h4 className="text-sm font-medium">Shipping Address</h4>
-              <Button variant="ghost" size="sm" className="h-7 px-2" asChild>
-                <Link to="/dcim/zones/$zoneId/shipping-address-edit" params={{ zoneId: zone.id }}>
-                  <Pencil className="mr-1 h-3 w-3" />
-                  Edit
-                </Link>
-              </Button>
-            </div>
-            <p className="text-muted-foreground text-sm">
-              {zone.shippingAddress?.formattedAddress || 'Same as primary address'}
-            </p>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+        </>
+      }
+    >
+      <ResponsiveNavTabs
+        tabs={ZONE_TABS.map((tab) => ({ name: tab.name, href: tabHref(basePath, tab) }))}
+        activeValue={active ? tabHref(basePath, active) : ''}
+      />
+    </PageHeader>
   );
 }

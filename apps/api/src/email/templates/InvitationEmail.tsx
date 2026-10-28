@@ -75,7 +75,7 @@ export function InvitationEmail({ baseUrl, inviterName, organizationName }: Invi
             </Text>
 
             <div style={styles.buttonWrapper}>
-              <Link href={`${baseUrl}/login`} style={styles.button}>
+              <Link href={`${baseUrl}/auth/login`} style={styles.button}>
                 Accept Invitation
               </Link>
             </div>

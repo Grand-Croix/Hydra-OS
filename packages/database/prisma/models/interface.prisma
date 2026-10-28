@@ -39,6 +39,8 @@ model Interface {
   mgmtOnly      Boolean        @default(false)
   // Operator-set flag — true = treat cable as present even without live LLDP/link signal.
   markConnected Boolean        @default(false)
+  // the switch port untags VLAN traffic, so netplan renders VLAN-prefix IPs on the interface itself
+  untagged      Boolean        @default(false)
   mode          InterfaceMode?
   description   String?
 
@@ -75,10 +77,6 @@ model Interface {
   parentId String?
   children Interface[] @relation("InterfaceParent")
 
-  // VLAN
-  untaggedVlan   Vlan?   @relation(fields: [untaggedVlanId], references: [id])
-  untaggedVlanId String?
-
   // IP addresses assigned to this interface
   ipAddresses IpAddress[]
 
@@ -87,6 +85,7 @@ model Interface {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
+  // `name` uses ICU collation "natural" (migration 20260929000000): Prisma cannot express it; ORDER BY name gives swp2 < swp10.
   // (deviceId, name) uniqueness is enforced only among ACTIVE rows by the partial index
   // `Interface_active_deviceId_name_unique` (WHERE "deletedAt" IS NULL) — see migration
   // 20260626120000. A plain `@@unique` spans tombstones, so a soft-deleted (decommissioned) interface

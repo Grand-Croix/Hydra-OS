@@ -12,6 +12,9 @@ INSERT INTO "IpamPrefixVlanRole" (id, name, slug, weight, "updatedAt")
 VALUES (gen_random_uuid(), 'Management', 'management', 1000, NOW())
 ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, "updatedAt" = NOW();
 
+-- converge a gateway seeded while it was gated behind rendered_netplan (no-op otherwise)
+DELETE FROM "Gateway" WHERE id = '49cd4036-9b19-5700-afee-a92921301b45' AND "gatewayIpId" = '238c474a-69c4-542d-8bca-b21589b67805';
+DELETE FROM "IpAddress" WHERE id = '238c474a-69c4-542d-8bca-b21589b67805';
 -- Unattached gateway IP (no interface → not a reservation)
 INSERT INTO "IpAddress" (id, address, status, "organizationId", "updatedAt")
 VALUES ('5c1929f2-2ff2-5f08-9523-0f429d5d08b1', '192.168.200.1/24'::inet, 'ACTIVE'::"IpStatus", (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'), NOW())
@@ -20,12 +23,12 @@ ON CONFLICT (id) DO UPDATE SET
     "organizationId" = EXCLUDED."organizationId", "updatedAt" = NOW();
 -- primary prefix 192.168.200.0/24 → zone=00000000-0000-0000-0000-111111111111 (DHCP AUTHORITATIVE)
 INSERT INTO "Prefix" (
-    id, prefix, status, "isPool", role,
+    id, prefix, status, role,
     "organizationId", "zoneId", "prefixRoleId",
     "dhcpMode", "gatewayIpId",
     "createdAt", "updatedAt"
 ) VALUES (
-    '51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9', '192.168.200.0/24'::cidr, 'ACTIVE'::"PrefixStatus", false, 'PRIMARY'::"IpamRole",
+    '51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9', '192.168.200.0/24'::cidr, 'ACTIVE'::"PrefixStatus", 'PRIMARY'::"IpamRole",
     (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'), '00000000-0000-0000-0000-111111111111', (SELECT id FROM "IpamPrefixVlanRole" WHERE slug = 'primary'),
     'AUTHORITATIVE'::"DhcpMode", '5c1929f2-2ff2-5f08-9523-0f429d5d08b1',
     NOW(), NOW()
@@ -36,6 +39,34 @@ ON CONFLICT (id) DO UPDATE SET
     "prefixRoleId" = EXCLUDED."prefixRoleId",
     "dhcpMode" = EXCLUDED."dhcpMode", "gatewayIpId" = EXCLUDED."gatewayIpId",
     "updatedAt" = NOW();
+-- Gateway on prefix 51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9
+INSERT INTO "Gateway" (id, "routingPriority", "vrfId", "gatewayIpId", "prefixId", "createdAt", "updatedAt")
+VALUES ('49cd4036-9b19-5700-afee-a92921301b45', 100, NULL, '5c1929f2-2ff2-5f08-9523-0f429d5d08b1', '51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9', NOW(), NOW())
+ON CONFLICT (id) DO UPDATE SET
+    "gatewayIpId" = EXCLUDED."gatewayIpId", "prefixId" = EXCLUDED."prefixId",
+    "routingPriority" = EXCLUDED."routingPriority", "updatedAt" = NOW();
+-- heal a gateway address the presence reconciler soft-deleted (no-op on a healthy fleet)
+UPDATE "IpAddress" SET "deletedAt" = NULL, "interfaceId" = NULL,
+    "assignedObjectType" = NULL, "assignedObjectId" = NULL, "updatedAt" = NOW()
+WHERE id = '5c1929f2-2ff2-5f08-9523-0f429d5d08b1' AND "deletedAt" IS NOT NULL
+    AND NOT EXISTS (SELECT id FROM "IpAddress" twin
+    WHERE twin."organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111')
+        AND host(twin.address) = '192.168.200.1' AND twin."deletedAt" IS NULL
+    ORDER BY twin."createdAt" LIMIT 1);
+UPDATE "Gateway" AS g SET "gatewayIpId" = twin.id, "updatedAt" = NOW()
+FROM (SELECT id FROM "IpAddress" twin
+    WHERE twin."organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111')
+        AND host(twin.address) = '192.168.200.1' AND twin."deletedAt" IS NULL
+    ORDER BY twin."createdAt" LIMIT 1) AS twin
+WHERE g.id = '49cd4036-9b19-5700-afee-a92921301b45'
+    AND EXISTS (SELECT 1 FROM "IpAddress" dead WHERE dead.id = g."gatewayIpId" AND dead."deletedAt" IS NOT NULL);
+UPDATE "Prefix" AS p SET "gatewayIpId" = twin.id, "updatedAt" = NOW()
+FROM (SELECT id FROM "IpAddress" twin
+    WHERE twin."organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111')
+        AND host(twin.address) = '192.168.200.1' AND twin."deletedAt" IS NULL
+    ORDER BY twin."createdAt" LIMIT 1) AS twin
+WHERE p.id = '51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9'
+    AND EXISTS (SELECT 1 FROM "IpAddress" dead WHERE dead.id = p."gatewayIpId" AND dead."deletedAt" IS NOT NULL);
 -- DHCP dynamic pool for non-reserved clients (reservations derive from device eth0 IPs)
 INSERT INTO "IpRange" (id, start, "end", status, "organizationId", "prefixId", "zoneId", "updatedAt")
 VALUES ('9d5ba4fd-9419-5d0d-9f4d-33290e6a8f84', '192.168.200.200'::inet, '192.168.200.250'::inet, 'ACTIVE'::"IpRangeStatus",
@@ -46,12 +77,12 @@ ON CONFLICT (id) DO UPDATE SET
     "zoneId" = EXCLUDED."zoneId", "updatedAt" = NOW();
 -- management prefix 192.168.105.0/24 → zone=00000000-0000-0000-0000-111111111111
 INSERT INTO "Prefix" (
-    id, prefix, status, "isPool", role,
+    id, prefix, status, role,
     "organizationId", "zoneId", "prefixRoleId",
     "dhcpMode", "gatewayIpId",
     "createdAt", "updatedAt"
 ) VALUES (
-    '50c42ad4-7cb0-5926-9a47-b1ed7fd8afec', '192.168.105.0/24'::cidr, 'ACTIVE'::"PrefixStatus", false, 'MANAGEMENT'::"IpamRole",
+    '50c42ad4-7cb0-5926-9a47-b1ed7fd8afec', '192.168.105.0/24'::cidr, 'ACTIVE'::"PrefixStatus", 'MANAGEMENT'::"IpamRole",
     (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'), '00000000-0000-0000-0000-111111111111', (SELECT id FROM "IpamPrefixVlanRole" WHERE slug = 'management'),
     NULL, NULL,
     NOW(), NOW()

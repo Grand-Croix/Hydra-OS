@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import io
 import subprocess
+import time
 import types
 from subprocess import CalledProcessError
 
 import pytest
-from local import prefetch
+from local import prefetch, pxe
 from local.logger import Logger
 
 
@@ -148,29 +149,92 @@ def test_discovery_prefetch_wraps_spoke_failure_with_context(tmp_path, monkeypat
 
 def _fleet_one_zone():
     node = types.SimpleNamespace(name="cpu-1", arch="x86_64", zone="sim-zone")
-    return types.SimpleNamespace(nodes=[node], zone_port_ordinal=lambda _z: 0)
+    network = types.SimpleNamespace(cidr="192.168.200.0/24")
+    return types.SimpleNamespace(nodes=[node], network=network, zone_port_ordinal=lambda _z: 0)
 
 
-def test_wait_for_spoke_returns_as_soon_as_the_inventory_answers(monkeypatch):
-    monkeypatch.setattr(prefetch, "zone_endpoint", lambda _o=0: "http://127.0.0.1:8000")
-    calls = []
+def _fleet_two_zones():
+    nodes = [
+        types.SimpleNamespace(name="cpu-1", arch="x86_64", zone="sim-zone"),
+        types.SimpleNamespace(name="cpu-2", arch="x86_64", zone="sim-zone-1"),
+    ]
+    network = types.SimpleNamespace(cidr="192.168.200.0/24")
+    ordinals = {"sim-zone": 0, "sim-zone-1": 1}
+    return types.SimpleNamespace(nodes=nodes, network=network, zone_port_ordinal=lambda z: ordinals[z])
+
+
+def _loopback_bridge_endpoint(monkeypatch):
+    settings = types.SimpleNamespace(bridge=types.SimpleNamespace(endpoint="http://127.0.0.1:8000"))
+    monkeypatch.setattr(pxe, "get_settings", lambda: settings)
+
+
+def test_wait_for_spoke_probes_health_on_the_gateway_the_guests_use_not_loopback(monkeypatch):
+    _loopback_bridge_endpoint(monkeypatch)
+    calls: list[str] = []
     monkeypatch.setattr(prefetch, "_spoke_answers", lambda url: calls.append(url) or True)
     slept: list[int] = []
     monkeypatch.setattr(prefetch.time, "sleep", lambda d: slept.append(d))
 
     assert prefetch.wait_for_spoke(_fleet_one_zone()) is True
-    assert len(calls) == 1
+    assert calls == ["http://192.168.200.1:8000/api/health"]
     assert slept == []
 
 
-def test_wait_for_spoke_gives_up_and_names_the_spoke(monkeypatch):
-    out = _capture_log(monkeypatch)
-    monkeypatch.setattr(prefetch, "zone_endpoint", lambda _o=0: "http://127.0.0.1:8000")
+def test_wait_for_spoke_probes_every_zone_on_its_own_spoke_port(monkeypatch):
+    _loopback_bridge_endpoint(monkeypatch)
+    calls: list[str] = []
+    monkeypatch.setattr(prefetch, "_spoke_answers", lambda url: calls.append(url) or True)
+    monkeypatch.setattr(prefetch.time, "sleep", lambda _d: None)
 
+    assert prefetch.wait_for_spoke(_fleet_two_zones()) is True
+    assert calls == ["http://192.168.200.1:8000/api/health", "http://192.168.200.1:8001/api/health"]
+
+
+def test_wait_for_spoke_logs_the_time_of_the_first_answer(monkeypatch):
+    out = _capture_log(monkeypatch)
+    _loopback_bridge_endpoint(monkeypatch)
+    answers = iter([False, True])
+    monkeypatch.setattr(prefetch, "_spoke_answers", lambda _url: next(answers))
+    slept: list[int] = []
+    monkeypatch.setattr(prefetch.time, "sleep", lambda d: slept.append(d))
+    monkeypatch.setattr(prefetch.time, "gmtime", lambda: time.struct_time((2026, 9, 23, 0, 27, 5, 2, 266, 0)))
+
+    assert prefetch.wait_for_spoke(_fleet_one_zone()) is True
+    assert slept == [3]
+    assert "spoke answered http://192.168.200.1:8000/api/health at 00:27:05Z" in out.getvalue()
+
+
+def test_wait_for_spoke_gives_up_and_names_the_gateway_address(monkeypatch):
+    out = _capture_log(monkeypatch)
+    _loopback_bridge_endpoint(monkeypatch)
     monkeypatch.setattr(prefetch, "_spoke_answers", lambda _url: False)
     monkeypatch.setattr(prefetch.time, "sleep", lambda _d: None)
 
     assert prefetch.wait_for_spoke(_fleet_one_zone(), tries=3, delay=1) is False
+    text = out.getvalue()
+    assert "spoke did not answer http://192.168.200.1:8000/api/health" in text
+    assert "data-plane gateway address" in text
+
+
+def test_wait_for_spoke_on_host_probes_the_inventory_over_the_host_endpoint(monkeypatch):
+    monkeypatch.setattr(prefetch, "zone_endpoint", lambda _o=0: "http://127.0.0.1:8000")
+    calls: list[str] = []
+    monkeypatch.setattr(prefetch, "_spoke_answers", lambda url: calls.append(url) or True)
+    slept: list[int] = []
+    monkeypatch.setattr(prefetch.time, "sleep", lambda d: slept.append(d))
+
+    assert prefetch.wait_for_spoke_on_host(_fleet_one_zone()) is True
+    assert calls == ["http://127.0.0.1:8000/api/discovery/inventory"]
+    assert slept == []
+
+
+def test_wait_for_spoke_on_host_gives_up_and_names_the_spoke(monkeypatch):
+    out = _capture_log(monkeypatch)
+    monkeypatch.setattr(prefetch, "zone_endpoint", lambda _o=0: "http://127.0.0.1:8000")
+    monkeypatch.setattr(prefetch, "_spoke_answers", lambda _url: False)
+    monkeypatch.setattr(prefetch.time, "sleep", lambda _d: None)
+
+    assert prefetch.wait_for_spoke_on_host(_fleet_one_zone(), tries=3, delay=1) is False
     assert "is the spoke process running?" in out.getvalue()
 
 

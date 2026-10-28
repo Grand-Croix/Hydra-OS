@@ -263,7 +263,7 @@ export class TftpContextServer extends TftpContext {
   }
 
   toString(): string {
-    return `${this.host}:${this.port} ${String(this.state)}`;
+    return `${this.host}:${this.port} ${this.state?.constructor.name ?? null}`;
   }
 
   override start(buffer: Buffer): void {

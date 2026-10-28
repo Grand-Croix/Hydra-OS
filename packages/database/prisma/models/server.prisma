@@ -71,6 +71,9 @@ model Server {
   ipxeBuildVersion String?
   // Wipe leftover serial-console tty entries before/after install.
   purgeTtys        Boolean?
+  // Live OS this server boots for commission, discovery, provision, wipe and rescue. Null = the zone default.
+  liveLayerId      String?
+  liveLayer        Layer?           @relation("serverLiveLayer", fields: [liveLayerId], references: [id], onDelete: Restrict)
 
   // ── Customer-OS provisioning input ─────────────────────────────────
   // Layout options surfaced for unrented + reprov boxes during
@@ -81,17 +84,15 @@ model Server {
   // emits this verbatim and skips its own rendering.
   netplanOverride String?
 
-  // ── Boot state (observed by discovery) ─────────────────────────────
-  // Full /proc/cmdline as seen by the running OS. Discovery-written.
-  kernelCmdline String?
-
   // ── Host capabilities ──────────────────────────────────────────────
   // Whether this host can be placed in a customer VPC.
-  vpcCapable Boolean?      @default(false)
+  vpcCapable           Boolean?      @default(false)
   // Live BMC TEE on/off state, reconciled per-provision.
-  teeEnabled Boolean       @default(false)
-  // Hardware TEE capability, set at discovery by `TeeComposer`.
-  teeCapable TeeCapability @default(UNVERIFIED)
+  teeEnabled           Boolean       @default(false)
+  // When teeEnabled was last verified by the bridge's tee_config step. Null until the first report.
+  teeEnabledObservedAt DateTime?
+  // Hardware TEE capability, set at discovery by `TeeComposer`; admins may edit it, next discovery overwrites.
+  teeCapable           TeeCapability @default(UNVERIFIED)
 
   // ── Operational management ─────────────────────────────────────────
   // Reduced-power policy applied to this host.
@@ -108,12 +109,6 @@ model Server {
   device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   deviceId String @unique
 
-  // Per-host config template. Null = render-time fall back to the
-  // purpose-tagged default. SetNull on delete so a template can be
-  // retired without orphaning hosts.
-  configTemplate   ConfigTemplate? @relation(fields: [configTemplateId], references: [id], onDelete: SetNull)
-  configTemplateId String?
-
   // ── Rental / billing / reservation back-relations ──────────────────
   // Migrated from `Device` in `20260527213000_move_rentals_to_server`.
   // Every row in these tables references a Server.id, not a Device.id —
@@ -123,9 +118,10 @@ model Server {
   interruptibleClaims        InterruptibleClaim[]
   serversInReservation       ServersInReservation[]
   serversInReservationInvite ServersInReservationInvite[]
+  sanitizationReports        SanitizationReport[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([configTemplateId])
+  @@index([liveLayerId])
 }

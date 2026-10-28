@@ -4,7 +4,6 @@ import { ActiveRecordRegistry } from '../active-record.registry';
 import { TenantContextRequiredError } from '../active-record.types';
 import { createActiveRecord } from '../create-active-record';
 
-
 const ServerSchema = z.object({
   id: z.string(),
   name: z.string(),

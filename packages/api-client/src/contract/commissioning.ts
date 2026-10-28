@@ -1,7 +1,10 @@
 import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
+import { ZoneBootReadinessSchema } from '../schemas/boot-readiness';
 import {
   CommissioningActionResponseSchema,
+  CommissioningBootTrailQuerySchema,
+  CommissioningBootTrailResponseSchema,
   CommissioningDevicesRequestSchema,
   CommissioningDevicesResponseSchema,
   CommissioningEnrichRequestSchema,
@@ -18,8 +21,12 @@ import {
   CommissioningValidateRequestSchema,
   CommissioningValidateResponseSchema,
 } from '../schemas/commissioning';
+import { JobLogsQuerySchema, JobLogsResponseSchema } from '../schemas/job-logs';
+import { LifecycleJobEventsResponseSchema, LifecycleJobSummarySchema } from '../schemas/jobs';
+import { createPaginatedResponseSchema, PaginationQuerySchema } from '../schemas/pagination';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
+import { authedRoleGatedErrorResponses } from './responses';
 
 const c = initContract();
 
@@ -27,6 +34,13 @@ const zoneParams = z.object({ zoneId: z.string().describe('Zone UUID to commissi
 const deviceParams = z.object({
   zoneId: z.string().describe('Zone UUID to commission devices into'),
   deviceId: z.string().describe('Brokkr Device UUID of the commissioning device (role=null)'),
+});
+const attemptParams = z.object({
+  zoneId: z.string().describe('Zone UUID the enrich attempt ran in'),
+  jobId: z
+    .string()
+    .uuid()
+    .describe('Enrichment lifecycle job id of the attempt; the plan id the enrich endpoint returned'),
 });
 
 export const commissioningRoutes = c.router({
@@ -76,7 +90,8 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Poll a network-scan session',
     description:
-      'Aggregates per-subnet network_scan results for the session and returns the deduplicated set of newly discovered devices once every subnet has finished.',
+      'Aggregates per-subnet network_scan results for the session. While any subnet is still scanning it returns pending with one timed state per subnet; ' +
+      'once every subnet has finished it returns the deduplicated set of newly discovered devices, the host counts, and the final state of each subnet with a registry reason for every failure.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -112,7 +127,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Poll the status of an enrich_via_pxe saga',
     description:
-      'Reads the bridge saga plan for the given enrich plan id and reports whether enrichment is pending, complete, or failed (with the failure detail), so the UI can surface an error instead of spinning forever.',
+      'Reads an enrich attempt by its Enrichment lifecycle job id and reports whether enrichment is pending, complete, or failed (with the failure detail), so the UI can surface an error instead of spinning forever.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -132,7 +147,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Cancel an in-flight enrich_via_pxe saga',
     description:
-      'Cancels an enrich attempt that has no Device row (temp plan id): marks the bridge saga plan cancelled and ' +
+      'Cancels an enrich attempt by its Enrichment lifecycle job id: marks the bridge saga plan cancelled and ' +
       'best-effort removes queued jobs from both the lifecycle and collection queues so a device that never booted ' +
       'brokkr-live stops being retried.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
@@ -270,6 +285,72 @@ export const commissioningRoutes = c.router({
     summary: 'Cancel an in-flight commissioning',
     description:
       'Soft-deletes the commissioning device and best-effort removes any queued BullMQ job and in-flight saga plans.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
+  getCommissioningPreflight: {
+    method: 'GET',
+    path: '/zones/:zoneId/commissioning/preflight',
+    pathParams: zoneParams,
+    responses: { ...authedRoleGatedErrorResponses, 200: ZoneBootReadinessSchema, 404: ErrorResponseSchema },
+    summary: 'Evaluate whether a zone can network-boot a machine',
+    description:
+      'Reads the DHCP standby health of every bridge in the zone and checks every prefix a network boot can land on, so the zone findings, PXE-105 and PXE-117 among them, are known before any machine is enriched. Requires device:create and ownership of the zone.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
+  getCommissioningBootTrail: {
+    method: 'GET',
+    path: '/zones/:zoneId/commissioning/boot-trail',
+    pathParams: zoneParams,
+    query: CommissioningBootTrailQuerySchema,
+    responses: {
+      ...authedRoleGatedErrorResponses,
+      200: CommissioningBootTrailResponseSchema,
+      404: ErrorResponseSchema,
+    },
+    summary: 'Read the PXE and iPXE trail for a machine with no Device row',
+    description:
+      'Resolves the PXE MAC from the query candidates and the iPXE pending record the BMC address names, then reads the bridge markers for it, including what the bridge recorded after the chain fetch. Requires device:create and ownership of the zone.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
+  listCommissioningAttempts: {
+    method: 'GET',
+    path: '/zones/:zoneId/commissioning/attempts',
+    pathParams: zoneParams,
+    query: PaginationQuerySchema,
+    responses: {
+      ...authedRoleGatedErrorResponses,
+      200: createPaginatedResponseSchema(LifecycleJobSummarySchema),
+      404: ErrorResponseSchema,
+    },
+    summary: 'List the enrich attempts of a zone',
+    description:
+      'Returns the enrichment lifecycle jobs of the zone as a paginated history, newest first, in the same shape as the device job history. Requires device:create and ownership of the zone.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
+  listCommissioningAttemptEvents: {
+    method: 'GET',
+    path: '/zones/:zoneId/commissioning/attempts/:jobId/events',
+    pathParams: attemptParams,
+    responses: { ...authedRoleGatedErrorResponses, 200: LifecycleJobEventsResponseSchema, 404: ErrorResponseSchema },
+    summary: 'List the step events recorded for one enrich attempt',
+    description:
+      'Returns the saga step events the bridge reported for one enrichment job of the zone, oldest first, capped at 500 with a truncated flag. Requires device:create and ownership of the zone; a job of another zone is not found.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
+  getCommissioningAttemptLogs: {
+    method: 'GET',
+    path: '/zones/:zoneId/commissioning/attempts/:jobId/logs',
+    pathParams: attemptParams,
+    query: JobLogsQuerySchema,
+    responses: { ...authedRoleGatedErrorResponses, 200: JobLogsResponseSchema, 404: ErrorResponseSchema },
+    summary: 'Get the log entries streamed for one enrich attempt',
+    description:
+      'Returns the log entries the bridge and hub streamed for one enrichment job of the zone, in stream order with stream-ID cursor pagination. Requires device:create and ownership of the zone; a job of another zone is not found.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 });

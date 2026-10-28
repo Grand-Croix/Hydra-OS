@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { Prisma } from '@repo/database';
+import { Prisma, ZoneNetworkType } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zoneUuid from '../zone-uuid';
 import { ZoneRecord } from '../zone.record';
@@ -50,6 +50,7 @@ function makeService(
   };
   const prefixService = { clearVrrpVipsForZone: vi.fn().mockResolvedValue(undefined) };
   const dnsPublisher = { clearZoneDnsConfig: vi.fn().mockResolvedValue(undefined) };
+  const eventBus = { emit: vi.fn(), on: vi.fn(), off: vi.fn() };
   const service = new ZonesService(
     prisma as never,
     context as never,
@@ -60,8 +61,9 @@ function makeService(
     prefixService as never,
     dnsPublisher as never,
     { republishForZone: vi.fn().mockResolvedValue(undefined) } as never,
+    eventBus as never,
   );
-  return { service, regionAssignment, zoneRedisAcl, prefixService, dnsPublisher, prisma, context, logger };
+  return { service, regionAssignment, zoneRedisAcl, prefixService, dnsPublisher, prisma, context, logger, eventBus };
 }
 
 describe('ZonesService.createZone uuidSuffix dedup', () => {
@@ -81,7 +83,7 @@ describe('ZonesService.createZone uuidSuffix dedup', () => {
       .spyOn(ActiveRecordRegistry, 'transaction')
       .mockRejectedValueOnce(suffixConflict())
       .mockResolvedValueOnce(undefined);
-    const { service, regionAssignment } = makeService();
+    const { service, regionAssignment, eventBus } = makeService();
 
     const result = await service.createZone(dto);
 
@@ -89,6 +91,7 @@ describe('ZonesService.createZone uuidSuffix dedup', () => {
     expect(result.id).toBe('fresh-bbbb2');
     expect(regionAssignment.assignZoneSafe).toHaveBeenCalledTimes(1);
     expect(regionAssignment.assignZoneSafe).toHaveBeenCalledWith('fresh-bbbb2');
+    expect(eventBus.emit).toHaveBeenCalledWith('zone.created', expect.objectContaining({ id: 'fresh-bbbb2' }));
   });
 
   it('throws ConflictException after exhausting all attempts', async () => {
@@ -221,7 +224,7 @@ describe('ZonesService.deleteZone Redis ACL integration', () => {
   it('revokes the ACL user, then removes the credential row and soft-deletes, all under the per-zone advisory lock', async () => {
     const zone = mockActiveZone('zone-1');
     const { tx } = mockTransaction({ zoneId: 'zone-1', passwordHash: 'stored-hash' });
-    const { service, zoneRedisAcl } = makeService({ aclEnabled: true });
+    const { service, zoneRedisAcl, eventBus } = makeService({ aclEnabled: true });
 
     await service.deleteZone('zone-1');
 
@@ -232,6 +235,7 @@ describe('ZonesService.deleteZone Redis ACL integration', () => {
     expect(zoneRedisAcl.deleteUser).toHaveBeenCalledWith('zone-1');
     expect(tx.zoneRedisCredential.deleteMany).toHaveBeenCalledWith({ where: { zoneId: 'zone-1' } });
     expect(zone.delete).toHaveBeenCalledWith({ tx });
+    expect(eventBus.emit).toHaveBeenCalledWith('zone.deactivated', { id: 'zone-1' });
   });
 
   it('revokes the ACL user even when the flag is OFF, as long as a credential row exists', async () => {
@@ -381,6 +385,7 @@ describe('ZonesService.deleteZone VRRP teardown', () => {
       { clearVrrpVipsForZone: clearVrrpVips } as never,
       { clearZoneDnsConfig: vi.fn().mockResolvedValue(undefined) } as never,
       { republishForZone: vi.fn().mockResolvedValue(undefined) } as never,
+      { emit: vi.fn(), on: vi.fn(), off: vi.fn() } as never,
     );
 
     await expect(service.deleteZone('z1')).rejects.toBeInstanceOf(BadRequestException);
@@ -427,8 +432,6 @@ describe('ZonesService.deleteZone DNS teardown', () => {
   });
 });
 
-// Address/contact writes bypass ZoneRecord (raw Prisma), so the policy proxy can't gate them —
-// the service must enforce zone:update itself, before any data access.
 describe('ZonesService.deleteZone DNS override reset', () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -476,6 +479,7 @@ describe('ZonesService zone:update gate on address and contact writes', () => {
       { clearVrrpVipsForZone: vi.fn() } as never,
       { clearZoneDnsConfig: vi.fn().mockResolvedValue(undefined) } as never,
       { republishForZone: vi.fn().mockResolvedValue(undefined) } as never,
+      { emit: vi.fn(), on: vi.fn(), off: vi.fn() } as never,
     );
     const findSpy = vi.spyOn(ZoneRecord, 'findActiveById');
 
@@ -516,6 +520,7 @@ describe('ZonesService.deleteZone DHCP guard', () => {
       { clearVrrpVipsForZone: clearVrrpVips } as never,
       { clearZoneDnsConfig: vi.fn().mockResolvedValue(undefined) } as never,
       { republishForZone: vi.fn().mockResolvedValue(undefined) } as never,
+      { emit: vi.fn(), on: vi.fn(), off: vi.fn() } as never,
     );
 
     await expect(service.deleteZone('z1')).rejects.toBeInstanceOf(BadRequestException);
@@ -554,6 +559,7 @@ describe('ZonesService.deleteZone DHCP guard', () => {
       { clearVrrpVipsForZone: clearVrrpVips } as never,
       { clearZoneDnsConfig: vi.fn().mockResolvedValue(undefined) } as never,
       { republishForZone: vi.fn().mockResolvedValue(undefined) } as never,
+      { emit: vi.fn(), on: vi.fn(), off: vi.fn() } as never,
     );
 
     await expect(service.deleteZone('z1')).rejects.toBeInstanceOf(BadRequestException);
@@ -593,6 +599,7 @@ describe('ZonesService.deleteZone DHCP guard', () => {
       { clearVrrpVipsForZone: vi.fn().mockResolvedValue(undefined) } as never,
       { clearZoneDnsConfig: vi.fn().mockResolvedValue(undefined) } as never,
       { republishForZone: vi.fn().mockResolvedValue(undefined) } as never,
+      { emit: vi.fn(), on: vi.fn(), off: vi.fn() } as never,
     );
 
     await service.deleteZone('z1');
@@ -691,6 +698,70 @@ describe('ZonesService.getDhcpPrefixSummary', () => {
     const interpolated = callArgs.slice(1);
     expect(interpolated).toContain('z1');
     expect(interpolated).toContain('org-1');
+  });
+});
+
+describe('ZonesService zone lifecycle events', () => {
+  beforeEach(() => {
+    ActiveRecordRegistry.configureForTest({ zone: {} }, () => ({
+      organizationId: 'org-1',
+      permissions: new Set(['zone:create', 'zone:update', 'zone:delete']),
+    }));
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('emits zone.created with id, name and networkType after a successful create', async () => {
+    vi.spyOn(zoneUuid, 'generateZoneId').mockReturnValue({ id: 'zone-ffff6', uuidSuffix: 'ffff6' });
+    vi.spyOn(ActiveRecordRegistry, 'transaction').mockResolvedValue(undefined);
+    const { service, eventBus } = makeService();
+
+    await service.createZone(dto);
+
+    expect(eventBus.emit).toHaveBeenCalledWith('zone.created', {
+      id: 'zone-ffff6',
+      name: 'phx-az1',
+      networkType: ZoneNetworkType.FLAT,
+    });
+  });
+
+  it('does not emit zone.created when the create ultimately fails', async () => {
+    vi.spyOn(ActiveRecordRegistry, 'transaction').mockRejectedValue(suffixConflict());
+    const { service, eventBus } = makeService();
+
+    await expect(service.createZone(dto)).rejects.toBeInstanceOf(ConflictException);
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('emits zone.deactivated with the zone id after a successful soft-delete', async () => {
+    vi.spyOn(ZoneRecord, 'findActiveById').mockResolvedValue({
+      data: { id: 'z1', name: 'phx-az1' },
+      delete: vi.fn().mockResolvedValue(undefined),
+    } as never);
+    const fakeTx = {
+      $executeRaw: vi.fn().mockResolvedValue(undefined),
+      prefix: { count: vi.fn().mockResolvedValue(0), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      zoneRedisCredential: { findUnique: vi.fn().mockResolvedValue(null), deleteMany: vi.fn() },
+      dnsRecord: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      dnsDomain: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    };
+    vi.spyOn(ActiveRecordRegistry, 'transaction').mockImplementation(async (cb) => cb(fakeTx as never));
+    const { service, eventBus } = makeService();
+
+    await service.deleteZone('z1');
+
+    expect(eventBus.emit).toHaveBeenCalledWith('zone.deactivated', { id: 'z1' });
+  });
+
+  it('does not emit zone.deactivated when the DHCP guard rejects the delete', async () => {
+    vi.spyOn(ZoneRecord, 'findActiveById').mockResolvedValue({
+      data: { id: 'z1', name: 'phx-az1' },
+      delete: vi.fn(),
+    } as never);
+    const { service, eventBus, prisma } = makeService();
+    prisma.prefix.count.mockResolvedValue(3);
+
+    await expect(service.deleteZone('z1')).rejects.toBeInstanceOf(BadRequestException);
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });
 

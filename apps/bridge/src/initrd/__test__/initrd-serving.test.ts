@@ -38,15 +38,6 @@ describe('parseBuildName', () => {
     expect(parseBuildName('brokkr-discovery-mac-aabbccddee.img')).toBeNull();
   });
 
-  it('parses rescue builds and rejects non-uuid ids', () => {
-    expect(parseBuildName('ubuntu-rescue-os-00000000-0000-0000-0000-000000000000.img')).toEqual({
-      initrdType: 'ubuntu-rescue-os',
-      deviceId: '00000000-0000-0000-0000-000000000000',
-      discoveryMac: null,
-    });
-    expect(parseBuildName('ubuntu-rescue-os-latest.img')).toBeNull();
-  });
-
   it('rejects unrelated names', () => {
     expect(parseBuildName('brokkr-live.img')).toBeNull();
     expect(parseBuildName('bridge-agent.img')).toBeNull();

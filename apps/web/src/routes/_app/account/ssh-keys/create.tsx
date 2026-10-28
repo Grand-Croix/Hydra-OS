@@ -11,15 +11,8 @@ import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { tsr } from '~/lib/api';
-
-const SSH_KEYS_KEY = ['ssh-keys'] as const;
-
-const createSshKeySchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  key: z.string().min(1, 'SSH key is required'),
-});
-
-type CreateSshKeyFormData = z.infer<typeof createSshKeySchema>;
+import { isSshKeyQuery } from '~/lib/query-keys';
+import { sshKeyFormSchema, type SshKeyFormData } from '~/lib/ssh-key-form';
 
 const searchSchema = z.object({
   redirect: z.string().optional(),
@@ -42,8 +35,8 @@ function CreateSshKeyPage() {
     meta: { successMessage: 'SSH key added successfully' },
   });
 
-  const form = useForm<CreateSshKeyFormData>({
-    resolver: zodResolver(createSshKeySchema),
+  const form = useForm<SshKeyFormData>({
+    resolver: zodResolver(sshKeyFormSchema),
     defaultValues: {
       name: '',
       key: '',
@@ -58,11 +51,10 @@ function CreateSshKeyPage() {
     }
   };
 
-  const onSubmit = async (data: CreateSshKeyFormData) => {
+  const onSubmit = async (data: SshKeyFormData) => {
     await createSshKey({ body: { name: data.name, key: data.key } });
 
-    queryClient.removeQueries({ queryKey: SSH_KEYS_KEY });
-    queryClient.removeQueries({ queryKey: ['organization-ssh-keys'] });
+    queryClient.removeQueries({ predicate: isSshKeyQuery });
     await router.invalidate();
 
     if (redirectTo) {

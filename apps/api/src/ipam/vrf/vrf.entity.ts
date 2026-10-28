@@ -1,9 +1,11 @@
-import { CreateVrfRequest, UpdateVrfRequest, Vrf } from '@repo/api-client';
+import { CreateVrfRequest, UpdateVrfRequest } from '@repo/api-client';
+import { VrfState } from '../shared/ipam.types';
 
 interface VrfChangeSet {
   name: boolean;
   rd: boolean;
   description: boolean;
+  zoneId: boolean;
 }
 
 interface VrfUniquenessProbe {
@@ -12,12 +14,12 @@ interface VrfUniquenessProbe {
 }
 
 export class VrfEntity {
-  private _vrf: Vrf;
+  private _vrf: VrfState;
   private _changes: VrfChangeSet;
   private _isNew: boolean;
   private _isArchived: boolean;
 
-  private constructor(vrf: Vrf, isNew: boolean) {
+  private constructor(vrf: VrfState, isNew: boolean) {
     this._vrf = vrf;
     this._isNew = isNew;
     this._isArchived = false;
@@ -25,6 +27,7 @@ export class VrfEntity {
       name: false,
       rd: false,
       description: false,
+      zoneId: false,
     };
   }
 
@@ -36,6 +39,7 @@ export class VrfEntity {
         rd: input.rd ?? null,
         description: input.description ?? null,
         organizationId,
+        zoneId: input.zoneId ?? null,
         createdAt: new Date(0),
         updatedAt: new Date(0),
         deletedAt: null,
@@ -44,11 +48,11 @@ export class VrfEntity {
     );
   }
 
-  static restore(vrf: Vrf): VrfEntity {
+  static restore(vrf: VrfState): VrfEntity {
     return new VrfEntity(vrf, false);
   }
 
-  get state(): Vrf {
+  get state(): VrfState {
     return this._vrf;
   }
 
@@ -98,6 +102,10 @@ export class VrfEntity {
     if (input.description !== undefined) {
       this._vrf.description = input.description ?? null;
       this._changes.description = true;
+    }
+    if (input.zoneId !== undefined) {
+      this._vrf.zoneId = input.zoneId;
+      this._changes.zoneId = true;
     }
   }
 

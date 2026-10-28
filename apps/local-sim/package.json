@@ -6,5 +6,14 @@
   "comment": "Thin wrapper so pnpm/turbo treat the Python sim engine as a workspace member; real logic lives in the Taskfile + uv project. Scripts run from this dir (apps/local-sim).",
   "scripts": {
     "build": "echo 'sim: no build step (Python, run via devenv/Taskfile)'"
+  },
+  "devDependencies": {
+    "@prisma/adapter-pg": "^7.3.0",
+    "@types/js-yaml": "^4.0.9",
+    "bullmq": "^5.67.3",
+    "ioredis": "^5.4.0",
+    "js-yaml": "^4.3.0",
+    "vitest": "^4.0.17",
+    "zod": "^3.24.0"
   }
 }

@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,9 +13,22 @@ vi.mock('../../common/hub-client', async (importOriginal) => {
   return { ...actual, hubApiSignIn: vi.fn(() => Promise.resolve(new Map())), hubApiFetch: vi.fn() };
 });
 
-const VM_ROSTER = resolveRoster({ vmNodeNames: () => ['cpu-1', 'cpu-2'], baremetalNodes: () => [] });
+const VM_ROSTER = resolveRoster({
+  vmNodes: () => [
+    { name: 'cpu-1', seed: 'server' },
+    { name: 'cpu-2', seed: 'server' },
+  ],
+  baremetalNodes: () => [],
+});
+const DORMANT_ROSTER = resolveRoster({
+  vmNodes: () => [
+    { name: 'cpu-1', seed: 'server' },
+    { name: 'disc-1', seed: 'none' },
+  ],
+  baremetalNodes: () => [],
+});
 const BM_ROSTER = resolveRoster({
-  vmNodeNames: () => [],
+  vmNodes: () => [],
   baremetalNodes: () => [
     {
       name: 'metal-1',
@@ -54,15 +67,16 @@ function makeService(deadlineMs?: number, roster: RosterNode[] = VM_ROSTER) {
     }),
   };
   const lease = { key: 'node', bind: vi.fn(), release: vi.fn() };
+  const acquire = vi.fn(() => lease);
   const svc = new FleetResetService(
     runner as unknown as RunnerService,
     {} as never,
     { roster: () => roster } as never,
-    { acquire: vi.fn(() => lease) } as never,
+    { acquire } as never,
     {} as never,
   );
   if (deadlineMs !== undefined) Object.assign(svc, { discoverDeadlineMs: deadlineMs });
-  return { svc, runner, run };
+  return { svc, runner, run, acquire };
 }
 
 afterEach(() => vi.clearAllMocks());
@@ -168,5 +182,14 @@ describe('FleetResetService.discover by roster node', () => {
 
     expect(() => svc.discover('ghost')).toThrow(NotFoundException);
     expect(runner.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a dormant node with 400 before taking the node lease or creating a run', () => {
+    const { svc, runner, acquire } = makeService(0, DORMANT_ROSTER);
+
+    expect(() => svc.discover('disc-1')).toThrow(BadRequestException);
+    expect(acquire).not.toHaveBeenCalled();
+    expect(runner.create).not.toHaveBeenCalled();
+    expect(hubApiFetch).not.toHaveBeenCalled();
   });
 });

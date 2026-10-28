@@ -1,20 +1,24 @@
 import { CreateIpRangeRequest, IpRange, UpdateIpRangeRequest } from '@repo/api-client';
 
+export type IpRangeState = Omit<IpRange, 'prefix' | 'vrf' | 'zone' | 'role' | 'size' | 'usedCount' | 'tags'>;
+
 interface IpRangeChangeSet {
   start: boolean;
   end: boolean;
   status: boolean;
   purpose: boolean;
   vrfId: boolean;
+  zoneId: boolean;
+  roleId: boolean;
 }
 
 export class IpRangeEntity {
-  private _ipRange: IpRange;
+  private _ipRange: IpRangeState;
   private _changes: IpRangeChangeSet;
   private _isNew: boolean;
   private _isArchived: boolean;
 
-  private constructor(ipRange: IpRange, isNew: boolean) {
+  private constructor(ipRange: IpRangeState, isNew: boolean) {
     this._ipRange = ipRange;
     this._isNew = isNew;
     this._isArchived = false;
@@ -24,10 +28,17 @@ export class IpRangeEntity {
       status: false,
       purpose: false,
       vrfId: false,
+      zoneId: false,
+      roleId: false,
     };
   }
 
-  static create(input: CreateIpRangeRequest, organizationId: string, scopedVrfId: string | null): IpRangeEntity {
+  static create(
+    input: CreateIpRangeRequest,
+    organizationId: string,
+    scopedVrfId: string | null,
+    scopedZoneId: string | null,
+  ): IpRangeEntity {
     return new IpRangeEntity(
       {
         id: '',
@@ -38,6 +49,8 @@ export class IpRangeEntity {
         organizationId,
         prefixId: input.prefixId,
         vrfId: scopedVrfId,
+        zoneId: scopedZoneId,
+        roleId: input.roleId ?? null,
         createdAt: new Date(0),
         updatedAt: new Date(0),
         deletedAt: null,
@@ -46,11 +59,11 @@ export class IpRangeEntity {
     );
   }
 
-  static restore(ipRange: IpRange): IpRangeEntity {
+  static restore(ipRange: IpRangeState): IpRangeEntity {
     return new IpRangeEntity(ipRange, false);
   }
 
-  get state(): IpRange {
+  get state(): IpRangeState {
     return this._ipRange;
   }
 
@@ -99,6 +112,14 @@ export class IpRangeEntity {
     if (input.vrfId !== undefined) {
       this._ipRange.vrfId = input.vrfId ?? null;
       this._changes.vrfId = true;
+    }
+    if (input.zoneId !== undefined) {
+      this._ipRange.zoneId = input.zoneId ?? null;
+      this._changes.zoneId = true;
+    }
+    if (input.roleId !== undefined) {
+      this._ipRange.roleId = input.roleId ?? null;
+      this._changes.roleId = true;
     }
   }
 

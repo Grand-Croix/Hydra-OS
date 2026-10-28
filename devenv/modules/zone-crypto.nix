@@ -71,6 +71,19 @@
         local-dev key (which requires a datastore reset). Prod/stg/dev set this externally, out of repo.
       '';
     };
+    zoneSecretsAtRestKey = lib.mkOption {
+      type = lib.types.str;
+      # NON-SECRET committed local-dev constant (throwaway AES-256-GCM key, `openssl rand -base64 32`);
+      # like bridgeAtRestKey it MUST stay stable across restarts or existing rows stop decrypting.
+      default = "OwUn7oIeR+cDw1ttvqYMHujRBjccEcVEG/M6dAmFA3E=";
+      description = ''
+        Zone bridge-setup at-rest encryption key (32-byte base64) → the hub admin-api's
+        ZONE_SECRETS_AT_REST_KEY, plus ZONE_BRIDGE_SETUP_ENABLED=true when non-empty. The
+        admin-api fails closed at boot if the flag is on and this key is missing or malformed.
+        Defaults to a committed NON-SECRET local-dev constant. Set to "" to disable the feature
+        (zones are created without a bridge-setup record). Prod/stg/dev set this externally.
+      '';
+    };
     tokens = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };

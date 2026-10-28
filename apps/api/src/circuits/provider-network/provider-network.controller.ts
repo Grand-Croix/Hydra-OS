@@ -14,7 +14,7 @@ export class ProviderNetworkController {
   async list() {
     return tsRestHandler(contract.listProviderNetworks, async ({ query }) => ({
       status: 200,
-      body: await this.service.list({ providerId: query.providerId, search: query.search }),
+      body: await this.service.list(query),
     }));
   }
 

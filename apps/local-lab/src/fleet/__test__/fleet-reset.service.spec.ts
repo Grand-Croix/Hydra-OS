@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Subject } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,9 +63,22 @@ describe('FleetResetService.countActiveSagaJobs — active-saga guard', () => {
   });
 });
 
-const VM_ROSTER = resolveRoster({ vmNodeNames: () => ['cpu-1', 'cpu-2'], baremetalNodes: () => [] });
+const VM_ROSTER = resolveRoster({
+  vmNodes: () => [
+    { name: 'cpu-1', seed: 'server' },
+    { name: 'cpu-2', seed: 'server' },
+  ],
+  baremetalNodes: () => [],
+});
+const DORMANT_ROSTER = resolveRoster({
+  vmNodes: () => [
+    { name: 'cpu-1', seed: 'server' },
+    { name: 'disc-1', seed: 'none' },
+  ],
+  baremetalNodes: () => [],
+});
 const BM_ROSTER = resolveRoster({
-  vmNodeNames: () => [],
+  vmNodes: () => [],
   baremetalNodes: () => [
     {
       name: 'metal-1',
@@ -118,17 +131,18 @@ async function makeResetService(roster: RosterNode[]) {
     baremetalPower: vi.fn(() => Promise.resolve({ powerState: 'On', action: 'powercycle', resetType: 'PowerCycle' })),
   };
   const lease = { key: 'fleet', bind: vi.fn(), release: vi.fn() };
+  const acquire = vi.fn(() => lease);
   const moduleRef = await Test.createTestingModule({
     providers: [
       FleetResetService,
       { provide: RunnerService, useValue: runner },
       { provide: QueueReaderService, useValue: {} },
       { provide: FleetPowerService, useValue: power },
-      { provide: FleetOpRegistry, useValue: { acquire: vi.fn(() => lease) } },
+      { provide: FleetOpRegistry, useValue: { acquire } },
       { provide: RedisConnectionsService, useValue: { url: () => 'redis://127.0.0.1:6379' } },
     ],
   }).compile();
-  return { svc: moduleRef.get(FleetResetService), runner, run, power };
+  return { svc: moduleRef.get(FleetResetService), runner, run, power, acquire };
 }
 
 describe('FleetResetService.reset by roster node', () => {
@@ -162,6 +176,14 @@ describe('FleetResetService.reset by roster node', () => {
     const { svc, runner } = await makeResetService(BM_ROSTER);
 
     expect(() => svc.reset('ghost')).toThrow(NotFoundException);
+    expect(runner.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a dormant node with 400 before taking the fleet lease or creating a run', async () => {
+    const { svc, runner, acquire } = await makeResetService(DORMANT_ROSTER);
+
+    expect(() => svc.reset('disc-1')).toThrow(BadRequestException);
+    expect(acquire).not.toHaveBeenCalled();
     expect(runner.create).not.toHaveBeenCalled();
   });
 });

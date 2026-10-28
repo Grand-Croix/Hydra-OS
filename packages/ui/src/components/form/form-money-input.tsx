@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
@@ -45,7 +45,6 @@ function FormMoneyInput<T extends FieldValues>({
               onValueChange?.(cents);
             }
           }}
-          name={`${field.name}-${label.replace(/\s+/g, '-').toLowerCase()}`}
           label={label}
           description={description}
           disabled={disabled}
@@ -60,7 +59,6 @@ function FormMoneyInput<T extends FieldValues>({
 function MoneyInputInner({
   value,
   onChange,
-  name,
   label,
   description,
   disabled,
@@ -69,13 +67,13 @@ function MoneyInputInner({
 }: {
   value: number;
   onChange: (cents: number) => void;
-  name: string;
   label: string;
   description?: string;
   disabled?: boolean;
   invalid: boolean;
   error?: { message?: string };
 }) {
+  const id = useId();
   const [displayValue, setDisplayValue] = useState(() => moneyFormatter.format((value || 0) / 100));
   const [isFocused, setIsFocused] = useState(false);
 
@@ -94,9 +92,9 @@ function MoneyInputInner({
 
   return (
     <Field data-invalid={invalid}>
-      <FieldLabel htmlFor={name}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Input
-        id={name}
+        id={id}
         value={displayValue}
         onChange={handleChange}
         onFocus={() => setIsFocused(true)}

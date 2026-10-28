@@ -3,8 +3,8 @@ import { createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { UnrecoverableError } from 'bullmq';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AgentNotConnected, AgentNotResponsive } from '@repo/agent-channel-server';
 import { canonicalizeAad, seal as cryptoSeal } from '@repo/crypto';
-import { AgentNotConnected, AgentNotResponsive } from '../../agent/dispatch/grpc.exceptions.js';
 import { LOCK_WAIT_STEP_NAME } from '../../saga-framework/notifications.service.js';
 import { LockLost } from '../../saga-framework/saga-runner.service.js';
 import { JobStatus } from '../../saga-framework/state.types.js';
@@ -18,6 +18,7 @@ import {
   EnvelopeDeferralBudgetExceeded,
   HANDOFF_REDELAY_ESCALATION,
   PlaintextAfterActivationError,
+  UnknownSagaWorkflow,
 } from '../bullmq.types.js';
 import { CollectionJobHandler } from '../collection.handler.js';
 import {
@@ -45,6 +46,7 @@ import {
   type SagaHandlerLogger,
   type SagaPlanManagerLike,
   type SagaRunnerLike,
+  type SagaWorkResultPurger,
 } from '../saga.handler.js';
 import { CURRENT_ENVELOPE_VERSION, DIRECTION_HUB_TO_BRIDGE, FRESHNESS_WINDOW_MS } from '../sealed-envelope.js';
 
@@ -159,6 +161,7 @@ interface SagaFakes {
   cooldown: SagaCooldownClearer;
   config: SagaHandlerConfig;
   logger: SagaHandlerLogger;
+  workResults: SagaWorkResultPurger | null;
 }
 
 function makeSagaFakes(overrides: Partial<SagaFakes> = {}): SagaFakes {
@@ -187,6 +190,7 @@ function makeSagaFakes(overrides: Partial<SagaFakes> = {}): SagaFakes {
     },
     config: overrides.config ?? makeSagaConfig(),
     logger: overrides.logger ?? SILENT,
+    workResults: overrides.workResults ?? null,
   };
 }
 
@@ -201,6 +205,7 @@ function makeSagaHandler(overrides: Partial<SagaFakes> = {}): SagaJobHandler {
     fakes.config,
     fakes.cooldown,
     fakes.logger,
+    fakes.workResults,
   );
 }
 
@@ -893,6 +898,48 @@ describe('BullmqProcessorService.process', () => {
     });
   });
 
+  it('reports an unregistered plugin saga to the hub as a terminal plan failure, then rethrows', async () => {
+    const notifyStepTransition = vi.fn<LifecycleNotifications['notifyStepTransition']>(async () => undefined);
+    const failingHandler: JobHandler = async () => {
+      throw new UnknownSagaWorkflow('plugin:ufm:ib_partition_apply');
+    };
+    const service = makeProcessor({ 'saga.run': failingHandler }, { notifications: { notifyStepTransition } });
+    const job = makeJob({
+      name: 'saga.run',
+      data: {
+        plan_id: 'plan-unregistered',
+        saga_name: 'plugin:ufm:ib_partition_apply',
+        payload: { device_id: 'device-1', deployment_id: 'dep-1' },
+      },
+    });
+
+    await expect(service.process(job, 'token')).rejects.toBeInstanceOf(UnknownSagaWorkflow);
+
+    expect(notifyStepTransition).toHaveBeenCalledTimes(1);
+    expect(notifyStepTransition.mock.calls[0][0]).toMatchObject({
+      planId: 'plan-unregistered',
+      stepName: '__plan__',
+      status: JobStatus.FAILED,
+      deviceId: 'device-1',
+      result: { error_code: 'saga_not_registered', retryable: false, saga: 'plugin:ufm:ib_partition_apply' },
+      metadata: { saga_name: 'plugin:ufm:ib_partition_apply' },
+    });
+    expect(notifyStepTransition.mock.calls[0][0].error).toContain('BRIDGE_PLUGIN_<ID>_ENABLED');
+  });
+
+  it('publishes nothing for an unregistered core saga', async () => {
+    const notifyStepTransition = vi.fn<LifecycleNotifications['notifyStepTransition']>(async () => undefined);
+    const failingHandler: JobHandler = async () => {
+      throw new UnknownSagaWorkflow('not_a_saga');
+    };
+    const service = makeProcessor({ 'saga.run': failingHandler }, { notifications: { notifyStepTransition } });
+    const job = makeJob({ name: 'saga.run', data: { plan_id: 'plan-core', saga_name: 'not_a_saga', payload: {} } });
+
+    await expect(service.process(job, 'token')).rejects.toBeInstanceOf(UnknownSagaWorkflow);
+
+    expect(notifyStepTransition).not.toHaveBeenCalled();
+  });
+
   it('moves LockLost to delayed for the default recovery delay and throws CrossBridgeHandoff', async () => {
     const moveToDelayed = vi.fn<MoveToDelayedFn>(async () => {});
     const failingHandler: JobHandler = async () => {
@@ -1217,6 +1264,35 @@ describe('SagaJobHandler', () => {
     expect(releaseLock).toHaveBeenCalledTimes(1);
     expect(clearCooldownAndEnqueue).toHaveBeenCalledTimes(1);
     expect(clearCooldownAndEnqueue).toHaveBeenCalledWith('dev-1', 'plan-1');
+  });
+
+  it('releases the lock without clearing cooldown when the saga has no device behind its device slot', async () => {
+    const releaseLock = vi.fn(async () => true);
+    const clearCooldownAndEnqueue = vi.fn(async () => {});
+    const handler = makeSagaHandler({
+      cache: {
+        acquireLock: async () => 'token-123',
+        releaseLock,
+        renewLockIfOwner: async () => true,
+      },
+      cooldown: { clearCooldownAndEnqueue },
+    });
+
+    const result = await handler.handle(
+      makeJob({
+        name: 'saga.run',
+        data: {
+          plan_id: 'plan-1',
+          saga_name: 'enrich_via_pxe',
+          payload: { device_id: 'plan-1', bmc_ip: '10.0.0.5' },
+        },
+      }),
+      'token',
+    );
+
+    expect(result).toEqual({ plan_id: 'plan-1', status: 'completed' });
+    expect(releaseLock).toHaveBeenCalledTimes(1);
+    expect(clearCooldownAndEnqueue).not.toHaveBeenCalled();
   });
 
   it('throws for unknown saga workflow', async () => {
@@ -2314,9 +2390,10 @@ describe('InboundEnvelopeOpenerService (handlers inbound envelope path)', () => 
       name: 'saga.run',
       data: { plan_id: 'plan-pt', saga_name: 'deprovision', payload: {} },
     });
+    job.timestamp = 1_700_000_000_000;
     const opened = await inactive.opener.open(job);
     expect(opened.payload).toEqual({ plan_id: 'plan-pt', saga_name: 'deprovision', payload: {} });
-    expect(opened.createdAtMs).toBeTypeOf('number');
+    expect(opened.createdAtMs).toBe(1_700_000_000_000);
     expect(opened.isBridgeLocal).toBe(false);
   });
 
@@ -2367,5 +2444,98 @@ describe('InboundEnvelopeOpenerService (handlers inbound envelope path)', () => 
     const envelope = buildHubToBridgeEnvelope(fx.hub, fx.zone, Buffer.from('not-json-bytes'));
     const job = makeJob({ name: 'saga.run', data: envelope });
     await expect(fx.opener.open(job)).rejects.toThrow();
+  });
+});
+
+describe('SagaJobHandler cached work results', () => {
+  it('purges the cached work results of an earlier run before it creates a fresh plan for a hub job', async () => {
+    const calls: string[] = [];
+    const createPlanFromSaga = vi.fn(async () => {
+      calls.push('create');
+      return {};
+    });
+    const purgeWorkForPlan = vi.fn(async (planId: string) => {
+      calls.push(`purge:${planId}`);
+      return 3;
+    });
+    const handler = makeSagaHandler({
+      planManager: {
+        start: async () => {},
+        getPlan: async () => null,
+        failPlan: async () => {},
+        createPlanFromSaga,
+        backfillOriginalPayload: async () => {},
+      },
+      workResults: { purgeWorkForPlan },
+    });
+    const job = makeJob({
+      name: 'saga.run',
+      data: { plan_id: 'plan-reused', saga_name: 'commission', payload: { device_id: 'dev-reused' } },
+    }) as ProcessableJob<Record<string, unknown>>;
+
+    await handler.handle(job, 'token');
+    expect(calls).toEqual(['purge:plan-reused', 'create']);
+  });
+
+  it('leaves the cached work results alone when the plan already exists', async () => {
+    const purgeWorkForPlan = vi.fn(async () => 0);
+    const handler = makeSagaHandler({ workResults: { purgeWorkForPlan } });
+    const job = makeJob({
+      name: 'saga.run',
+      data: { plan_id: 'plan-live', saga_name: 'commission', payload: { device_id: 'dev-live' } },
+    }) as ProcessableJob<Record<string, unknown>>;
+
+    await handler.handle(job, 'token');
+    expect(purgeWorkForPlan).not.toHaveBeenCalled();
+  });
+
+  it('starts a fresh run when the persisted plan settled before this job was enqueued', async () => {
+    const purgeWorkForPlan = vi.fn(async () => 2);
+    const createPlanFromSaga = vi.fn(async () => ({}));
+    const backfillOriginalPayload = vi.fn(async () => {});
+    const handler = makeSagaHandler({
+      planManager: {
+        start: async () => {},
+        getPlan: async () => ({ status: 'failed', completed_at: 1_000 }),
+        failPlan: async () => {},
+        createPlanFromSaga,
+        backfillOriginalPayload,
+      },
+      workResults: { purgeWorkForPlan },
+    });
+    const job = makeJob({
+      name: 'saga.run',
+      data: { plan_id: 'plan-settled', saga_name: 'commission', payload: { device_id: 'dev-settled' } },
+    }) as ProcessableJob<Record<string, unknown>>;
+    job.createdAtMs = 5_000_000;
+
+    await handler.handle(job, 'token');
+    expect(purgeWorkForPlan).toHaveBeenCalledWith('plan-settled');
+    expect(createPlanFromSaga).toHaveBeenCalledTimes(1);
+    expect(backfillOriginalPayload).not.toHaveBeenCalled();
+  });
+
+  it('resumes the persisted plan when this job predates its settlement', async () => {
+    const purgeWorkForPlan = vi.fn(async () => 0);
+    const createPlanFromSaga = vi.fn(async () => ({}));
+    const handler = makeSagaHandler({
+      planManager: {
+        start: async () => {},
+        getPlan: async () => ({ status: 'completed', completed_at: 10_000 }),
+        failPlan: async () => {},
+        createPlanFromSaga,
+        backfillOriginalPayload: async () => {},
+      },
+      workResults: { purgeWorkForPlan },
+    });
+    const job = makeJob({
+      name: 'saga.run',
+      data: { plan_id: 'plan-redelivered', saga_name: 'commission', payload: { device_id: 'dev-redelivered' } },
+    }) as ProcessableJob<Record<string, unknown>>;
+    job.createdAtMs = 1_000;
+
+    await handler.handle(job, 'token');
+    expect(purgeWorkForPlan).not.toHaveBeenCalled();
+    expect(createPlanFromSaga).not.toHaveBeenCalled();
   });
 });

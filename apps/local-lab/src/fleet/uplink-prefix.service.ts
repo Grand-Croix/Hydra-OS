@@ -10,8 +10,9 @@ import { zoneUuid } from '../zones/zones.service';
 import { FleetPowerService } from './fleet-power.service';
 import {
   containingPrefix,
+  containingPrefixesPath,
   dhcpConfigPath,
-  HubPrefixListSchema,
+  HubPrefixPageSchema,
   HubPrefixSchema,
   networkCidr,
   PREFIXES_PATH,
@@ -131,7 +132,7 @@ export class UplinkPrefixService {
     zoneId: string,
     say: Emit,
   ): Promise<Step<HubPrefix>> {
-    const listed = await this.listPrefixes(hub);
+    const listed = await this.listContainingPrefixes(hub, uplink.ip);
     if (!listed.ok) return listed;
     const hit = containingPrefix(listed.value, uplink.ip);
     if (hit !== null) return ok(hit);
@@ -152,7 +153,7 @@ export class UplinkPrefixService {
     }
     // a 409 means the prefix appeared between the list and the create, so it is the one to configure
     if (created.code !== 409) return fail(`creating ${network} failed: ${describeAnswer(created)}`);
-    const relisted = await this.listPrefixes(hub);
+    const relisted = await this.listContainingPrefixes(hub, uplink.ip);
     if (!relisted.ok) return relisted;
     const raced = containingPrefix(relisted.value, uplink.ip);
     return raced !== null
@@ -160,10 +161,10 @@ export class UplinkPrefixService {
       : fail(`creating ${network} answered 409 but no hub prefix contains ${uplink.ip}: ${describeAnswer(created)}`);
   }
 
-  private async listPrefixes(hub: HubCall): Promise<Step<HubPrefix[]>> {
-    const list = await hub('GET', PREFIXES_PATH);
-    const parsed = list.code === 200 ? HubPrefixListSchema.safeParse(list.body) : null;
-    return parsed?.success ? ok(parsed.data) : fail(`listing the hub prefixes failed: ${describeAnswer(list)}`);
+  private async listContainingPrefixes(hub: HubCall, ip: string): Promise<Step<HubPrefix[]>> {
+    const list = await hub('GET', containingPrefixesPath(ip));
+    const parsed = list.code === 200 ? HubPrefixPageSchema.safeParse(list.body) : null;
+    return parsed?.success ? ok(parsed.data.data) : fail(`listing the hub prefixes failed: ${describeAnswer(list)}`);
   }
 
   private desired(before: PrefixDhcpConfig): PrefixDhcpConfig {

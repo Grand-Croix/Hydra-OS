@@ -4,7 +4,13 @@ import { homedir, arch as osArch } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
-import { buildDiscoveryManifestUrl, discoveryRootUrl, getErrorMessage, withFlavorSuffix } from '@repo/utils';
+import {
+  buildDiscoveryManifestUrl,
+  discoveryRootUrl,
+  getErrorMessage,
+  REQUIRED_DISCOVERY_FILES,
+  withFlavorSuffix,
+} from '@repo/utils';
 import { DiscoveryInventorySchema, type ArchInv } from '../common/discovery-inventory';
 import { sleep } from '../common/sleep';
 import type {
@@ -25,8 +31,6 @@ import { RunnerService, type RunState } from '../runner/runner.service';
 import { syncVersionScanPattern } from '../runtime/runtime-keys';
 import { ProcessComposeClient } from '../services/process-compose.client';
 import { ProcessEnvService } from '../services/process-env.service';
-
-export const REQUIRED_DISCOVERY_FILES = ['vmlinuz', 'initrd.img', 'brokkr-discovery.iso'] as const;
 
 const PRIMARY_SPOKE = 'spoke';
 const LOCAL_STATE = process.env.LOCAL_STATE || join(homedir(), '.local/share/local');

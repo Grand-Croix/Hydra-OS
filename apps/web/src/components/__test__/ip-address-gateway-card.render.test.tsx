@@ -38,13 +38,19 @@ const prefixes = [
   { id: 'p-narrow', prefix: '10.0.0.0/24', vrfId: null, gatewayIpId: null },
 ];
 
+const meta = { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 };
+
 describe('IpAddressGatewayCard render', () => {
   const validateMutate = vi.fn();
   const setMutate = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
-    usePrefixesQuery.mockReturnValue({ data: { status: 200, body: prefixes }, isPending: false, isError: false });
+    usePrefixesQuery.mockReturnValue({
+      data: { status: 200, body: { data: prefixes, meta } },
+      isPending: false,
+      isError: false,
+    });
     useValidateMutation.mockReturnValue({ isPending: false, mutateAsync: validateMutate });
     useSetMutation.mockReturnValue({ isPending: false, mutateAsync: setMutate });
     validateMutate.mockResolvedValue({ status: 200, body: { valid: true, reason: null } });
@@ -72,11 +78,18 @@ describe('IpAddressGatewayCard render', () => {
     expect(screen.getByText('10.0.0.0/24')).toBeInTheDocument();
   });
 
+  it('asks the server only for the prefixes containing the address', () => {
+    renderCard();
+    expect(usePrefixesQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ queryData: { query: { contains: '10.0.0.5', pageSize: 100 } } }),
+    );
+  });
+
   it('disables the action when the address is already the gateway', () => {
     usePrefixesQuery.mockReturnValue({
       data: {
         status: 200,
-        body: [{ id: 'p-narrow', prefix: '10.0.0.0/24', vrfId: null, gatewayIpId: 'ip1' }],
+        body: { data: [{ id: 'p-narrow', prefix: '10.0.0.0/24', vrfId: null, gatewayIpId: 'ip1' }], meta },
       },
       isPending: false,
       isError: false,

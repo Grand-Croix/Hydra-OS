@@ -1,7 +1,12 @@
+import { dispatch } from '@repo/agent-runtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { dispatch } from '../../../dispatch/dispatcher';
-import { clearOperationsForTests, registerPluginOperation, replaceOperationForTests } from '../../../dispatch/registry';
+import {
+  clearOperationsForTests,
+  deviceOperations,
+  registerPluginOperation,
+  replaceOperationForTests,
+} from '../../../dispatch/registry';
 import { registerCollectAll } from '../collect-all';
 
 beforeEach(() => {
@@ -51,6 +56,7 @@ describe('collectAll delivery-failure accounting', () => {
         timeout_ms: 30_000,
       } as never,
       send as never,
+      { registry: deviceOperations },
     );
 
     expect(extractWorkResponse(sent)).toEqual({ successes: 0, failures: 2 });
@@ -77,6 +83,7 @@ describe('collectAll delivery-failure accounting', () => {
         timeout_ms: 20,
       } as never,
       send as never,
+      { registry: deviceOperations },
     ).catch(() => undefined);
 
     await new Promise((r) => setTimeout(r, 120));
@@ -104,6 +111,7 @@ describe('collectAll delivery-failure accounting', () => {
         timeout_ms: 30_000,
       } as never,
       send as never,
+      { registry: deviceOperations },
     );
 
     expect(extractWorkResponse(sent)).toEqual({ successes: 2, failures: 0 });

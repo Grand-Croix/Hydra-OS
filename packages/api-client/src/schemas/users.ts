@@ -1,8 +1,18 @@
 import { z } from 'zod';
 
 export const UpdateUserRequestSchema = z.object({
-  firstName: z.string().min(1).optional().describe('Updated first name for the user'),
-  lastName: z.string().min(1).optional().describe('Updated last name for the user'),
+  firstName: z
+    .string()
+    .trim()
+    .min(1, 'First name is required')
+    .optional()
+    .describe('Updated first name for the user, trimmed and not blank'),
+  lastName: z
+    .string()
+    .trim()
+    .min(1, 'Last name is required')
+    .optional()
+    .describe('Updated last name for the user, trimmed and not blank'),
 });
 
 export type UpdateUserRequest = z.infer<typeof UpdateUserRequestSchema>;

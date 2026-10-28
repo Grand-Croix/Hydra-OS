@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 
+import { RedisService } from '../common/redis/redis.service';
 import { ContextLogger } from '../logger/logger.service';
+import { getPlanReader } from '../saga-framework/plan-manager-holder';
 
 import { AgentUnitRenderStartupService } from './agent-unit-render-startup.service';
 import {
@@ -9,6 +11,7 @@ import {
   type BrokkrLiveReadinessLogger,
 } from './brokkr-live-readiness.service';
 import { BrokkrLiveServiceFactory } from './brokkr-live.service';
+import { LiveCauseDiagnosticFactory } from './live-cause.diagnostic';
 import { BrokkrLiveCheckStep } from './steps/brokkr-live-check.step';
 
 const READINESS_APP_CLASS_NAME = 'brokkr-live-readiness';
@@ -34,6 +37,12 @@ function buildReadinessLogger(contextLogger: ContextLogger): BrokkrLiveReadiness
     BrokkrLiveReadinessServiceFactory,
     BrokkrLiveServiceFactory,
     {
+      // redis is optional so the module compiles without RedisModule; the diagnostic then names the missing store
+      provide: LiveCauseDiagnosticFactory,
+      useFactory: (redis?: RedisService) => new LiveCauseDiagnosticFactory(redis ?? null, getPlanReader),
+      inject: [{ token: RedisService, optional: true }],
+    },
+    {
       provide: BrokkrLiveCheckStep,
       useFactory: (factory: BrokkrLiveServiceFactory, logger: ContextLogger) =>
         new BrokkrLiveCheckStep(factory, logger),
@@ -44,6 +53,7 @@ function buildReadinessLogger(contextLogger: ContextLogger): BrokkrLiveReadiness
     AgentUnitRenderStartupService,
     BrokkrLiveReadinessServiceFactory,
     BrokkrLiveServiceFactory,
+    LiveCauseDiagnosticFactory,
     BrokkrLiveCheckStep,
   ],
 })

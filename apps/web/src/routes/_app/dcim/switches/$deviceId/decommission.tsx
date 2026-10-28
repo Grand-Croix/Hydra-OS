@@ -12,6 +12,7 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { SWITCH_ROLE, invalidateRoleDevice } from '~/components/devices/device-roles';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/switches/$deviceId/decommission')({
@@ -24,12 +25,7 @@ function DecommissionSwitchRoute() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getSwitchById.useQuery({
-    queryKey: ['switch', deviceId],
-    queryData: { params: { deviceId } },
-  });
-
-  const sw = data?.status === 200 ? data.body : null;
+  const { item: sw, isPending: isLoading } = SWITCH_ROLE.useItem(deviceId);
 
   useDocumentTitle(sw ? `Decommission ${sw.name}` : 'Decommission Switch');
 
@@ -41,9 +37,7 @@ function DecommissionSwitchRoute() {
 
   const onDecommission = async () => {
     await decommissionSwitch({ params: { deviceId }, body: {} });
-    await queryClient.invalidateQueries({ queryKey: ['switch', deviceId] });
-    await queryClient.invalidateQueries({ queryKey: ['switches-active'] });
-    await queryClient.invalidateQueries({ queryKey: ['switches-decommissioned'] });
+    await invalidateRoleDevice(SWITCH_ROLE, queryClient, deviceId);
     navigate({ to: '/dcim/switches' });
   };
 

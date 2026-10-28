@@ -23,6 +23,7 @@ import { discoveryRunsRoutes } from './discovery-runs';
 import { prefixDnsRoutes, zoneDnsRoutes } from './dns';
 import { dnsRecordsRoutes } from './dns-records';
 import { eventLogRoutes } from './event-log';
+import { facilitiesRoutes } from './facilities';
 import { gatewaysRoutes } from './gateways';
 import { healthChecksRoutes } from './health-checks';
 import { interruptibleEvictionsRoutes } from './interruptible-evictions';
@@ -31,10 +32,14 @@ import { ipamRoutes } from './ipam';
 import { ipamRolesRoutes } from './ipam-roles';
 import { jobLogsRoutes } from './job-logs';
 import { jobsRoutes } from './jobs';
+import { manufacturersRoutes } from './manufacturers';
 import { notificationsRoutes } from './notifications';
 import { organizationRoutes } from './organizations';
+import { patchPanelRoutes } from './patch-panels';
 import { pduRoutes } from './pdus';
 import { pluginsRoutes } from './plugins';
+import { rackAssignmentsRoutes } from './rack-assignments';
+import { rackBrushRoutes } from './rack-brushes';
 import { rackRolesRoutes } from './rack-roles';
 import { regionsRoutes } from './regions';
 import { reservationInvitesRoutes } from './reservation-invites';
@@ -47,6 +52,7 @@ import { usersRoutes } from './users';
 import { vlanGroupsRoutes } from './vlan-groups';
 import { webhooksRoutes } from './webhooks';
 import { zoneCryptoRoutes } from './zone-crypto';
+import { zoneLiveOsRoutes } from './zone-live-os';
 import { zoneServiceTuningRoutes } from './zone-service-tuning';
 import { zonesRoutes } from './zones';
 
@@ -63,13 +69,20 @@ const coreContract = c.router(
     ...cloudInitTemplatesRoutes,
     ...devicesNetplanRoutes,
     ...bgpRoutes,
-    ...circuitsRoutes,
+  },
+  options,
+);
+
+const dcimContract = c.router(
+  {
     ...dcimRoutes,
     ...dcimBridgesRoutes,
     ...cduRoutes,
     ...pduRoutes,
     ...switchRoutes,
     ...routerRoutes,
+    ...patchPanelRoutes,
+    ...rackBrushRoutes,
   },
   options,
 );
@@ -79,6 +92,7 @@ const infraContract = c.router(
     ...deploymentsRoutes,
     ...deploymentsProjectsRoutes,
     ...deviceModelsRoutes,
+    ...manufacturersRoutes,
     ...deviceTokensRoutes,
     ...gatewaysRoutes,
     ...interruptibleEvictionsRoutes,
@@ -95,10 +109,13 @@ const infraContract = c.router(
 const platformContract = c.router(
   {
     ...zoneDnsRoutes,
+    ...zoneLiveOsRoutes,
     ...zoneServiceTuningRoutes,
     ...pluginsRoutes,
     ...rackRolesRoutes,
+    ...rackAssignmentsRoutes,
     ...regionsRoutes,
+    ...facilitiesRoutes,
     ...reservationInvitesRoutes,
     ...sshkeysRoutes,
     ...tagsRoutes,
@@ -121,12 +138,20 @@ const platformContract = c.router(
   options,
 );
 
-export type AppContract = typeof coreContract & typeof infraContract & typeof platformContract;
+const circuitsContract = c.router(circuitsRoutes, options);
+
+export type AppContract = typeof coreContract &
+  typeof dcimContract &
+  typeof infraContract &
+  typeof platformContract &
+  typeof circuitsContract;
 
 export const contract: AppContract = {
   ...coreContract,
+  ...dcimContract,
   ...infraContract,
   ...platformContract,
+  ...circuitsContract,
 };
 
 export type { RouteMetadata, RouteVisibility } from './metadata';

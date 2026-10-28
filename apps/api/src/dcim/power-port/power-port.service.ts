@@ -1,34 +1,50 @@
 import { Injectable } from '@nestjs/common';
-import type { DcimPowerPort, DcimPowerPortListQuery, DcimPowerPortListResponse } from '@repo/api-client';
+import type { DcimPowerPort } from '@repo/api-client';
+import type { PaginationQuery } from '@repo/database/pagination';
+import { TagAssignmentRepository } from '@repo/tags';
+import { ConnectedEndpointService } from '../connected-endpoint/connected-endpoint.service';
+import { POWER_PORT_TABLE } from '../connected-endpoint/port-page.query';
+import { PortService } from '../connected-endpoint/port.service';
 import { PowerPortPresenter } from './power-port.presenter';
 import { CreatePowerPortInput, PowerPortRecord, UpdatePowerPortInput } from './power-port.record';
 
 @Injectable()
-export class PowerPortService {
-  async list(query: DcimPowerPortListQuery): Promise<DcimPowerPortListResponse> {
-    const result = await PowerPortRecord.listPaginated(query);
-    return {
-      ...result,
-      data: result.data.map((r) => PowerPortPresenter.toResponse(r)),
-    };
+export class PowerPortService extends PortService<
+  PowerPortRecord,
+  DcimPowerPort,
+  CreatePowerPortInput,
+  UpdatePowerPortInput
+> {
+  constructor(connectedEndpoints: ConnectedEndpointService, tagAssignments: TagAssignmentRepository) {
+    super(connectedEndpoints, POWER_PORT_TABLE.terminationType, PowerPortRecord, PowerPortPresenter.toResponse, {
+      repository: tagAssignments,
+      objectType: POWER_PORT_TABLE.tagObjectType,
+    });
   }
 
-  async findById(id: string): Promise<DcimPowerPort> {
-    const record = await PowerPortRecord.findByIdOrThrow(id);
-    return PowerPortPresenter.toResponse(record);
+  override async list(query: PaginationQuery) {
+    const page = await super.list(query);
+    return { ...page, data: await this.withFeedSides(page.data) };
   }
 
-  async create(deviceId: string, input: CreatePowerPortInput): Promise<DcimPowerPort> {
-    const record = await PowerPortRecord.createForDevice(deviceId, input);
-    return PowerPortPresenter.toResponse(record);
+  override async create(deviceId: string, input: CreatePowerPortInput): Promise<DcimPowerPort> {
+    const [port] = await this.withFeedSides([await super.create(deviceId, input)]);
+    return port;
   }
 
-  async update(id: string, input: UpdatePowerPortInput): Promise<DcimPowerPort> {
-    const record = await PowerPortRecord.updateById(id, input);
-    return PowerPortPresenter.toResponse(record);
+  override async findById(id: string): Promise<DcimPowerPort> {
+    const [port] = await this.withFeedSides([await super.findById(id)]);
+    return port;
   }
 
-  async delete(id: string) {
-    await PowerPortRecord.deleteById(id);
+  override async update(id: string, input: UpdatePowerPortInput): Promise<DcimPowerPort> {
+    const [port] = await this.withFeedSides([await super.update(id, input)]);
+    return port;
+  }
+
+  /** A port whose own label names no feed takes the feed of the outlet its cable lands on. */
+  private async withFeedSides(ports: DcimPowerPort[]): Promise<DcimPowerPort[]> {
+    const feedSides = await PowerPortRecord.feedSides(ports.map((port) => port.id));
+    return ports.map((port) => ({ ...port, feedSide: feedSides.get(port.id) ?? null }));
   }
 }

@@ -1,10 +1,27 @@
-import { type BootCode, type BootFinding, bootCodeSpec } from './boot-codes';
+import { BOOT_CODE, type BootCode, type BootFinding, bootCodeSpec } from './boot-codes';
 
-export const PXE_OUTCOMES = ['offered', 'refused-allowlist', 'no-subnet'] as const;
+export const PXE_OUTCOMES = [
+  'offered',
+  'refused-allowlist',
+  'no-subnet',
+  'leased',
+  'leased-no-boot',
+  'no-address',
+  'nak',
+] as const;
 export type PxeOutcome = (typeof PXE_OUTCOMES)[number];
 
+// what the hub reports for a bridge outcome this build does not know; the bridge never writes it
+export const UNRECOGNIZED_PXE_OUTCOME = 'unrecognized';
+export const TRAIL_PXE_OUTCOMES = [...PXE_OUTCOMES, UNRECOGNIZED_PXE_OUTCOME] as const;
+export type TrailPxeOutcome = (typeof TRAIL_PXE_OUTCOMES)[number];
+
+export function isPxeOutcome(value: string): value is PxeOutcome {
+  return PXE_OUTCOMES.some((outcome) => outcome === value);
+}
+
 export interface BootTrailInput {
-  pxe: { outcome: PxeOutcome; atMs: number } | null;
+  pxe: { outcome: TrailPxeOutcome; atMs: number } | null;
   chainReached: boolean | null;
   chainAtMs: number | null;
   readError: string | null;
@@ -18,14 +35,20 @@ export interface TrailFindingOptions {
 }
 
 export const TRAIL_BOOT_CODES = {
-  unevaluated: 'PXE-107',
-  noSubnet: 'PXE-102',
-  refused: 'PXE-110',
-  silent: 'PXE-111',
+  unevaluated: BOOT_CODE.unevaluated,
+  noSubnet: BOOT_CODE.noDhcpSubnet,
+  refused: BOOT_CODE.refused,
+  silent: BOOT_CODE.silent,
 } as const satisfies Record<string, BootCode>;
 
 /** Codes scoped to one hub prefix; the web app links these to the prefix DHCP settings page. */
-export const PREFIX_FINDING_CODES: readonly BootCode[] = ['PXE-102', 'PXE-103', 'PXE-104', 'PXE-112', 'PXE-04'];
+export const PREFIX_FINDING_CODES: readonly BootCode[] = [
+  BOOT_CODE.noDhcpSubnet,
+  BOOT_CODE.noBootFile,
+  BOOT_CODE.allowlistExcludes,
+  BOOT_CODE.authoritativeBesideDhcp,
+  BOOT_CODE.proxyWithoutAuthority,
+];
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -33,9 +56,12 @@ function finding(code: BootCode, message: string): BootFinding {
   return { code, severity: bootCodeSpec(code).severity, message };
 }
 
-// keyed off the outcome union, so a new bridge decision is a compile error rather than a silent pass
-const DECIDED: Record<PxeOutcome, ((subject: string, at: string) => BootFinding) | null> = {
+// keyed off the outcome union, so a new bridge decision is a compile error rather than a silent pass;
+// the lease-time codes stay out of TRAIL_BOOT_CODES, which the lab spreads under a pinned key set
+const DECIDED: Record<TrailPxeOutcome, ((subject: string, at: string) => BootFinding) | null> = {
   offered: null,
+  leased: null,
+  unrecognized: null,
   'refused-allowlist': (subject, at) =>
     finding(
       TRAIL_BOOT_CODES.refused,
@@ -46,6 +72,14 @@ const DECIDED: Record<PxeOutcome, ((subject: string, at: string) => BootFinding)
       TRAIL_BOOT_CODES.noSubnet,
       `The bridge had no DHCP subnet to answer the PXE request from ${subject} at ${at}.`,
     ),
+  'leased-no-boot': (subject, at) =>
+    finding(
+      BOOT_CODE.noBootFile,
+      `The bridge leased an address to ${subject} at ${at} but its prefix offers no boot file.`,
+    ),
+  'no-address': (subject, at) =>
+    finding(BOOT_CODE.poolExhausted, `The bridge had no free address for the PXE request from ${subject} at ${at}.`),
+  nak: (subject, at) => finding(BOOT_CODE.nak, `The bridge refused the address ${subject} asked for at ${at}.`),
 };
 
 export function trailFindings(trail: BootTrailInput, subject: string, options: TrailFindingOptions): BootFinding[] {

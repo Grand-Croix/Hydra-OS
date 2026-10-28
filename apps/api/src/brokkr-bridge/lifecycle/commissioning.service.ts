@@ -11,7 +11,6 @@ import { PrismaClient } from 'src/prisma/prisma.client';
 import { z } from 'zod';
 import { bmcSecretDispatchFields, DeviceContextService, extractBmcIp } from '../device-context.service';
 import { BridgeQueueService } from '../queue/bridge-queue.service';
-import type { StorageLayoutData } from '../types/discovery-processors.types';
 import { LifecyclePreparationService } from './lifecycle-preparation.service';
 import { BridgeProvisionService } from './provision.service';
 
@@ -96,11 +95,7 @@ export class BridgeCommissioningService {
     return { success: true, plan_id: jobId };
   }
 
-  async enqueueQualifyProvision(
-    deviceId: string,
-    jobId: string,
-    storageLayoutsFromDiscovery?: StorageLayoutData | null,
-  ) {
+  async enqueueQualifyProvision(deviceId: string, jobId: string) {
     this.logger.log(`Enqueuing qualify provision for device ${deviceId}`, jobId);
 
     const operatingSystemSlug = this.configService.get<string>('QUALIFY_OS_SLUG') ?? DEFAULT_QUALIFY_BASE_LAYER_SLUG;
@@ -119,10 +114,7 @@ export class BridgeCommissioningService {
       throw new BadRequestException(`Device ${deviceId} not found`);
     }
 
-    const layoutsForParsing = storageLayoutsFromDiscovery
-      ? (storageLayoutsFromDiscovery as unknown as Record<string, unknown>)
-      : toJsonRecord(device.server?.storageLayouts ?? null);
-    const diskLayouts = this.buildTestDiskLayouts(layoutsForParsing);
+    const diskLayouts = this.buildTestDiskLayouts(toJsonRecord(device.server?.storageLayouts ?? null));
 
     if (diskLayouts.length === 0) {
       throw new BadRequestException(`Device ${deviceId} has no storage layouts that qualify for provision`);

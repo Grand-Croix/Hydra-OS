@@ -7,7 +7,16 @@ import { getErrorMessage } from '../common/error-utils';
 import { URL } from 'node:url';
 
 import { Injectable } from '@nestjs/common';
-import { intToIpv4, ipInCidr, ipv4ToInt, isRecord, isRoutableUnicastIpv4, networkBase } from '@repo/utils';
+import {
+  intToIpv4,
+  ipInCidr,
+  ipv4ToInt,
+  isNetworkAddress,
+  isRecord,
+  isRoutableUnicastIpv4,
+  networkBase,
+  parseCidr,
+} from '@repo/utils';
 
 import { getLogger } from '../logger/logger.service';
 
@@ -584,7 +593,7 @@ function prefixFromNetmask(netmask: string): number | null {
 export function serializeInterfaces(interfaces: NetworkInterface[]): string {
   const items = interfaces.map(
     (i) =>
-      `{"name": ${JSON.stringify(i.name)}, "ip": ${JSON.stringify(i.ip)}, "netmask": ${JSON.stringify(i.netmask)}, "prefix": ${i.prefix}, "network": ${JSON.stringify(i.network)}, "is_primary": ${i.isPrimary}, "interface_type": ${JSON.stringify(i.interfaceType)}}`,
+      `{"name": ${JSON.stringify(i.name)}, "ip": ${JSON.stringify(i.ip)}, "network": ${JSON.stringify(i.network)}, "is_primary": ${i.isPrimary}, "interface_type": ${JSON.stringify(i.interfaceType)}}`,
   );
   return `[${items.join(', ')}]`;
 }
@@ -598,22 +607,24 @@ export function deserializeInterfaces(data: string): NetworkInterface[] {
     }
     const name = entry.name;
     const ip = entry.ip;
-    const netmask = entry.netmask;
-    const prefix = entry.prefix;
     const network = entry.network;
     const isPrimary = entry.is_primary;
     const interfaceType = entry.interface_type;
     if (
       typeof name !== 'string' ||
       typeof ip !== 'string' ||
-      typeof netmask !== 'string' ||
-      typeof prefix !== 'number' ||
       typeof network !== 'string' ||
       typeof isPrimary !== 'boolean' ||
       typeof interfaceType !== 'string'
     ) {
       throw new Error('interface cache entry has invalid fields');
     }
+    const cidr = parseCidr(network);
+    if (cidr === null || !isNetworkAddress(network)) {
+      throw new Error('interface cache entry has invalid fields');
+    }
+    const prefix = cidr.prefix;
+    const netmask = intToIpv4(prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0);
     return { name, ip, netmask, prefix, network, isPrimary, interfaceType };
   });
 }

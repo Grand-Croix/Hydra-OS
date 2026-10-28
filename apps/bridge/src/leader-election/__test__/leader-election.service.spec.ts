@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
+import {
+  resetDhcpStandbyHealthGetterForTests,
+  setDhcpStandbyHealthGetter,
+} from '../../composition/dhcp-standby-health-holder';
 import { ContextLogger } from '../../logger/logger.service';
 import { resetActiveBridgePluginsForTests, setActiveBridgePlugins } from '../../plugin-host/active-plugins-holder';
 import {
@@ -824,5 +828,58 @@ describe('LeaderElectionService — active plugin reporting', () => {
     const hset = calls[1];
     if (hset.op !== 'hset') throw new Error('unexpected');
     expect(hset.mapping.active_plugins_json).toBe('[]');
+  });
+});
+
+describe('LeaderElectionService — dhcp standby health in the presence hash', () => {
+  afterEach(() => {
+    resetDhcpStandbyHealthGetterForTests();
+  });
+
+  it('publishes the projected standby health as one json field', async () => {
+    setDhcpStandbyHealthGetter(() => ({
+      isLeader: false,
+      hydrated: false,
+      answering: false,
+      pxePortBound: true,
+      claimFailureCount: 2,
+      lastClaimError: 'redis  timeout\n  at 10.0.0.9:6379',
+      hydrateStalledSince: 1_730_000_000_000,
+      primaryInterface: null,
+    }));
+    const { cache, calls } = scriptedCache([
+      { op: 'setNx', returns: false },
+      { op: 'get', returns: 'other-instance' },
+      { op: 'hset', returns: 1 },
+    ]);
+    const service = makeService(cache);
+
+    await service.heartbeat();
+
+    const hset = calls[2];
+    if (hset.op !== 'hset') throw new Error('unexpected');
+    expect(JSON.parse(hset.mapping.dhcp_standby_health)).toEqual({
+      is_leader: false,
+      hydrated: false,
+      answering: false,
+      pxe_port_bound: true,
+      claim_failure_count: 2,
+      last_claim_error: 'redis timeout at 10.0.0.9:6379',
+      hydrate_stalled_since: 1_730_000_000_000,
+    });
+  });
+
+  it('publishes null when dhcp is not running on this bridge', async () => {
+    const { cache, calls } = scriptedCache([
+      { op: 'setNx', returns: true },
+      { op: 'hset', returns: 1 },
+    ]);
+    const service = makeService(cache);
+
+    await service.heartbeat();
+
+    const hset = calls[1];
+    if (hset.op !== 'hset') throw new Error('unexpected');
+    expect(hset.mapping.dhcp_standby_health).toBe('null');
   });
 });

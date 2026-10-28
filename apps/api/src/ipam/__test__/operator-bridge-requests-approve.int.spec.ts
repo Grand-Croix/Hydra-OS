@@ -1,6 +1,7 @@
 import { PluginMigrator } from '@hydrahost/plugin-runtime';
 import { ConflictException } from '@nestjs/common';
 import { createPrismaClient, type PrismaClient as DatabasePrismaClient } from '@repo/database';
+import { TagAssignmentRepository } from '@repo/tags';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -158,6 +159,7 @@ function buildBridgeRequestsService(prisma: DatabasePrismaClient): BridgeRequest
       clearPrefixDnsOverride: vi.fn().mockResolvedValue(undefined),
     } as never,
     logger as never,
+    {} as never,
   );
   const ipAddressService = new IpAddressService(
     new IpAddressRepository(nestPrisma, contextService),
@@ -168,11 +170,13 @@ function buildBridgeRequestsService(prisma: DatabasePrismaClient): BridgeRequest
       { deleteLive: vi.fn().mockResolvedValue(undefined) },
       new LoggerService(contextService),
     ),
+    new LoggerService(contextService),
   );
   const ipRangeService = new IpRangeService(
     new IpRangeRepository(nestPrisma, contextService),
     contextService,
     dhcpPublisher as never,
+    new TagAssignmentRepository(nestPrisma),
   );
   const hostIpam = new HostPluginIpamProvisioning(
     contextService,

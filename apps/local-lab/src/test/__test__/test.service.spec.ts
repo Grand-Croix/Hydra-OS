@@ -76,32 +76,31 @@ function writeLog(runId: string): void {
 }
 
 function eventCount(runId: string): number {
-  return getDb().prepare<[string], { c: number }>(`SELECT COUNT(*) AS c FROM run_events WHERE run_id = ?`).get(runId)!.c;
+  return getDb().prepare<[string], { c: number }>(`SELECT COUNT(*) AS c FROM run_events WHERE run_id = ?`).get(runId)!
+    .c;
 }
 
 function makeDeps() {
   const createdRuns: RunState[] = [];
   const runner = {
     list: vi.fn((): RunState[] => []),
-    create: vi.fn(
-      (opts: { section: RunSection; opId: string; label: string; nodeIndex?: number | null }): RunState => {
-        const run: RunState = {
-          runId: `created-${createdRuns.length}`,
-          section: opts.section,
-          opId: opts.opId,
-          label: opts.label,
-          status: 'running',
-          startedAt: 1,
-          exitCode: null,
-          log$: new Subject<string>(),
-          lines: [],
-          bytes: 0,
-          nodeIndex: opts.nodeIndex ?? null,
-        };
-        createdRuns.push(run);
-        return run;
-      },
-    ),
+    create: vi.fn((opts: { section: RunSection; opId: string; label: string; nodeIndex?: number | null }): RunState => {
+      const run: RunState = {
+        runId: `created-${createdRuns.length}`,
+        section: opts.section,
+        opId: opts.opId,
+        label: opts.label,
+        status: 'running',
+        startedAt: 1,
+        exitCode: null,
+        log$: new Subject<string>(),
+        lines: [],
+        bytes: 0,
+        nodeIndex: opts.nodeIndex ?? null,
+      };
+      createdRuns.push(run);
+      return run;
+    }),
     emit: vi.fn(),
     spawn: vi.fn((_run: RunState, _cmd: string, _args: string[]): Promise<number> => Promise.resolve(0)),
     spawnPty: vi.fn(
@@ -123,7 +122,10 @@ function makeDeps() {
     planes: vi.fn(() => ({ vm: true, baremetal: false })),
   };
   const fleet = {
-    nodeNames: vi.fn(() => ['cpu-1', 'cpu-2']),
+    nodeSeeds: vi.fn(() => [
+      { name: 'cpu-1', seed: 'server' },
+      { name: 'cpu-2', seed: 'server' },
+    ]),
     baremetalView: vi.fn(() => ({
       nodes: [{ name: 'metal-1', pxe_mac: '9c:6b:00:8d:e8:b4', bmc_ip: '192.168.1.50', zone: null }],
     })),
@@ -385,7 +387,7 @@ describe('TestService vm-plane gating', () => {
   it("resolves 'Auto' to the only bare-metal machine when the vm plane is off", () => {
     const { svc, runner, overlay, fleet } = makeService();
     overlay.planes.mockReturnValue({ vm: false, baremetal: true });
-    fleet.nodeNames.mockReturnValue([]);
+    fleet.nodeSeeds.mockReturnValue([]);
 
     svc.start('lifecycle-quick');
 
@@ -400,7 +402,7 @@ describe('TestService vm-plane gating', () => {
   it("rejects 'Auto' when the vm plane is off and more than one machine is saved", () => {
     const { svc, overlay, fleet } = makeService();
     overlay.planes.mockReturnValue({ vm: false, baremetal: true });
-    fleet.nodeNames.mockReturnValue([]);
+    fleet.nodeSeeds.mockReturnValue([]);
     fleet.baremetalView.mockReturnValue({
       nodes: [
         { name: 'metal-1', pxe_mac: '9c:6b:00:8d:e8:b4', bmc_ip: '192.168.1.50', zone: null },
@@ -752,6 +754,54 @@ describe('TestService.diskLayoutsNative', () => {
       message: expect.stringContaining('storageLayouts did not match the expected shape'),
     });
     expect(failure).toMatchObject({ message: expect.stringContaining('configs') });
+  });
+});
+
+describe('TestService dormant node', () => {
+  const DORMANT_SEEDS = [
+    { name: 'cpu-1', seed: 'server' },
+    { name: 'cpu-2', seed: 'server' },
+    { name: 'disc-1', seed: 'none' },
+  ];
+
+  it('rejects disk layouts for a dormant node with 400 without reading the hub db', async () => {
+    const { svc, fleet, pg } = makeService();
+    fleet.nodeSeeds.mockReturnValue(DORMANT_SEEDS);
+
+    const failure = await svc.diskLayoutsNative(2).catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(BadRequestException);
+    expect(failure).toMatchObject({ message: expect.stringContaining("node 'disc-1' (index 2) is dormant") });
+    expect(pg.getStorageLayouts).not.toHaveBeenCalled();
+  });
+
+  it('rejects the layer catalog for a dormant node with 400 without calling the hub', async () => {
+    const { svc, fleet } = makeService();
+    fleet.nodeSeeds.mockReturnValue(DORMANT_SEEDS);
+
+    const failure = await svc.layerCatalogNative(2).catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(BadRequestException);
+    expect(failure).toMatchObject({ message: expect.stringContaining("node 'disc-1' (index 2) is dormant") });
+    expect(hubApiFetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a test pinned to a dormant node with 400 before minting a run', () => {
+    const { svc, fleet, runner } = makeService();
+    fleet.nodeSeeds.mockReturnValue(DORMANT_SEEDS);
+
+    expect(() => svc.start('lifecycle-quick', 2)).toThrow(BadRequestException);
+    expect(runner.create).not.toHaveBeenCalled();
+  });
+
+  it('still resolves the seeded node before the dormant one by its own index', async () => {
+    const { svc, fleet, pg } = makeService();
+    fleet.nodeSeeds.mockReturnValue(DORMANT_SEEDS);
+    pg.getStorageLayouts.mockResolvedValue({ configs: [] });
+
+    const layouts = await svc.diskLayoutsNative(1);
+
+    expect(layouts).toMatchObject({ node: 'cpu-2', deviceId: simDeviceUuid(1) });
   });
 });
 

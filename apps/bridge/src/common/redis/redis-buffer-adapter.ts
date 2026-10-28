@@ -21,6 +21,7 @@ export interface BufferAwareRedisDriver {
   set(key: string, value: string | Buffer, exSeconds: number): Promise<unknown>;
   get(key: string): Promise<string | Buffer | null>;
   del(key: string): Promise<unknown>;
+  scan(pattern: string): Promise<string[]>;
   hgetall(key: string): Promise<Record<string, string>>;
   pipeline(): BufferAwareDriverPipeline;
   subscribePubSub(): ResultPubSub;
@@ -44,6 +45,10 @@ export class RedisBufferAdapter implements ResultPublisherRedis {
     return this.driver.del(key);
   }
 
+  async scan(pattern: string): Promise<string[]> {
+    return this.driver.scan(pattern);
+  }
+
   async hgetall(key: string): Promise<Record<string, string>> {
     return this.driver.hgetall(key);
   }
@@ -59,46 +64,6 @@ export class RedisBufferAdapter implements ResultPublisherRedis {
   async close(): Promise<void> {
     await this.driver.close();
   }
-}
-
-const NOT_WIRED_MESSAGE =
-  'app-root composition stub: BufferAwareRedisDriver not yet bound — production code reached a buffer-Redis op before a real driver was wired';
-
-function notWiredBufferDriver(): BufferAwareRedisDriver {
-  const fail = (): never => {
-    throw new Error(NOT_WIRED_MESSAGE);
-  };
-  return {
-    set: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-    get: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-    del: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-    hgetall: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-    pipeline: () => {
-      const pipe: BufferAwareDriverPipeline = {
-        set: () => pipe,
-        publish: () => pipe,
-        hset: () => pipe,
-        expire: () => pipe,
-        rpush: () => pipe,
-        exec: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-      };
-      return pipe;
-    },
-    subscribePubSub: () => ({
-      subscribe: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-      unsubscribe: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-      close: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-      getMessage: () => Promise.reject(new Error(NOT_WIRED_MESSAGE)),
-    }),
-    // resolves rather than rejects: a shutdown hook closing a driver that was never wired has
-    // nothing to release, and a rejection there would mask the real teardown error.
-    close: () => Promise.resolve(),
-    [Symbol.for('notWired-eager')]: fail,
-  } as BufferAwareRedisDriver;
-}
-
-export function buildNotWiredBufferRedisAdapter(): RedisBufferAdapter {
-  return new RedisBufferAdapter(notWiredBufferDriver());
 }
 
 export function buildBufferRedisAdapter(): RedisBufferAdapter {

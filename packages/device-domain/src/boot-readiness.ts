@@ -7,11 +7,24 @@ import type {
   PrefixBootReadinessFinding,
   PrefixBootReadinessQuery,
   PrefixDhcpConfig,
+  ZoneBootReadiness,
+  ZoneBridgeDhcpHealth,
 } from '@repo/api-client';
-import { BOOT_CODES, type BootCode, bootCodeSpec, canonicalMac, TRAIL_BOOT_CODES, trailFindings } from '@repo/utils';
-import type { BootIdentity, BootPrefixSelection } from './prefix-boot-queries';
+import type { IpamRole } from '@repo/database';
+import {
+  BOOT_CODE,
+  BOOT_CODES,
+  BOOT_STEP_BUDGET_MS,
+  type BootCode,
+  bootCodeSpec,
+  canonicalMac,
+  TRAIL_BOOT_CODES,
+  trailFindings,
+} from '@repo/utils';
+import type { BootIdentity, BootPrefixSelection, PrefixGateway } from './prefix-boot-queries';
 
-export const BOOT_GRACE_MS = 3 * 60_000;
+// silence counts as a finding only after the bridge itself would have given up waiting for the offer
+export const BOOT_GRACE_MS = BOOT_STEP_BUDGET_MS.wait_for_dhcp_offer;
 
 interface BootCheckSubject {
   dhcpMode: DhcpMode | null;
@@ -24,35 +37,57 @@ interface BootCheckSubject {
   identity: BootIdentity | null;
 }
 
-interface BootCheck {
+type PrefixCheckSubject = Pick<BootCheckSubject, 'dhcpMode' | 'ipxeBuildTarget'>;
+
+// a prefix-scope check reads the prefix alone, so the zone preflight can run it with no machine in hand
+interface PrefixBootCheck {
+  scope: 'prefix';
+  fails: (prefix: PrefixCheckSubject) => boolean;
+  message: (prefix: PrefixCheckSubject) => string;
+}
+
+interface MachineBootCheck {
+  scope: 'machine';
   fails: (subject: BootCheckSubject) => boolean;
   message: (subject: BootCheckSubject) => string;
 }
 
+type BootCheck = PrefixBootCheck | MachineBootCheck;
+
 // Keyed by registry code and typed against it, so a code the bridge does not register is a compile
 // error; the severity is read from the @repo/utils registry, never restated here.
-type HubBootCode = Extract<BootCode, 'PXE-102' | 'PXE-103' | 'PXE-104' | 'PXE-106'>;
+type HubBootCode = Extract<
+  BootCode,
+  | typeof BOOT_CODE.noDhcpSubnet
+  | typeof BOOT_CODE.noBootFile
+  | typeof BOOT_CODE.allowlistExcludes
+  | typeof BOOT_CODE.identityMismatch
+>;
 
 export const HUB_BOOT_CHECKS = {
-  'PXE-102': {
+  [BOOT_CODE.noDhcpSubnet]: {
+    scope: 'prefix',
     // OFF joins an unset mode: both build no subnet, so both leave the machine with no offer.
-    fails: (subject: BootCheckSubject) => subject.dhcpMode === null || subject.dhcpMode === 'OFF',
+    fails: (prefix: PrefixCheckSubject) => prefix.dhcpMode === null || prefix.dhcpMode === 'OFF',
     message: () => 'This prefix serves no DHCP. Set a DHCP mode on the prefix DHCP settings in the hub.',
   },
-  'PXE-103': {
+  [BOOT_CODE.noBootFile]: {
+    scope: 'prefix',
     // The column is NOT NULL with a default, so only an out-of-band write leaves a prefix with no target.
-    fails: (subject: BootCheckSubject) => subject.ipxeBuildTarget === null,
+    fails: (prefix: PrefixCheckSubject) => prefix.ipxeBuildTarget === null,
     message: () =>
       'This prefix offers no boot file. Select an iPXE build target on the prefix DHCP settings in the hub.',
   },
-  'PXE-104': {
+  [BOOT_CODE.allowlistExcludes]: {
+    scope: 'machine',
     // The allowlist is read only in PROXY mode; any other mode would name a field the bridge never consults.
     fails: (subject: BootCheckSubject) =>
       subject.dhcpMode === 'PROXY' && !subject.dhcpProxyAllowedMacs.includes(subject.mac),
     message: (subject: BootCheckSubject) =>
       `The proxy allowlist on this prefix, operator entries plus reserved addresses, does not contain ${subject.mac}. Add the MAC to the prefix DHCP settings in the hub.`,
   },
-  'PXE-106': {
+  [BOOT_CODE.identityMismatch]: {
+    scope: 'machine',
     // Two unknowns are not a split identity — no hub device claims either, a different problem entirely.
     fails: (subject: BootCheckSubject) =>
       subject.identity !== null && subject.identity.pxeDeviceId !== subject.identity.bmcDeviceId,
@@ -77,6 +112,10 @@ function isHubBootCode(code: string): code is HubBootCode {
 
 const HUB_BOOT_CODES: readonly HubBootCode[] = Object.keys(HUB_BOOT_CHECKS).filter(isHubBootCode);
 
+function hubFinding(code: HubBootCode, message: string): PrefixBootReadinessFinding {
+  return { code, severity: BOOT_CODES[code].severity, message };
+}
+
 export function prefixBootFindings(
   config: PrefixDhcpConfig,
   identity: BootIdentity | null,
@@ -93,11 +132,45 @@ export function prefixBootFindings(
   // the response schema promises findings ordered by code, so sort rather than trust the list order
   return HUB_BOOT_CODES.filter((code) => HUB_BOOT_CHECKS[code].fails(subject))
     .sort()
-    .map((code) => ({
-      code,
-      severity: BOOT_CODES[code].severity,
-      message: HUB_BOOT_CHECKS[code].message(subject),
-    }));
+    .map((code) => hubFinding(code, HUB_BOOT_CHECKS[code].message(subject)));
+}
+
+/** The prefix-scope checks alone, for a zone read that has no machine to check against. */
+export function zonePrefixFindings(config: PrefixCheckSubject): PrefixBootReadinessFinding[] {
+  return HUB_BOOT_CODES.flatMap((code) => {
+    const check: BootCheck = HUB_BOOT_CHECKS[code];
+    return check.scope === 'prefix' && check.fails(config) ? [hubFinding(code, check.message(config))] : [];
+  }).sort((a, b) => a.code.localeCompare(b.code));
+}
+
+/** What the hub learns from rendering the netplan the bridge would: its default route and whether its addresses reach a NIC. */
+export interface GatewayDryRun {
+  // the pure planner found no static default route, so the rendered netplan asks DHCP for one
+  wouldFallBackToDhcp: boolean;
+  // flat-family interfaces whose addresses the rendered ethernets block leaves out for want of a MAC
+  misattributedInterfaces: readonly string[];
+  // every addressed flat-family interface lacks a MAC, so the fallback above comes from the rows, not the gateway
+  addressesReachNoNic: boolean;
+  prefixDhcpMode: DhcpMode | null;
+  // null when the bridge health could not be read or the bridges predate the DHCP health report
+  zoneServesDhcp: boolean | null;
+}
+
+// NULL and OFF both build no subnet; a zone whose online bridges answer nothing serves none either way
+export function hasNoDhcpService(dhcpMode: DhcpMode | null, zoneServesDhcp: boolean | null): boolean {
+  return dhcpMode === null || dhcpMode === 'OFF' || zoneServesDhcp === false;
+}
+
+// dry-run findings read the rendered netplan, not the prefix or machine subject HUB_BOOT_CHECKS evaluates
+
+function fallbackFinding(message: string, prefixId: string): BootReadinessFinding {
+  return {
+    code: BOOT_CODE.liveOsNoNetwork,
+    severity: bootCodeSpec(BOOT_CODE.liveOsNoNetwork).severity,
+    message,
+    source: 'hub-prefix',
+    prefixId,
+  };
 }
 
 export interface DeviceBootReadinessInput {
@@ -108,6 +181,8 @@ export interface DeviceBootReadinessInput {
   selected: BootPrefixSelection | null;
   // null when the prefix checks did not run: no prefix was selected or the device has no data MAC
   prefixFindings: PrefixBootReadinessFinding[] | null;
+  // absent or null when the netplan dry-run did not run, which the response reports rather than passes
+  gateway?: GatewayDryRun | null;
 }
 
 const byCode = (a: BootReadinessFinding, b: BootReadinessFinding): number => a.code.localeCompare(b.code);
@@ -119,6 +194,7 @@ export function deviceBootReadiness({
   trail,
   selected,
   prefixFindings,
+  gateway = null,
 }: DeviceBootReadinessInput): DeviceBootReadiness {
   const findings: BootReadinessFinding[] = [];
 
@@ -133,6 +209,31 @@ export function deviceBootReadiness({
       source: 'hub-prefix',
       prefixId: null,
     });
+  }
+
+  if (gateway !== null && gateway.misattributedInterfaces.length > 0) {
+    findings.push({
+      code: BOOT_CODE.addressNotOnNic,
+      severity: bootCodeSpec(BOOT_CODE.addressNotOnNic).severity,
+      message: `${subject} holds addresses on interfaces without a MAC (${gateway.misattributedInterfaces.join(', ')}), which the rendered netplan leaves out.`,
+      source: 'hub-prefix',
+      prefixId: null,
+    });
+  }
+  // a fallback caused by the rows alone is ONB-01's, so PXE-117's gateway blame would mislead there
+  if (
+    gateway !== null &&
+    selected !== null &&
+    gateway.wouldFallBackToDhcp &&
+    !gateway.addressesReachNoNic &&
+    hasNoDhcpService(gateway.prefixDhcpMode, gateway.zoneServesDhcp)
+  ) {
+    findings.push(
+      fallbackFinding(
+        `The live netplan for ${subject} falls back to DHCP because its prefix gives it no default route, and the prefix serves no DHCP.`,
+        selected.id,
+      ),
+    );
   }
 
   const since = trail.bootExpected.since;
@@ -156,7 +257,125 @@ export function deviceBootReadiness({
       hubPrefix: prefixFindings !== null && selected !== null,
       bootTrail: trail.trail.readError === null,
       bootedWithoutDhcp: trail.trail.chainAtMs !== null && trail.trail.pxe === null,
+      gateway: gateway !== null,
     },
     trail: trail.trail,
+  };
+}
+
+export interface ZoneBootPrefixInput {
+  id: string;
+  cidr: string;
+  role: IpamRole | null;
+  config: PrefixDhcpConfig;
+  gateway: PrefixGateway | null;
+}
+
+export interface ZoneBootReadinessInput {
+  zoneId: string;
+  // null when the bridge presence could not be read
+  bridges: ZoneBridgeDhcpHealth[] | null;
+  prefixes: ZoneBootPrefixInput[];
+  checkedAt: string;
+}
+
+/** true when an online bridge reports it answers DHCP, false when none does, null when no online bridge can say. */
+export function zoneServesDhcp(bridges: ZoneBridgeDhcpHealth[] | null): boolean | null {
+  if (bridges === null) return null;
+  const online = bridges.filter((b) => b.online);
+  if (online.some((b) => b.dhcp?.answering === true)) return true;
+  return online.some((b) => b.dhcp === null) ? null : false;
+}
+
+function bridgeFindings(bridges: ZoneBridgeDhcpHealth[] | null): BootReadinessFinding[] {
+  const finding = (code: BootCode, message: string): BootReadinessFinding => ({
+    code,
+    severity: bootCodeSpec(code).severity,
+    message,
+    source: 'bridge-health',
+    prefixId: null,
+  });
+  if (bridges === null) {
+    return [
+      finding(
+        TRAIL_BOOT_CODES.unevaluated,
+        'Bridge presence for this zone could not be read, so whether a bridge answers DHCP is unknown.',
+      ),
+    ];
+  }
+  const online = bridges.filter((b) => b.online);
+  if (online.length === 0) {
+    return [
+      finding(
+        BOOT_CODE.bridgeNotAnswering,
+        `No bridge of this zone is online (${bridges.length} registered), so nothing answers DHCP.`,
+      ),
+    ];
+  }
+  const serves = zoneServesDhcp(bridges);
+  if (serves === true) return [];
+  if (serves === null) {
+    const unknown = online.filter((b) => b.dhcp === null).length;
+    return [
+      finding(
+        TRAIL_BOOT_CODES.unevaluated,
+        `${unknown} of ${online.length} online bridges predate the DHCP health report, so whether the zone answers DHCP is unknown.`,
+      ),
+    ];
+  }
+  const leader = online.find((b) => b.isLeader)?.instanceId ?? 'none';
+  return [
+    finding(
+      BOOT_CODE.bridgeNotAnswering,
+      `None of the ${online.length} online bridges is answering DHCP; leader: ${leader}.`,
+    ),
+  ];
+}
+
+export function zoneBootReadiness({ zoneId, bridges, prefixes, checkedAt }: ZoneBootReadinessInput): ZoneBootReadiness {
+  const serves = zoneServesDhcp(bridges);
+  const findings: BootReadinessFinding[] = bridgeFindings(bridges);
+
+  const primary = prefixes.filter((p) => p.role === 'PRIMARY');
+  if (primary.length === 0) {
+    findings.push({
+      code: TRAIL_BOOT_CODES.unevaluated,
+      severity: bootCodeSpec(TRAIL_BOOT_CODES.unevaluated).severity,
+      message: 'The zone has no PRIMARY prefix, so the gateway check has nothing to evaluate.',
+      source: 'hub-prefix',
+      prefixId: null,
+    });
+  }
+
+  for (const prefix of prefixes) {
+    for (const f of zonePrefixFindings(prefix.config)) {
+      findings.push({ ...f, source: 'hub-prefix', prefixId: prefix.id });
+    }
+    // served DHCP does not excuse this: the DHCP atom takes its router from the same live gateway row
+    if (prefix.role === 'PRIMARY' && prefix.gateway === null) {
+      findings.push(
+        fallbackFinding(
+          `Prefix ${prefix.cidr} has no live gateway; every commissioned device on it will fall back to DHCP`,
+          prefix.id,
+        ),
+      );
+    }
+  }
+
+  const evaluated = { bridgeHealth: bridges !== null, gateway: primary.length > 0, checkedAt };
+  return {
+    zoneId,
+    ready: evaluated.bridgeHealth && evaluated.gateway && findings.every((f) => f.severity !== 'error'),
+    zoneServesDhcp: serves,
+    bridges: bridges ?? [],
+    prefixes: prefixes.map((p) => ({
+      prefixId: p.id,
+      cidr: p.cidr,
+      role: p.role,
+      dhcpMode: p.config.dhcpMode,
+      gatewayAddress: p.gateway?.address ?? null,
+    })),
+    findings: findings.sort(byCode),
+    evaluated,
   };
 }

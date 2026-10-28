@@ -1,103 +1,50 @@
-import type { IpRange } from '@repo/api-client';
-
-import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
-import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
-import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
-import { Badge } from '@repo/ui/components/badge';
-import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { Card, CardContent } from '@repo/ui/components/card';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { createFileRoute } from '@tanstack/react-router';
+import { Plus } from 'lucide-react';
+import { entityIcon } from '~/components/entity-chip';
+import { IpRangeTable } from '~/components/ip-ranges/ip-range-table';
 
-import { getIpamStatusBadgeVariant } from '@repo/utils';
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
-import { tsr } from '~/lib/api';
-
-const columns: ServerColumnDef<IpRange>[] = [
-  {
-    id: 'range',
-    header: 'Range',
-    size: 280,
-    cell: ({ row }) => (
-      <span className="font-mono text-sm">
-        {row.original.start} - {row.original.end}
-      </span>
-    ),
-  },
-  {
-    id: 'status',
-    accessorKey: 'status',
-    header: 'Status',
-    size: 120,
-    cell: ({ row }) => <Badge variant={getIpamStatusBadgeVariant(row.original.status)}>{row.original.status}</Badge>,
-  },
-  {
-    id: 'purpose',
-    accessorKey: 'purpose',
-    header: 'Purpose',
-    cell: ({ row }) => (
-      <span className="text-sm">{row.original.purpose || <span className="text-muted-foreground">--</span>}</span>
-    ),
-  },
-  {
-    id: 'createdAt',
-    header: 'Created',
-    sortField: 'createdAt',
-    breakpoint: 'desktop',
-    size: 110,
-    cell: ({ row }) => (
-      <span className="text-muted-foreground text-sm">{new Date(row.original.createdAt).toLocaleDateString()}</span>
-    ),
-  },
-];
+const IpRangeIcon = entityIcon('ipRange');
 
 export const Route = createFileRoute('/_app/ipam/ip-ranges/')({
-  staticData: { breadcrumb: 'IP Ranges' },
   component: IpRangesPage,
 });
 
 function IpRangesPage() {
   useDocumentTitle('IP Ranges');
-  const navigate = useNavigate();
-  const table = useServerTable<IpRange>({ name: 'ip-ranges', columns });
 
-  const ipRangesQuery = tsr.listIpRanges.useQuery({
-    queryKey: ['ip-ranges'],
-    queryData: { query: {} },
-  });
-
-  const rows = ipRangesQuery.data?.status === 200 ? ipRangesQuery.data.body : [];
+  const createButton = (
+    <ButtonLink to="/ipam/ip-ranges/create">
+      <Plus className="mr-2 h-4 w-4" />
+      Create IP Range
+    </ButtonLink>
+  );
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>IP Ranges</CardTitle>
-              <CardDescription>Manage IP address ranges.</CardDescription>
-            </div>
-            <Button asChild>
-              <Link to="/ipam/ip-ranges/create">Create IP Range</Link>
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <ServerDataTable
-            table={table}
-            data={rows}
-            isPending={ipRangesQuery.isPending}
-            searchPlaceholder="Search IP ranges..."
-            searchLabel="Search IP ranges"
-            emptyMessage="No IP ranges found"
-            onRowClick={(row) => {
-              void navigate({
-                to: '/ipam/ip-ranges/$ipRangeId',
-                params: { ipRangeId: row.id },
-              });
-            }}
-          />
-        </CardContent>
-      </Card>
+      <PageHeader
+        title="IP Ranges"
+        description="Contiguous address pools carved out of a prefix, such as DHCP pools and reserved blocks."
+        actions={createButton}
+      />
+      <IpRangeTable
+        name="ip-ranges"
+        blankSlate={
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center py-12">
+              <IpRangeIcon className="text-text-muted mb-4 h-12 w-12" />
+              <h3 className="mb-2 text-lg font-semibold">No IP ranges yet</h3>
+              <p className="text-text-muted mb-6 max-w-sm text-center text-sm">
+                Carve a range out of a prefix to reserve a DHCP pool or an allocation block.
+              </p>
+              {createButton}
+            </CardContent>
+          </Card>
+        }
+      />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
@@ -32,7 +32,6 @@ function FormMarginInput<T extends FieldValues>({
             field.onChange(decimal);
             onValueChange?.(decimal);
           }}
-          name={field.name}
           label={label}
           description={description}
           disabled={disabled}
@@ -47,7 +46,6 @@ function FormMarginInput<T extends FieldValues>({
 function MarginInputInner({
   value,
   onChange,
-  name,
   label,
   description,
   disabled,
@@ -56,13 +54,13 @@ function MarginInputInner({
 }: {
   value: number;
   onChange: (decimal: number) => void;
-  name: string;
   label: string;
   description?: string;
   disabled?: boolean;
   invalid: boolean;
   error?: { message?: string };
 }) {
+  const id = useId();
   const [displayValue, setDisplayValue] = useState<string>(() => {
     const pct = (value || 0) * 100;
     return pct === 0 ? '0' : Number(pct.toFixed(2)).toString();
@@ -93,10 +91,10 @@ function MarginInputInner({
 
   return (
     <Field data-invalid={invalid}>
-      <FieldLabel htmlFor={name}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="relative">
         <Input
-          id={name}
+          id={id}
           value={displayValue}
           onChange={handleChange}
           disabled={disabled}

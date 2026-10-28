@@ -1,33 +1,58 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { RackFace, RackRole, RackStatus } from '@repo/database';
-import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
+import type {
+  DcimRackListQuery,
+  DeviceRoleSummary,
+  RackElevation,
+  RackSummary,
+  UnrackedDeviceCount,
+} from '@repo/api-client';
+import { RackFace, RackStatus, TagObjectType } from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
+import { rackableDevices, rackElevation, unrackedDeviceCounts, type RackGeometry } from '@repo/device-domain';
+import { deleteObjectTagAssignments, taggedWhereClause } from '@repo/tags';
+import { conflictOnUniqueViolation } from 'src/common/errors/unique-violation';
+import { NameSummaryRowSchema, nameSummarySelect, rackSummary } from 'src/common/summary-select';
 import { z } from 'zod';
+import { RackRoleRecord } from '../rack-role/rack-role.record';
 import { rackPaginationConfig } from './rack.pagination';
 
 const MAX_RACK_UNITS = 1000;
+// The name pre-check can still lose a race, so the write maps both zone unique indexes to one 409.
+const RACK_TAKEN = 'Rack name and facility ID must be unique per zone';
 
 export const RackPersistenceSchema = z.object({
   id: z.string(),
   name: z.string(),
+  facilityId: z.string().nullable(),
   status: z.string(),
-  role: z.string().nullable(),
+  roleId: z.string().nullable(),
+  role: NameSummaryRowSchema.nullable(),
   heightU: z.number(),
   startingUnit: z.number(),
   description: z.string().nullable(),
   serial: z.string().nullable(),
   assetTag: z.string().nullable(),
   zoneId: z.string(),
+  zone: NameSummaryRowSchema.extend({ region: NameSummaryRowSchema.nullable() }),
   organizationId: z.string().nullable(),
+  organization: NameSummaryRowSchema.nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
 
+const rackInclude = {
+  zone: { select: { ...nameSummarySelect, region: { select: nameSummarySelect } } },
+  role: { select: nameSummarySelect },
+  organization: { select: nameSummarySelect },
+} as const;
+
 export interface CreateRackInput {
   name: string;
+  facilityId?: string | null;
   status?: RackStatus;
-  role?: RackRole | null;
+  roleId?: string | null;
   heightU?: number;
   startingUnit?: number;
   description?: string | null;
@@ -38,20 +63,14 @@ export interface CreateRackInput {
 
 export interface UpdateRackInput {
   name?: string;
+  facilityId?: string | null;
   status?: RackStatus;
-  role?: RackRole | null;
+  roleId?: string | null;
   heightU?: number;
   startingUnit?: number;
   description?: string | null;
   serial?: string | null;
   assetTag?: string | null;
-}
-
-export interface RackElevationUnit {
-  unit: number;
-  face: RackFace;
-  occupied: boolean;
-  device: { id: string; name: string; heightU: number; position: number } | null;
 }
 
 export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack', {
@@ -63,15 +82,20 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
     return this.findMany({
       where: { zoneId },
       orderBy: { name: 'asc' },
+      include: rackInclude,
     });
   }
 
-  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<RackRecord>> {
+  static async listPaginated(query: DcimRackListQuery): Promise<PaginatedResult<RackRecord>> {
     this.requireAction('read');
     const result = await paginateQuery<z.infer<typeof RackPersistenceSchema>>(
       this._delegate(),
       query,
       rackPaginationConfig,
+      {
+        where: await taggedWhereClause(ActiveRecordRegistry.client, TagObjectType.RACK, query.tagId),
+        include: rackInclude,
+      },
     );
     return {
       ...result,
@@ -81,7 +105,7 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
 
   static async findByIdOrThrow(id: string): Promise<RackRecord> {
     this.requireAction('read');
-    const record = await this.findOne({ where: { id } });
+    const record = await this.findOne({ where: { id }, include: rackInclude });
     if (!record) {
       throw new NotFoundException('Rack not found');
     }
@@ -95,28 +119,36 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
       throw new BadRequestException('No active organization in request context');
     }
     await assertParentZoneReachable(input.zoneId, ctx.organizationId);
-
-    await this.ensureNameUnique(input.zoneId, input.name);
+    await Promise.all([
+      this.ensureNameUnique(input.zoneId, input.name),
+      input.roleId && RackRoleRecord.findByIdOrThrow(input.roleId),
+    ]);
     const heightU = input.heightU ?? 42;
     const startingUnit = input.startingUnit ?? 1;
     this.validateHeightU(heightU);
     this.validateStartingUnit(startingUnit);
 
     const delegate = this._unscopedDelegate();
-    const created = await delegate.create({
-      data: {
-        name: input.name,
-        status: input.status ?? RackStatus.ACTIVE,
-        role: input.role ?? undefined,
-        heightU,
-        startingUnit,
-        description: input.description ?? undefined,
-        serial: input.serial ?? undefined,
-        assetTag: input.assetTag ?? undefined,
-        zoneId: input.zoneId,
-        organizationId: ctx.organizationId,
-      },
-    });
+    const created = await conflictOnUniqueViolation(
+      () =>
+        delegate.create({
+          data: {
+            name: input.name,
+            facilityId: input.facilityId ?? undefined,
+            status: input.status ?? RackStatus.ACTIVE,
+            roleId: input.roleId ?? undefined,
+            heightU,
+            startingUnit,
+            description: input.description ?? undefined,
+            serial: input.serial ?? undefined,
+            assetTag: input.assetTag ?? undefined,
+            zoneId: input.zoneId,
+            organizationId: ctx.organizationId,
+          },
+          include: rackInclude,
+        }),
+      RACK_TAKEN,
+    );
 
     return new this(created, 'persisted');
   }
@@ -125,9 +157,10 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
     this.requireAction('update');
     const existing = await this.findByIdOrThrow(id);
 
-    if (input.name !== undefined) {
-      await this.ensureNameUnique(existing.data.zoneId, input.name, id);
-    }
+    await Promise.all([
+      input.name !== undefined && this.ensureNameUnique(existing.data.zoneId, input.name, id),
+      input.roleId && RackRoleRecord.findByIdOrThrow(input.roleId),
+    ]);
 
     const effectiveHeightU = input.heightU !== undefined ? input.heightU : existing.data.heightU;
     const effectiveStartingUnit = input.startingUnit !== undefined ? input.startingUnit : existing.data.startingUnit;
@@ -144,64 +177,68 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
 
     // Pin WHERE to the record's known org: TOCTOU defense against concurrent admin reassignment.
     const delegate = this._unscopedDelegate();
-    const updated = await delegate.update({
-      where: { id, organizationId: existing.data.organizationId },
-      data: safeUpdates,
-    });
+    const updated = await conflictOnUniqueViolation(
+      () =>
+        delegate.update({
+          where: { id, organizationId: existing.data.organizationId },
+          data: safeUpdates,
+          include: rackInclude,
+        }),
+      RACK_TAKEN,
+    );
     return new this(updated, 'persisted');
   }
 
   static async deleteById(id: string): Promise<void> {
     this.requireAction('delete');
     const existing = await this.findByIdOrThrow(id);
-    // Same TOCTOU defense-in-depth as updateById.
-    const delegate = this._unscopedDelegate();
-    await delegate.delete({ where: { id, organizationId: existing.data.organizationId } });
+    await ActiveRecordRegistry.client.$transaction(async (tx) => {
+      await deleteObjectTagAssignments(tx, TagObjectType.RACK, id);
+      // The record scope pins WHERE to its org: same TOCTOU defense-in-depth as updateById.
+      await existing.delete({ tx });
+    });
   }
 
-  static async getElevation(rackId: string, face?: RackFace | string): Promise<RackElevationUnit[]> {
+  static async getElevation(rackId: string, face?: RackFace): Promise<RackElevation> {
     const rack = await this.findByIdOrThrow(rackId);
+    return rackElevation(ActiveRecordRegistry.client, rack.geometry, face);
+  }
 
-    const client = ActiveRecordRegistry.client;
-    const assignments = (await client.deviceRackAssignment.findMany({
-      where: {
-        rackId,
-        ...(face ? { face: face as RackFace } : {}),
-      },
-      include: { device: { select: { id: true, name: true } } },
-    })) as Array<{
-      face: RackFace;
-      heightU: number;
-      position: unknown;
-      device: { id: string; name: string };
-    }>;
+  get geometry(): RackGeometry {
+    return { id: this.data.id, heightU: this.data.heightU, startingUnit: this.data.startingUnit };
+  }
 
-    const units: RackElevationUnit[] = [];
-    const faces: RackFace[] = face ? [face as RackFace] : [RackFace.FRONT, RackFace.REAR];
+  /** Supplied devices count as the caller's, matching how the device lists scope them. */
+  static async unrackedInZone(zoneId: string): Promise<UnrackedDeviceCount[]> {
+    this.requireAction('read');
+    const organizationId = ActiveRecordRegistry.context?.organizationId;
+    return unrackedDeviceCounts(ActiveRecordRegistry.client, zoneId, { supplierId: organizationId });
+  }
 
-    for (const f of faces) {
-      for (let u = rack.data.startingUnit; u < rack.data.startingUnit + rack.data.heightU; u++) {
-        const assignment = assignments.find(
-          (a) => a.face === f && Number(a.position) <= u && Number(a.position) + a.heightU - 1 >= u,
-        );
+  static async rackableDevices(rackId: string, search?: string): Promise<DeviceRoleSummary[]> {
+    const rack = await this.findByIdOrThrow(rackId);
+    const organizationId = ActiveRecordRegistry.context?.organizationId;
+    return rackableDevices(ActiveRecordRegistry.client, rack.data.zoneId, search, { supplierId: organizationId });
+  }
 
-        units.push({
-          unit: u,
-          face: f,
-          occupied: !!assignment,
-          device: assignment
-            ? {
-                id: assignment.device.id,
-                name: assignment.device.name,
-                heightU: assignment.heightU,
-                position: Number(assignment.position),
-              }
-            : null,
-        });
-      }
-    }
-
-    return units;
+  /** Neighbouring racks in the zone; the `natural` collation on `name` makes `lt`/`gt` walk 9 before 10. */
+  async siblings(): Promise<{ prev: RackSummary | null; next: RackSummary | null }> {
+    const { zoneId, name, zone } = this.data;
+    const neighbour = async (where: object, direction: 'asc' | 'desc') => {
+      const row = NameSummaryRowSchema.nullable().parse(
+        await RackRecord._delegate().findFirst({
+          where: { zoneId, ...where },
+          orderBy: { name: direction },
+          select: nameSummarySelect,
+        }),
+      );
+      return row && rackSummary({ ...row, zone });
+    };
+    const [prev, next] = await Promise.all([
+      neighbour({ name: { lt: name } }, 'desc'),
+      neighbour({ name: { gt: name } }, 'asc'),
+    ]);
+    return { prev, next };
   }
 
   static validateHeightU(heightU: number) {
@@ -235,12 +272,13 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
   static async ensureHeightSufficient(rackId: string, newHeightU: number, startingUnit: number) {
     const client = ActiveRecordRegistry.client;
     const maxUnit = startingUnit + newHeightU - 1;
-    const assignments = (await client.deviceRackAssignment.findMany({
+    const assignments = await client.deviceRackAssignment.findMany({
       where: { rackId },
       select: { position: true, heightU: true },
-    })) as Array<{ position: unknown; heightU: number }>;
+    });
 
     for (const assignment of assignments) {
+      if (assignment.position === null) continue;
       const topUnit = Number(assignment.position) + assignment.heightU - 1;
       if (topUnit > maxUnit) {
         throw new BadRequestException(

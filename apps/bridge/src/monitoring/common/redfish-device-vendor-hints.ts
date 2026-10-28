@@ -13,12 +13,122 @@ const APP_CLASS_NAME = 'redfish-vendor-hints';
 
 const KNOWN_BASELINE_CHASSIS_IDS: readonly string[] = ['1', 'System.Embedded.1', 'Self', 'chassis'];
 
+// GPU (not host-CPU) Processor member ids: Dell "Video.Slot.21-1", NVIDIA/AMI "GPU_SXM_1", Cisco
+// "GPU_1". Host CPUs ("CPU.Socket.N"/"Proc N") are excluded — their ProcessorMetrics lack GPU telemetry.
+const GPU_PROCESSOR_ID_RE = /^(?:Video\b|GPU[_\-0-9])/i;
+// Host CPU member ids: CPU0, CPU1, DevType1_CPU0, CPU.Socket.1, cpu0, bare 1/2 (hpe/lenovo/supermicro).
+// Applied only after the GPU filter rejects a member, so an accelerator named GPU_1 never reaches it.
+const CPU_PROCESSOR_ID_RE = /^\d+$|cpu|^proc/i;
+
+// Guards against pathological counts on composable/multi-node firmware.
+const MAX_SYSTEMS_WALKED = 8;
+const MAX_GPU_CHASSIS_WALKED = 16;
+const MAX_STORAGE_CONTROLLERS = 8;
+// Each member becomes one GET per scrape cycle, so this bounds BMC load on hosts that
+// enumerate many (largely virtual) interfaces.
+const MAX_MEMBERS_COLLECTED = 24;
+
+function extractOdataPaths(body: Record<string, unknown>, key: string): string[] {
+  const entries = body[key];
+  if (!Array.isArray(entries)) return [];
+  const paths: string[] = [];
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    const odataId = entry['@odata.id'];
+    if (typeof odataId !== 'string') continue;
+    const trimmed = odataId.replace(/\/+$/, '');
+    if (trimmed !== '') paths.push(trimmed);
+  }
+  return paths;
+}
+
+// Drives are listed on the storage controller as a `Drives` array, not a sub-collection.
+function extractDriveMemberPaths(controller: Record<string, unknown>): string[] {
+  return extractOdataPaths(controller, 'Drives');
+}
+
+function extractMemberPaths(collection: Record<string, unknown>): string[] {
+  return extractOdataPaths(collection, 'Members');
+}
+
+// GPU processor paths a chassis claims via Links.Processors. On HGX firmware this is the only route
+// to the GPU processors — their baseboard system is unlisted in /Systems.
+function extractLinkedProcessorPaths(chassis: Record<string, unknown>): string[] {
+  const links = chassis.Links;
+  if (!isRecord(links)) return [];
+  const entries = links.Processors;
+  if (!Array.isArray(entries)) return [];
+  const paths: string[] = [];
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    const odataId = entry['@odata.id'];
+    if (typeof odataId !== 'string') continue;
+    const trimmed = odataId.replace(/\/+$/, '');
+    if (trimmed !== '' && GPU_PROCESSOR_ID_RE.test(trimmed.split('/').pop() ?? '')) paths.push(trimmed);
+  }
+  return paths;
+}
+
 const CISCO_GPU_CHASSIS_RE = /^GPU_(\d+)$/;
 const HGX_GPU_PLAIN_RE = /^HGX_GPU_\d+$/;
 const HGX_GPU_SXM_RE = /^HGX_GPU_SXM_\d+$/;
 
+// Accelerator/baseboard-subcomponent chassis, never the host: AMI's MI300X HMC lists only OAM_0..7,
+// UBB, RETIMER_*, EROT and *_FPGA; HGX exposes an HGX_Baseboard_N GPU baseboard with no NICs/storage.
+const ACCELERATOR_CHASSIS_RE =
+  /^(?:OAM|UBB|HGX|GPU|RETIMER|NVSWITCH|NVLINK|EROT|PCIESWITCH)(?:[_-]?\d+)?$|^HGX[_-]Baseboard(?:[_-]?\d+)?$|FPGA$/i;
+
 const LENOVO_GPU_RE = /\/Processors\/GPU\d+\/?$/;
 const SUPERMICRO_GPU_RE = /\/PCIeDevices\/GPU\d+\/?$/;
+
+// A GPU processor's PCIe slot ordinal, from its Links.PCIeDevice path (".../slot_17" -> 17), and the
+// Lenovo per-slot thermal sensor whose Name is "PCIe {ordinal} Temp" (not "OverTemp"/"Margin").
+const LENOVO_PCIE_SLOT_RE = /slot[_-]?(\d+)$/i;
+const LENOVO_PCIE_TEMP_NAME_RE = /^PCIe (\d+) Temp$/i;
+
+function gpuMemberOrdinal(path: string): number {
+  const segment = path.replace(/\/+$/, '').split('/').pop() ?? '';
+  const match = /\d+/.exec(segment);
+  return match === null ? Number.MAX_SAFE_INTEGER : Number.parseInt(match[0], 10);
+}
+
+function extractPcieSlotOrdinal(processor: Record<string, unknown>): number | null {
+  const links = processor['Links'];
+  if (!isRecord(links)) return null;
+  const device = links['PCIeDevice'];
+  if (!isRecord(device)) return null;
+  const odataId = device['@odata.id'];
+  if (typeof odataId !== 'string') return null;
+  const match = LENOVO_PCIE_SLOT_RE.exec(odataId.replace(/\/+$/, ''));
+  return match === null ? null : Number.parseInt(match[1], 10);
+}
+
+// Maps each PCIe slot ordinal to its temperature sensor path. Sensor ids are opaque ("90L0"), so the
+// collection is fetched $expand'd to read Name; firmware that rejects $expand yields no Name and no map.
+function mapPcieTempSensorsBySlot(collection: Record<string, unknown>): Map<number, string> {
+  const bySlot = new Map<number, string>();
+  const members = collection['Members'];
+  if (!Array.isArray(members)) return bySlot;
+  for (const member of members) {
+    if (!isRecord(member)) continue;
+    if (member['ReadingType'] !== 'Temperature') continue;
+    const name = member['Name'];
+    if (typeof name !== 'string') continue;
+    const match = LENOVO_PCIE_TEMP_NAME_RE.exec(name);
+    if (match === null) continue;
+    const odataId = member['@odata.id'];
+    if (typeof odataId !== 'string') continue;
+    const trimmed = odataId.replace(/\/+$/, '');
+    if (trimmed !== '') bySlot.set(Number.parseInt(match[1], 10), trimmed);
+  }
+  return bySlot;
+}
+
+// A Systems-collection member that is the host, not an accelerator baseboard (AMI's MI300X "UBB"):
+// its sub-collection GETs hang on the slow GPU-baseboard link and overload the BMC into root timeouts.
+function isHostSystemPath(path: string): boolean {
+  return !ACCELERATOR_CHASSIS_RE.test(path.replace(/\/+$/, '').split('/').pop() ?? '');
+}
 
 export interface RedfishProbeClient {
   authRejected: boolean;
@@ -104,7 +214,18 @@ export function pickBaselineChassisId(memberIds: readonly string[]): string {
       return known;
     }
   }
+  // No conventional host chassis (AMI's MI300X HMC exposes none); the sole non-accelerator member is
+  // the host baseboard — BMC_0 on that firmware — where thermal/power live. Guess '1' only if unclear.
+  const hostLike = memberIds.filter((c) => !ACCELERATOR_CHASSIS_RE.test(c));
+  if (hostLike.length === 1) return hostLike[0];
   return '1';
+}
+
+// Chassis members on an accelerator-host (AMI MI300X HMC) that are neither the host baseline nor a
+// known accelerator/baseboard — an unrecognised chassis that may carry telemetry we skip.
+export function unrecognizedChassisMembers(memberIds: readonly string[], baselineChassisId: string): string[] {
+  if (KNOWN_BASELINE_CHASSIS_IDS.includes(baselineChassisId)) return [];
+  return memberIds.filter((c) => c !== baselineChassisId && !ACCELERATOR_CHASSIS_RE.test(c));
 }
 
 export class RedfishDeviceVendorHints {
@@ -142,6 +263,13 @@ export class RedfishDeviceVendorHints {
     const chassisMemberIds = extractChassisMemberIds(chassis ?? {});
 
     const baselineChassisId = pickBaselineChassisId(chassisMemberIds);
+    const unrecognized = unrecognizedChassisMembers(chassisMemberIds, baselineChassisId);
+    if (unrecognized.length > 0) {
+      logWarning(
+        `vendor-hints: ${bmcIp} exposes unrecognised chassis member(s) [${unrecognized.join(', ')}] beyond the known host/accelerator set — may carry ungathered telemetry`,
+        { appClassName: APP_CLASS_NAME, jobId: deviceId },
+      );
+    }
     const hgxChassisIds = pickHgxChassisIds(chassisMemberIds);
     const ciscoGpuCount = chassisMemberIds.reduce((acc, c) => acc + (CISCO_GPU_CHASSIS_RE.test(c) ? 1 : 0), 0);
 
@@ -193,6 +321,38 @@ export class RedfishDeviceVendorHints {
       }
     }
 
+    // Both HGX naming styles, not just the Sensors-preferred one: the SXM form is the
+    // stub for sensors but still carries the Links.Processors association.
+    const gpuChassisMemberIds = chassisMemberIds.filter(
+      (c) => HGX_GPU_PLAIN_RE.test(c) || HGX_GPU_SXM_RE.test(c) || CISCO_GPU_CHASSIS_RE.test(c),
+    );
+    const { gpuProcessorPaths, cpuProcessorPaths } = await this.probeGpuProcessorPaths(
+      bmcIp,
+      username,
+      password,
+      deviceId,
+      gpuChassisMemberIds,
+    );
+    const { drivePaths, nicPaths } = await this.probeStorageAndNicPaths(
+      bmcIp,
+      username,
+      password,
+      deviceId,
+      baselineChassisId,
+    );
+
+    const gpuTempSensorPaths =
+      gpuLayout === GpuLayout.LENOVO_XCC
+        ? await this.probeLenovoGpuTempSensorPaths(
+            bmcIp,
+            username,
+            password,
+            deviceId,
+            baselineChassisId,
+            gpuProcessorPaths,
+          )
+        : [];
+
     return {
       baselineChassisId,
       baselineUrlTrailingSlash,
@@ -200,7 +360,95 @@ export class RedfishDeviceVendorHints {
       gpuCount,
       gpuSlots,
       gpuChassisIds,
+      gpuProcessorPaths,
+      gpuTempSensorPaths,
+      cpuProcessorPaths,
+      drivePaths,
+      nicPaths,
     };
+  }
+
+  // Drive and NIC member paths: Systems -> Storage -> each controller's Drives, and
+  // Systems -> EthernetInterfaces.
+  private async probeStorageAndNicPaths(
+    bmcIp: string,
+    username: string,
+    password: string,
+    deviceId: string,
+    baselineChassisId: string,
+  ): Promise<{ drivePaths: readonly string[]; nicPaths: readonly string[] }> {
+    const drives = new Set<string>();
+    const nics = new Set<string>();
+    const get = (path: string) => this.probe.get(bmcIp, path, { username, password, jobId: deviceId });
+
+    const systems = await get('/redfish/v1/Systems');
+    for (const systemPath of extractMemberPaths(systems ?? {})
+      .filter(isHostSystemPath)
+      .slice(0, MAX_SYSTEMS_WALKED)) {
+      const nicCollection = await get(`${systemPath}/EthernetInterfaces`);
+      for (const p of extractMemberPaths(nicCollection ?? {}).slice(0, MAX_MEMBERS_COLLECTED)) nics.add(p);
+
+      const storage = await get(`${systemPath}/Storage`);
+      for (const controllerPath of extractMemberPaths(storage ?? {}).slice(0, MAX_STORAGE_CONTROLLERS)) {
+        const body = await get(controllerPath);
+        if (!body) continue;
+        for (const p of extractDriveMemberPaths(body).slice(0, MAX_MEMBERS_COLLECTED)) drives.add(p);
+      }
+    }
+
+    // Cisco (and any firmware without Systems/EthernetInterfaces) carries NICs as NetworkPorts under
+    // the chassis NetworkAdapters instead; only walked when the standard path found nothing.
+    if (nics.size === 0) {
+      const adapters = await get(`/redfish/v1/Chassis/${baselineChassisId}/NetworkAdapters`);
+      for (const adapterPath of extractMemberPaths(adapters ?? {}).slice(0, MAX_MEMBERS_COLLECTED)) {
+        const ports = await get(`${adapterPath}/NetworkPorts`);
+        for (const p of extractMemberPaths(ports ?? {}).slice(0, MAX_MEMBERS_COLLECTED)) nics.add(p);
+      }
+    }
+    return { drivePaths: [...drives].sort(), nicPaths: [...nics].sort() };
+  }
+
+  // Two firmware topologies, each blind to the other's GPUs: Dell lists GPUs in the host's
+  // Systems→Processors; HGX GPUs hang off an unlisted baseboard, reached via each GPU chassis's Links.Processors.
+  private async probeGpuProcessorPaths(
+    bmcIp: string,
+    username: string,
+    password: string,
+    deviceId: string,
+    gpuChassisMemberIds: readonly string[],
+  ): Promise<{ gpuProcessorPaths: readonly string[]; cpuProcessorPaths: readonly string[] }> {
+    const paths = new Set<string>();
+    const cpuPaths = new Set<string>();
+
+    for (const chassisId of gpuChassisMemberIds.slice(0, MAX_GPU_CHASSIS_WALKED)) {
+      const chassis = await this.probe.get(bmcIp, `/redfish/v1/Chassis/${chassisId}`, {
+        username,
+        password,
+        jobId: deviceId,
+      });
+      if (chassis) {
+        for (const path of extractLinkedProcessorPaths(chassis)) paths.add(path);
+      }
+    }
+
+    const systems = await this.probe.get(bmcIp, '/redfish/v1/Systems', { username, password, jobId: deviceId });
+    for (const systemPath of extractMemberPaths(systems ?? {})
+      .filter(isHostSystemPath)
+      .slice(0, MAX_SYSTEMS_WALKED)) {
+      const processors = await this.probe.get(bmcIp, `${systemPath}/Processors`, {
+        username,
+        password,
+        jobId: deviceId,
+      });
+      if (!processors) continue;
+      for (const path of extractMemberPaths(processors)) {
+        const memberId = path.split('/').pop() ?? '';
+        if (GPU_PROCESSOR_ID_RE.test(memberId)) paths.add(path);
+        else if (CPU_PROCESSOR_ID_RE.test(memberId)) cpuPaths.add(path);
+      }
+    }
+
+    return { gpuProcessorPaths: [...paths].sort(), cpuProcessorPaths: [...cpuPaths].sort() };
   }
 
   private async probeDellGpuCount(
@@ -241,14 +489,42 @@ export class RedfishDeviceVendorHints {
       }
       if (Array.isArray(odata) && odata.length === 0) continue;
       if (isRecord(odata) && Object.keys(odata).length === 0) continue;
-      if (typeof odata !== 'string') {
-        throw new TypeError(`Expected string for @odata.id, got ${typeof odata}`);
-      }
+      if (typeof odata !== 'string') continue;
       if (LENOVO_GPU_RE.test(odata)) {
         n += 1;
       }
     }
     return n;
+  }
+
+  // XCC exposes no GPU-die temperature and no ProcessorMetrics; each GPU's only thermal is its PCIe-slot
+  // sensor. Returned aligned to GPU-number order (element i is GPU i+1), '' where unresolved.
+  private async probeLenovoGpuTempSensorPaths(
+    bmcIp: string,
+    username: string,
+    password: string,
+    deviceId: string,
+    baselineChassisId: string,
+    gpuProcessorPaths: readonly string[],
+  ): Promise<string[]> {
+    const orderedGpus = [...gpuProcessorPaths].sort((a, b) => gpuMemberOrdinal(a) - gpuMemberOrdinal(b));
+    if (orderedGpus.length === 0) return [];
+
+    const slotByGpu: (number | null)[] = [];
+    for (const path of orderedGpus) {
+      const processor = await this.probe.get(bmcIp, path, { username, password, jobId: deviceId });
+      slotByGpu.push(processor === null ? null : extractPcieSlotOrdinal(processor));
+    }
+    if (slotByGpu.every((slot) => slot === null)) return [];
+
+    const sensors = await this.probe.get(
+      bmcIp,
+      `/redfish/v1/Chassis/${baselineChassisId}/Sensors?$expand=.($levels=1)`,
+      { username, password, jobId: deviceId },
+    );
+    const sensorBySlot = mapPcieTempSensorsBySlot(sensors ?? {});
+
+    return slotByGpu.map((slot) => (slot === null ? '' : (sensorBySlot.get(slot) ?? '')));
   }
 
   private async probeSupermicroSlots(
@@ -274,9 +550,7 @@ export class RedfishDeviceVendorHints {
       }
       if (Array.isArray(odata) && odata.length === 0) continue;
       if (isRecord(odata) && Object.keys(odata).length === 0) continue;
-      if (typeof odata !== 'string') {
-        throw new TypeError(`Expected string for @odata.id, got ${typeof odata}`);
-      }
+      if (typeof odata !== 'string') continue;
       if (SUPERMICRO_GPU_RE.test(odata)) {
         gpuPaths.push(odata);
       }
@@ -286,11 +560,7 @@ export class RedfishDeviceVendorHints {
       const dev = await this.probe.get(bmcIp, path, { username, password, jobId: deviceId });
       if (!dev) continue;
       const oemRaw: unknown = 'Oem' in dev ? dev['Oem'] : {};
-      if (!isRecord(oemRaw)) {
-        throw new TypeError(
-          `Cannot read property 'Supermicro' of non-object Oem (got ${oemRaw === null ? 'null' : typeof oemRaw})`,
-        );
-      }
+      if (!isRecord(oemRaw)) continue;
       const supermicroRaw: unknown = 'Supermicro' in oemRaw ? oemRaw['Supermicro'] : {};
       let supermicroObj: Record<string, unknown>;
       if (
@@ -308,7 +578,7 @@ export class RedfishDeviceVendorHints {
       } else if (isRecord(supermicroRaw)) {
         supermicroObj = supermicroRaw;
       } else {
-        throw new TypeError(`Cannot read property 'GPUSlot' of non-object Supermicro (got ${typeof supermicroRaw})`);
+        continue;
       }
       const slot = supermicroObj['GPUSlot'];
       if (typeof slot === 'number' && Number.isInteger(slot)) {

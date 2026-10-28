@@ -26,12 +26,15 @@ export const OrganizationSchema = z.object({
 
 export type Organization = z.infer<typeof OrganizationSchema>;
 
+export const OrganizationNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Organization name is required')
+  .max(100, 'Organization name must be at most 100 characters')
+  .describe('Organization name, 1–100 characters once surrounding whitespace is trimmed');
+
 export const CreateOrganizationRequestSchema = z.object({
-  name: z
-    .string()
-    .min(1, 'Organization name is required')
-    .max(100, 'Organization name must be less than 100 characters')
-    .describe('Name for the new organization (1–100 characters)'),
+  name: OrganizationNameSchema.describe('Name for the new organization (1–100 characters, trimmed)'),
   type: TenantTypeSchema.describe('Tenant type for the new organization'),
 });
 
@@ -46,12 +49,7 @@ export const AllowedOrganizationTypesResponseSchema = z.object({
 export type AllowedOrganizationTypesResponse = z.infer<typeof AllowedOrganizationTypesResponseSchema>;
 
 export const UpdateOrganizationRequestSchema = z.object({
-  name: z
-    .string()
-    .min(1, 'Organization name is required')
-    .max(100, 'Organization name must be less than 100 characters')
-    .optional()
-    .describe('Updated organization name (1–100 characters)'),
+  name: OrganizationNameSchema.optional().describe('Updated organization name (1–100 characters, trimmed)'),
   logo: z.string().nullable().optional().describe('Updated URL to the organization logo image'),
   email: z
     .string()

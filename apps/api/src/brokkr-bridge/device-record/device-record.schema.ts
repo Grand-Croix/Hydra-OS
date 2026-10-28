@@ -1,3 +1,4 @@
+import { LIVE_OS_SLUGS, LIVE_OS_SOURCES } from '@repo/utils';
 import { z } from 'zod';
 
 export const DeviceRecordSchema = z
@@ -18,7 +19,9 @@ export const DeviceRecordSchema = z
     role: z
       .string()
       .nullable()
-      .describe('Canonical hyphenated device-role boot slug (e.g. discovered-hosts, brokkr-bridge).'),
+      .describe(
+        'Canonical hyphenated device-role boot slug (marketplace-hosts or brokkr-bridge; null mid-commissioning).',
+      ),
     installed_os: z
       .string()
       .nullable()
@@ -27,8 +30,14 @@ export const DeviceRecordSchema = z
       .string()
       .nullable()
       .describe(
-        'Transient boot override slug (brokkr-discovery during provision/deprovision, ubuntu-rescue-os for rescue mode); booted instead of installed_os when set.',
+        "Transient boot override slug (brokkr-discovery during provision/deprovision, the server's live OS layer for rescue mode); booted instead of installed_os when set.",
       ),
+    live_os: z
+      .enum(LIVE_OS_SLUGS)
+      .describe('Live OS layer the bridge boots for this device: brokkr-live (full image) or brokkr-live-light.'),
+    live_os_source: z
+      .enum(LIVE_OS_SOURCES)
+      .describe("Setting that chose live_os: server, commission, zone, platform, or 'default' when none is set."),
     platform_tags: z
       .array(z.string())
       .default([])

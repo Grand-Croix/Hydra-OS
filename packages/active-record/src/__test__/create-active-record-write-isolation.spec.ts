@@ -6,7 +6,6 @@ import { ActiveRecordRegistry } from '../active-record.registry';
 import { RecordNotFoundError } from '../active-record.types';
 import { createActiveRecord } from '../create-active-record';
 
-
 const mockDelegate = {
   create: vi.fn(),
   update: vi.fn(),

@@ -25,14 +25,8 @@ const REQUIRED_TEMPLATES: readonly string[] = [
   'initrd/brokkr-discovery/brokkr/opt/brokkr/bridge-api-version.njk',
   'initrd/brokkr-discovery/brokkr/opt/brokkr/lockscreen.env.njk',
   'initrd/brokkr-discovery/brokkr/root/.ssh/authorized_keys.njk',
-  'initrd/ubuntu-rescue-os/brokkr/etc/hostname.njk',
-  'initrd/ubuntu-rescue-os/brokkr/etc/hosts.njk',
-  'initrd/ubuntu-rescue-os/brokkr/etc/netplan/zz-brokkr.yaml.njk',
-  'initrd/ubuntu-rescue-os/brokkr/root/.ssh/authorized_keys.njk',
-  'initrd/ubuntu-rescue-os/brokkr/usr/local/bin/phone-home.njk',
   'docs/redoc.html.njk',
   'docs/swagger.html.njk',
-  'telegraf/owned-devices.conf.njk',
 ];
 
 afterEach(() => {
@@ -95,7 +89,6 @@ describe('renderer integration smoke — non-empty bytes from new asset path', (
     const discovery = await renderer.render_discovery({
       arch: 'amd64',
       platform: 'brokkr-discovery',
-      platform_type: 'standard',
       device_id: 'dev-test',
       serial_port: null,
       job_id: 'job-test',

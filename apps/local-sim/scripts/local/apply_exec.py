@@ -27,7 +27,6 @@ from local.network import (
     remove_lo_alias,
     write_bootptab,
 )
-from local.prefetch import prefetch_node_discovery_initrd
 from local.process_utils import virsh
 from local.schema import Fleet, Node
 
@@ -61,13 +60,16 @@ def _redefine_and_restart(fleet: Fleet, node: Node, idx: int, fields: set[str] |
     """Cold-cycle one node so XML resource changes take effect; restart BMC daemons on a creds change.
 
     A bmc-creds-only change (``fields <= {"bmc"}``) restarts just ipmi_sim/sushy and skips the
-    cold cycle — nothing in the rendered XML changed."""
+    cold cycle — nothing in the rendered XML changed. A ``seed: none`` node that was powered off
+    stays off: the hub, not the apply, decides when a discoverable node boots."""
     from local.fleet import _reclaim_stale_uuid
 
     hot_bmc_only = bool(fields) and fields <= {"bmc"}
+    was_running = False
     if not hot_bmc_only:
         s = get_settings()
-        if virsh("domstate", node.name, check=False, capture=True).stdout.strip() == "running":
+        was_running = virsh("domstate", node.name, check=False, capture=True).stdout.strip() == "running"
+        if was_running:
             log.info(f"power off {node.name} to apply change")
             virsh("destroy", node.name, check=False, capture=True)
         _reclaim_stale_uuid(node)
@@ -76,7 +78,7 @@ def _redefine_and_restart(fleet: Fleet, node: Node, idx: int, fields: set[str] |
         bmc = effective_bmc_ip(node, fleet.network.bmc_cidr, idx)
         start_ipmi_sim(node, bmc, effective_console_port(node, idx))
         start_sushy_emulator(node, bmc)
-    if not hot_bmc_only:
+    if not hot_bmc_only and (was_running or node.seeded_in_hub):
         virsh("start", node.name, capture=True)
 
 
@@ -150,7 +152,7 @@ def _refresh_data_network_if_needed(fleet: Fleet, plan: ApplyPlan) -> None:
 
 
 def _execute_item(fleet: Fleet, item: PlanItem) -> None:
-    from local.fleet import _build_node_ipxe, _node_device_ids, _setup_one_node
+    from local.fleet import _node_device_ids, _ops_for, _setup_one_node
 
     name = item.name
     # a removed node is gone from the desired fleet (no index there) — handle before the lookup.
@@ -166,14 +168,13 @@ def _execute_item(fleet: Fleet, item: PlanItem) -> None:
             _recreate_overlays(node, item.fields)
             _redefine_and_restart(fleet, node, idx, fields=set(item.fields))
         case NodeAction.ADD_NODE:
-            device_id = _node_device_ids(fleet).get(name)
-            if device_id is None:
+            device_id = _node_device_ids(fleet).get(name) if node.seeded_in_hub else None
+            if node.seeded_in_hub and device_id is None:
                 raise SystemExit(
                     f"add-node {name!r}: no seeded Hub Device row (BMC-IP join found nothing) — "
                     "check the sim seed or run `fleet init`"
                 )
-            prefetch_node_discovery_initrd(node, device_id, fleet.zone_port_ordinal(node.zone))
-            _build_node_ipxe(fleet, node)
+            _ops_for(fleet).init_node(fleet, name, node.zone, device_id, fleet.zone_port_ordinal(node.zone))
             _setup_one_node(fleet, node, idx)
         case NodeAction.HOT_NODE:
             _redefine_and_restart(fleet, node, idx, fields=set(item.fields))

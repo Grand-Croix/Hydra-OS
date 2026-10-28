@@ -1,3 +1,5 @@
+import type { HostConcurrencyLimits } from '@repo/monitoring-common';
+
 const STRICT_INT_PATTERN = /^\s*[+-]?\d+(?:_\d+)*\s*$/;
 
 function parseStrictInt(name: string, value: string): number {
@@ -42,6 +44,13 @@ export function buildMonitoringConfig(env: NodeJS.ProcessEnv = process.env): Mon
   return {
     monitoringLogsEnabled: envBool(env, 'MONITORING_LOGS_ENABLED', false),
     telegrafEnabled: envBool(env, 'TELEGRAF_ENABLED', false),
+  };
+}
+
+export function buildHostConcurrencyConfig(env: NodeJS.ProcessEnv = process.env): HostConcurrencyLimits {
+  return {
+    redfish: envInt(env, 'MONITORING_HOST_REDFISH_CONCURRENCY', 3),
+    ipmi: envInt(env, 'MONITORING_HOST_IPMI_CONCURRENCY', 1),
   };
 }
 
@@ -123,6 +132,26 @@ const SNMP_ALLOWED_PRIV_PROTOCOLS: ReadonlyArray<string> = Object.freeze(['DES',
 
 const SNMP_ALLOWED_SECURITY_LEVELS: ReadonlyArray<string> = Object.freeze(['noAuthNoPriv', 'authNoPriv', 'authPriv']);
 
+export interface TelegrafManagerPublisherConfig {
+  // Null disables the push (bridge-writer mode); otherwise the co-located manager's base URL.
+  managerUrl: string | null;
+  pushIntervalSeconds: number;
+  snapshotEveryTicks: number;
+  timeoutMs: number;
+}
+
+export function buildTelegrafManagerPublisherConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): TelegrafManagerPublisherConfig {
+  const raw = env.TELEGRAF_MANAGER_URL?.trim();
+  return {
+    managerUrl: raw ? raw.replace(/\/+$/, '') : null,
+    pushIntervalSeconds: envFloat(env, 'TELEGRAF_MANAGER_PUSH_INTERVAL', 10),
+    snapshotEveryTicks: envInt(env, 'TELEGRAF_MANAGER_SNAPSHOT_EVERY', 6),
+    timeoutMs: envInt(env, 'TELEGRAF_MANAGER_PUSH_TIMEOUT_MS', 5000),
+  };
+}
+
 export function buildSnmpMonitoringConfig(env: NodeJS.ProcessEnv = process.env): SnmpMonitoringConfig {
   return {
     commandTimeoutSeconds: envInt(env, 'SNMP_COMMAND_TIMEOUT', 10),
@@ -160,10 +189,4 @@ export function getSnmpMonitoringConfig(): SnmpMonitoringConfig {
     _snmpMonitoringConfig = buildSnmpMonitoringConfig();
   }
   return _snmpMonitoringConfig;
-}
-
-export function resetMonitoringConfigForTests(): void {
-  _monitoringConfig = null;
-  _ipmiMonitoringConfig = null;
-  _snmpMonitoringConfig = null;
 }

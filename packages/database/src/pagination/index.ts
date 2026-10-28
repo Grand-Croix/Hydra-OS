@@ -8,6 +8,7 @@ export {
   resolvePageSize,
   resolveSortTerms,
   type AdvancedFilterFieldConfig,
+  type FilterOperator,
   type ModelFieldPaths,
   type PaginatedResult,
   type PaginationConfig,

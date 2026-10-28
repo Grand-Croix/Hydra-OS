@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { IpAddress } from '@repo/api-client';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
@@ -15,6 +15,7 @@ const dhcpPublisher = {
   republishForReservation: vi.fn(),
 } as unknown as DhcpConfigPublisherService;
 const netplanLive = { forInterface: vi.fn() };
+const logger = { log: vi.fn() };
 
 async function buildService(repo: object, contextService: object): Promise<IpAddressService> {
   const module = await Test.createTestingModule({
@@ -24,6 +25,7 @@ async function buildService(repo: object, contextService: object): Promise<IpAdd
       { provide: ContextService, useValue: contextService },
       { provide: DhcpConfigPublisherService, useValue: dhcpPublisher },
       { provide: NetplanLiveInvalidatorService, useValue: netplanLive },
+      { provide: `LoggerService${IpAddressService.name}`, useValue: logger },
     ],
   }).compile();
   return module.get(IpAddressService);
@@ -35,7 +37,10 @@ describe('IpAddressService.archiveIpAddress VRRP-VIP guard', () => {
     ensureNotInUseAsVrrpVip: vi.fn(),
     archiveUnderLock: vi.fn(),
   };
-  const contextService = { requirePermission: vi.fn() };
+  const contextService = {
+    requirePermission: vi.fn(),
+    buildAuditPayload: () => ({ triggeredBy: 'u1', triggeredByEmail: 'ops@example.com' }),
+  };
   let service: IpAddressService;
 
   beforeEach(async () => {
@@ -43,7 +48,10 @@ describe('IpAddressService.archiveIpAddress VRRP-VIP guard', () => {
     service = await buildService(repo, contextService);
     repo.restore.mockResolvedValue({ id: IP_ID } as IpAddress);
     repo.ensureNotInUseAsVrrpVip.mockResolvedValue(undefined);
-    repo.archiveUnderLock.mockImplementation(async (entity) => entity.state as IpAddress);
+    repo.archiveUnderLock.mockImplementation(async (entity) => ({
+      archived: entity.state as IpAddress,
+      releasedDeviceIds: [],
+    }));
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -52,6 +60,18 @@ describe('IpAddressService.archiveIpAddress VRRP-VIP guard', () => {
     expect(repo.ensureNotInUseAsVrrpVip).toHaveBeenCalledWith(IP_ID);
     expect(repo.archiveUnderLock).toHaveBeenCalled();
     expect(dhcpPublisher.republishForIpAddress).toHaveBeenCalledWith(IP_ID);
+  });
+
+  it('logs the devices whose primary IP slots the archive cleared', async () => {
+    repo.archiveUnderLock.mockImplementation(async (entity) => ({
+      archived: { ...entity.state, address: '10.0.0.5/24' } as IpAddress,
+      releasedDeviceIds: ['dev-1'],
+    }));
+
+    await service.archiveIpAddress(IP_ID);
+
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('primary IP slots cleared on devices dev-1'));
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('actor=ops@example.com'));
   });
 
   it('rejects archival and never persists when the pre-flight check finds the IP in use', async () => {
@@ -74,6 +94,7 @@ describe('IpAddressService.updateIpAddress VRRP-VIP VRF guard', () => {
     ensureNotInUseAsVrrpVip: vi.fn(),
     ensureVrf: vi.fn(),
     updateWithConflictGuard: vi.fn(),
+    primaryIpReassignError: vi.fn(),
   };
   const contextService = { organizationId: 'org-1', requirePermission: vi.fn() };
   let service: IpAddressService;
@@ -84,6 +105,7 @@ describe('IpAddressService.updateIpAddress VRRP-VIP VRF guard', () => {
     repo.restore.mockResolvedValue({ id: IP_ID, vrfId: null } as IpAddress);
     repo.ensureNotInUseAsVrrpVip.mockResolvedValue(undefined);
     repo.ensureVrf.mockResolvedValue(undefined);
+    repo.primaryIpReassignError.mockResolvedValue(null);
     repo.updateWithConflictGuard.mockImplementation(async (entity) => entity.state as IpAddress);
   });
   afterEach(() => vi.restoreAllMocks());
@@ -160,6 +182,7 @@ describe('IpAddressService interfaceId cross-org guard (assertInterfaceInOrg)', 
     restore: vi.fn(),
     ensureNotInUseAsVrrpVip: vi.fn(),
     updateWithConflictGuard: vi.fn(),
+    primaryIpReassignError: vi.fn(),
   };
   const contextService = { organizationId: 'org-1', requirePermission: vi.fn() };
   let service: IpAddressService;
@@ -174,6 +197,7 @@ describe('IpAddressService interfaceId cross-org guard (assertInterfaceInOrg)', 
     repo.restore.mockResolvedValue({ id: IP_ID, vrfId: null } as IpAddress);
     repo.ensureNotInUseAsVrrpVip.mockResolvedValue(undefined);
     repo.updateWithConflictGuard.mockResolvedValue({ id: IP_ID } as IpAddress);
+    repo.primaryIpReassignError.mockResolvedValue(null);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -200,6 +224,26 @@ describe('IpAddressService interfaceId cross-org guard (assertInterfaceInOrg)', 
   });
 
   describe('updateIpAddress', () => {
+    it('rejects moving a primary IP off its device and never persists', async () => {
+      repo.restore.mockResolvedValue({ id: IP_ID, vrfId: null, interfaceId: 'iface-old' } as IpAddress);
+      repo.primaryIpReassignError.mockResolvedValue(
+        'Cannot reassign IP address while it is designated as the primary IP for the parent object',
+      );
+
+      await expect(service.updateIpAddress(IP_ID, { interfaceId: null } as never)).rejects.toThrow(BadRequestException);
+      expect(repo.primaryIpReassignError).toHaveBeenCalledWith(IP_ID, 'iface-old', null);
+      expect(repo.updateWithConflictGuard).not.toHaveBeenCalled();
+    });
+
+    it('passes an unchanged interface to the primary IP check and persists', async () => {
+      repo.restore.mockResolvedValue({ id: IP_ID, vrfId: null, interfaceId: 'iface-old' } as IpAddress);
+
+      await service.updateIpAddress(IP_ID, { status: 'ACTIVE' } as never);
+
+      expect(repo.primaryIpReassignError).toHaveBeenCalledWith(IP_ID, 'iface-old', undefined);
+      expect(repo.updateWithConflictGuard).toHaveBeenCalledOnce();
+    });
+
     it('skips the guard when no interfaceId is supplied', async () => {
       await service.updateIpAddress(IP_ID, { status: 'ACTIVE' } as never);
       expect(repo.assertInterfaceInOrg).not.toHaveBeenCalled();
@@ -253,6 +297,7 @@ describe('IpAddressService live netplan invalidation', () => {
     ensureNotInUseAsVrrpVip: vi.fn(),
     updateWithConflictGuard: vi.fn(),
     archiveUnderLock: vi.fn(),
+    primaryIpReassignError: vi.fn(),
   };
   const contextService = { organizationId: 'org-1', requirePermission: vi.fn() };
   let service: IpAddressService;
@@ -266,8 +311,9 @@ describe('IpAddressService live netplan invalidation', () => {
     repo.ensureNotInUseAsVrrpVip.mockResolvedValue(undefined);
     repo.createWithConflictGuard.mockImplementation(async (entity) => ({ ...entity.state, id: CREATED_ID }));
     repo.updateWithConflictGuard.mockImplementation(async (entity) => entity.state);
-    repo.archiveUnderLock.mockImplementation(async (entity) => entity.state);
+    repo.archiveUnderLock.mockImplementation(async (entity) => ({ archived: entity.state, releasedDeviceIds: [] }));
     repo.restore.mockResolvedValue({ id: IP_ID, vrfId: null, interfaceId: OLD_IFACE_ID });
+    repo.primaryIpReassignError.mockResolvedValue(null);
     service = await buildService(repo, contextService);
   });
   afterEach(() => vi.restoreAllMocks());

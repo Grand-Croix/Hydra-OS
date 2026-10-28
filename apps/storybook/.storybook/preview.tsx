@@ -88,8 +88,9 @@ const preview: Preview = {
       storySort: {
         order: [
           'Overview',
+          ['All Components', 'Listing Page', 'Inner Page'],
           'Guides',
-          ['Getting Started', 'Theming', 'Contributing'],
+          ['Getting Started', 'Building Pages', 'Theming', 'Contributing'],
           'Foundations',
           'Actions',
           'Forms',

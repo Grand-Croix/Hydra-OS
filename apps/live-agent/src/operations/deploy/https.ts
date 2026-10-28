@@ -1,10 +1,9 @@
+import { Backoff, sleepWithAbort } from '@repo/agent-channel-client';
 import { getErrorMessage } from '@repo/utils';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, type ReadStream } from 'node:fs';
 import { mkdir, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
-import { Backoff } from '../../connection/backoff';
-import { sleepWithAbort } from '../../connection/sleep';
 import { dispatchContext } from '../../dispatch/context';
 import { registerOperation } from '../../dispatch/registry';
 import { run } from '../../exec';

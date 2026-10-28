@@ -1,8 +1,11 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { RE2JS } from 're2js';
+
 import { Buffer } from 'node:buffer';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { getErrorMessage } from '../../common/error-utils';
+import { compileMetricFilter } from '../monitoring.schema.js';
 
 import { ContextLogger } from '../../logger/logger.service';
 
@@ -47,6 +50,8 @@ export interface PrometheusParseOptions {
   filterMetric?: string;
   filterValue?: number | null;
   filterLabels?: string[];
+  dropSeriesWhere?: ReadonlyArray<{ label: string; value: string }>;
+  dropLabels?: readonly string[];
 }
 
 export interface PrometheusScrapeAndPushOptions {
@@ -64,6 +69,8 @@ export interface PrometheusScrapeAndPushOptions {
   filterMetric?: string;
   filterValue?: number | null;
   filterLabels?: string[];
+  dropSeriesWhere?: ReadonlyArray<{ label: string; value: string }>;
+  dropLabels?: readonly string[];
 }
 
 export interface PrometheusPushResult {
@@ -113,29 +120,23 @@ function parseFloatStrict(value: string): number | null {
   return n;
 }
 
-function tryCompileRegex(pattern: string): RegExp | null {
-  try {
-    return new RegExp(pattern);
-  } catch {
-    return null;
-  }
+function tryCompileRegex(pattern: string): RE2JS | null {
+  return compileMetricFilter(pattern);
 }
 
-function fullMatch(re: RegExp, value: string): boolean {
-  const m = value.match(re);
-  if (!m) return false;
-  return m[0] === value && m.index === 0;
+function fullMatch(re: RE2JS, value: string): boolean {
+  return re.matcher(value).matches();
 }
 
 export function parsePrometheusText(text: string, options: PrometheusParseOptions = {}): PrometheusParsedSeries[] {
   const extraLabels = options.extraLabels ?? {};
 
-  const includeRes: RegExp[] = [];
+  const includeRes: RE2JS[] = [];
   for (const p of options.metricInclude ?? []) {
     const re = tryCompileRegex(p);
     if (re) includeRes.push(re);
   }
-  const excludeRes: RegExp[] = [];
+  const excludeRes: RE2JS[] = [];
   for (const p of options.metricExclude ?? []) {
     const re = tryCompileRegex(p);
     if (re) excludeRes.push(re);
@@ -183,20 +184,35 @@ export function parsePrometheusText(text: string, options: PrometheusParseOption
     allSeries.push({ name, labels, value });
   }
 
-  if (!useFilter || !filterLabels || filterMetric === undefined || filterValue === null || filterValue === undefined) {
-    return allSeries;
+  let result = allSeries;
+  if (useFilter && filterLabels && filterMetric !== undefined && filterValue !== null && filterValue !== undefined) {
+    const activeKeys = new Set<string>();
+    for (const s of allSeries) {
+      if (s.name === filterMetric && s.value === filterValue) {
+        activeKeys.add(JSON.stringify(filterLabels.map((gl) => (gl in s.labels ? s.labels[gl] : ''))));
+      }
+    }
+
+    result = allSeries.filter((s) =>
+      activeKeys.has(JSON.stringify(filterLabels.map((gl) => (gl in s.labels ? s.labels[gl] : '')))),
+    );
   }
 
-  const activeKeys = new Set<string>();
-  for (const s of allSeries) {
-    if (s.name === filterMetric && s.value === filterValue) {
-      activeKeys.add(JSON.stringify(filterLabels.map((gl) => (gl in s.labels ? s.labels[gl] : ''))));
+  const dropSeriesWhere = options.dropSeriesWhere ?? [];
+  if (dropSeriesWhere.length > 0) {
+    result = result.filter(
+      (s) => !dropSeriesWhere.some((c) => Object.hasOwn(s.labels, c.label) && s.labels[c.label] === c.value),
+    );
+  }
+
+  const dropLabels = (options.dropLabels ?? []).filter((l) => l !== '__name__');
+  for (const s of result) {
+    for (const l of dropLabels) {
+      delete s.labels[l];
     }
   }
 
-  return allSeries.filter((s) =>
-    activeKeys.has(JSON.stringify(filterLabels.map((gl) => (gl in s.labels ? s.labels[gl] : '')))),
-  );
+  return result;
 }
 
 @Injectable()
@@ -239,18 +255,26 @@ export class PrometheusMonitoringService {
       throw new PrometheusMonitoringError(message);
     }
 
-    if (response.status !== 200) {
-      const body = await response.text();
-      const message = `Prometheus endpoint returned HTTP ${response.status}: ${body.slice(0, 200)}`;
+    try {
+      if (response.status !== 200) {
+        const body = await response.text();
+        const message = `Prometheus endpoint returned HTTP ${response.status}: ${body.slice(0, 200)}`;
+        await this.logger.error(message, { jobId: this.jobId });
+        throw new PrometheusMonitoringError(message);
+      }
+
+      const text = await response.text();
+      await this.logger.debug(
+        `Prometheus scrape successful - ${text.length} bytes from ${opts.targetIp}:${opts.port}`,
+        { jobId: this.jobId },
+      );
+      return text;
+    } catch (error) {
+      if (error instanceof PrometheusMonitoringError) throw error;
+      const message = `Unexpected error scraping ${url}: ${getErrorMessage(error)}`;
       await this.logger.error(message, { jobId: this.jobId });
       throw new PrometheusMonitoringError(message);
     }
-
-    const text = await response.text();
-    await this.logger.debug(`Prometheus scrape successful - ${text.length} bytes from ${opts.targetIp}:${opts.port}`, {
-      jobId: this.jobId,
-    });
-    return text;
   }
 
   async verifyRemoteWriteTarget(url: string): Promise<void> {
@@ -326,6 +350,8 @@ export class PrometheusMonitoringService {
       filterMetric: opts.filterMetric,
       filterValue: opts.filterValue,
       filterLabels: opts.filterLabels,
+      dropSeriesWhere: opts.dropSeriesWhere,
+      dropLabels: opts.dropLabels,
     });
 
     if (seriesList.length === 0) {

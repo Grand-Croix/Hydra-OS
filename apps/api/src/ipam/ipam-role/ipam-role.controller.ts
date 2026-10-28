@@ -13,7 +13,7 @@ export class IpamRoleController {
   async list() {
     return tsRestHandler(contract.listIpamRoles, async ({ query }) => ({
       status: 200,
-      body: await this.service.list(query.search),
+      body: await this.service.list(query),
     }));
   }
 

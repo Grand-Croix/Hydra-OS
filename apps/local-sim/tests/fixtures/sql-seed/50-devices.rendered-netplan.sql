@@ -5,11 +5,9 @@
 BEGIN;
 
 ALTER TABLE "Device" DISABLE TRIGGER device_role_write_once;
-INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
-VALUES ('a69af7e3-3690-5777-9f88-65b3ea6e0e5f', 'discovery-light', 'discovery-light', '#38bdf8',
-    '00000000-0000-0000-0000-000000000000', NOW())
-ON CONFLICT ("organizationId", name) DO UPDATE SET
-    slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
+UPDATE "Zone" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = 'brokkr-live-light'),
+    "updatedAt" = NOW()
+WHERE id = '00000000-0000-0000-0000-111111111111' AND "liveLayerId" IS NULL;
 -- cpu-1 id=00000000-0000-0000-0000-000000000001 ipmi=192.168.105.10 primary=192.168.200.10 net=Public arch=amd64 zone=00000000-0000-0000-0000-111111111111
 UPDATE "Device" SET "deletedAt" = NOW(), "updatedAt" = NOW()
 WHERE "deletedAt" IS NULL AND "zoneId" = '00000000-0000-0000-0000-111111111111' AND name = 'cpu-1'
@@ -47,6 +45,9 @@ UPDATE "Server" SET "storageLayouts" = '{"configs":[{"disk_group_name":"SIM_SSD_
 WHERE "deviceId" = '00000000-0000-0000-0000-000000000001';
 UPDATE "Server" SET "netplanOverride" = NULL, "updatedAt" = NOW()
 WHERE "deviceId" = '00000000-0000-0000-0000-000000000001';
+UPDATE "Server" SET "liveLayerId" = (SELECT id FROM "Layer" WHERE slug = 'brokkr-live-light'),
+    "updatedAt" = NOW()
+WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND "liveLayerId" IS NULL;
 DELETE FROM "StorageDrive" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001';
 INSERT INTO "StorageDrive" (id, name, type, serial, wwn, "sizeBytes", "deviceId", "updatedAt")
 VALUES (gen_random_uuid(), 'sda', 'SSD'::"StorageDriveType",
@@ -100,14 +101,134 @@ VALUES
     (gen_random_uuid(), 'BMC'::"FirmwareType", 'OpenIPMI', 'sim-1.0', NULL, '00000000-0000-0000-0000-000000000001', NOW())
 ON CONFLICT ("deviceId", type) DO UPDATE SET
     vendor = EXCLUDED.vendor, version = EXCLUDED.version, "updatedAt" = NOW();
+DELETE FROM "Gpu" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001';
 INSERT INTO "Gpu" (
     id, index, model, vendor, serial, "memoryTotalMb",
     "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
     "deviceId", "updatedAt"
 ) VALUES (
-    gen_random_uuid(), 0, 'NVIDIA GeForce RTX 4090', 'NVIDIA'::"GpuVendor",
-    'SIM-GPU-0001', 24576,
-    false, 4, 16, 'sim-vbios-1.0',
+    gen_random_uuid(), 0, 'NVIDIA B300 SXM6 AC', 'NVIDIA'::"GpuVendor",
+    'SIM-GPU-0001-0', 294912,
+    true, 5, 16, 'sim-vbios-1.0',
+    '00000000-0000-0000-0000-000000000001', NOW()
+)
+ON CONFLICT ("deviceId", index) DO UPDATE SET
+    model = EXCLUDED.model, vendor = EXCLUDED.vendor, serial = EXCLUDED.serial,
+    "memoryTotalMb" = EXCLUDED."memoryTotalMb",
+    "eccEnabled" = EXCLUDED."eccEnabled",
+    "pcieLinkGen" = EXCLUDED."pcieLinkGen", "pcieLinkWidth" = EXCLUDED."pcieLinkWidth",
+    "vbiosVersion" = EXCLUDED."vbiosVersion",
+    "updatedAt" = NOW();
+INSERT INTO "Gpu" (
+    id, index, model, vendor, serial, "memoryTotalMb",
+    "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
+    "deviceId", "updatedAt"
+) VALUES (
+    gen_random_uuid(), 1, 'NVIDIA B300 SXM6 AC', 'NVIDIA'::"GpuVendor",
+    'SIM-GPU-0001-1', 294912,
+    true, 5, 16, 'sim-vbios-1.0',
+    '00000000-0000-0000-0000-000000000001', NOW()
+)
+ON CONFLICT ("deviceId", index) DO UPDATE SET
+    model = EXCLUDED.model, vendor = EXCLUDED.vendor, serial = EXCLUDED.serial,
+    "memoryTotalMb" = EXCLUDED."memoryTotalMb",
+    "eccEnabled" = EXCLUDED."eccEnabled",
+    "pcieLinkGen" = EXCLUDED."pcieLinkGen", "pcieLinkWidth" = EXCLUDED."pcieLinkWidth",
+    "vbiosVersion" = EXCLUDED."vbiosVersion",
+    "updatedAt" = NOW();
+INSERT INTO "Gpu" (
+    id, index, model, vendor, serial, "memoryTotalMb",
+    "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
+    "deviceId", "updatedAt"
+) VALUES (
+    gen_random_uuid(), 2, 'NVIDIA B300 SXM6 AC', 'NVIDIA'::"GpuVendor",
+    'SIM-GPU-0001-2', 294912,
+    true, 5, 16, 'sim-vbios-1.0',
+    '00000000-0000-0000-0000-000000000001', NOW()
+)
+ON CONFLICT ("deviceId", index) DO UPDATE SET
+    model = EXCLUDED.model, vendor = EXCLUDED.vendor, serial = EXCLUDED.serial,
+    "memoryTotalMb" = EXCLUDED."memoryTotalMb",
+    "eccEnabled" = EXCLUDED."eccEnabled",
+    "pcieLinkGen" = EXCLUDED."pcieLinkGen", "pcieLinkWidth" = EXCLUDED."pcieLinkWidth",
+    "vbiosVersion" = EXCLUDED."vbiosVersion",
+    "updatedAt" = NOW();
+INSERT INTO "Gpu" (
+    id, index, model, vendor, serial, "memoryTotalMb",
+    "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
+    "deviceId", "updatedAt"
+) VALUES (
+    gen_random_uuid(), 3, 'NVIDIA B300 SXM6 AC', 'NVIDIA'::"GpuVendor",
+    'SIM-GPU-0001-3', 294912,
+    true, 5, 16, 'sim-vbios-1.0',
+    '00000000-0000-0000-0000-000000000001', NOW()
+)
+ON CONFLICT ("deviceId", index) DO UPDATE SET
+    model = EXCLUDED.model, vendor = EXCLUDED.vendor, serial = EXCLUDED.serial,
+    "memoryTotalMb" = EXCLUDED."memoryTotalMb",
+    "eccEnabled" = EXCLUDED."eccEnabled",
+    "pcieLinkGen" = EXCLUDED."pcieLinkGen", "pcieLinkWidth" = EXCLUDED."pcieLinkWidth",
+    "vbiosVersion" = EXCLUDED."vbiosVersion",
+    "updatedAt" = NOW();
+INSERT INTO "Gpu" (
+    id, index, model, vendor, serial, "memoryTotalMb",
+    "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
+    "deviceId", "updatedAt"
+) VALUES (
+    gen_random_uuid(), 4, 'NVIDIA B300 SXM6 AC', 'NVIDIA'::"GpuVendor",
+    'SIM-GPU-0001-4', 294912,
+    true, 5, 16, 'sim-vbios-1.0',
+    '00000000-0000-0000-0000-000000000001', NOW()
+)
+ON CONFLICT ("deviceId", index) DO UPDATE SET
+    model = EXCLUDED.model, vendor = EXCLUDED.vendor, serial = EXCLUDED.serial,
+    "memoryTotalMb" = EXCLUDED."memoryTotalMb",
+    "eccEnabled" = EXCLUDED."eccEnabled",
+    "pcieLinkGen" = EXCLUDED."pcieLinkGen", "pcieLinkWidth" = EXCLUDED."pcieLinkWidth",
+    "vbiosVersion" = EXCLUDED."vbiosVersion",
+    "updatedAt" = NOW();
+INSERT INTO "Gpu" (
+    id, index, model, vendor, serial, "memoryTotalMb",
+    "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
+    "deviceId", "updatedAt"
+) VALUES (
+    gen_random_uuid(), 5, 'NVIDIA B300 SXM6 AC', 'NVIDIA'::"GpuVendor",
+    'SIM-GPU-0001-5', 294912,
+    true, 5, 16, 'sim-vbios-1.0',
+    '00000000-0000-0000-0000-000000000001', NOW()
+)
+ON CONFLICT ("deviceId", index) DO UPDATE SET
+    model = EXCLUDED.model, vendor = EXCLUDED.vendor, serial = EXCLUDED.serial,
+    "memoryTotalMb" = EXCLUDED."memoryTotalMb",
+    "eccEnabled" = EXCLUDED."eccEnabled",
+    "pcieLinkGen" = EXCLUDED."pcieLinkGen", "pcieLinkWidth" = EXCLUDED."pcieLinkWidth",
+    "vbiosVersion" = EXCLUDED."vbiosVersion",
+    "updatedAt" = NOW();
+INSERT INTO "Gpu" (
+    id, index, model, vendor, serial, "memoryTotalMb",
+    "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
+    "deviceId", "updatedAt"
+) VALUES (
+    gen_random_uuid(), 6, 'NVIDIA B300 SXM6 AC', 'NVIDIA'::"GpuVendor",
+    'SIM-GPU-0001-6', 294912,
+    true, 5, 16, 'sim-vbios-1.0',
+    '00000000-0000-0000-0000-000000000001', NOW()
+)
+ON CONFLICT ("deviceId", index) DO UPDATE SET
+    model = EXCLUDED.model, vendor = EXCLUDED.vendor, serial = EXCLUDED.serial,
+    "memoryTotalMb" = EXCLUDED."memoryTotalMb",
+    "eccEnabled" = EXCLUDED."eccEnabled",
+    "pcieLinkGen" = EXCLUDED."pcieLinkGen", "pcieLinkWidth" = EXCLUDED."pcieLinkWidth",
+    "vbiosVersion" = EXCLUDED."vbiosVersion",
+    "updatedAt" = NOW();
+INSERT INTO "Gpu" (
+    id, index, model, vendor, serial, "memoryTotalMb",
+    "eccEnabled", "pcieLinkGen", "pcieLinkWidth", "vbiosVersion",
+    "deviceId", "updatedAt"
+) VALUES (
+    gen_random_uuid(), 7, 'NVIDIA B300 SXM6 AC', 'NVIDIA'::"GpuVendor",
+    'SIM-GPU-0001-7', 294912,
+    true, 5, 16, 'sim-vbios-1.0',
     '00000000-0000-0000-0000-000000000001', NOW()
 )
 ON CONFLICT ("deviceId", index) DO UPDATE SET
@@ -126,19 +247,22 @@ ON CONFLICT ("deviceId") DO UPDATE SET
     "solCapable" = EXCLUDED."solCapable", "solEnabled" = EXCLUDED."solEnabled",
     "baudRate" = EXCLUDED."baudRate", "optimalPort" = EXCLUDED."optimalPort",
     "availablePorts" = EXCLUDED."availablePorts", "updatedAt" = NOW();
-INSERT INTO "Interface"
-    (id, name, type, enabled, "macAddress", "mgmtOnly", "deviceId", description,
-     speed, mtu, "linkType", driver, operstate, "linkOperUp", "linkPhysicalUp", "markConnected", "updatedAt")
-VALUES (gen_random_uuid(), 'eth0', 'ETHERNET_1G'::"InterfaceType", true,
-    '52:54:00:da:00:01', false, '00000000-0000-0000-0000-000000000001', 'Primary data NIC',
-    1000, 1500, 'ETHERNET'::"InterfaceLinkType", 'virtio_net', 'up', true, true, true, NOW())
+UPDATE "Interface" SET
+    type = 'ETHERNET_1G'::"InterfaceType", "mgmtOnly" = false, description = 'Primary data NIC', speed = 1000,
+    mtu = 1500, "linkType" = 'ETHERNET'::"InterfaceLinkType", driver = 'virtio_net', operstate = 'up',
+    "linkOperUp" = true, "linkPhysicalUp" = true, "markConnected" = true, "updatedAt" = NOW()
+WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND lower("macAddress") = '52:54:00:da:00:01' AND "deletedAt" IS NULL;
+INSERT INTO "Interface" (id, name, enabled, "macAddress", "deviceId", type, "mgmtOnly", description, speed, mtu,
+    "linkType", driver, operstate, "linkOperUp", "linkPhysicalUp", "markConnected", "updatedAt")
+SELECT gen_random_uuid(), 'eth0', true, '52:54:00:da:00:01', '00000000-0000-0000-0000-000000000001',
+    'ETHERNET_1G'::"InterfaceType", false, 'Primary data NIC', 1000, 1500, 'ETHERNET'::"InterfaceLinkType",
+    'virtio_net', 'up', true, true, true, NOW()
+WHERE NOT EXISTS (SELECT 1 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND lower("macAddress") = '52:54:00:da:00:01' AND "deletedAt" IS NULL)
 ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
-    type = EXCLUDED.type, "macAddress" = EXCLUDED."macAddress",
-    "mgmtOnly" = EXCLUDED."mgmtOnly", description = EXCLUDED.description,
-    speed = EXCLUDED.speed, mtu = EXCLUDED.mtu, "linkType" = EXCLUDED."linkType",
-    driver = EXCLUDED.driver, operstate = EXCLUDED.operstate,
-    "linkOperUp" = EXCLUDED."linkOperUp", "linkPhysicalUp" = EXCLUDED."linkPhysicalUp",
-    "markConnected" = EXCLUDED."markConnected", "updatedAt" = NOW();
+    "macAddress" = EXCLUDED."macAddress", type = EXCLUDED.type, "mgmtOnly" = EXCLUDED."mgmtOnly",
+    description = EXCLUDED.description, speed = EXCLUDED.speed, mtu = EXCLUDED.mtu, "linkType" = EXCLUDED."linkType",
+    driver = EXCLUDED.driver, operstate = EXCLUDED.operstate, "linkOperUp" = EXCLUDED."linkOperUp",
+    "linkPhysicalUp" = EXCLUDED."linkPhysicalUp", "markConnected" = EXCLUDED."markConnected", "updatedAt" = NOW();
 INSERT INTO "Interface"
     (id, name, type, enabled, "macAddress", "mgmtOnly", "deviceId", description,
      speed, mtu, driver, operstate, "linkOperUp", "linkPhysicalUp", "markConnected", "updatedAt")
@@ -167,9 +291,6 @@ ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
     driver = EXCLUDED.driver, operstate = EXCLUDED.operstate,
     "linkOperUp" = EXCLUDED."linkOperUp", "linkPhysicalUp" = EXCLUDED."linkPhysicalUp",
     "markConnected" = EXCLUDED."markConnected", "updatedAt" = NOW();
-INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('a69af7e3-3690-5777-9f88-65b3ea6e0e5f', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000001')
-ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
     (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND name = 'IPMI' AND "deletedAt" IS NULL);
 DELETE FROM "IpAddress"
@@ -181,7 +302,7 @@ SELECT gen_random_uuid(), '192.168.105.10'::inet, 'ACTIVE'::"IpStatus", (SELECT 
     id, 'Interface'::"AssignedObjectType", id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND name = 'IPMI' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
-    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND name = 'eth0' AND "deletedAt" IS NULL);
+    (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND lower("macAddress") = '52:54:00:da:00:01' AND "deletedAt" IS NULL);
 DELETE FROM "IpAddress"
 WHERE address = '192.168.200.10/24'::inet AND "organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111')
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
@@ -189,7 +310,7 @@ INSERT INTO "IpAddress"
     (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.200.10/24'::inet, 'ACTIVE'::"IpStatus", (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
     id, 'Interface'::"AssignedObjectType", id, NOW()
-FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND name = 'eth0' AND "deletedAt" IS NULL;
+FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND lower("macAddress") = '52:54:00:da:00:01' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress"
 WHERE address = '198.51.100.10/32'::inet AND "organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111');
 

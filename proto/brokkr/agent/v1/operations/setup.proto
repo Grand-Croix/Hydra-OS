@@ -1,0 +1,290 @@
+// setup.* operations — bridge-bootstrap setup jobs (DEB replacement).
+//
+// Dispatched by Brokkr over the agent channel after a bridge agent
+// connects with its per-bridge credentials. Each job delivers one class
+// of bootstrap material; the agent-side handlers (Phase 4 of the
+// DEB / zone-service decoupling plan) apply it on the host.
+//
+// SECURITY: every input here carries secret material or facts that gate
+// secret issuance. These payloads ride ONLY on the agent channel
+// (TLS + per-bridge bearer token). They must never be placed in a Nomad
+// dispatch payload, log line, or install command.
+//
+// Handlers are idempotent: re-delivering the same values must converge
+// to the same host state (the bridge may re-dispatch on retry).
+
+syntax = "proto3";
+
+package brokkr.agent.v1.operations;
+
+// ---------------------------------------------------------------------------
+// Reusable types
+// ---------------------------------------------------------------------------
+
+// Which static secret a setup.rotateSecret job replaces.
+enum SetupSecretKind {
+  SETUP_SECRET_KIND_UNSPECIFIED = 0;
+
+  // The bridge user password (USER_PASSWORD in the DEB era).
+  SETUP_SECRET_KIND_USER_PASSWORD = 1;
+
+  // The IPMI/BMC password (IPMI_PASSWORD in the DEB era).
+  SETUP_SECRET_KIND_IPMI_PASSWORD = 2;
+
+  // The root SSH keypair. Rotation carries both halves:
+  // new_value = private key (PEM), new_public_value = public key.
+  SETUP_SECRET_KIND_SSH_KEYPAIR = 3;
+
+  // The NetBird setup key.
+  SETUP_SECRET_KIND_NETBIRD_SETUP_KEY = 4;
+
+  // The Vault AppRole secret_id. role_id is immutable (see the plan
+  // CAUTION: the JWT role name equals the role_id).
+  SETUP_SECRET_KIND_VAULT_SECRET_ID = 5;
+}
+
+// ---------------------------------------------------------------------------
+// setup.deliverZoneFacts
+// ---------------------------------------------------------------------------
+
+// Input for setup.deliverZoneFacts — the values the DEB reads from the
+// Vault login entity metadata today. After this job the bridge stops the
+// metadata read; identity comes from the zone UUID, never from a hostname.
+message SetupDeliverZoneFactsInput {
+  // The zone identity. The zone UUID is the identity in all new
+  // interfaces (plan assumption 7).
+  string zone_uuid = 1;
+
+  // Nomad node pool the bridge's Nomad client joins.
+  string nomad_node_pool = 2;
+
+  // Nomad datacenter string for the bridge's Nomad client.
+  string nomad_datacenter = 3;
+
+  // Name of the per-zone JWT role used for workload identity; equals the
+  // AppRole role_id (plan assumption 8). Feeds create_from_role in the
+  // Nomad vault {} stanza.
+  string nomad_create_from_role = 4;
+
+  // Vault base URL (VAULT_ADDR), HTTPS only. Optional so hubs without the
+  // config keep delivering facts; setup.ensureVaultSession requires it.
+  optional string vault_addr = 5;
+}
+
+message SetupDeliverZoneFactsOutput {
+  // True exactly when the facts were persisted on the host. (The source
+  // Zod schema uses z.literal(true); failures surface as OperationError.)
+  bool applied = 1;
+}
+
+// ---------------------------------------------------------------------------
+// setup.deliverStaticSecrets
+// ---------------------------------------------------------------------------
+
+// Input for setup.deliverStaticSecrets — the static secrets that move
+// from Vault KV to the Brokkr database (plan section 3, surface 3).
+message SetupDeliverStaticSecretsInput {
+  // Bridge user password (USER_PASSWORD).
+  string user_password = 1;
+
+  // IPMI/BMC password (IPMI_PASSWORD).
+  string ipmi_password = 2;
+
+  // Root SSH private key, PEM-encoded.
+  string ssh_private_key = 3;
+
+  // Root SSH public key (authorized_keys line format).
+  string ssh_public_key = 4;
+}
+
+message SetupDeliverStaticSecretsOutput {
+  bool applied = 1;
+}
+
+// ---------------------------------------------------------------------------
+// setup.deliverNetbirdSetupKey
+// ---------------------------------------------------------------------------
+
+// Input for setup.deliverNetbirdSetupKey — replaces the bridge's own
+// Vault read of netbird/creds/bridge-<zone>. The NetBird plugin creates
+// the key through the NetBird API; Brokkr delivers it here.
+message SetupDeliverNetbirdSetupKeyInput {
+  // NetBird setup key the bridge enrolls with.
+  string setup_key = 1;
+
+  // NetBird management URL (NB_MANAGEMENT_URL in the DEB era).
+  string management_url = 2;
+}
+
+message SetupDeliverNetbirdSetupKeyOutput {
+  bool applied = 1;
+}
+
+// ---------------------------------------------------------------------------
+// setup.deliverVaultCredentials
+// ---------------------------------------------------------------------------
+
+// Input for setup.deliverVaultCredentials — the per-zone AppRole login
+// material. The bridge keeps a Vault dependency for PKI, SSH CA, and
+// workload identity; this job delivers the credentials for that login.
+message SetupDeliverVaultCredentialsInput {
+  // AppRole role_id. CAUTION: immutable for an existing zone — the JWT
+  // role name equals the role_id (plan section 8).
+  string role_id = 1;
+
+  // AppRole secret_id. Rotatable via setup.rotateSecret.
+  string secret_id = 2;
+
+  // Vault mount path of the AppRole auth method, e.g. "approle".
+  string approle_mount_path = 3;
+}
+
+message SetupDeliverVaultCredentialsOutput {
+  bool applied = 1;
+}
+
+// ---------------------------------------------------------------------------
+// setup.ensureVaultSession
+// ---------------------------------------------------------------------------
+
+// INTERIM (deleted when hub-proxied cert issuance lands). No inputs: the credential
+// file and zone facts on disk are the only sources — the request must never carry secrets.
+message SetupEnsureVaultSessionInput {}
+
+message SetupEnsureVaultSessionOutput {
+  // True when this run performed a fresh AppRole login; false when a
+  // fresh token was reused.
+  bool logged_in = 1;
+
+  // True when this run issued new Nomad mTLS certificates; false when
+  // fresh certs were reused.
+  bool cert_issued = 2;
+
+  // Expiry of the Vault token currently on disk (ISO 8601).
+  string token_expires_at = 3;
+
+  // Expiry of the Nomad mTLS certificate on disk (ISO 8601).
+  string cert_expires_at = 4;
+}
+
+// ---------------------------------------------------------------------------
+// setup.rotateSecret
+// ---------------------------------------------------------------------------
+
+// Input for setup.rotateSecret — replaces one static secret on a live
+// bridge (plan assumption 12: rotation is a dispatch job, not a separate
+// milestone).
+message SetupRotateSecretInput {
+  // Which secret to replace.
+  SetupSecretKind secret = 1;
+
+  // The new secret value. For SSH_KEYPAIR this is the private key (PEM).
+  string new_value = 2;
+
+  // Public half for SSH_KEYPAIR rotation (authorized_keys line format).
+  // Empty/absent for all other kinds.
+  optional string new_public_value = 3;
+}
+
+message SetupRotateSecretOutput {
+  // True exactly when the secret was replaced and dependent services
+  // were reloaded. (Zod: z.literal(true).)
+  bool rotated = 1;
+}
+
+// One Nomad host_volume declaration plus its backing directory
+// (SHARED_VOLUMES in the DEB era).
+message SetupHostVolume {
+  // host_volume block name, e.g. "shared".
+  string vol_name = 1;
+
+  // Absolute directory path backing the volume.
+  string path = 2;
+
+  // Whether Nomad mounts the volume read-only.
+  bool read_only = 3;
+}
+
+// One root CA to trust system-wide (the DEB fetched these from Vault
+// pki/{hydra,brokkr}/cert/ca; the hub delivers them here instead).
+message SetupCaCertificate {
+  // Basename for /usr/local/share/ca-certificates/<name>.crt.
+  string name = 1;
+
+  // PEM-encoded certificate. Public material — not a secret.
+  string pem = 2;
+}
+
+// Bootstrap input: bare Ubuntu host to configured Nomad client (packages,
+// hostname, CA trust, users, nomad.hcl render). Dispatched first; idempotent.
+message SetupBootstrapHostInput {
+  // The zone identity (plan assumption 7).
+  string zone_uuid = 1;
+
+  // Nomad node pool the bridge's Nomad client joins.
+  string nomad_node_pool = 2;
+
+  // Nomad datacenter string for the bridge's Nomad client.
+  string nomad_datacenter = 3;
+
+  // Per-zone JWT role name; equals the AppRole role_id (immutable).
+  // Feeds create_from_role in the rendered vault {} stanza.
+  string nomad_create_from_role = 4;
+
+  // Canonical bare bridge hostname: bridge-{last 5 of zone UUID}-{last 5 of
+  // device UUID}, no env/domain suffix (2026-10 naming decision). The agent
+  // applies it only when it passes the strict bridge-{zone5}-{device5} gate;
+  // the Nomad client name and metric/host identity derive from it.
+  string hostname = 5;
+
+  // Vault address for the rendered vault {} stanza.
+  string vault_address = 6;
+
+  // Nomad servers for client server_join retry_join.
+  repeated string nomad_hosts = 7;
+
+  // host_volume declarations to render and back with directories.
+  repeated SetupHostVolume shared_volumes = 8;
+
+  // Root CAs to install under /usr/local/share/ca-certificates.
+  repeated SetupCaCertificate ca_certificates = 9;
+
+  // Extra client meta entries rendered into the nomad.hcl meta {} block.
+  map<string, string> client_meta = 10;
+}
+
+// Outcome kind for one bootstrap step. The JSON wire carries the lowercase
+// form ("changed" | "unchanged" | "deferred"), as with SetupSecretKind.
+enum SetupBootstrapStepStatusKind {
+  SETUP_BOOTSTRAP_STEP_STATUS_KIND_UNSPECIFIED = 0;
+
+  // The step applied a change on this run.
+  SETUP_BOOTSTRAP_STEP_STATUS_KIND_CHANGED = 1;
+
+  // The step was already converged; nothing to do.
+  SETUP_BOOTSTRAP_STEP_STATUS_KIND_UNCHANGED = 2;
+
+  // The step is blocked on downstream work and converges on re-dispatch.
+  SETUP_BOOTSTRAP_STEP_STATUS_KIND_DEFERRED = 3;
+}
+
+// Per-step outcome; "deferred" means the step awaits downstream work
+// (e.g. Nomad start waits for mTLS certs) and a re-dispatch converges it.
+message SetupBootstrapStepStatus {
+  // Stable step name, e.g. "packages", "hostname", "nomad-service".
+  string step = 1;
+
+  SetupBootstrapStepStatusKind status = 2;
+
+  // Optional human-readable note. Never carries secret values.
+  string detail = 3;
+}
+
+message SetupBootstrapHostOutput {
+  // True exactly when every non-deferred step converged. (Zod:
+  // z.literal(true); failures surface as OperationError.)
+  bool applied = 1;
+
+  // Ordered per-step report for operator visibility and no-op auditing.
+  repeated SetupBootstrapStepStatus steps = 2;
+}

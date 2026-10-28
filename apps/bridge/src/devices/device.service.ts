@@ -3,8 +3,9 @@ import type { ZodType, ZodTypeDef } from 'zod';
 
 import { isRecord } from '@repo/utils';
 
+import { PENDING_DEVICE_TTL_S } from '../common/redis/boot-markers.schema';
 import { RedisOperationError } from '../common/redis/redis-client';
-import { deviceNetplanPhase, deviceRecord, discoveryPending, normalizeDiscoveryMac } from '../common/redis/redis-keys';
+import { deviceRecord, discoveryPending, netplanConfig, normalizeDiscoveryMac } from '../common/redis/redis-keys';
 import { type DeviceRecord, deviceRecordSchema } from '../device-record/device-record.schema';
 import { type NetplanAtom, netplanAtomSchema } from '../device-record/netplan/netplan.schema';
 import { pythonFalsy } from '../saga-framework/truthiness';
@@ -68,7 +69,6 @@ export interface DeviceServiceDeps {
 }
 
 const VALID_NETPLAN_PHASES = new Set<string>(['live', 'deploy']);
-const PENDING_DEVICE_TTL_S = 2592000;
 
 export function generateDhcpFallbackNetplan(deviceData: DeviceData): string {
   const rawInterfaces = deviceData['interfaces'];
@@ -330,7 +330,7 @@ export class DeviceService {
   async fetchNetplanFromRedis(deviceId: string, phase: string): Promise<string | null> {
     this.validateNetplanPhase(phase);
 
-    const cacheKey = deviceNetplanPhase(deviceId, phase);
+    const cacheKey = netplanConfig(deviceId, phase);
     let atom: NetplanAtom | null;
     try {
       atom = await this.atomFetcher.readAtom(cacheKey, netplanAtomSchema, this.jobId);

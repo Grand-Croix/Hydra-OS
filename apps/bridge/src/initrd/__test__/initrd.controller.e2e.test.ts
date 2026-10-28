@@ -105,8 +105,7 @@ describe('InitrdController (e2e)', () => {
     expect(JSON.parse(res.body)).toEqual({
       error:
         'Invalid build type. Supported: brokkr-live.img, bridge-agent.img, ' +
-        'brokkr-discovery-{id}.img, brokkr-discovery-mac-{mac}.img, ' +
-        'ubuntu-rescue-os-{id}.img',
+        'brokkr-discovery-{id}.img, brokkr-discovery-mac-{mac}.img',
     });
   });
 
@@ -153,11 +152,11 @@ describe('InitrdController (e2e)', () => {
     });
     const res = await app.inject({
       method: 'GET',
-      url: '/api/initrd/ubuntu-rescue-os-2efb2d6c-9b8a-4f55-9a39-307cd6e4a5f6.img',
+      url: '/api/initrd/brokkr-discovery-2efb2d6c-9b8a-4f55-9a39-307cd6e4a5f6.img',
     });
     expect(res.statusCode).toBe(404);
     expect(JSON.parse(res.body)).toEqual({
-      error: "Initrd build 'ubuntu-rescue-os-2efb2d6c-9b8a-4f55-9a39-307cd6e4a5f6.img' not found",
+      error: "Initrd build 'brokkr-discovery-2efb2d6c-9b8a-4f55-9a39-307cd6e4a5f6.img' not found",
     });
   });
 

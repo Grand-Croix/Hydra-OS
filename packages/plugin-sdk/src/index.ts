@@ -12,7 +12,31 @@ export { BRIDGE_AGENT_DISPATCH } from './bridge-dispatch';
 export type { BridgeAgentDispatch, BridgeAgentDispatchOptions } from './bridge-dispatch';
 export { BRIDGE_PLUGIN_KV } from './bridge-kv';
 export type { BridgePluginKv } from './bridge-kv';
-export { ClusterProviderRegistry } from './cluster-provider';
+export {
+  BRIDGE_PLUGIN_SAGAS,
+  BridgePluginSagaStepError,
+  PLUGIN_BRIDGE_RESULTS,
+  PLUGIN_BRIDGE_SAGAS,
+  isPluginSagaName,
+  parsePluginSagaName,
+  pluginSagaName,
+} from './bridge-sagas';
+export type {
+  BridgePluginSagaContext,
+  BridgePluginSagaDef,
+  BridgePluginSagaStep,
+  BridgePluginSagas,
+  PluginBridgeResultHandler,
+  PluginBridgeResults,
+  PluginBridgeSagaCompletedResult,
+  PluginBridgeSagaEnqueueRequest,
+  PluginBridgeSagaEnqueueResult,
+  PluginBridgeSagaResult,
+  PluginBridgeSagaStepResult,
+  PluginBridgeSagas,
+  PluginSagaName,
+} from './bridge-sagas';
+export { ClusterProviderRegistry, EastWestProviderRegistry } from './cluster-provider';
 export type {
   ClusterAttachRequest,
   ClusterAttachResult,
@@ -35,6 +59,8 @@ export type {
   PluginRequestDeviceHealthCheckResult,
   PluginRunBenchmarksRequest,
   PluginRunBenchmarksResult,
+  PluginRunInferenceBenchmarksRequest,
+  PluginRunInferenceBenchmarksResult,
 } from './device-ops-requests';
 export { EmailTransportRegistry } from './email-transport';
 export type { EmailMessage, EmailSender } from './email-transport';
@@ -82,6 +108,13 @@ export type {
   PluginRequestSource,
   PluginRetryAttribution,
 } from './lifecycle-requests';
+export { PLUGIN_LIVE_OS_SETTINGS } from './live-os-settings';
+export type {
+  PluginLiveOsOption,
+  PluginLiveOsSettings,
+  PluginPlatformLiveOs,
+  PluginSetPlatformLiveOsRequest,
+} from './live-os-settings';
 export { PLUGIN_NETPLAN_RENDERER } from './netplan-renderer';
 export type {
   PluginNetplanPhase,
@@ -89,6 +122,8 @@ export type {
   PluginRenderNetplanRequest,
   PluginRenderNetplanResult,
 } from './netplan-renderer';
+export { PLUGIN_PHONE_HOME_PROCESSING } from './phone-home-processing';
+export type { PluginPhoneHomeProcessing } from './phone-home-processing';
 export { PLUGIN_AUTH_CLIENT } from './plugin-auth-client';
 export type { PluginAuthClient, PluginVerifiedApiKey, PluginVerifyApiKeyResult } from './plugin-auth-client';
 export { getPluginConfigToken } from './plugin-config-token';
@@ -123,6 +158,7 @@ export { PLUGIN_REDIS_CLIENT } from './plugin-redis';
 export type { PluginRedisClient } from './plugin-redis';
 export { definePluginsConfig } from './plugins-config';
 export type { PluginConfigEntry } from './plugins-config';
+export { IS_PUBLIC_KEY } from './public-route';
 export { PLUGIN_REQUEST_CONTEXT } from './request-context';
 export type { PluginAuthType, PluginOperatorPolicy, PluginRequestContext } from './request-context';
 export type { RouteMetadata, RouteVisibility } from './route-metadata';
@@ -134,6 +170,9 @@ export type {
   AppBannerSlotContribution,
   AppBannerSlotProps,
   DashboardWidgetContribution,
+  DeploymentHeaderActionsContribution,
+  DeploymentOverviewCardsContribution,
+  DeploymentSlotProps,
   ExtensionSlot,
   InventoryDeviceProvisionContribution,
   InventoryDeviceProvisionSlotProps,
@@ -142,6 +181,8 @@ export type {
   InventoryItemCtaSlotProps,
   InventoryPageExtrasContribution,
   InventoryPageExtrasSlotProps,
+  OrganizationSettingsExtrasContribution,
+  OrganizationSettingsExtrasSlotProps,
   PluginFrontendModule,
   PluginPublicRoute,
   PluginPublicRouteLayout,

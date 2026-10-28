@@ -1,6 +1,6 @@
 import { defineFrontendPluginsConfig, type PluginFrontendManifest } from '@hydrahost/plugin-sdk';
 import { webvmTerminalFrontendManifest as webvmTerminal } from '@hydrahost/plugin-webvm-terminal/frontend-manifest';
-import { optionalFrontendManifests } from './optional-frontend.generated';
+import { optionalFrontendManifests } from './optional-frontend.generated.js';
 
 // This array's order is what the sidebar rail renders, so it is declared once here instead of being
 // split across the generator; the plugin set matches `./index.ts` but the order deliberately does not.
@@ -17,6 +17,7 @@ const SIDEBAR_ORDER = [
   'commerce',
   'bid-ask',
   'device-monitoring',
+  'netbird-zone-access',
 ];
 
 export const sidebarOrder: readonly string[] = SIDEBAR_ORDER;

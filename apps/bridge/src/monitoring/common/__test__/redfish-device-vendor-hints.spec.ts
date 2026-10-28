@@ -11,7 +11,18 @@ import {
   memberCount,
   pickBaselineChassisId,
   pickHgxChassisIds,
+  unrecognizedChassisMembers,
 } from '../redfish-device-vendor-hints';
+
+const AMI_HMC_MEMBERS = [
+  'BMC_0',
+  'EROT',
+  ...Array.from({ length: 8 }, (_, n) => `OAM_${n}`),
+  ...Array.from({ length: 8 }, (_, n) => `RETIMER_${n}`),
+  'SMC_FPGA',
+  'UBB',
+  'UBB_FPGA',
+];
 
 const CREDS = bmcCredentials('10.0.0.1', 'u', 'p');
 
@@ -101,6 +112,31 @@ describe('pickBaselineChassisId', () => {
   it('falls back to "1" when nothing matches', () => {
     expect(pickBaselineChassisId(['MainChassis', 'GPU_Sled'])).toBe('1');
   });
+
+  it('resolves the lone non-accelerator member on an AMI MI300X HMC', () => {
+    expect(pickBaselineChassisId(AMI_HMC_MEMBERS)).toBe('BMC_0');
+  });
+
+  it('stays with "1" when two non-accelerator members are ambiguous', () => {
+    expect(pickBaselineChassisId(['BMC_0', 'HostChassis', 'OAM_0'])).toBe('1');
+  });
+});
+
+describe('unrecognizedChassisMembers', () => {
+  it('accounts for every member of the characterised AMI MI300X HMC', () => {
+    expect(unrecognizedChassisMembers(AMI_HMC_MEMBERS, 'BMC_0')).toEqual([]);
+  });
+
+  it('flags an unknown chassis type that may carry ungathered telemetry', () => {
+    expect(unrecognizedChassisMembers([...AMI_HMC_MEMBERS, 'DPU_0', 'CXL_1'], 'BMC_0')).toEqual(['DPU_0', 'CXL_1']);
+  });
+
+  it('stays silent for conventional vendors whose baseline is a known id', () => {
+    expect(unrecognizedChassisMembers(['System.Embedded.1', 'Enclosure.Internal.0-1'], 'System.Embedded.1')).toEqual(
+      [],
+    );
+    expect(unrecognizedChassisMembers(['1', 'HGX_GPU_0'], '1')).toEqual([]);
+  });
 });
 
 describe('pickHgxChassisIds', () => {
@@ -148,6 +184,172 @@ describe('RedfishDeviceVendorHints failure modes', () => {
     const hints = await d.get('d1', CREDS);
     expect(hints.baselineChassisId).toBe('1');
     expect(hints.gpuLayout).toBe(GpuLayout.NONE);
+  });
+
+  it('targets the host baseboard chassis on an AMI MI300X HMC that lists no Self/1 chassis', async () => {
+    const chassisMembers = [
+      'BMC_0',
+      'EROT',
+      ...Array.from({ length: 8 }, (_, n) => `OAM_${n}`),
+      ...Array.from({ length: 8 }, (_, n) => `RETIMER_${n}`),
+      'SMC_FPGA',
+      'UBB',
+      'UBB_FPGA',
+    ];
+    const probe = new RecordedProbeClient({
+      '/redfish/v1/': { Vendor: 'AMI', RedfishVersion: '1.15.1', Oem: { Ami: {} } },
+      '/redfish/v1/Chassis': {
+        Members: chassisMembers.map((id) => ({ '@odata.id': `/redfish/v1/Chassis/${id}` })),
+      },
+      '/redfish/v1/Systems': { Members: [{ '@odata.id': '/redfish/v1/Systems/System_0' }] },
+      '/redfish/v1/Systems/System_0/Processors': {
+        Members: [
+          { '@odata.id': '/redfish/v1/Systems/System_0/Processors/DevType1_CPU0' },
+          { '@odata.id': '/redfish/v1/Systems/System_0/Processors/DevType1_CPU1' },
+        ],
+      },
+    });
+    const hints = await new RedfishDeviceVendorHints(probe).get('cpu-2', CREDS);
+    expect(hints.baselineChassisId).toBe('BMC_0');
+    expect(hints.gpuLayout).toBe(GpuLayout.NONE);
+    expect(hints.cpuProcessorPaths).toEqual([
+      '/redfish/v1/Systems/System_0/Processors/DevType1_CPU0',
+      '/redfish/v1/Systems/System_0/Processors/DevType1_CPU1',
+    ]);
+  });
+
+  it('skips the accelerator baseboard system so slow GPU endpoints cannot stall discovery', async () => {
+    const probe = new RecordedProbeClient({
+      '/redfish/v1/': { Vendor: 'AMI', RedfishVersion: '1.15.1', Oem: { Ami: {} } },
+      '/redfish/v1/Chassis': {
+        Members: ['BMC_0', 'OAM_0', 'UBB'].map((id) => ({ '@odata.id': `/redfish/v1/Chassis/${id}` })),
+      },
+      '/redfish/v1/Systems': {
+        Members: [{ '@odata.id': '/redfish/v1/Systems/System_0' }, { '@odata.id': '/redfish/v1/Systems/UBB' }],
+      },
+      '/redfish/v1/Systems/System_0/Processors': {
+        Members: [{ '@odata.id': '/redfish/v1/Systems/System_0/Processors/DevType1_CPU0' }],
+      },
+    });
+    await new RedfishDeviceVendorHints(probe).get('cpu-2', CREDS);
+    expect(probe.calls).toContain('/redfish/v1/Systems/System_0/Processors');
+    expect(probe.calls.some((c) => c.startsWith('/redfish/v1/Systems/UBB'))).toBe(false);
+  });
+
+  it('skips the HGX GPU baseboard system so its absent NIC/storage endpoints are never probed', async () => {
+    const probe = new RecordedProbeClient({
+      '/redfish/v1/': { Vendor: 'AMI', RedfishVersion: '1.15.1', Oem: { Ami: {} } },
+      '/redfish/v1/Chassis': {
+        Members: ['BMC_0', 'HGX_GPU_0'].map((id) => ({ '@odata.id': `/redfish/v1/Chassis/${id}` })),
+      },
+      '/redfish/v1/Systems': {
+        Members: [{ '@odata.id': '/redfish/v1/Systems/1' }, { '@odata.id': '/redfish/v1/Systems/HGX_Baseboard_0' }],
+      },
+      '/redfish/v1/Systems/1/Processors': {
+        Members: [{ '@odata.id': '/redfish/v1/Systems/1/Processors/CPU0' }],
+      },
+    });
+    await new RedfishDeviceVendorHints(probe).get('gpu-host', CREDS);
+    expect(probe.calls).toContain('/redfish/v1/Systems/1/Processors');
+    expect(probe.calls.some((c) => c.startsWith('/redfish/v1/Systems/HGX_Baseboard_0'))).toBe(false);
+  });
+
+  it('falls back to chassis NetworkAdapters NetworkPorts when EthernetInterfaces is absent', async () => {
+    const probe = new RecordedProbeClient({
+      '/redfish/v1/': { Vendor: 'Cisco' },
+      '/redfish/v1/Chassis': { Members: [{ '@odata.id': '/redfish/v1/Chassis/chassis' }] },
+      '/redfish/v1/Systems': { Members: [{ '@odata.id': '/redfish/v1/Systems/system' }] },
+      '/redfish/v1/Systems/system/Processors': {
+        Members: [{ '@odata.id': '/redfish/v1/Systems/system/Processors/CPU1' }],
+      },
+      '/redfish/v1/Chassis/chassis/NetworkAdapters': {
+        Members: [{ '@odata.id': '/redfish/v1/Chassis/chassis/NetworkAdapters/OCP_NIC' }],
+      },
+      '/redfish/v1/Chassis/chassis/NetworkAdapters/OCP_NIC/NetworkPorts': {
+        Members: [
+          { '@odata.id': '/redfish/v1/Chassis/chassis/NetworkAdapters/OCP_NIC/NetworkPorts/NetworkPort_0' },
+          { '@odata.id': '/redfish/v1/Chassis/chassis/NetworkAdapters/OCP_NIC/NetworkPorts/NetworkPort_1' },
+        ],
+      },
+    });
+    const hints = await new RedfishDeviceVendorHints(probe).get('cisco-1', CREDS);
+    expect(hints.nicPaths).toEqual([
+      '/redfish/v1/Chassis/chassis/NetworkAdapters/OCP_NIC/NetworkPorts/NetworkPort_0',
+      '/redfish/v1/Chassis/chassis/NetworkAdapters/OCP_NIC/NetworkPorts/NetworkPort_1',
+    ]);
+  });
+
+  it('does not walk NetworkAdapters when EthernetInterfaces already resolved a nic', async () => {
+    const probe = new RecordedProbeClient({
+      '/redfish/v1/': { Vendor: 'Dell' },
+      '/redfish/v1/Chassis': { Members: [{ '@odata.id': '/redfish/v1/Chassis/System.Embedded.1' }] },
+      '/redfish/v1/Systems': { Members: [{ '@odata.id': '/redfish/v1/Systems/System.Embedded.1' }] },
+      '/redfish/v1/Systems/System.Embedded.1/EthernetInterfaces': {
+        Members: [{ '@odata.id': '/redfish/v1/Systems/System.Embedded.1/EthernetInterfaces/NIC.1' }],
+      },
+    });
+    const hints = await new RedfishDeviceVendorHints(probe).get('dell-1', CREDS);
+    expect(hints.nicPaths).toEqual(['/redfish/v1/Systems/System.Embedded.1/EthernetInterfaces/NIC.1']);
+    expect(probe.calls.some((c) => c.includes('/NetworkAdapters'))).toBe(false);
+  });
+
+  it('resolves Lenovo XCC GPU temp sensors from PCIe-slot sensors via each GPU processor', async () => {
+    const probe = new RecordedProbeClient({
+      '/redfish/v1/': { Vendor: 'Lenovo' },
+      '/redfish/v1/Chassis': { Members: [{ '@odata.id': '/redfish/v1/Chassis/1' }] },
+      '/redfish/v1/Systems': { Members: [{ '@odata.id': '/redfish/v1/Systems/1' }] },
+      '/redfish/v1/Systems/1/Processors': {
+        Members: [
+          { '@odata.id': '/redfish/v1/Systems/1/Processors/1' },
+          { '@odata.id': '/redfish/v1/Systems/1/Processors/2' },
+          { '@odata.id': '/redfish/v1/Systems/1/Processors/GPU1' },
+          { '@odata.id': '/redfish/v1/Systems/1/Processors/GPU2' },
+        ],
+      },
+      '/redfish/v1/Systems/1/Processors/GPU1': {
+        Links: { PCIeDevice: { '@odata.id': '/redfish/v1/Chassis/1/PCIeDevices/slot_17' } },
+      },
+      '/redfish/v1/Systems/1/Processors/GPU2': {
+        Links: { PCIeDevice: { '@odata.id': '/redfish/v1/Chassis/1/PCIeDevices/slot_18' } },
+      },
+      '/redfish/v1/Chassis/1/Sensors?$expand=.($levels=1)': {
+        Members: [
+          { '@odata.id': '/redfish/v1/Chassis/1/Sensors/149L0', ReadingType: 'Temperature', Name: 'Exhaust Temp' },
+          { '@odata.id': '/redfish/v1/Chassis/1/Sensors/90L0', ReadingType: 'Temperature', Name: 'PCIe 17 Temp' },
+          { '@odata.id': '/redfish/v1/Chassis/1/Sensors/91L0', ReadingType: 'Temperature', Name: 'PCIe 18 Temp' },
+          { '@odata.id': '/redfish/v1/Chassis/1/Sensors/90L3', ReadingType: 'Temperature', Name: 'PCIe 17 OverTemp' },
+        ],
+      },
+    });
+    const hints = await new RedfishDeviceVendorHints(probe).get('cpu-3', CREDS);
+    expect(hints.gpuLayout).toBe(GpuLayout.LENOVO_XCC);
+    expect(hints.gpuCount).toBe(2);
+    expect(hints.gpuTempSensorPaths).toEqual([
+      '/redfish/v1/Chassis/1/Sensors/90L0',
+      '/redfish/v1/Chassis/1/Sensors/91L0',
+    ]);
+  });
+
+  it('leaves Lenovo XCC GPU temp paths empty when no PCIe-slot sensor matches', async () => {
+    const probe = new RecordedProbeClient({
+      '/redfish/v1/': { Vendor: 'Lenovo' },
+      '/redfish/v1/Chassis': { Members: [{ '@odata.id': '/redfish/v1/Chassis/1' }] },
+      '/redfish/v1/Systems': { Members: [{ '@odata.id': '/redfish/v1/Systems/1' }] },
+      '/redfish/v1/Systems/1/Processors': {
+        Members: [{ '@odata.id': '/redfish/v1/Systems/1/Processors/GPU1' }],
+      },
+      '/redfish/v1/Systems/1/Processors/GPU1': {
+        Links: { PCIeDevice: { '@odata.id': '/redfish/v1/Chassis/1/PCIeDevices/slot_17' } },
+      },
+      '/redfish/v1/Chassis/1/Sensors?$expand=.($levels=1)': {
+        Members: [
+          { '@odata.id': '/redfish/v1/Chassis/1/Sensors/90L0', ReadingType: 'Temperature', Name: 'CPU 1 Temp' },
+        ],
+      },
+    });
+    const hints = await new RedfishDeviceVendorHints(probe).get('cpu-3', CREDS);
+    expect(hints.gpuCount).toBe(1);
+    expect(hints.gpuTempSensorPaths).toEqual(['']);
   });
 });
 

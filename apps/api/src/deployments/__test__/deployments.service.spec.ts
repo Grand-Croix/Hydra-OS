@@ -7,6 +7,7 @@ import { LifecycleJobRecord } from '@repo/lifecycle';
 import { randomUUID } from 'crypto';
 import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
+import { LiveOsReader } from 'src/brokkr-bridge/device-record/live-os.reader';
 import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
 import { ServerTokenService } from 'src/brokkr-bridge/server-token/server-token.service';
 import { SolLogService } from 'src/brokkr-bridge/sol-logs/sol-log.service';
@@ -21,11 +22,11 @@ import {
   mockDeploymentLifecycleActionWithUser,
   mockDevice,
   mockDeviceMetadata,
+  mockRescueLiveOs,
   mockReservation,
   mockSshKeys,
   mockSupplyOrganization,
   mockSupplyOrganizationMembership,
-  mockUbuntuRescueOS,
   mockUser,
 } from 'src/prisma/fixtures';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -45,9 +46,10 @@ vi.mock('@repo/layers', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@repo/layers')>()),
   buildCustomizationCatalog: vi.fn(async () => ({ bases: [], componentsByBase: {} })),
   resolveZoneBuildId: vi.fn(async () => null),
+  hydrateCustomizationCatalogs: vi.fn(async () => undefined),
 }));
 
-import { buildCustomizationCatalog, LayerRecord, resolveZoneBuildId } from '@repo/layers';
+import { buildCustomizationCatalog, hydrateCustomizationCatalogs, LayerRecord, resolveZoneBuildId } from '@repo/layers';
 
 function createMockRecord(data: Record<string, unknown> = {}) {
   return {
@@ -88,6 +90,7 @@ describe('DeploymentsService', () => {
   let mockLoggerWarn: Mock;
   let mockLoggerLog: Mock;
   let mockLoggerError: Mock;
+  let rescueModeService: RescueModeService;
 
   const mockLifecycleService: {
     requestReboot: Mock;
@@ -197,6 +200,10 @@ describe('DeploymentsService', () => {
         { provide: BridgePowerControlService, useValue: { rebootDevice: mockRebootDevice } },
         { provide: ServerTokenService, useValue: { writeForDeviceBestEffort: mockServerTokenWrite } },
         { provide: DeviceRecordPublisher, useValue: { writeForDevice: mockDeviceRecordWrite } },
+        {
+          provide: LiveOsReader,
+          useValue: { forDevice: vi.fn().mockResolvedValue({ slug: 'brokkr-live', source: 'default' }) },
+        },
         { provide: DeviceContextService, useValue: { resolveZoneContext: mockResolveZoneContext } },
         {
           provide: ConfigAtomWriter,
@@ -219,6 +226,7 @@ describe('DeploymentsService', () => {
     }).compile();
 
     service = module.get<DeploymentsService>(DeploymentsService);
+    rescueModeService = module.get(RescueModeService);
 
     const deploymentsLogger = module.get<{ warn: Mock; log: Mock; error: Mock }>('LoggerServiceDeploymentsService');
     const rescueLogger = module.get<{ warn: Mock; log: Mock; error: Mock }>('LoggerServiceRescueModeService');
@@ -402,6 +410,42 @@ describe('DeploymentsService', () => {
   });
 
   describe('getDeploymentsForOrganizations', () => {
+    it('hydrates catalogs once for the batch and hands each deployment its own catalog', async () => {
+      const first = createMockDeploymentAggregate({ id: 'dep-a' });
+      const second = createMockDeploymentAggregate({ id: 'dep-b' });
+      const catalogFor = (id: string) => ({
+        bases: [{ id, slug: id, name: id, family: 'base' }],
+        componentsByBase: {},
+      });
+      vi.spyOn(DeploymentRecord, 'findActiveAggregatesForCaller').mockResolvedValue([first, second]);
+      vi.mocked(hydrateCustomizationCatalogs).mockClear();
+      vi.mocked(hydrateCustomizationCatalogs).mockImplementationOnce(async (devices) => {
+        devices.forEach((d, i) => {
+          d.customizationCatalog = catalogFor(i === 0 ? 'cat-a' : 'cat-b');
+        });
+      });
+      const presenterSpy = vi.spyOn(DeploymentPresenter, 'toResponse').mockReturnValue({ id: 'formatted' } as any);
+
+      await service.getDeploymentsForOrganizations({});
+
+      expect(hydrateCustomizationCatalogs).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(hydrateCustomizationCatalogs).mock.calls[0][1]).toMatchObject({ failSoftZoneResolution: true });
+      expect(presenterSpy).toHaveBeenCalledWith(first, catalogFor('cat-a'));
+      expect(presenterSpy).toHaveBeenCalledWith(second, catalogFor('cat-b'));
+    });
+
+    it('still lists deployments with empty catalogs when hydration throws', async () => {
+      const aggregate = createMockDeploymentAggregate({ id: 'dep-a' });
+      vi.spyOn(DeploymentRecord, 'findActiveAggregatesForCaller').mockResolvedValue([aggregate]);
+      vi.mocked(hydrateCustomizationCatalogs).mockRejectedValueOnce(new Error('layer table unavailable'));
+      const presenterSpy = vi.spyOn(DeploymentPresenter, 'toResponse').mockReturnValue({ id: 'formatted' } as any);
+
+      const result = await service.getDeploymentsForOrganizations({});
+
+      expect(result.data).toHaveLength(1);
+      expect(presenterSpy).toHaveBeenCalledWith(aggregate, { bases: [], componentsByBase: {} });
+    });
+
     it('should return presenter-formatted deployments', async () => {
       const mockAggregate = {
         ...mockDeployment,
@@ -430,7 +474,7 @@ describe('DeploymentsService', () => {
       const result = await service.getDeploymentsForOrganizations({});
 
       expect(result.data).toHaveLength(1);
-      expect(presenterSpy).toHaveBeenCalledWith(mockAggregate);
+      expect(presenterSpy).toHaveBeenCalledWith(mockAggregate, { bases: [], componentsByBase: {} });
     });
   });
 
@@ -1027,7 +1071,7 @@ describe('DeploymentsService', () => {
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue(aggregate);
       const record = createMockRecord();
       vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(record as any);
-      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockUbuntuRescueOS as any);
+      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockRescueLiveOs as any);
 
       const callOrder: string[] = [];
       mockServerTokenWrite.mockImplementationOnce(async () => {
@@ -1050,7 +1094,7 @@ describe('DeploymentsService', () => {
       expect(mockRebootDevice).toHaveBeenCalledWith(aggregate.server.device.id, jobId, { bootDevice: 'pxe' });
       expect(callOrder).toEqual(['writeForDeviceBestEffort', 'rebootDevice']);
 
-      expect(record.setRescueLayer).toHaveBeenCalledWith(mockUbuntuRescueOS.id);
+      expect(record.setRescueLayer).toHaveBeenCalledWith(mockRescueLiveOs.id);
       expect(record.save).toHaveBeenCalled();
     });
 
@@ -1059,13 +1103,16 @@ describe('DeploymentsService', () => {
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue(aggregate);
       const record = createMockRecord();
       vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(record as any);
-      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockUbuntuRescueOS as any);
+      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockRescueLiveOs as any);
 
       const expectedSshKeysStr = mockSshKeys.map((key) => key.key).join('\n');
       const expectedDeviceId = aggregate.server.device.id;
+      const activate = vi.spyOn(rescueModeService, 'activate');
 
       await service.activateRescueMode(mockDeployment.id);
 
+      expect(activate).toHaveBeenCalledWith(expect.objectContaining({ access: 'renter' }));
+      expect(mockConfigAtomDelKey).not.toHaveBeenCalled();
       expect(mockResolveZoneContext).toHaveBeenCalledWith(aggregate.server.device.id);
       expect(mockConfigAtomSetString).toHaveBeenCalledWith(
         'zone-1',
@@ -1074,7 +1121,7 @@ describe('DeploymentsService', () => {
         24 * 60 * 60,
       );
 
-      expect(record.setRescueLayer).toHaveBeenCalledWith(mockUbuntuRescueOS.id);
+      expect(record.setRescueLayer).toHaveBeenCalledWith(mockRescueLiveOs.id);
       expect(record.save).toHaveBeenCalled();
     });
 
@@ -1083,7 +1130,7 @@ describe('DeploymentsService', () => {
       const record = createMockRecord();
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue(aggregate);
       vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(record as any);
-      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockUbuntuRescueOS as any);
+      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockRescueLiveOs as any);
       mockConfigAtomSetString.mockRejectedValueOnce(new Error('redis down'));
 
       await expect(service.activateRescueMode(mockDeployment.id)).rejects.toThrow('redis down');
@@ -1097,7 +1144,7 @@ describe('DeploymentsService', () => {
       const aggregate = buildRescueAggregate();
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue(aggregate);
       vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(createMockRecord() as any);
-      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockUbuntuRescueOS as any);
+      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockRescueLiveOs as any);
       mockServerTokenWrite.mockResolvedValueOnce(undefined);
 
       await expect(service.activateRescueMode(mockDeployment.id)).resolves.toEqual(expect.any(String));
@@ -1109,7 +1156,7 @@ describe('DeploymentsService', () => {
       const aggregate = buildRescueAggregate();
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue(aggregate);
       vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(createMockRecord() as any);
-      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockUbuntuRescueOS as any);
+      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockRescueLiveOs as any);
       mockDeviceRecordWrite.mockResolvedValueOnce({ written: false, reason: 'stale' });
 
       await expect(service.activateRescueMode(mockDeployment.id)).resolves.toEqual(expect.any(String));
@@ -1125,7 +1172,7 @@ describe('DeploymentsService', () => {
       const aggregate = buildRescueAggregate();
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue(aggregate);
       vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(createMockRecord() as any);
-      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockUbuntuRescueOS as any);
+      vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue(mockRescueLiveOs as any);
       mockDeviceRecordWrite.mockResolvedValueOnce({ written: false, reason: 'role-not-published' });
 
       await expect(service.activateRescueMode(mockDeployment.id)).resolves.toEqual(expect.any(String));
@@ -1141,7 +1188,7 @@ describe('DeploymentsService', () => {
       return {
         ...mockDeployment,
         isLocked: false,
-        rescueLayer: mockUbuntuRescueOS,
+        rescueLayer: mockRescueLiveOs,
         lifecycleActions: [],
         lifecycleJobs: [],
         server: {
@@ -1199,7 +1246,7 @@ describe('DeploymentsService', () => {
 
     it('exits rescue mode for a non-default rescue layer slug', async () => {
       const aggregate = buildDeactivateAggregate();
-      aggregate.rescueLayer = { ...mockUbuntuRescueOS, slug: 'custom-rescue', name: 'Custom Rescue' };
+      aggregate.rescueLayer = { ...mockRescueLiveOs, slug: 'custom-rescue', name: 'Custom Rescue' };
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue(aggregate);
       const record = createMockRecord();
       vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(record as any);

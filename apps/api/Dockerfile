@@ -74,7 +74,7 @@ RUN node -e "const fs=require('fs'); const targets=['./packages/database/package
 RUN pnpm --config.trustLockfile=true --filter=api deploy --prod /api-deploy && \
     test -f /api-deploy/dist/main.js && \
     test -d /api-deploy/node_modules/@repo/database/generated && \
-    node -e "['@repo/lifecycle','@repo/telemetry','@repo/database','@repo/auth','@repo/active-record','@repo/crypto','@repo/utils','@repo/api-client','@hydrahost/plugins-config'].forEach(m=>{const r=require.resolve(m,{paths:['/api-deploy']}); if(!r.endsWith('.js')) throw new Error(m+' resolves to non-JS: '+r);})"
+    node -e "['@repo/lifecycle','@repo/telemetry','@repo/database','@repo/auth','@repo/active-record','@repo/crypto','@repo/utils','@repo/api-client','@hydrahost/plugins-config'].forEach(m=>{const r=require.resolve(m,{paths:['/api-deploy']}); if(!r.endsWith('.js')) throw new Error(m+' resolves to non-JS: '+r);}); require(require.resolve('@hydrahost/plugins-config',{paths:['/api-deploy']}))"
 
 # Stage 4: Production runner
 FROM base AS runner

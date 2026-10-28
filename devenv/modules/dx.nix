@@ -16,8 +16,7 @@ let
   maxCommentLinesScript = ../../scripts/agent-hooks/max-comment-lines.mjs;
 
   # ported from the former .husky/pre-push: link the workspace first (catches newly added
-  # packages), full typecheck, then tests for packages affected since origin/master
-  # (e2e excluded — it's skipped project-wide).
+  # packages), full typecheck, then tests for packages affected since origin/master.
   prePush = pkgs.writeShellScript "brokkr-pre-push" ''
     set -euo pipefail
 
@@ -40,7 +39,7 @@ let
     echo "Running type checks..."
     pnpm turbo run typecheck --ui stream
     echo "Running tests for affected packages..."
-    pnpm turbo run test --filter=...[origin/master] --filter=!@repo/e2e --ui stream
+    pnpm turbo run test --filter=...[origin/master] --ui stream
   '';
 
   # Linked worktrees share .git/hooks but git runs hooks with CWD at the worktree root.

@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { Prisma } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,9 +12,17 @@ describe('PrefixListRuleRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
   };
 
   const mockPrefixListDelegate = { findUnique: vi.fn() };
+  const mockExecuteRaw = vi.fn();
+  const mockClient = {
+    prefixListRule: mockDelegate,
+    prefixList: mockPrefixListDelegate,
+    $executeRaw: mockExecuteRaw,
+    $transaction: (fn: (tx: unknown) => unknown) => fn(mockClient),
+  };
 
   const orgId = 'org-1';
 
@@ -32,50 +40,13 @@ describe('PrefixListRuleRecord', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    ActiveRecordRegistry.configureForTest({ prefixListRule: mockDelegate, prefixList: mockPrefixListDelegate }, () => ({
+    ActiveRecordRegistry.configureForTest(mockClient, () => ({
       organizationId: orgId,
       permissions: new Set(['network:read', 'network:create', 'network:update', 'network:delete']),
     }));
   });
 
   afterEach(() => vi.resetAllMocks());
-
-  describe('list', () => {
-    it('auto-scopes via nested where on parent prefixList.organizationId', async () => {
-      mockDelegate.findMany.mockResolvedValue([fullRule]);
-      await PrefixListRuleRecord.list({});
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { prefixList: { organizationId: orgId } },
-        orderBy: { sequence: 'asc' },
-      });
-    });
-
-    it('layers prefixListId filter alongside the auto-injected parent scope', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-      await PrefixListRuleRecord.list({ prefixListId: 'pl-1' });
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { prefixListId: 'pl-1', prefixList: { organizationId: orgId } },
-        orderBy: { sequence: 'asc' },
-      });
-    });
-
-    it('searches prefix OR action case-insensitively', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-      await PrefixListRuleRecord.list({ search: '10.0' });
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: {
-          prefixList: { organizationId: orgId },
-          OR: [
-            { prefix: { contains: '10.0', mode: 'insensitive' } },
-            { action: { contains: '10.0', mode: 'insensitive' } },
-          ],
-        },
-        orderBy: { sequence: 'asc' },
-      });
-    });
-  });
 
   describe('findByIdOrThrow', () => {
     it('auto-scopes via parent', async () => {
@@ -108,7 +79,7 @@ describe('PrefixListRuleRecord', () => {
 
   describe('create', () => {
     it('proceeds when the parent prefix list belongs to the caller org', async () => {
-      mockPrefixListDelegate.findUnique.mockResolvedValue({ id: 'pl-1' });
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: 'ipv4' });
       mockDelegate.findFirst.mockResolvedValue(null);
       mockDelegate.create.mockResolvedValue(fullRule);
 
@@ -116,9 +87,51 @@ describe('PrefixListRuleRecord', () => {
 
       expect(mockPrefixListDelegate.findUnique).toHaveBeenCalledWith({
         where: { id: 'pl-1', organizationId: orgId },
-        select: { id: true },
+        select: { family: true },
       });
       expect(mockDelegate.create).toHaveBeenCalled();
+    });
+
+    it('takes the rules lock on the parent list before reading its family', async () => {
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: 'ipv4' });
+      mockDelegate.findFirst.mockResolvedValue(null);
+      mockDelegate.create.mockResolvedValue(fullRule);
+
+      await PrefixListRuleRecord.create({ action: 'permit', sequence: 10, prefixListId: 'pl-1' });
+
+      expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
+      expect(mockExecuteRaw.mock.calls[0][1]).toBe('prefix-list-rules:pl-1');
+      expect(mockExecuteRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrefixListDelegate.findUnique.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('rejects a prefix from the other family than the parent list', async () => {
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: 'ipv4' });
+
+      await expect(
+        PrefixListRuleRecord.create({ action: 'permit', sequence: 10, prefix: '2001:db8::/32', prefixListId: 'pl-1' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockDelegate.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects bounds that do not fit the prefix', async () => {
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: null });
+
+      await expect(
+        PrefixListRuleRecord.create({
+          action: 'permit',
+          sequence: 10,
+          prefix: '10.0.0.0/16',
+          ge: 28,
+          le: 24,
+          prefixListId: 'pl-1',
+        }),
+      ).rejects.toThrow('ge must be less than or equal to le');
+      await expect(
+        PrefixListRuleRecord.create({ action: 'permit', sequence: 10, prefix: '10.0.0.1/24', prefixListId: 'pl-1' }),
+      ).rejects.toThrow('Prefix must be a network address (no host bits set)');
+      expect(mockDelegate.create).not.toHaveBeenCalled();
     });
 
     it('rejects with 404 when parent does not exist OR belongs to another tenant', async () => {
@@ -142,13 +155,13 @@ describe('PrefixListRuleRecord', () => {
 
       expect(mockPrefixListDelegate.findUnique).toHaveBeenCalledWith({
         where: { id: 'platform-pl', organizationId: orgId },
-        select: { id: true },
+        select: { family: true },
       });
       expect(mockDelegate.create).not.toHaveBeenCalled();
     });
 
     it('maps concurrent duplicate sequences to ConflictException', async () => {
-      mockPrefixListDelegate.findUnique.mockResolvedValue({ id: 'pl-1' });
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: 'ipv4' });
       mockDelegate.findFirst.mockResolvedValue(null);
       mockDelegate.create.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'test' }),
@@ -161,14 +174,26 @@ describe('PrefixListRuleRecord', () => {
   });
 
   describe('updateById', () => {
-    it('updates within the caller org', async () => {
+    it('updates within the caller org and checks the merged rule against the parent family', async () => {
       mockDelegate.findFirst.mockResolvedValueOnce(fullRule).mockResolvedValueOnce(null);
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: 'ipv4' });
       mockDelegate.update.mockResolvedValue({ ...fullRule, sequence: 20 });
 
       const r = await PrefixListRuleRecord.updateById('plr-1', { sequence: 20 });
 
       expect(r.data.sequence).toBe(20);
-      expect(mockPrefixListDelegate.findUnique).not.toHaveBeenCalled();
+      expect(mockPrefixListDelegate.findUnique).toHaveBeenCalledWith({
+        where: { id: 'pl-1', organizationId: orgId },
+        select: { family: true },
+      });
+    });
+
+    it('rejects an update whose merged bounds no longer fit', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullRule);
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: 'ipv4' });
+
+      await expect(PrefixListRuleRecord.updateById('plr-1', { le: 16 })).rejects.toThrow(BadRequestException);
+      expect(mockDelegate.update).not.toHaveBeenCalled();
     });
 
     it('rejects reparenting to a foreign-tenant prefix list', async () => {
@@ -183,11 +208,25 @@ describe('PrefixListRuleRecord', () => {
 
     it('allows reparenting within the caller org', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullRule);
-      mockPrefixListDelegate.findUnique.mockResolvedValue({ id: 'pl-2' });
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: null });
       mockDelegate.update.mockResolvedValue({ ...fullRule, prefixListId: 'pl-2' });
 
       const r = await PrefixListRuleRecord.updateById('plr-1', { prefixListId: 'pl-2' });
       expect(r.data.prefixListId).toBe('pl-2');
+    });
+
+    it('takes the rules lock on the target list before reading its family', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullRule);
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: null });
+      mockDelegate.update.mockResolvedValue({ ...fullRule, prefixListId: 'pl-2' });
+
+      await PrefixListRuleRecord.updateById('plr-1', { prefixListId: 'pl-2' });
+
+      expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
+      expect(mockExecuteRaw.mock.calls[0][1]).toBe('prefix-list-rules:pl-2');
+      expect(mockExecuteRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrefixListDelegate.findUnique.mock.invocationCallOrder[0],
+      );
     });
 
     it('throws NotFoundException when the rule is not visible to the caller', async () => {
@@ -197,6 +236,7 @@ describe('PrefixListRuleRecord', () => {
 
     it('maps concurrent duplicate sequences to ConflictException', async () => {
       mockDelegate.findFirst.mockResolvedValueOnce(fullRule).mockResolvedValueOnce(null);
+      mockPrefixListDelegate.findUnique.mockResolvedValue({ family: 'ipv4' });
       mockDelegate.update.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'test' }),
       );

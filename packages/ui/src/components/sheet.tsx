@@ -5,6 +5,9 @@ import * as React from 'react';
 
 import { cn } from './utils';
 
+/** Matches the `duration-300` transition below; callers that defer work until the panel is off-screen wait this long. */
+export const SHEET_ANIMATION_DURATION_MS = 300;
+
 const Sheet = BaseDialog.Root;
 
 const SheetTrigger = BaseDialog.Trigger;

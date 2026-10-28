@@ -12,7 +12,7 @@ import {
   StorageDrive,
   User,
 } from '@repo/database';
-import { type ReservationWithInvite } from '@repo/device-domain';
+import { type DevicePrimaryIpsRow, type ReservationWithInvite } from '@repo/device-domain';
 
 export type DeviceDeploymentAggregate = Deployment & {
   deployer?: Pick<User, 'email'> | null;
@@ -21,13 +21,16 @@ export type DeviceDeploymentAggregate = Deployment & {
   deviceDiagnostics?: DeviceDiagnostics[];
 };
 
-export type DeviceAggregate = Device & {
+type DeviceRow = Device & DevicePrimaryIpsRow;
+
+export type DeviceAggregate = DeviceRow & {
   deviceTestRuns?: DeviceTestRun[];
   supplier: Organization;
   interfaces?: (Interface & { ipAddresses: IpAddress[] })[];
   storageDrives: StorageDrive[];
   server:
     | (Server & {
+        liveLayer?: { slug: string } | null;
         deployments: DeviceDeploymentAggregate[];
         serversInReservationInvite: (ServersInReservationInvite & {
           reservationInvite: ReservationInvite & {

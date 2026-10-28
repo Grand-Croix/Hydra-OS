@@ -53,9 +53,11 @@ export {
 
 import {
   CableLengthUnit,
+  CableSide,
   CableStatus,
   CableTerminationType,
   CableType,
+  CircuitTerminationSide,
   ConsolePortType,
   FeedLegPhase,
   InterfaceLinkType,
@@ -64,14 +66,34 @@ import {
   PortType,
   PowerOutletType,
   PowerPortType,
-  RackRole,
+  RackFace,
   RackStatus,
 } from '@repo/database/enums';
+import { CABLE_PORT_SLUGS } from '@repo/utils';
 import { z } from 'zod';
 import { BooleanQueryParamSchema } from './common';
 import { IpStatusSchema } from './ipam';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
+import {
+  CableSummarySchema,
+  CircuitSummarySchema,
+  DeviceModelSummarySchema,
+  DeviceRoleSchema,
+  DeviceRoleSummarySchema,
+  FrontPortSummarySchema,
+  InterfaceSummarySchema,
+  OrganizationSummarySchema,
+  RackNameSummarySchema,
+  RackRoleSummarySchema,
+  RackSummarySchema,
+  RearPortSummarySchema,
+  RegionSummarySchema,
+  TagSummarySchema,
+  VrfSummarySchema,
+  ZoneSummarySchema,
+} from './summaries';
+import { TagIdFilterSchema } from './tags';
 
 export const DcimInterfaceTypeSchema = zodEnumFromPrisma(InterfaceType);
 export type DcimInterfaceType = z.infer<typeof DcimInterfaceTypeSchema>;
@@ -84,9 +106,6 @@ export type DcimInterfaceMode = z.infer<typeof DcimInterfaceModeSchema>;
 
 export const DcimRackStatusSchema = zodEnumFromPrisma(RackStatus);
 export type DcimRackStatus = z.infer<typeof DcimRackStatusSchema>;
-
-export const DcimRackRoleKindSchema = zodEnumFromPrisma(RackRole);
-export type DcimRackRoleKind = z.infer<typeof DcimRackRoleKindSchema>;
 
 export const DcimCableTypeSchema = zodEnumFromPrisma(CableType);
 export type DcimCableType = z.infer<typeof DcimCableTypeSchema>;
@@ -106,6 +125,63 @@ export const DcimCableTerminationInputSchema = z.object({
 });
 export type DcimCableTerminationInput = z.infer<typeof DcimCableTerminationInputSchema>;
 
+export const ConnectionPathStatusSchema = z.enum(['complete', 'farEndMissing', 'notCabled']);
+export type ConnectionPathStatus = z.infer<typeof ConnectionPathStatusSchema>;
+
+export const ConnectionCableSchema = CableSummarySchema.extend({
+  status: DcimCableStatusSchema.describe('Cable status (connected, planned, decommissioning)'),
+});
+export type ConnectionCable = z.infer<typeof ConnectionCableSchema>;
+
+/** The circuit side a cable end lands on when it is a circuit termination rather than a device port. */
+export const CableEndCircuitSchema = CircuitSummarySchema.extend({
+  termSide: zodEnumFromPrisma(CircuitTerminationSide).describe('Circuit side (A or Z) the cable lands on'),
+}).strict();
+export type CableEndCircuit = z.infer<typeof CableEndCircuitSchema>;
+
+// The direct far end of a port's cable (NetBox `link_peers`); the path through patch panels is the cable trace.
+export const ConnectedEndpointSchema = z
+  .object({
+    cable: ConnectionCableSchema.describe('Cable joining this port to the far end'),
+    port: z
+      .object({
+        id: z.string().uuid().describe('Far-end port UUID'),
+        name: z.string().describe('Far-end port name'),
+        type: DcimCableTerminationTypeSchema.describe('Far-end port kind'),
+      })
+      .strict()
+      .describe('Port on the other side of the cable'),
+    device: DeviceRoleSummarySchema.nullable().describe('Device that hosts the far-end port; null for a circuit side'),
+    circuit: CableEndCircuitSchema.nullable().describe('Circuit side the far end lands on; null for a device port'),
+  })
+  .strict();
+export type ConnectedEndpoint = z.infer<typeof ConnectedEndpointSchema>;
+
+export const connectionFields = {
+  cable: ConnectionCableSchema.nullable().describe('Cable terminated on this port, or null when not cabled'),
+  connectedEndpoint: ConnectedEndpointSchema.nullable().describe(
+    'Far end of the cable, or null when not cabled or when the cable has no other termination',
+  ),
+  pathStatus: ConnectionPathStatusSchema.describe(
+    'complete: both cable ends exist; farEndMissing: only this end; notCabled: no cable',
+  ),
+  occupied: z.boolean().describe('Whether the port is taken: it has a cable, or the interface is marked connected'),
+};
+export const ConnectionSchema = z.object(connectionFields);
+export type Connection = z.infer<typeof ConnectionSchema>;
+
+/** List filters every port kind shares; `cabled`, `connected` and `occupied` follow NetBox's cabled-object filters. */
+export const portListFilterFields = {
+  deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
+  zoneId: z.string().uuid().optional().describe('Filter by the zone of the parent device'),
+  rackId: z.string().uuid().optional().describe('Filter by the rack the parent device is mounted in'),
+  deviceRole: DeviceRoleSchema.optional().describe('Filter by the role of the parent device'),
+  cabled: BooleanQueryParamSchema.optional().describe('Filter by whether a cable is attached'),
+  connected: BooleanQueryParamSchema.optional().describe('Filter by whether the cable reaches a far-end port'),
+  occupied: BooleanQueryParamSchema.optional().describe('Filter by whether the port is cabled or marked connected'),
+  tagId: TagIdFilterSchema,
+};
+
 export const DcimConsolePortTypeSchema = zodEnumFromPrisma(ConsolePortType);
 export type DcimConsolePortType = z.infer<typeof DcimConsolePortTypeSchema>;
 
@@ -118,6 +194,19 @@ export type DcimPowerOutletType = z.infer<typeof DcimPowerOutletTypeSchema>;
 export const DcimFeedLegPhaseSchema = zodEnumFromPrisma(FeedLegPhase);
 export type DcimFeedLegPhase = z.infer<typeof DcimFeedLegPhaseSchema>;
 
+export const DcimFeedSideSchema = z.enum(['A', 'B']);
+export type DcimFeedSide = z.infer<typeof DcimFeedSideSchema>;
+
+export const dcimFeedSideField = DcimFeedSideSchema.nullable().describe(
+  "Redundancy feed (A red, B blue) named in this port's description, else inherited through its cable or feeding inlet",
+);
+
+export const DcimPowerOutletInletSchema = z.object({
+  id: z.string().uuid().describe('Inlet power port UUID'),
+  name: z.string().describe('Inlet power port name'),
+  feedSide: dcimFeedSideField,
+});
+
 export const DcimPortTypeSchema = zodEnumFromPrisma(PortType);
 export type DcimPortType = z.infer<typeof DcimPortTypeSchema>;
 
@@ -127,6 +216,8 @@ export const DcimInterfaceIpSchema = z.object({
   id: z.string().uuid().describe('IpAddress UUID (used to unassign the address).'),
   address: z.string().describe('IP address, optionally in CIDR notation (e.g. "10.0.0.5/24").'),
   status: IpStatusSchema.describe('Lifecycle status of the assigned address.'),
+  dnsName: z.string().nullable().describe('DNS name recorded on the address'),
+  vrf: VrfSummarySchema.nullable().describe('VRF the address belongs to; null for the global table'),
 });
 export type DcimInterfaceIp = z.infer<typeof DcimInterfaceIpSchema>;
 
@@ -143,6 +234,7 @@ export const DcimInterfaceSchema = z.object({
     .boolean()
     .describe('Whether the interface is treated as connected even without a live-detected link.'),
   mode: DcimInterfaceModeSchema.nullable().describe('VLAN mode (ACCESS or TAGGED)'),
+  untagged: z.boolean().describe('Switch port untags VLAN traffic, so netplan skips VLAN sub-interfaces'),
   description: z.string().nullable().describe('Interface description'),
   linkType: DcimInterfaceLinkTypeSchema.nullable().describe('Link type (Ethernet or InfiniBand)'),
   guid: z.string().nullable().describe('InfiniBand GUID'),
@@ -153,19 +245,22 @@ export const DcimInterfaceSchema = z.object({
   lldpNeighborPort: z.string().nullable().describe('LLDP neighbor port identifier'),
   lldpNeighborDescr: z.string().nullable().describe('LLDP neighbor description'),
   lldpNeighborMgmtIp: z.string().nullable().describe('LLDP neighbor management IP'),
+  driver: z.string().nullable().describe('Kernel driver reported by discovery'),
+  operstate: z.string().nullable().describe('Operational state reported by discovery (up, down, dormant)'),
+  linkOperUp: z.boolean().nullable().describe('Whether the link is operationally up; null when never observed'),
+  linkPhysicalUp: z.boolean().nullable().describe('Whether the physical link is up; null when never observed'),
   deviceId: z.string().uuid().describe('Parent Brokkr device UUID'),
+  device: DeviceRoleSummarySchema.describe('Parent device'),
   lagId: z.string().uuid().nullable().describe('LAG/bond parent interface UUID'),
+  lag: InterfaceSummarySchema.nullable().describe('LAG/bond this interface is a member of'),
   parentId: z.string().uuid().nullable().describe('Parent interface UUID (sub-interface)'),
-  untaggedVlanId: z.string().uuid().nullable().describe('Untagged VLAN UUID'),
-  ipAddresses: z
-    .array(DcimInterfaceIpSchema)
-    .optional()
-    .describe('IP addresses assigned to this interface. Only populated on the device-scoped interface read.'),
+  parent: InterfaceSummarySchema.nullable().describe('Parent interface of a sub-interface'),
+  ipAddresses: z.array(DcimInterfaceIpSchema).describe('Live IP addresses assigned to this interface'),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this interface, ordered by name'),
+  ...connectionFields,
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
-// The base interface carries no IPs (the paginated list never returns them); the device-scoped read
-// adds them via DeviceInterfaceWithIpsSchema below.
 export type DcimInterface = z.infer<typeof DcimInterfaceSchema>;
 
 // Single source of truth — the server guard (interface.record.ts) and the web form validate MACs with
@@ -193,6 +288,7 @@ export const CreateDcimInterfaceRequestSchema = z.object({
   mgmtOnly: z.boolean().optional().describe('Whether this is management-only'),
   markConnected: z.boolean().optional().describe('Whether the interface is treated as connected without a live link'),
   mode: DcimInterfaceModeSchema.optional().describe('VLAN mode'),
+  untagged: z.boolean().optional().describe('Switch port untags VLAN traffic, so netplan skips VLAN sub-interfaces'),
   description: z.string().trim().optional().describe('Interface description'),
   linkType: DcimInterfaceLinkTypeSchema.optional().describe('Link type'),
   guid: z.string().optional().describe('InfiniBand GUID'),
@@ -206,7 +302,6 @@ export const CreateDcimInterfaceRequestSchema = z.object({
   deviceId: z.string().uuid().describe('Parent Brokkr device UUID'),
   lagId: z.string().uuid().nullable().optional().describe('LAG/bond parent interface UUID'),
   parentId: z.string().uuid().nullable().optional().describe('Parent interface UUID'),
-  untaggedVlanId: z.string().uuid().nullable().optional().describe('Untagged VLAN UUID'),
 });
 export type CreateDcimInterfaceRequest = z.infer<typeof CreateDcimInterfaceRequestSchema>;
 
@@ -220,6 +315,7 @@ export const UpdateDcimInterfaceRequestSchema = z.object({
   mgmtOnly: z.boolean().optional().describe('Whether this is management-only'),
   markConnected: z.boolean().optional().describe('Whether the interface is treated as connected without a live link'),
   mode: DcimInterfaceModeSchema.nullable().optional().describe('VLAN mode'),
+  untagged: z.boolean().optional().describe('Switch port untags VLAN traffic, so netplan skips VLAN sub-interfaces'),
   description: z.string().trim().nullable().optional().describe('Interface description'),
   linkType: DcimInterfaceLinkTypeSchema.nullable().optional().describe('Link type'),
   guid: z.string().nullable().optional().describe('InfiniBand GUID'),
@@ -232,29 +328,41 @@ export const UpdateDcimInterfaceRequestSchema = z.object({
   lldpNeighborMgmtIp: z.string().nullable().optional().describe('LLDP neighbor management IP'),
   lagId: z.string().uuid().nullable().optional().describe('LAG/bond parent interface UUID'),
   parentId: z.string().uuid().nullable().optional().describe('Parent interface UUID'),
-  untaggedVlanId: z.string().uuid().nullable().optional().describe('Untagged VLAN UUID'),
 });
 export type UpdateDcimInterfaceRequest = z.infer<typeof UpdateDcimInterfaceRequestSchema>;
 
+export const DcimInterfaceKindSchema = z.enum(['physical', 'virtual']).describe('virtual: VIRTUAL and BOND types');
+export type DcimInterfaceKind = z.infer<typeof DcimInterfaceKindSchema>;
+
 export const DcimInterfaceListQuerySchema = PaginationQuerySchema.extend({
-  deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
+  ...portListFilterFields,
+  deviceModelId: z.string().uuid().optional().describe('Filter by the model of the parent device'),
+  fabric: z.string().optional().describe('Filter by the fabric of the parent switch (east-west, north-south)'),
+  switchRole: z.string().optional().describe('Filter by the role of the parent switch (leaf, spine, management)'),
+  kind: DcimInterfaceKindSchema.optional().describe('Filter physical or virtual interfaces'),
   type: DcimInterfaceTypeSchema.optional().describe('Filter by interface type'),
-  enabled: BooleanQueryParamSchema.optional().describe('Filter by enabled state'),
   linkType: DcimInterfaceLinkTypeSchema.optional().describe('Filter by link type (ETHERNET / INFINIBAND)'),
+  enabled: BooleanQueryParamSchema.optional().describe('Filter by enabled state'),
+  mgmtOnly: BooleanQueryParamSchema.optional().describe('Filter by management-only interfaces'),
+  hasIp: BooleanQueryParamSchema.optional().describe('Filter by whether a live IP address is assigned'),
 });
 export type DcimInterfaceListQuery = z.infer<typeof DcimInterfaceListQuerySchema>;
 
 export const DcimInterfaceListResponseSchema = createPaginatedResponseSchema(DcimInterfaceSchema);
 export type DcimInterfaceListResponse = z.infer<typeof DcimInterfaceListResponseSchema>;
 
-// The device-scoped read always populates ipAddresses (InterfacePresenter.toResponseWithIps), so
-// require it here rather than inheriting DcimInterfaceSchema's optional field.
-export const DeviceInterfaceWithIpsSchema = DcimInterfaceSchema.extend({
-  ipAddresses: z.array(DcimInterfaceIpSchema).describe('IP addresses assigned to this interface.'),
+const InterfaceMemberSchema = InterfaceSummarySchema.extend({
+  type: DcimInterfaceTypeSchema.nullable().describe('Interface type'),
+  enabled: z.boolean().describe('Whether the interface is enabled'),
 });
-export type DeviceInterfaceWithIps = z.infer<typeof DeviceInterfaceWithIpsSchema>;
 
-export const DeviceInterfacesResponseSchema = z.array(DeviceInterfaceWithIpsSchema);
+export const DcimInterfaceDetailSchema = DcimInterfaceSchema.extend({
+  children: z.array(InterfaceMemberSchema).describe('Live sub-interfaces whose parent is this interface'),
+  lagMembers: z.array(InterfaceMemberSchema).describe('Live interfaces bonded into this LAG'),
+});
+export type DcimInterfaceDetail = z.infer<typeof DcimInterfaceDetailSchema>;
+
+export const DeviceInterfacesResponseSchema = z.array(DcimInterfaceSchema);
 export type DeviceInterfacesResponse = z.infer<typeof DeviceInterfacesResponseSchema>;
 
 // A create within a bulk apply: same as CreateDcimInterfaceRequest but the parent
@@ -303,27 +411,65 @@ export const BulkUpdateDeviceInterfacesRequestSchema = z
   });
 export type BulkUpdateDeviceInterfacesRequest = z.infer<typeof BulkUpdateDeviceInterfacesRequestSchema>;
 
+export const RackZoneSummarySchema = ZoneSummarySchema.extend({
+  region: RegionSummarySchema.nullable().describe('Region the zone belongs to, or null when unassigned'),
+});
+
 export const DcimRackSchema = z.object({
   id: z.string().uuid().describe('Rack UUID'),
   name: z.string().describe('Rack name'),
+  facilityId: z.string().nullable().describe('Facility ID the DC floor uses for the rack, unique per zone'),
   status: DcimRackStatusSchema.describe('Rack status'),
-  role: DcimRackRoleKindSchema.nullable().describe('Rack role'),
+  roleId: z.string().uuid().nullable().describe('Rack role UUID'),
+  role: RackRoleSummarySchema.nullable().describe('Rack role from the rack role catalog'),
   heightU: z.number().int().describe('Rack height in rack units'),
   startingUnit: z.number().int().describe('First rack unit number'),
   description: z.string().nullable().describe('Rack description'),
   serial: z.string().nullable().describe('Rack serial number'),
   assetTag: z.string().nullable().describe('Asset tag'),
   zoneId: z.string().uuid().describe('Zone UUID'),
+  zone: RackZoneSummarySchema.describe('Zone the rack stands in, with its region'),
   organizationId: z.string().uuid().nullable().describe('Owning organization UUID'),
+  organization: OrganizationSummarySchema.nullable().describe('Owning organization, or null when unowned'),
+  deviceCount: z.number().int().describe('Devices racked here, including 0U devices without a position'),
+  usedU: z.number().describe('Rack units taken by positioned devices (sum of their heights)'),
+  utilizationPct: z.number().int().describe('usedU as a percentage of the rack height, 0-100'),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this rack, ordered by name'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
 export type DcimRack = z.infer<typeof DcimRackSchema>;
 
+export const UnrackedDeviceCountSchema = z.object({
+  role: DeviceRoleSchema.nullable().describe('Device role, or null for devices without one'),
+  count: z.number().int().describe('Devices of this role in the zone that sit in no rack'),
+});
+export type UnrackedDeviceCount = z.infer<typeof UnrackedDeviceCountSchema>;
+
+export const DcimRackDetailSchema = DcimRackSchema.extend({
+  siblings: z
+    .object({
+      prev: RackSummarySchema.nullable().describe('Previous rack in the same zone by name, or null at the start'),
+      next: RackSummarySchema.nullable().describe('Next rack in the same zone by name, or null at the end'),
+    })
+    .describe('Neighbouring racks in the same zone, in natural name order'),
+  unrackedInZone: z
+    .array(UnrackedDeviceCountSchema)
+    .describe("Devices in this rack's zone that are not racked anywhere, counted per role"),
+});
+export type DcimRackDetail = z.infer<typeof DcimRackDetailSchema>;
+
 export const CreateDcimRackRequestSchema = z.object({
   name: z.string().min(1).describe('Rack name'),
+  facilityId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(50)
+    .optional()
+    .describe('Facility ID the DC floor uses for the rack, unique per zone'),
   status: DcimRackStatusSchema.optional().describe('Rack status'),
-  role: DcimRackRoleKindSchema.optional().describe('Rack role'),
+  roleId: z.string().uuid().optional().describe('Rack role UUID'),
   heightU: z.number().int().min(1).max(1000).optional().describe('Rack height in rack units'),
   startingUnit: z.number().int().min(1).max(1000).optional().describe('First rack unit number'),
   description: z.string().trim().optional().describe('Rack description'),
@@ -335,8 +481,16 @@ export type CreateDcimRackRequest = z.infer<typeof CreateDcimRackRequestSchema>;
 
 export const UpdateDcimRackRequestSchema = z.object({
   name: z.string().min(1).optional().describe('Rack name'),
+  facilityId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(50)
+    .nullable()
+    .optional()
+    .describe('Facility ID the DC floor uses for the rack, unique per zone, or null to clear it'),
   status: DcimRackStatusSchema.optional().describe('Rack status'),
-  role: DcimRackRoleKindSchema.nullable().optional().describe('Rack role'),
+  roleId: z.string().uuid().nullable().optional().describe('Rack role UUID, or null to clear it'),
   heightU: z.number().int().min(1).max(1000).optional().describe('Rack height in rack units'),
   startingUnit: z.number().int().min(1).max(1000).optional().describe('First rack unit number'),
   description: z.string().trim().nullable().optional().describe('Rack description'),
@@ -348,12 +502,92 @@ export type UpdateDcimRackRequest = z.infer<typeof UpdateDcimRackRequestSchema>;
 export const DcimRackListQuerySchema = PaginationQuerySchema.extend({
   zoneId: z.string().uuid().optional().describe('Filter by zone UUID'),
   status: DcimRackStatusSchema.optional().describe('Filter by rack status'),
-  role: DcimRackRoleKindSchema.optional().describe('Filter by rack role'),
+  roleId: z.string().uuid().optional().describe('Filter by rack role UUID'),
+  tagId: TagIdFilterSchema,
 });
 export type DcimRackListQuery = z.infer<typeof DcimRackListQuerySchema>;
 
 export const DcimRackListResponseSchema = createPaginatedResponseSchema(DcimRackSchema);
 export type DcimRackListResponse = z.infer<typeof DcimRackListResponseSchema>;
+
+export const DcimRackFaceSchema = zodEnumFromPrisma(RackFace);
+
+const RackPositionSchema = z
+  .number()
+  .positive()
+  .multipleOf(0.5)
+  .describe(
+    'Lowest rack unit the device occupies (half units allowed); null for a 0U device racked without a position',
+  );
+
+export const DcimRackAssignmentSchema = z.object({
+  id: z.string().uuid().describe('Rack assignment UUID'),
+  device: DeviceRoleSummarySchema.describe('Racked device'),
+  deviceModel: DeviceModelSummarySchema.nullable().describe('Model of the racked device, or null when unknown'),
+  rack: RackSummarySchema.describe('Rack the device sits in'),
+  position: z.number().nullable().describe('Lowest rack unit the device occupies, or null for a 0U device'),
+  face: DcimRackFaceSchema.describe('Rack face the device is mounted on'),
+  heightU: z.number().int().describe('Rack units the device spans'),
+});
+export type DcimRackAssignment = z.infer<typeof DcimRackAssignmentSchema>;
+
+export const DcimRackAssignmentListQuerySchema = PaginationQuerySchema.extend({
+  rackId: z.string().uuid().describe('Rack whose assignments to list'),
+});
+export type DcimRackAssignmentListQuery = z.infer<typeof DcimRackAssignmentListQuerySchema>;
+
+export const DcimRackAssignmentListResponseSchema = createPaginatedResponseSchema(DcimRackAssignmentSchema);
+export type DcimRackAssignmentListResponse = z.infer<typeof DcimRackAssignmentListResponseSchema>;
+
+export const CreateDcimRackAssignmentRequestSchema = z.object({
+  rackId: z.string().uuid().describe('Rack to place the device in'),
+  deviceId: z.string().uuid().describe("Device to rack; must be in the rack's zone and not racked yet"),
+  position: RackPositionSchema.nullable().optional(),
+  face: DcimRackFaceSchema.optional().describe('Rack face, defaults to FRONT'),
+  heightU: z
+    .number()
+    .int()
+    .min(0)
+    .max(1000)
+    .optional()
+    .describe('Rack units the device spans; defaults to the device model height, or 0 for a 0U device'),
+});
+export type CreateDcimRackAssignmentRequest = z.infer<typeof CreateDcimRackAssignmentRequestSchema>;
+
+export const RackableDeviceListQuerySchema = z.object({
+  search: z.string().optional().describe('Match on device name'),
+});
+export type RackableDeviceListQuery = z.infer<typeof RackableDeviceListQuerySchema>;
+
+export const RackableDeviceListResponseSchema = z.object({
+  data: z.array(DeviceRoleSummarySchema).describe("Up to 50 unracked devices of the rack's zone, by name"),
+});
+export type RackableDeviceListResponse = z.infer<typeof RackableDeviceListResponseSchema>;
+
+export const UpdateDcimRackAssignmentRequestSchema = z.object({
+  position: RackPositionSchema.nullable().optional(),
+  face: DcimRackFaceSchema.optional().describe('Rack face'),
+  heightU: z.number().int().min(0).max(1000).optional().describe('Rack units the device spans'),
+});
+export type UpdateDcimRackAssignmentRequest = z.infer<typeof UpdateDcimRackAssignmentRequestSchema>;
+
+export const DcimCableEndSchema = z
+  .object({
+    port: z
+      .object({
+        id: z.string().uuid().describe('Port UUID'),
+        name: z.string().describe('Port name'),
+        type: DcimCableTerminationTypeSchema.describe('Port kind'),
+      })
+      .strict()
+      .describe('Port this cable end lands on'),
+    device: DeviceRoleSummarySchema.nullable().describe('Device that hosts the port; null for a circuit side'),
+    circuit: CableEndCircuitSchema.nullable().describe('Circuit side the cable lands on; null for a device port'),
+    rack: RackNameSummarySchema.nullable().describe('Rack the device is mounted in, or null when unracked'),
+    zone: ZoneSummarySchema.nullable().describe('Zone of the device, or null when unassigned'),
+  })
+  .strict();
+export type DcimCableEnd = z.infer<typeof DcimCableEndSchema>;
 
 export const DcimCableSchema = z.object({
   id: z.string().uuid().describe('Cable UUID'),
@@ -364,10 +598,95 @@ export const DcimCableSchema = z.object({
   length: z.number().nullable().describe('Cable length'),
   lengthUnit: DcimCableLengthUnitSchema.nullable().describe('Unit for cable length'),
   description: z.string().nullable().describe('Cable description'),
+  cableDetails: z.string().nullable().describe('Free-form cable details such as part number or vendor notes'),
+  aTermination: DcimCableEndSchema.nullable().describe('A-side end, or null when the A side has no termination'),
+  bTermination: DcimCableEndSchema.nullable().describe('B-side end, or null when the B side has no termination'),
+  terminationCount: z.number().int().min(0).max(2).describe('Number of terminations on the cable (0 to 2)'),
+  typeMismatch: z
+    .boolean()
+    .describe('True when both ends are interfaces of different types (media or speed class differ)'),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this cable'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
 export type DcimCable = z.infer<typeof DcimCableSchema>;
+
+const DcimCablePortSlugSchema = z
+  .nativeEnum(CABLE_PORT_SLUGS satisfies Record<CableTerminationType, string>)
+  .describe('Port kind as a URL slug, e.g. interface, front-port, rear-port');
+
+export const DcimCableTracePathParamsSchema = z.object({
+  portType: DcimCablePortSlugSchema,
+  portId: z.string().uuid().describe('UUID of the port the trace starts from'),
+});
+
+const DcimCableTraceEndSchema = DcimCableEndSchema.pick({ port: true, device: true, circuit: true });
+export type DcimCableTraceEnd = z.infer<typeof DcimCableTraceEndSchema>;
+
+const DcimCableTraceSegmentSchema = z
+  .object({
+    near: DcimCableTraceEndSchema.describe('Port the segment leaves from'),
+    cable: DcimCableSchema.pick({ id: true, label: true, status: true, type: true, length: true, lengthUnit: true })
+      .strict()
+      .describe('Cable that carries this segment'),
+    far: DcimCableTraceEndSchema.nullable().describe(
+      'Port on the other side of the cable, or null when that side has no termination or is not visible',
+    ),
+  })
+  .strict();
+export type DcimCableTraceSegment = z.infer<typeof DcimCableTraceSegmentSchema>;
+
+const DcimCablePatchPanelHopSchema = z
+  .object({
+    frontPort: FrontPortSummarySchema.describe('Patch-panel front port the path crosses'),
+    rearPort: RearPortSummarySchema.describe('Rear port of the same patch panel'),
+    position: z.number().int().min(1).describe('Rear port position that maps to the front port'),
+  })
+  .strict();
+
+const DcimCableCircuitHopSchema = z
+  .object({
+    circuit: CircuitSummarySchema.describe('Circuit the path crosses'),
+    fromSide: zodEnumFromPrisma(CircuitTerminationSide).describe('Circuit side the path enters on'),
+    toSide: zodEnumFromPrisma(CircuitTerminationSide).describe('Circuit side the path leaves from'),
+  })
+  .strict();
+
+const DcimCableTraceHopSchema = z.union([DcimCablePatchPanelHopSchema, DcimCableCircuitHopSchema]);
+export type DcimCableTraceHop = z.infer<typeof DcimCableTraceHopSchema>;
+
+const DcimCableTraceRelatedPathSchema = z
+  .object({
+    origin: DcimCableTraceEndSchema.nullable().describe('Endpoint the path starts from, or null when incomplete'),
+    destination: DcimCableTraceEndSchema.nullable().describe('Endpoint the path ends at, or null when incomplete'),
+    segmentCount: z.number().int().min(1).describe('Number of cables on the path'),
+  })
+  .strict();
+export type DcimCableTraceRelatedPath = z.infer<typeof DcimCableTraceRelatedPathSchema>;
+
+export const DcimCableTraceSchema = z
+  .object({
+    origin: DcimCableTraceEndSchema.describe('Port the trace starts from'),
+    complete: z
+      .boolean()
+      .describe(
+        'True when the path ends at an endpoint port (interface, console or power) or a provider network, not a missing end',
+      ),
+    segments: z.array(DcimCableTraceSegmentSchema).describe('Cables on the path in order, starting at the origin'),
+    hops: z
+      .array(DcimCableTraceHopSchema)
+      .describe('Patch-panel and circuit pass-throughs; hops[i] sits between segments[i] and segments[i + 1]'),
+    totalLengthM: z
+      .number()
+      .nullable()
+      .describe('Sum of the known cable lengths in meters, or null when none is known'),
+    lengthDefinitive: z.boolean().describe('False when a cable on the path has no length, so the total is a minimum'),
+    relatedPaths: z
+      .array(DcimCableTraceRelatedPathSchema)
+      .describe('Every path through this port when it is a patch-panel port; empty for an endpoint'),
+  })
+  .strict();
+export type DcimCableTrace = z.infer<typeof DcimCableTraceSchema>;
 
 export const CreateDcimCableRequestSchema = z.object({
   type: DcimCableTypeSchema.optional().describe('Cable type'),
@@ -377,6 +696,7 @@ export const CreateDcimCableRequestSchema = z.object({
   length: z.number().optional().describe('Cable length'),
   lengthUnit: DcimCableLengthUnitSchema.optional().describe('Unit for cable length'),
   description: z.string().trim().optional().describe('Cable description'),
+  cableDetails: z.string().trim().optional().describe('Free-form cable details such as part number or vendor notes'),
   aTermination: DcimCableTerminationInputSchema.describe('The A-side port this cable connects to'),
   bTermination: DcimCableTerminationInputSchema.describe('The B-side port this cable connects to'),
 });
@@ -390,12 +710,29 @@ export const UpdateDcimCableRequestSchema = z.object({
   length: z.number().nullable().optional().describe('Cable length'),
   lengthUnit: DcimCableLengthUnitSchema.nullable().optional().describe('Unit for cable length'),
   description: z.string().trim().nullable().optional().describe('Cable description'),
+  cableDetails: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .describe('Free-form cable details such as part number or vendor notes'),
 });
 export type UpdateDcimCableRequest = z.infer<typeof UpdateDcimCableRequestSchema>;
+
+export const DcimCableSideSchema = zodEnumFromPrisma(CableSide).describe('Cable side');
+export type DcimCableSide = z.infer<typeof DcimCableSideSchema>;
 
 export const DcimCableListQuerySchema = PaginationQuerySchema.extend({
   status: DcimCableStatusSchema.optional().describe('Filter by cable status'),
   type: DcimCableTypeSchema.optional().describe('Filter by cable type'),
+  zoneId: z.string().uuid().optional().describe('Filter by the zone of a device on either end'),
+  rackId: z.string().uuid().optional().describe('Filter by the rack of a device on either end'),
+  deviceId: z.string().uuid().optional().describe('Filter by a device on either end'),
+  unterminated: BooleanQueryParamSchema.optional().describe('Filter by whether the cable has fewer than two ends'),
+  typeMismatch: BooleanQueryParamSchema.optional().describe(
+    'Filter by whether both ends are interfaces of different types',
+  ),
+  tagId: TagIdFilterSchema,
 });
 export type DcimCableListQuery = z.infer<typeof DcimCableListQuerySchema>;
 
@@ -409,6 +746,9 @@ export const DcimConsolePortSchema = z.object({
   speed: z.number().int().nullable().describe('Port speed in bps'),
   description: z.string().nullable().describe('Console port description'),
   deviceId: z.string().uuid().describe('Parent device UUID'),
+  device: DeviceRoleSummarySchema.describe('Parent device'),
+  ...connectionFields,
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this console port'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -432,7 +772,7 @@ export const UpdateDcimConsolePortRequestSchema = z.object({
 export type UpdateDcimConsolePortRequest = z.infer<typeof UpdateDcimConsolePortRequestSchema>;
 
 export const DcimConsolePortListQuerySchema = PaginationQuerySchema.extend({
-  deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
+  ...portListFilterFields,
   type: DcimConsolePortTypeSchema.optional().describe('Filter by connector type'),
 });
 export type DcimConsolePortListQuery = z.infer<typeof DcimConsolePortListQuerySchema>;
@@ -447,6 +787,9 @@ export const DcimConsoleServerPortSchema = z.object({
   speed: z.number().int().nullable().describe('Port speed in bps'),
   description: z.string().nullable().describe('Console server port description'),
   deviceId: z.string().uuid().describe('Parent device UUID'),
+  device: DeviceRoleSummarySchema.describe('Parent device'),
+  ...connectionFields,
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this console server port'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -470,7 +813,7 @@ export const UpdateDcimConsoleServerPortRequestSchema = z.object({
 export type UpdateDcimConsoleServerPortRequest = z.infer<typeof UpdateDcimConsoleServerPortRequestSchema>;
 
 export const DcimConsoleServerPortListQuerySchema = PaginationQuerySchema.extend({
-  deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
+  ...portListFilterFields,
   type: DcimConsolePortTypeSchema.optional().describe('Filter by connector type'),
 });
 export type DcimConsoleServerPortListQuery = z.infer<typeof DcimConsoleServerPortListQuerySchema>;
@@ -486,6 +829,10 @@ export const DcimPowerPortSchema = z.object({
   allocatedDraw: z.number().int().nullable().describe('Allocated power draw in watts'),
   description: z.string().nullable().describe('Power port description'),
   deviceId: z.string().uuid().describe('Parent device UUID'),
+  device: DeviceRoleSummarySchema.describe('Parent device'),
+  feedSide: dcimFeedSideField,
+  ...connectionFields,
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this power port'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -511,8 +858,9 @@ export const UpdateDcimPowerPortRequestSchema = z.object({
 export type UpdateDcimPowerPortRequest = z.infer<typeof UpdateDcimPowerPortRequestSchema>;
 
 export const DcimPowerPortListQuerySchema = PaginationQuerySchema.extend({
-  deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
+  ...portListFilterFields,
   type: DcimPowerPortTypeSchema.optional().describe('Filter by connector type'),
+  feedSide: DcimFeedSideSchema.optional().describe('Filter by derived redundancy feed'),
 });
 export type DcimPowerPortListQuery = z.infer<typeof DcimPowerPortListQuerySchema>;
 
@@ -526,6 +874,11 @@ export const DcimPowerOutletSchema = z.object({
   feedLegPhase: DcimFeedLegPhaseSchema.nullable().describe('Feed leg phase (A, B, or C)'),
   description: z.string().nullable().describe('Power outlet description'),
   deviceId: z.string().uuid().describe('Parent device UUID'),
+  device: DeviceRoleSummarySchema.describe('Parent device'),
+  powerPort: DcimPowerOutletInletSchema.nullable().describe('Power port on the same device that feeds this outlet'),
+  feedSide: dcimFeedSideField,
+  ...connectionFields,
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this power outlet'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -537,6 +890,7 @@ export const CreateDcimPowerOutletRequestSchema = z.object({
   feedLegPhase: DcimFeedLegPhaseSchema.optional().describe('Feed leg phase'),
   description: z.string().trim().optional().describe('Power outlet description'),
   deviceId: z.string().uuid().describe('Parent device UUID'),
+  powerPortId: z.string().uuid().optional().describe('Power port on the same device that feeds this outlet'),
 });
 export type CreateDcimPowerOutletRequest = z.infer<typeof CreateDcimPowerOutletRequestSchema>;
 
@@ -545,13 +899,21 @@ export const UpdateDcimPowerOutletRequestSchema = z.object({
   type: DcimPowerOutletTypeSchema.nullable().optional().describe('Power outlet connector type'),
   feedLegPhase: DcimFeedLegPhaseSchema.nullable().optional().describe('Feed leg phase'),
   description: z.string().trim().nullable().optional().describe('Power outlet description'),
+  powerPortId: z
+    .string()
+    .uuid()
+    .nullable()
+    .optional()
+    .describe('Power port on the same device that feeds this outlet; null unlinks it'),
 });
 export type UpdateDcimPowerOutletRequest = z.infer<typeof UpdateDcimPowerOutletRequestSchema>;
 
 export const DcimPowerOutletListQuerySchema = PaginationQuerySchema.extend({
-  deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
+  ...portListFilterFields,
+  feedSide: DcimFeedSideSchema.optional().describe('Filter by derived redundancy feed'),
   type: DcimPowerOutletTypeSchema.optional().describe('Filter by connector type'),
   feedLegPhase: DcimFeedLegPhaseSchema.optional().describe('Filter by feed leg phase'),
+  powerPortId: z.string().uuid().optional().describe('Filter by the power port that feeds the outlets'),
 });
 export type DcimPowerOutletListQuery = z.infer<typeof DcimPowerOutletListQuerySchema>;
 
@@ -565,7 +927,17 @@ export const DcimFrontPortSchema = z.object({
   rearPortPosition: z.number().int().describe('Position on the rear port'),
   description: z.string().nullable().describe('Front port description'),
   deviceId: z.string().uuid().describe('Parent device UUID'),
+  device: DeviceRoleSummarySchema.describe('Parent device'),
   rearPortId: z.string().uuid().describe('Associated rear port UUID'),
+  rearPort: z
+    .object({
+      id: z.string().uuid().describe('Rear port UUID'),
+      name: z.string().describe('Rear port name'),
+      positions: z.number().int().describe('Number of front port positions on the rear port'),
+    })
+    .describe('Rear port this front port passes through'),
+  ...connectionFields,
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this front port'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -591,7 +963,7 @@ export const UpdateDcimFrontPortRequestSchema = z.object({
 export type UpdateDcimFrontPortRequest = z.infer<typeof UpdateDcimFrontPortRequestSchema>;
 
 export const DcimFrontPortListQuerySchema = PaginationQuerySchema.extend({
-  deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
+  ...portListFilterFields,
   rearPortId: z.string().uuid().optional().describe('Filter by rear port UUID'),
   type: DcimPortTypeSchema.optional().describe('Filter by connector type'),
 });
@@ -607,6 +979,18 @@ export const DcimRearPortSchema = z.object({
   positions: z.number().int().describe('Number of front port positions'),
   description: z.string().nullable().describe('Rear port description'),
   deviceId: z.string().uuid().describe('Parent device UUID'),
+  device: DeviceRoleSummarySchema.describe('Parent device'),
+  frontPorts: z
+    .array(
+      z.object({
+        id: z.string().uuid().describe('Front port UUID'),
+        name: z.string().describe('Front port name'),
+        rearPortPosition: z.number().int().describe('Position the front port maps to on this rear port'),
+      }),
+    )
+    .describe('Front ports mapped onto this rear port, by position'),
+  ...connectionFields,
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this rear port'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
 });
@@ -630,7 +1014,7 @@ export const UpdateDcimRearPortRequestSchema = z.object({
 export type UpdateDcimRearPortRequest = z.infer<typeof UpdateDcimRearPortRequestSchema>;
 
 export const DcimRearPortListQuerySchema = PaginationQuerySchema.extend({
-  deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
+  ...portListFilterFields,
   type: DcimPortTypeSchema.optional().describe('Filter by connector type'),
 });
 export type DcimRearPortListQuery = z.infer<typeof DcimRearPortListQuerySchema>;

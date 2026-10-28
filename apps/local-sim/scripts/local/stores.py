@@ -18,7 +18,6 @@ class SimDevice:
     name: str
     zone_id: str
     ipmi_ip: str
-    primary_ip: str | None
 
 
 class HubDB:
@@ -38,24 +37,19 @@ class HubDB:
         """Join fleet BMC IPs → hub ``Device`` identity.
 
         The ``deletedAt IS NULL`` pins are load-bearing: ``(deviceId, name)`` on ``Interface`` is
-        unique only among active rows (partial index), so a tombstoned IPMI/eth0 row would otherwise
-        resolve a node to the wrong device. They stay in the ON clauses — moving them to WHERE would
-        degrade the eth0 LEFT JOINs into inner joins and drop BMC-only nodes from the result."""
+        unique only among active rows (partial index), so a tombstoned IPMI row would otherwise
+        resolve a node to the wrong device."""
         if not bmc_ips:
             return []
         with self._conn() as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT d.id, d.name, d."zoneId", host(ipmi.address), host(eth.address)
+                SELECT d.id, d.name, d."zoneId", host(ipmi.address)
                 FROM "Device" d
                 JOIN "Interface" ii
                     ON ii."deviceId" = d.id AND ii.name = 'IPMI' AND ii."deletedAt" IS NULL
                 JOIN "IpAddress" ipmi
                     ON ipmi."interfaceId" = ii.id AND ipmi."deletedAt" IS NULL
-                LEFT JOIN "Interface" ei
-                    ON ei."deviceId" = d.id AND ei.name = 'eth0' AND ei."deletedAt" IS NULL
-                LEFT JOIN "IpAddress" eth
-                    ON eth."interfaceId" = ei.id AND eth."deletedAt" IS NULL
                 WHERE host(ipmi.address) = ANY(%s)
                 """,
                 (bmc_ips,),
@@ -66,7 +60,6 @@ class HubDB:
                     name=row[1],
                     zone_id=row[2] or "",
                     ipmi_ip=row[3],
-                    primary_ip=row[4],
                 )
                 for row in cur.fetchall()
             ]

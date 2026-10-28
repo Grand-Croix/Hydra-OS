@@ -1,4 +1,4 @@
-import { isRecord } from '@repo/utils';
+import { ENRICH_PLAN_TTL_S, isRecord } from '@repo/utils';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -187,6 +187,22 @@ describe('plan-manager Pattern B: TTL overrides', () => {
     });
 
     expect(calls[0].ex).toBe(3300);
+  });
+
+  it('uses the shared boot budget for the enrich_via_pxe plan ttl', async () => {
+    const ops: ScriptedOp[] = [{ op: 'set', expectedArgs: { ex: ENRICH_PLAN_TTL_S }, returns: 'OK' }];
+    const { cache, calls } = makeScriptedCache(ops);
+    const manager = makeManager(cache);
+
+    await manager.createPlanFromSaga({
+      planId: 'plan-1',
+      deviceId: 42,
+      jobClass: 'enrich_via_pxe',
+      sagaDef: { name: 'enrich', steps: [{ name: 'boot', execute: async () => ({}) }] },
+    });
+
+    expect(calls[0].ex).toBe(ENRICH_PLAN_TTL_S);
+    expect(ENRICH_PLAN_TTL_S).toBe(840);
   });
 
   it('falls back to default plan_ttl for unknown job class', async () => {

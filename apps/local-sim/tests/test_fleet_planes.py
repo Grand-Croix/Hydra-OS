@@ -114,8 +114,8 @@ def test_node_device_ids_joins_both_rosters_by_bmc_ip(monkeypatch):
     from local.stores import SimDevice
 
     devices = [
-        SimDevice(id="dev-vm", name="cpu-1", zone_id="z", ipmi_ip="192.168.105.10", primary_ip=None),
-        SimDevice(id="dev-bm", name="bm-1", zone_id="z", ipmi_ip="10.0.0.20", primary_ip=None),
+        SimDevice(id="dev-vm", name="cpu-1", zone_id="z", ipmi_ip="192.168.105.10"),
+        SimDevice(id="dev-bm", name="bm-1", zone_id="z", ipmi_ip="10.0.0.20"),
     ]
 
     class _DB:

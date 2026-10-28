@@ -1,4 +1,6 @@
+import { PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
 import { NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { CreateDeviceDiagnosticsRequest } from '@repo/api-client';
 import { DeviceStatus, DeviceTokenContext, ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
@@ -26,6 +28,7 @@ vi.mock('@repo/telemetry', () => ({
 function makeDevice(overrides: Partial<DeviceAggregate> = {}): DeviceAggregate {
   return {
     id: 'device-uuid-100',
+    name: 'gpu-node-1',
     status: DeviceStatus.ACTIVE,
     server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONED },
     zoneId: 'zone-abc',
@@ -42,23 +45,38 @@ describe('PhoneHomeService', () => {
     hasActiveDeployment: Mock;
     createDeviceDiagnostics: Mock;
     findActivePlanIdForDevice: Mock;
+    getDeploymentFailureContext: Mock;
   };
   let qualifyOrchestration: { handleDeviceProvisioned: Mock };
   let bridgeInventoryCollection: { startInventoryCollection: Mock };
   let contextService: { deviceIdentity?: { context: DeviceTokenContext } };
   let jobLogWriter: { write: Mock };
+  let eventBus: { emit: Mock; on: Mock; off: Mock };
+  let hhEnv: string;
   let constructionAdds: unknown[][];
 
   beforeEach(async () => {
     counterAdd.mockClear();
+    hhEnv = 'local';
     repo = {
       getDeviceByUuid: vi.fn(),
       updateDevice: vi.fn().mockResolvedValue({ transitioned: false }),
       hasActiveDeployment: vi.fn().mockResolvedValue(false),
       createDeviceDiagnostics: vi.fn(),
       findActivePlanIdForDevice: vi.fn().mockResolvedValue(null),
+      getDeploymentFailureContext: vi.fn().mockResolvedValue({
+        id: 'dep-1',
+        customerId: 'org-1',
+        baseLayer: { name: 'Ubuntu 24.04' },
+        deployer: { email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' },
+      }),
     };
 
+    eventBus = { emit: vi.fn(), on: vi.fn().mockReturnValue(() => {}), off: vi.fn() };
+    await compileService();
+  });
+
+  async function compileService() {
     qualifyOrchestration = {
       handleDeviceProvisioned: vi.fn().mockResolvedValue(undefined),
     };
@@ -78,6 +96,8 @@ describe('PhoneHomeService', () => {
         { provide: LifecycleInboundService, useValue: { applyPhoneHome: vi.fn() } },
         { provide: ContextService, useValue: contextService },
         { provide: JobLogWriterService, useValue: jobLogWriter },
+        { provide: ConfigService, useValue: { get: vi.fn((key: string) => (key === 'HH_ENV' ? hhEnv : undefined)) } },
+        { provide: PLUGIN_EVENT_BUS, useValue: eventBus },
         {
           provide: 'LoggerServicePhoneHomeService',
           useValue: {
@@ -95,7 +115,7 @@ describe('PhoneHomeService', () => {
     service = module.get(PhoneHomeService);
     constructionAdds = counterAdd.mock.calls.map((call) => [...call]);
     counterAdd.mockClear();
-  });
+  }
 
   const deviceId = 'device-uuid-100';
 
@@ -118,6 +138,100 @@ describe('PhoneHomeService', () => {
 
       expect(repo.createDeviceDiagnostics).toHaveBeenCalledWith('device-uuid-100', dto);
       expect(result).toEqual({ id: 'diag-1' });
+    });
+
+    it('emits device.diagnostics.failed in prod when errors are present', async () => {
+      hhEnv = 'prod';
+      await compileService();
+      repo.getDeviceByUuid.mockResolvedValue(makeDevice());
+      repo.createDeviceDiagnostics.mockResolvedValue({ id: 'diag-1', deploymentId: 'dep-1' });
+
+      const dto: CreateDeviceDiagnosticsRequest = {
+        type: 'Gpu',
+        data: { errors: ['nvlink down', 'ecc errors'] },
+      };
+      await service.createDeviceDiagnostics('device-uuid-100', dto);
+
+      expect(eventBus.emit).toHaveBeenCalledWith('device.diagnostics.failed', {
+        deviceId: 'device-uuid-100',
+        deviceName: 'gpu-node-1',
+        episodeKey: 'diag-1',
+        type: 'Gpu',
+        errors: ['nvlink down', 'ecc errors'],
+        deployment: {
+          id: 'dep-1',
+          customerOrganizationId: 'org-1',
+          operatingSystemName: 'Ubuntu 24.04',
+          deployer: { email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' },
+        },
+      });
+    });
+
+    it('carries null deployer names through when the deployer never set them', async () => {
+      hhEnv = 'prod';
+      await compileService();
+      repo.getDeviceByUuid.mockResolvedValue(makeDevice());
+      repo.createDeviceDiagnostics.mockResolvedValue({ id: 'diag-1', deploymentId: 'dep-1' });
+      repo.getDeploymentFailureContext.mockResolvedValue({
+        id: 'dep-1',
+        customerId: 'org-1',
+        baseLayer: null,
+        deployer: { email: 'nameless@example.com', firstName: null, lastName: null },
+      });
+
+      await service.createDeviceDiagnostics('device-uuid-100', { type: 'Gpu', data: { errors: ['ecc'] } });
+
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'device.diagnostics.failed',
+        expect.objectContaining({
+          deployment: {
+            id: 'dep-1',
+            customerOrganizationId: 'org-1',
+            operatingSystemName: null,
+            deployer: { email: 'nameless@example.com', firstName: null, lastName: null },
+          },
+        }),
+      );
+    });
+
+    it('caps errors at five entries and 200 chars each', async () => {
+      hhEnv = 'prod';
+      await compileService();
+      repo.getDeviceByUuid.mockResolvedValue(makeDevice());
+      repo.createDeviceDiagnostics.mockResolvedValue({ id: 'diag-1', deploymentId: 'dep-1' });
+
+      const dto: CreateDeviceDiagnosticsRequest = {
+        type: 'Gpu',
+        data: { errors: ['y'.repeat(500), 'a', 'b', 'c', 'd', 'e', 'f'] },
+      };
+      await service.createDeviceDiagnostics('device-uuid-100', dto);
+
+      const payload = eventBus.emit.mock.calls[0][1];
+      expect(payload.errors).toHaveLength(5);
+      expect(payload.errors[0]).toHaveLength(200);
+    });
+
+    it('does not emit when the errors array is empty', async () => {
+      hhEnv = 'prod';
+      await compileService();
+      repo.getDeviceByUuid.mockResolvedValue(makeDevice());
+      repo.createDeviceDiagnostics.mockResolvedValue({ id: 'diag-1', deploymentId: 'dep-1' });
+
+      await service.createDeviceDiagnostics('device-uuid-100', { type: 'Gpu', data: { errors: [] } });
+
+      expect(eventBus.emit).not.toHaveBeenCalled();
+    });
+
+    it('does not emit outside prod', async () => {
+      repo.getDeviceByUuid.mockResolvedValue(makeDevice());
+      repo.createDeviceDiagnostics.mockResolvedValue({ id: 'diag-1', deploymentId: 'dep-1' });
+
+      await service.createDeviceDiagnostics('device-uuid-100', {
+        type: 'Gpu',
+        data: { errors: ['boom'] },
+      });
+
+      expect(eventBus.emit).not.toHaveBeenCalled();
     });
   });
 
@@ -293,6 +407,33 @@ describe('PhoneHomeService', () => {
       expect(counterAdd).toHaveBeenCalledWith('brokkr.phone_home.processed', 1, {
         token_context: 'unknown',
         resulting_status: 'inventory',
+      });
+    });
+
+    it('uses an explicit tokenContext for routing and the metric when no device identity is on the context', async () => {
+      const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
+      repo.getDeviceByUuid.mockResolvedValue(device);
+
+      await service.execute(deviceId, DeviceTokenContext.DEPLOYMENT_OS);
+
+      expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'provisioned', ServerPowerStatus.On);
+      expect(counterAdd).toHaveBeenCalledWith('brokkr.phone_home.processed', 1, {
+        token_context: DeviceTokenContext.DEPLOYMENT_OS,
+        resulting_status: 'provisioned',
+      });
+    });
+
+    it('prefers an explicit tokenContext over the device identity on the context', async () => {
+      const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
+      repo.getDeviceByUuid.mockResolvedValue(device);
+      contextService.deviceIdentity = { context: DeviceTokenContext.BROKKR_LIVE };
+
+      await service.execute(deviceId, DeviceTokenContext.DEPLOYMENT_OS);
+
+      expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'provisioned', ServerPowerStatus.On);
+      expect(counterAdd).toHaveBeenCalledWith('brokkr.phone_home.processed', 1, {
+        token_context: DeviceTokenContext.DEPLOYMENT_OS,
+        resulting_status: 'provisioned',
       });
     });
 

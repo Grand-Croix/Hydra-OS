@@ -30,6 +30,7 @@ describe('CduRecord', () => {
     systemUuid: null,
     productSku: null,
     assetTag: null,
+    description: null,
     role: DeviceRole.CDU,
     status: DeviceStatus.ACTIVE,
     networkType: null,
@@ -54,7 +55,18 @@ describe('CduRecord', () => {
       powerStatus: CduPowerStatus.On,
     },
     supplier: { id: orgId, name: 'Acme Supply' },
-    zone: { name: 'PHX1', region: null },
+    zone: { id: 'zone-1', name: 'PHX1', region: null },
+    deviceModel: null,
+    rackAssignment: null,
+    _count: {
+      interfaces: 0,
+      consolePorts: 0,
+      consoleServerPorts: 0,
+      powerPorts: 0,
+      powerOutlets: 0,
+      frontPorts: 0,
+      rearPorts: 0,
+    },
   };
 
   const configure = (permissions: Set<string>) =>
@@ -117,14 +129,37 @@ describe('CduRecord', () => {
   });
 
   describe('listPaginated', () => {
-    it('restricts the live listing to ACTIVE-status devices', async () => {
+    it('lists live devices of every status by default', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
       mockDelegate.count.mockResolvedValue(0);
 
       await CduRecord.listPaginated({ page: 1 });
 
       const call = mockDelegate.findMany.mock.calls[0][0];
-      expect(call.where).toMatchObject({ status: DeviceStatus.ACTIVE, deletedAt: null });
+      expect(call.where).toMatchObject({ role: DeviceRole.CDU, deletedAt: null });
+      expect(call.where).not.toHaveProperty('status');
+    });
+
+    it('applies the shared device filters', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+
+      await CduRecord.listPaginated({
+        page: 1,
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        status: DeviceStatus.PLANNED,
+        unracked: true,
+      });
+
+      const call = mockDelegate.findMany.mock.calls[0][0];
+      expect(call.where).toMatchObject({
+        role: DeviceRole.CDU,
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        status: DeviceStatus.PLANNED,
+        rackAssignment: { is: null },
+      });
     });
 
     it('decommissioned listing shows tombstoned rows regardless of status', async () => {

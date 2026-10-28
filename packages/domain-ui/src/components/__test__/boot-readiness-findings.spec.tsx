@@ -1,4 +1,4 @@
-import type { BootReadinessFinding, DeviceBootReadiness } from '@repo/api-client';
+import { type BootReadinessFinding, type DeviceBootReadiness, EMPTY_BOOT_HANDOFF } from '@repo/api-client';
 import { cleanup, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -40,6 +40,14 @@ const silent: BootReadinessFinding = {
   prefixId: null,
 };
 
+const notAnswering: BootReadinessFinding = {
+  code: 'PXE-105',
+  severity: 'error',
+  message: 'No online bridge answers DHCP.',
+  source: 'bridge-health',
+  prefixId: null,
+};
+
 const readiness = (bootedWithoutDhcp: boolean, findings: BootReadinessFinding[]): DeviceBootReadiness => ({
   deviceId: DEVICE,
   prefixId: PREFIX,
@@ -49,8 +57,15 @@ const readiness = (bootedWithoutDhcp: boolean, findings: BootReadinessFinding[])
   pxeMacSource: null,
   bmcAddress: null,
   findings,
-  evaluated: { hubPrefix: true, bootTrail: true, bootedWithoutDhcp },
-  trail: { pxe: null, chainReached: true, chainAtMs: null, chainDeviceMismatch: false, readError: null },
+  evaluated: { hubPrefix: true, bootTrail: true, bootedWithoutDhcp, gateway: false },
+  trail: {
+    pxe: null,
+    chainReached: true,
+    chainAtMs: null,
+    chainDeviceMismatch: false,
+    readError: null,
+    handoff: EMPTY_BOOT_HANDOFF,
+  },
 });
 
 function renderFindings(bootExpected: boolean | null, bootedWithoutDhcp: boolean, findings: BootReadinessFinding[]) {
@@ -79,6 +94,13 @@ describe('partitionReadinessFindings', () => {
     expect(partitionReadinessFindings([excluded, unevaluated, silent], true)).toEqual({
       blocking: [silent],
       notBlocking: [excluded, unevaluated],
+    });
+  });
+
+  it('keeps a bridge health finding blocking after a boot without bridge dhcp', () => {
+    expect(partitionReadinessFindings([excluded, notAnswering], true)).toEqual({
+      blocking: [notAnswering],
+      notBlocking: [excluded],
     });
   });
 

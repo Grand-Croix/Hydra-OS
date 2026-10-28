@@ -11,7 +11,6 @@ export const deviceContextInclude = {
         where: { deletedAt: null },
         include: { vrf: true },
       },
-      untaggedVlan: true,
       lag: true,
       parent: true,
     },

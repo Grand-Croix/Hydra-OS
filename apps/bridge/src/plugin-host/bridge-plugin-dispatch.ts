@@ -1,6 +1,6 @@
 import type { BridgeAgentDispatch, BridgeAgentDispatchOptions } from '@hydrahost/plugin-sdk';
 
-import type { DispatchOptions } from '../agent/dispatch/dispatcher.service.js';
+import type { DispatchOptions } from '@repo/agent-channel-server';
 
 export interface AgentDispatchPort {
   dispatch(deviceId: string, operation: string, input: unknown, options?: DispatchOptions): Promise<unknown>;

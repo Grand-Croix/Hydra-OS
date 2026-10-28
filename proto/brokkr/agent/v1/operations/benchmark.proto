@@ -40,6 +40,15 @@ message BenchmarkCheckCcModeOutput {
   optional string cc_check_error = 3;
 }
 
+message BenchmarkCheckGpusInput {}
+
+message BenchmarkCheckGpusOutput {
+  int32 gpu_count = 1;
+  repeated string gpus = 2;
+  bool skip_benchmarks = 3;
+  optional string gpu_check_error = 4;
+}
+
 // benchmark.runBenchmarks — compound operation. Orchestrates:
 //   1. gpu-burn binary (duration-bounded, e.g. '30m')
 //   2. NCCL all-reduce test
@@ -76,4 +85,15 @@ message BenchmarkRunBenchmarksOutput {
 
   // Overall NCCL pass/fail verdict; false when skipped.
   bool nccl_passed = 4;
+}
+
+message BenchmarkRunInferenceBenchmarksInput {
+  repeated string suites = 1;
+  string image_prefix = 2;
+  string runner_tag = 3;
+}
+
+message BenchmarkRunInferenceBenchmarksOutput {
+  bytes summaries = 1;
+  repeated string failed_suites = 2;
 }

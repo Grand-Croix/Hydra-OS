@@ -1,0 +1,104 @@
+import type { PrismaClient } from '@repo/database';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { createAuthClient } from '../index';
+
+const emailOtpOptionsSchema = z.object({
+  options: z.object({
+    disableSignUp: z.boolean().optional(),
+    sendVerificationOnSignUp: z.boolean().optional(),
+    rateLimit: z.object({ window: z.number(), max: z.number() }).optional(),
+    storeOTP: z.string().optional(),
+  }),
+});
+
+function emailOtpOptions(auth: ReturnType<typeof createAuthClient>) {
+  const plugin = auth.options.plugins?.find((candidate) => candidate.id === 'email-otp');
+  return emailOtpOptionsSchema.parse(plugin).options;
+}
+
+function hasPlugin(auth: ReturnType<typeof createAuthClient>, id: string): boolean {
+  return auth.options.plugins?.some((candidate) => candidate.id === id) ?? false;
+}
+
+describe('email verification gate', () => {
+  it('requires email verification by default', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient });
+    expect(auth.options.emailAndPassword?.requireEmailVerification).toBe(true);
+    expect(emailOtpOptions(auth).sendVerificationOnSignUp).toBe(true);
+  });
+
+  it('drops the gate and the sign-up mail when verification is relaxed', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient, relaxEmailVerification: true });
+    expect(auth.options.emailAndPassword?.requireEmailVerification).toBe(false);
+    expect(emailOtpOptions(auth).sendVerificationOnSignUp).toBe(false);
+  });
+
+  it('keeps OTP sign-up disabled and rate-limited even when verification is relaxed', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient, relaxEmailVerification: true });
+    expect(emailOtpOptions(auth).disableSignUp).toBe(true);
+    expect(emailOtpOptions(auth).rateLimit).toEqual({ window: 60, max: 3 });
+  });
+});
+
+describe('breach-check plugin', () => {
+  it('screens passwords by default', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient });
+    expect(hasPlugin(auth, 'have-i-been-pwned')).toBe(true);
+  });
+
+  it('removes the breach-check plugin when relaxBreachCheck is set', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient, relaxBreachCheck: true });
+    expect(hasPlugin(auth, 'have-i-been-pwned')).toBe(false);
+  });
+});
+
+describe('OAuth token encryption', () => {
+  it('encrypts OAuth tokens at rest as a backstop for customer SSO', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient });
+    expect(auth.options.account?.encryptOAuthTokens).toBe(true);
+  });
+
+  it('drops idToken on account create and update, which encryptOAuthTokens never covers', async () => {
+    const hooks = createAuthClient({ prismaClient: {} as PrismaClient }).options.databaseHooks?.account;
+    const tokens = { accessToken: 'enc-access', refreshToken: 'enc-refresh', idToken: 'id.jwt.value' };
+    const kept = { data: { accessToken: 'enc-access', refreshToken: 'enc-refresh', idToken: null } };
+
+    const created = await hooks?.create?.before?.({
+      id: 'acc-1',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      userId: 'user-1',
+      accountId: 'idp-1',
+      providerId: 'customer-sso',
+      ...tokens,
+    });
+    expect(created).toMatchObject(kept);
+    expect(await hooks?.update?.before?.(tokens)).toMatchObject(kept);
+  });
+});
+
+describe('verification hardening', () => {
+  it('hashes verification identifiers at rest', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient });
+    expect(auth.options.verification?.storeIdentifier).toBe('hashed');
+  });
+
+  it('hashes email OTP values at rest', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient });
+    expect(emailOtpOptions(auth).storeOTP).toBe('hashed');
+  });
+});
+
+describe('email OTP hardening', () => {
+  it('disables OTP-driven sign-up so /sign-in/email-otp cannot mint an unscreened account', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient });
+    expect(emailOtpOptions(auth).disableSignUp).toBe(true);
+  });
+
+  it('rate-limits the OTP endpoints', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient });
+    expect(emailOtpOptions(auth).rateLimit).toEqual({ window: 60, max: 3 });
+  });
+});

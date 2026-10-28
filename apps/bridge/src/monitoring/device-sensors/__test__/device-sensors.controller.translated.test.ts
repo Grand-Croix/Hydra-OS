@@ -67,7 +67,7 @@ describe('routes/monitoring — device-sensors', () => {
     const stub: ServiceStub = {
       authRejected: false,
       collect: vi.fn().mockResolvedValue({
-        sensor_temperature_celsius: [{ sensor: 'Inlet', value: 21.0 }],
+        bmc_inlet_temperature_celsius: [{ sensor: 'Inlet', value: 21.0 }],
         gpu_power_watts: [],
       }),
     };
@@ -77,13 +77,15 @@ describe('routes/monitoring — device-sensors', () => {
     await controller.collect(makeRequest({ device_id: '458' }), reply);
 
     expect(recorded.status).toBe(200);
-    expect((recorded.body as Record<string, unknown>).sensor_temperature_celsius).toEqual([
+    expect((recorded.body as Record<string, unknown>).bmc_inlet_temperature_celsius).toEqual([
       { sensor: 'Inlet', value: 21.0 },
     ]);
     const [calledId, creds] = stub.collect.mock.calls[0];
     expect(calledId).toBe('458');
     expect(creds.bmcIp).toBe('172.16.32.40');
     expect(creds.password).toBe('secret');
+
+    expect((recorded.body as Record<string, unknown>).status).toEqual({ bmc_auth_ok: 1 });
   });
 
   it('passes kind through to the service', async () => {
@@ -117,9 +119,9 @@ describe('routes/monitoring — device-sensors', () => {
       authRejected: true,
       collect: vi
         .fn()
-        .mockResolvedValueOnce({ sensor_temperature_celsius: [] })
+        .mockResolvedValueOnce({ bmc_inlet_temperature_celsius: [] })
         .mockResolvedValueOnce({
-          sensor_temperature_celsius: [{ sensor: 'Inlet', value: 30.0 }],
+          bmc_inlet_temperature_celsius: [{ sensor: 'Inlet', value: 30.0 }],
         }),
     };
     const fakeResolver = {
@@ -137,7 +139,7 @@ describe('routes/monitoring — device-sensors', () => {
     await controller.collect(makeRequest({ device_id: '458' }), reply);
 
     expect(recorded.status).toBe(200);
-    expect((recorded.body as Record<string, unknown>).sensor_temperature_celsius).toEqual([
+    expect((recorded.body as Record<string, unknown>).bmc_inlet_temperature_celsius).toEqual([
       { sensor: 'Inlet', value: 30.0 },
     ]);
     expect(fakeResolver.invalidate).toHaveBeenCalledTimes(1);
@@ -155,7 +157,7 @@ describe('routes/monitoring — device-sensors', () => {
     });
     const stub: ServiceStub = {
       authRejected: true,
-      collect: vi.fn().mockResolvedValue({ sensor_temperature_celsius: [] }),
+      collect: vi.fn().mockResolvedValue({ bmc_inlet_temperature_celsius: [] }),
     };
     const fakeResolver = {
       invalidate: vi.fn(),
@@ -207,5 +209,34 @@ describe('routes/monitoring — device-sensors', () => {
     await controller.collect(makeRequest({}), reply);
 
     expect(recorded.status).toBe(400);
+  });
+});
+
+describe('bmc auth health', () => {
+  async function collectWith(authRejected: boolean) {
+    resolveMock.mockResolvedValueOnce({
+      ip: '172.16.32.40',
+      username: 'USERID',
+      password: 'secret',
+      usedResolver: true,
+    });
+    resolverMock.mockReturnValue({
+      invalidate: vi.fn(),
+      resolve: vi.fn().mockResolvedValue({ bmcIp: '172.16.32.40', username: 'USERID', password: 'secret' }),
+    } as never);
+    const stub: ServiceStub = { authRejected, collect: vi.fn().mockResolvedValue({}) };
+    const { reply, recorded } = recordingReply();
+    await makeController(stub).collect(makeRequest({ device_id: '42' }), reply);
+    return recorded;
+  }
+
+  it('reports 0 when a reachable bmc rejected the credentials', async () => {
+    const recorded = await collectWith(true);
+    expect((recorded.body as Record<string, unknown>).status).toEqual({ bmc_auth_ok: 0 });
+  });
+
+  it('reports 1 even with no readings, so a down bmc stays distinguishable from bad creds', async () => {
+    const recorded = await collectWith(false);
+    expect((recorded.body as Record<string, unknown>).status).toEqual({ bmc_auth_ok: 1 });
   });
 });

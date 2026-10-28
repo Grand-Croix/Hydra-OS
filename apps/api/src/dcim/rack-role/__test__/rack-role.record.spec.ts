@@ -11,6 +11,7 @@ describe('RackRoleRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
   };
 
   const fullRole = {
@@ -33,24 +34,51 @@ describe('RackRoleRecord', () => {
 
   afterEach(() => vi.clearAllMocks());
 
-  it('lists with no filter', async () => {
-    mockDelegate.findMany.mockResolvedValue([fullRole]);
-    const result = await RackRoleRecord.list();
-    expect(mockDelegate.findMany).toHaveBeenCalledWith({
-      where: undefined,
-      orderBy: { name: 'asc' },
-    });
-    expect(result).toHaveLength(1);
-  });
+  describe('listPaginated', () => {
+    it('applies default sort + page size to both findMany and count', async () => {
+      mockDelegate.findMany.mockResolvedValue([fullRole]);
+      mockDelegate.count.mockResolvedValue(1);
 
-  it('lists with case-insensitive search over name and slug', async () => {
-    mockDelegate.findMany.mockResolvedValue([]);
-    await RackRoleRecord.list('comp');
-    expect(mockDelegate.findMany).toHaveBeenCalledWith({
-      where: {
-        OR: [{ name: { contains: 'comp', mode: 'insensitive' } }, { slug: { contains: 'comp', mode: 'insensitive' } }],
-      },
-      orderBy: { name: 'asc' },
+      const result = await RackRoleRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {}, orderBy: [{ name: 'asc' }], skip: 0, take: 50 }),
+      );
+      expect(mockDelegate.count).toHaveBeenCalledWith({ where: {} });
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].data.id).toBe('rr-1');
+      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
+    });
+
+    it('translates `search` into OR across name and slug with case-insensitive contains', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await RackRoleRecord.listPaginated({ search: 'comp' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            AND: [
+              {
+                OR: [
+                  { name: { contains: 'comp', mode: 'insensitive' } },
+                  { slug: { contains: 'comp', mode: 'insensitive' } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('honors page + pageSize and reports the right meta', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(25);
+
+      const result = await RackRoleRecord.listPaginated({ page: 2, pageSize: 10 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 10 }));
+      expect(result.meta).toEqual({ page: 2, pageSize: 10, totalItems: 25, totalPages: 3 });
     });
   });
 

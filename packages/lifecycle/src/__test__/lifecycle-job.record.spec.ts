@@ -66,13 +66,47 @@ describe('LifecycleJobRecord transitions', () => {
     expect(() => jobAt(LifecycleJobPhase.REQUESTED).fail('x')).toThrow(IllegalPhaseTransitionError);
   });
 
-  it('abort(error): from REQUESTED/SCHEDULED/AUTHORIZING → ABORTED; illegal from RUNNING', () => {
-    for (const phase of [LifecycleJobPhase.REQUESTED, LifecycleJobPhase.SCHEDULED, LifecycleJobPhase.AUTHORIZING]) {
+  it('abort(error): from REQUESTED/SCHEDULED/AUTHORIZING/DISPATCHED/RUNNING → ABORTED; illegal once settled', () => {
+    for (const phase of [
+      LifecycleJobPhase.REQUESTED,
+      LifecycleJobPhase.SCHEDULED,
+      LifecycleJobPhase.AUTHORIZING,
+      LifecycleJobPhase.DISPATCHED,
+      LifecycleJobPhase.RUNNING,
+    ]) {
       const job = jobAt(phase).abort('card declined');
       expect(job.data.phase).toBe(LifecycleJobPhase.ABORTED);
       expect(job.data.error).toBe('card declined');
     }
-    expect(() => jobAt(LifecycleJobPhase.RUNNING).abort('x')).toThrow(IllegalPhaseTransitionError);
+    expect(() => jobAt(LifecycleJobPhase.AWAITING_PHONE_HOME).abort('x')).toThrow(IllegalPhaseTransitionError);
+    expect(() => jobAt(LifecycleJobPhase.COMPLETED).abort('x')).toThrow(IllegalPhaseTransitionError);
+  });
+});
+
+describe('LifecycleJobRecord.systemZoneId', () => {
+  it('reads the zone a system job was started for', () => {
+    const job = LifecycleJobRecord.build({
+      jobType: JobType.Enrichment,
+      phase: LifecycleJobPhase.DISPATCHED,
+      deviceId: null,
+      organizationId: null,
+      source: RequestSource.SYSTEM,
+      payload: { source: 'manual', zoneId: 'zone-1' },
+    });
+
+    expect(job.systemZoneId()).toBe('zone-1');
+  });
+
+  it('reads null for an actor job, whose payload carries a request instead', () => {
+    expect(jobAt(LifecycleJobPhase.RUNNING).systemZoneId()).toBeNull();
+    const job = LifecycleJobRecord.build({
+      jobType: JobType.Provision,
+      phase: LifecycleJobPhase.RUNNING,
+      organizationId: 'org-1',
+      source: RequestSource.UI,
+      payload: { request: { zoneId: 'zone-1' } },
+    });
+    expect(job.systemZoneId()).toBeNull();
   });
 });
 
@@ -109,11 +143,41 @@ describe('LifecycleJobRecord.appendEvent', () => {
           result: { ok: true },
           error: null,
           attempt: 0,
+          deadlineAt: null,
+          warning: undefined,
           occurredAt,
         },
       ],
       skipDuplicates: true,
     });
+  });
+
+  it('stores the step deadline as a date and the warning as json', async () => {
+    const createMany = vi.fn().mockResolvedValue({ count: 1 });
+    ActiveRecordRegistry.configureForTest({ lifecycleJobEvent: { createMany } }, null);
+    const deadlineAt = new Date('2026-06-04T02:03:00Z');
+
+    await LifecycleJobRecord.appendEvent({
+      jobId: 'job-1',
+      sagaName: 'enrich_via_pxe',
+      stepName: 'wait_for_dhcp_offer',
+      eventType: 'stage_changed',
+      status: 'running',
+      deadlineAt,
+      warning: { code: 'PXE-117', message: 'The kernel fell back to DHCP' },
+      occurredAt: new Date('2026-06-04T02:00:00Z'),
+    });
+
+    expect(createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [
+          expect.objectContaining({
+            deadlineAt,
+            warning: { code: 'PXE-117', message: 'The kernel fell back to DHCP' },
+          }),
+        ],
+      }),
+    );
   });
 });
 
@@ -153,6 +217,16 @@ describe('LifecycleJobRecord.findPageByTargetUnscoped', () => {
     expect(count).toHaveBeenCalledWith({ where: { deploymentId: 'dep-1' } });
   });
 
+  it('filters a system job by the zone in its payload and by job type', async () => {
+    const { findMany, count } = mockLifecycleJobDelegate();
+
+    await LifecycleJobRecord.findPageByTargetUnscoped({}, { zoneId: 'zone-1', jobType: JobType.Enrichment });
+
+    const where = { payload: { path: ['zoneId'], equals: 'zone-1' }, jobType: JobType.Enrichment };
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+    expect(count).toHaveBeenCalledWith({ where });
+  });
+
   it('combines deviceId and deploymentId filters and paginates', async () => {
     const { findMany, count } = mockLifecycleJobDelegate();
 
@@ -189,7 +263,10 @@ describe('LifecycleJobRecord.findPageByTargetUnscoped', () => {
     const rows = [{ id: 'job-1' }, { id: 'job-2' }];
     mockLifecycleJobDelegate(rows, 5);
 
-    const result = await LifecycleJobRecord.findPageByTargetUnscoped({ page: 2, pageSize: 2 }, { deviceId: 'device-1' });
+    const result = await LifecycleJobRecord.findPageByTargetUnscoped(
+      { page: 2, pageSize: 2 },
+      { deviceId: 'device-1' },
+    );
 
     expect(result.data).toEqual(rows);
     expect(result.meta).toEqual({ page: 2, pageSize: 2, totalItems: 5, totalPages: 3 });

@@ -26,6 +26,7 @@ import {
   applyDirectModeToSubmission,
   diskLayoutSizeToBytes,
   getDefaultDiskLayouts,
+  validateDiskLayoutPresence,
   validateDiskLayoutSizeInputs,
 } from '@repo/domain-ui/provision/disk-layout-selector';
 import { ProvisionAdvancedSettings } from '@repo/domain-ui/provision/provision-advanced-settings';
@@ -162,6 +163,7 @@ const provisionFormSchema = ProvisionRequestSchema.omit({ customizations: true }
     }
 
     validateDiskLayoutEncryption(data.diskLayouts, ctx, 'provision');
+    validateDiskLayoutPresence(data.diskLayouts, ctx);
     validateDiskLayoutSizeInputs(data.diskLayouts, ctx);
   });
 
@@ -281,7 +283,8 @@ function InventoryDevicePage() {
 
       queryClient.invalidateQueries({ queryKey: DEPLOYMENT_PROJECTS_KEY });
       queryClient.invalidateQueries({ queryKey: ['interruptible-claims'] });
-      await navigate({ to: '/deployments' });
+      // Land on the project the deployment went into; the list otherwise opens on the default project.
+      await navigate({ to: '/deployments', search: { project: values.projectId } });
     } catch {
       setProvisionSubmitted(false);
     }
@@ -400,7 +403,6 @@ function InventoryDevicePage() {
                 <AddSshKeyInlineForm
                   onCancel={() => setShowAddSshKeyForm(false)}
                   onSuccess={async () => {
-                    queryClient.removeQueries({ queryKey: ['organization-ssh-keys'] });
                     await router.invalidate();
                     setShowAddSshKeyForm(false);
                   }}
@@ -429,9 +431,11 @@ function InventoryDevicePage() {
                     options={osOptions}
                     placeholder="Select an operating system"
                     disabled={hasNoOs}
-                    onValueChange={() => {
+                    onValueChange={(value) => {
                       form.setValue('customizations', { ...EMPTY_CUSTOMIZATIONS });
                       form.setValue('tee', false);
+                      // The iPXE field unmounts with its OS, so a stale URL would fail validation the user cannot see.
+                      if (!isIpxeCustomOs(value)) form.setValue('ipxeUrl', '');
                     }}
                   />
 

@@ -30,6 +30,7 @@ describe('SwitchRecord', () => {
     systemUuid: null,
     productSku: null,
     assetTag: null,
+    description: null,
     role: DeviceRole.Switch,
     status: DeviceStatus.ACTIVE,
     networkType: null,
@@ -53,7 +54,18 @@ describe('SwitchRecord', () => {
       powerStatus: SwitchPowerStatus.On,
     },
     supplier: { id: orgId, name: 'Acme Supply' },
-    zone: { name: 'PHX1', region: null },
+    zone: { id: 'zone-1', name: 'PHX1', region: null },
+    deviceModel: null,
+    rackAssignment: null,
+    _count: {
+      interfaces: 0,
+      consolePorts: 0,
+      consoleServerPorts: 0,
+      powerPorts: 0,
+      powerOutlets: 0,
+      frontPorts: 0,
+      rearPorts: 0,
+    },
   };
 
   const configure = (permissions: Set<string>) =>
@@ -118,14 +130,47 @@ describe('SwitchRecord', () => {
   });
 
   describe('listPaginated', () => {
-    it('restricts the live listing to ACTIVE-status devices', async () => {
+    it('lists live devices of every status by default', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
       mockDelegate.count.mockResolvedValue(0);
 
       await SwitchRecord.listPaginated({ page: 1 });
 
       const call = mockDelegate.findMany.mock.calls[0][0];
-      expect(call.where).toMatchObject({ role: DeviceRole.Switch, status: DeviceStatus.ACTIVE, deletedAt: null });
+      expect(call.where).toMatchObject({ role: DeviceRole.Switch, deletedAt: null });
+      expect(call.where).not.toHaveProperty('status');
+    });
+
+    it('filters on the switch extension columns', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+
+      await SwitchRecord.listPaginated({ page: 1, switchRole: 'leaf', fabric: 'east-west' });
+
+      const call = mockDelegate.findMany.mock.calls[0][0];
+      expect(call.where).toMatchObject({ switch: { is: { switchRole: 'leaf', fabric: 'east-west' } } });
+    });
+
+    it('applies the shared device filters', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+
+      await SwitchRecord.listPaginated({
+        page: 1,
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        status: DeviceStatus.PLANNED,
+        unracked: true,
+      });
+
+      const call = mockDelegate.findMany.mock.calls[0][0];
+      expect(call.where).toMatchObject({
+        role: DeviceRole.Switch,
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        status: DeviceStatus.PLANNED,
+        rackAssignment: { is: null },
+      });
     });
 
     it('decommissioned listing shows tombstoned rows regardless of status', async () => {
@@ -141,6 +186,17 @@ describe('SwitchRecord', () => {
   });
 
   describe('updateByDeviceId', () => {
+    it('writes the description on the device row', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullSwitch);
+      mockDelegate.update.mockResolvedValue({ ...fullSwitch, description: 'Spine uplinks' });
+
+      await SwitchRecord.updateByDeviceId(deviceId, { description: 'Spine uplinks' });
+
+      const call = mockDelegate.update.mock.calls[0][0];
+      expect(call.data.description).toBe('Spine uplinks');
+      expect(call.data).not.toHaveProperty('switch');
+    });
+
     it('sanitizes nickname and writes Switch fields through the extension', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullSwitch);
       mockDelegate.update.mockResolvedValue({

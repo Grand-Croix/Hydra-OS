@@ -1,5 +1,4 @@
 import { ArgumentsHost, Catch, ExceptionFilter, Logger } from '@nestjs/common';
-import { Observable, throwError } from 'rxjs';
 import {
   AgentNotConnected,
   AgentNotResponsive,
@@ -7,7 +6,8 @@ import {
   DispatchCancelled,
   DispatchFailed,
   DispatchTimeout,
-} from '../../agent/dispatch/grpc.exceptions';
+} from '@repo/agent-channel-server';
+import { Observable, throwError } from 'rxjs';
 
 export const RPC_STATUS = {
   CANCELLED: 'CANCELLED',

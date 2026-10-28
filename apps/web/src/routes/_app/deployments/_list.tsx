@@ -45,11 +45,17 @@ export const Route = createFileRoute('/_app/deployments/_list')({
       queryFn: () => tsr.getDeploymentProjects.query({ query: { pageSize: 100 } }),
     });
 
+    // deployment-project:read is granted separately from deployment:read, so a role can read deployments
+    // without reading projects; throwing here would take the whole app shell down with it.
+    if (projectsResponse.status === 403) {
+      return { projects: [], canReadProjects: false };
+    }
+
     if (projectsResponse.status !== 200) {
       throw new Error('Failed to load deployment projects');
     }
 
-    return { projects: projectsResponse.body.data };
+    return { projects: projectsResponse.body.data, canReadProjects: true };
   },
   component: DeploymentsListLayout,
 });
@@ -406,7 +412,7 @@ function MobileProjectSelector({
 function DeploymentsListLayout() {
   useDocumentTitle('Deployments');
   useDeploymentListEvents();
-  const { projects } = Route.useLoaderData();
+  const { projects, canReadProjects } = Route.useLoaderData();
   const { project: selectedProjectId } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
 
@@ -450,6 +456,22 @@ function DeploymentsListLayout() {
   const columns = useMemo(() => getDeploymentColumns(), []);
 
   const totalDeployments = projects.reduce((acc, p) => acc + p.deployments.length, 0);
+
+  if (!canReadProjects) {
+    return (
+      <>
+        <Card>
+          <CardHeader>
+            <CardTitle>Deployments</CardTitle>
+            <CardDescription>
+              You do not have permission to view this organization&apos;s deployment projects.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+        <Outlet />
+      </>
+    );
+  }
 
   return (
     <>
@@ -508,7 +530,12 @@ function DeploymentsListLayout() {
                     </div>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0"
+                          aria-label={`Project actions for ${activeProject.name}`}
+                        >
                           <MoreVertical className="h-4 w-4" />
                         </Button>
                       </DropdownMenuTrigger>

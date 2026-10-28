@@ -47,13 +47,14 @@ describe('RackRoleService catalog writes are operator-only', () => {
 
   it('reads stay open — list does not gate', async () => {
     const findMany = vi.fn().mockResolvedValue([]);
-    ActiveRecordRegistry.configureForTest({ dcimRackRole: { findMany } }, () => ({
+    const count = vi.fn().mockResolvedValue(0);
+    ActiveRecordRegistry.configureForTest({ dcimRackRole: { findMany, count } }, () => ({
       organizationId: 'org-1',
       system: true,
     }));
     const service = new RackRoleService(mockContext(denyOperator));
 
-    await expect(service.list()).resolves.toEqual([]);
+    await expect(service.list({ page: 1 })).resolves.toMatchObject({ data: [] });
     expect(findMany).toHaveBeenCalled();
   });
 });

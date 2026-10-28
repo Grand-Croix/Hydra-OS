@@ -1,4 +1,9 @@
-import type { DeviceBootTrail, DeviceHealthSummary, DeviceTokenSummary } from '@repo/api-client';
+import {
+  EMPTY_BOOT_HANDOFF,
+  type DeviceBootTrail,
+  type DeviceHealthSummary,
+  type DeviceTokenSummary,
+} from '@repo/api-client';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -43,6 +48,7 @@ const trail: DeviceBootTrail = {
     chainAtMs: 1789560139000,
     chainDeviceMismatch: false,
     readError: null,
+    handoff: EMPTY_BOOT_HANDOFF,
   },
   bootExpected: { expected: true, since: '2026-09-16T11:00:00.000Z', reason: 'active-job' },
   readAt: '2026-09-16T12:00:00.000Z',
@@ -158,10 +164,12 @@ describe('HealthHeaderLine', () => {
 
 describe('PhoneHomeHeaderLine', () => {
   it('reports the newest phone-home even when that token was rotated out', async () => {
-    const listDeviceTokens = vi.fn().mockResolvedValue([
-      token({ id: 't-old', status: 'REVOKED', lastUsedAt: new Date(Date.now() - 60_000) }),
-      token({ id: 't-new', status: 'ACTIVE', lastUsedAt: null }),
-    ]);
+    const listDeviceTokens = vi
+      .fn()
+      .mockResolvedValue([
+        token({ id: 't-old', status: 'REVOKED', lastUsedAt: new Date(Date.now() - 60_000) }),
+        token({ id: 't-new', status: 'ACTIVE', lastUsedAt: null }),
+      ]);
     renderWithDiagnostics(<PhoneHomeHeaderLine device={device()} />, fakeDiagnosticsApi({ listDeviceTokens }));
 
     const line = await screen.findByText(/deployment OS/);
@@ -171,10 +179,12 @@ describe('PhoneHomeHeaderLine', () => {
   });
 
   it('names the discovery os when the newest phone-home came from brokkr live', async () => {
-    const listDeviceTokens = vi.fn().mockResolvedValue([
-      token({ id: 't-live', context: 'BROKKR_LIVE', lastUsedAt: new Date(Date.now() - 60_000) }),
-      token({ id: 't-os', lastUsedAt: new Date(Date.now() - 3 * 60_000) }),
-    ]);
+    const listDeviceTokens = vi
+      .fn()
+      .mockResolvedValue([
+        token({ id: 't-live', context: 'BROKKR_LIVE', lastUsedAt: new Date(Date.now() - 60_000) }),
+        token({ id: 't-os', lastUsedAt: new Date(Date.now() - 3 * 60_000) }),
+      ]);
     renderWithDiagnostics(<PhoneHomeHeaderLine device={device()} />, fakeDiagnosticsApi({ listDeviceTokens }));
     expect(await screen.findByText(/discovery OS/)).toBeInTheDocument();
   });

@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { FormColorPicker } from '@repo/ui/form/form-color-picker';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
@@ -66,7 +67,7 @@ function CreateCircuitTypePage() {
           <CardContent className="space-y-4">
             <FormInput control={control} name="name" label="Name" />
             <FormInput control={control} name="slug" label="Slug" />
-            <FormInput control={control} name="color" label="Color" description="Hex color code (e.g. #ff0000)" />
+            <FormColorPicker control={control} name="color" label="Color" />
             <FormTextarea control={control} name="description" label="Description" />
           </CardContent>
         </Card>

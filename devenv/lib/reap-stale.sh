@@ -45,6 +45,29 @@ kill_pid() {
   return 1
 }
 
+# the whole group, never one pid: killing only a --watch parent re-orphans its bridge child
+kill_group() { # <pid> [tenths=50] → 0 once the group is gone; 1 if refused or a member survives
+  local pid="$1" tenths="${2:-50}" pgid pc i
+  pgid="$(proc_pgid "$pid")"
+  [ -n "$pgid" ] || return 0
+  case "$pgid" in 0 | 1) return 1 ;; esac
+  [ "$pgid" != "$(proc_pgid $$)" ] || return 1
+  for pc in $(pgrep -f process-compose 2>/dev/null); do
+    [ "$pgid" != "$(proc_pgid "$pc")" ] || return 1
+  done
+  kill -TERM -- "-$pgid" 2>/dev/null
+  for ((i = 0; i < tenths; i++)); do
+    kill -0 -- "-$pgid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill -KILL -- "-$pgid" 2>/dev/null
+  for ((i = 0; i < 10; i++)); do
+    kill -0 -- "-$pgid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  return 1
+}
+
 # Count + (in --reap mode) kill a straggler, verifying the kill actually took before claiming it.
 reap() { # <pid> <label>
   found=$((found + 1))
@@ -82,6 +105,10 @@ proc_binary() { # <pid> → executable basename, empty if unknown
   printf '%s' "${c##*/}"
 }
 
+proc_pgid() { # <pid> → process group id, empty if unknown
+  ps -o pgid= -p "$1" 2>/dev/null | tr -d ' '
+}
+
 # macOS has no /proc, so the readlink returns nothing there and every path-containment test below
 # would vacuously skip its candidate; lsof is the portable read of a live process's cwd. REAP_LSOF
 # is the nix-pinned binary the stack-reap wrapper exports — pkgs.lsof is not on the devenv PATH, so
@@ -114,10 +141,9 @@ cwd_owned_by() { # <cwd> <root> → 0 if cwd belongs to root's checkout
 # containment to this checkout's hub/spoke roots applies in every mode. Default/--check additionally
 # exempts anything under a live process-compose; --post-down drops that exemption.
 reap_orphan_builds() { # <post-down> <hub-root> <spoke-root>
-  local post_down="$1" hub_root="$2" spoke_root="$3" pid comm cmd cwd
+  local post_down="$1" hub_root="$2" spoke_root="$3" pid cmd cwd
   for pid in $(pgrep -f 'apps/.*/dist/main' 2>/dev/null); do
-    comm="$(ps -o comm= -p "$pid" 2>/dev/null | tr -d ' ')"
-    case "$comm" in node | MainThread) ;; *) continue ;; esac
+    case "$(proc_binary "$pid")" in node | MainThread) ;; *) continue ;; esac
     cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
     printf '%s' "$cmd" | grep -qE 'apps/(api|bridge)/dist/main' || continue
     # an unreadable cwd fails containment: skipping a stranger beats killing one
@@ -128,6 +154,15 @@ reap_orphan_builds() { # <post-down> <hub-root> <spoke-root>
     fi
     reap "$pid" "orphaned hub/spoke build: $cmd"
   done
+}
+
+# a --watch orphan's listener has the watch parent as its parent, so ppid 1 never marks it
+bridge_orphan() { # <pid> <root> → 0 if pid is root's bridge build with no process-compose ancestor
+  local pid="$1" root="$2"
+  case "$(proc_binary "$pid")" in node | MainThread) ;; *) return 1 ;; esac
+  case "$(ps -o command= -p "$pid" 2>/dev/null)" in *apps/bridge/dist/main*) ;; *) return 1 ;; esac
+  cwd_owned_by "$(proc_cwd "$pid")" "$root" || return 1
+  ! pc_ancestored "$pid"
 }
 
 # A pure string test on values the caller already read. port-guard.sh's classifier hands an

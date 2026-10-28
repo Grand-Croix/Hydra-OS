@@ -1,11 +1,18 @@
-import { AssignedObjectType, IpamRole, IpRangeStatus, IpStatus, PrefixStatus, VlanStatus } from '@repo/api-client';
-import { Prisma } from '@repo/database';
+import {
+  AssignedObjectType,
+  IpamRole,
+  IpRangeStatus,
+  IpStatus,
+  PrefixStatus,
+  Vlan,
+  VlanStatus,
+  Vrf,
+} from '@repo/api-client';
 
 interface PrefixRow {
   id: string;
   prefix: string;
   status: PrefixStatus;
-  isPool: boolean;
   role: IpamRole | null;
   zoneId: string | null;
   organizationId: string;
@@ -17,6 +24,8 @@ interface PrefixRow {
   prefixRoleId: string | null;
   enableVlanTag: boolean;
   bondParameters: Record<string, unknown> | null;
+  description: string | null;
+  associatedPrefixId: string | null;
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;
@@ -48,12 +57,22 @@ interface VlanRow {
   vid: number;
   description: string | null;
   status: VlanStatus;
+  role: IpamRole | null;
   organizationId: string;
   vrfId: string | null;
+  zoneId: string | null;
+  vlanGroupId: string | null;
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;
 }
+
+type VlanState = Omit<Vlan, 'vrf' | 'zone' | 'vlanGroup' | 'prefixCount' | 'tags'>;
+
+type VrfState = Omit<
+  Vrf,
+  'organization' | 'zone' | 'prefixCount' | 'vlanCount' | 'ipAddressCount' | 'ipRangeCount' | 'tags'
+>;
 
 interface IpRangeRow {
   id: string;
@@ -64,9 +83,34 @@ interface IpRangeRow {
   organizationId: string;
   prefixId: string;
   vrfId: string | null;
+  zoneId: string | null;
+  roleId: string | null;
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;
+}
+
+interface IpRangeReadRow extends IpRangeRow {
+  prefix: string;
+  vrfName: string | null;
+  zoneName: string | null;
+  roleName: string | null;
+  usedCount: number;
+}
+
+interface PrefixReadRow extends PrefixRow {
+  vrfName: string | null;
+  zoneName: string | null;
+  vlanName: string | null;
+  prefixRoleName: string | null;
+  parentPrefixId: string | null;
+  parentPrefix: string | null;
+  associatedPrefix: string | null;
+  gatewayIpAddress: string | null;
+  vrrpVipAddress: string | null;
+  usedCount: number;
+  childCount: number;
+  ipRangeCount: number;
 }
 
 interface IpRangeOverlapRow {
@@ -75,32 +119,24 @@ interface IpRangeOverlapRow {
   end: string;
 }
 
-interface ChangelogRow {
-  id: string;
-  tableName: string;
-  pk: string;
-  before: Prisma.JsonValue;
-  after: Prisma.JsonValue;
-  diff: Prisma.JsonValue;
-  createdAt: Date;
-}
-
 interface PrefixUtilizationRow {
   prefixId: string;
   prefix: string;
   family: number;
-  isPool: boolean;
   poolCapacity: bigint | number;
   assignedIps: bigint | number;
 }
 
 export type {
-  ChangelogRow,
   IpAddressRow,
   IpRangeOverlapRow,
+  IpRangeReadRow,
   IpRangeRow,
   PrefixOverlapRow,
+  PrefixReadRow,
   PrefixRow,
   PrefixUtilizationRow,
   VlanRow,
+  VlanState,
+  VrfState,
 };

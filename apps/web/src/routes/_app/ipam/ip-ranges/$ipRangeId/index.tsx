@@ -1,81 +1,58 @@
-import { Badge } from '@repo/ui/components/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Skeleton } from '@repo/ui/components/skeleton';
-import { getIpamStatusBadgeVariant } from '@repo/utils';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { ipRangeUtilization } from '@repo/utils';
 import { createFileRoute } from '@tanstack/react-router';
+import { Network } from 'lucide-react';
+import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { FactCard } from '~/components/fact-card';
+import { SummaryChip } from '~/components/summary-chips';
+import { IpamStatusBadge } from '~/components/vlans/vlan-cells';
 import { tsr } from '~/lib/api';
+
+const IpRangeIcon = entityIcon('ipRange');
 
 export const Route = createFileRoute('/_app/ipam/ip-ranges/$ipRangeId/')({
   component: IpRangeOverview,
 });
 
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="border-border-dim flex justify-between border-b py-1.5 last:border-b-0">
-      <span className="text-muted-foreground text-sm">{label}</span>
-      <span className="text-sm font-medium">{value ?? <span className="text-muted-foreground">--</span>}</span>
-    </div>
-  );
-}
-
 function IpRangeOverview() {
   const { ipRangeId } = Route.useParams();
-
-  const { data, isPending } = tsr.getIpRange.useQuery({
+  const { data } = tsr.getIpRange.useQuery({
     queryKey: ['ip-range', ipRangeId],
     queryData: { params: { id: ipRangeId } },
   });
-
-  if (isPending) {
-    return (
-      <div className="grid gap-6 md:grid-cols-2">
-        {[1, 2].map((i) => (
-          <Card key={i}>
-            <CardContent className="space-y-3 pt-6">
-              {[1, 2, 3].map((j) => (
-                <Skeleton key={j} className="h-4 w-full" />
-              ))}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    );
-  }
-
-  if (!data || data.status !== 200) {
-    return null;
-  }
-
+  if (data?.status !== 200) return null;
   const ipRange = data.body;
 
   return (
-    <div className="grid gap-6 md:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>Details</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Start" value={<span className="font-mono">{ipRange.start}</span>} />
-          <InfoRow label="End" value={<span className="font-mono">{ipRange.end}</span>} />
-          <InfoRow
-            label="Status"
-            value={<Badge variant={getIpamStatusBadgeVariant(ipRange.status)}>{ipRange.status}</Badge>}
-          />
-          <InfoRow label="Purpose" value={ipRange.purpose} />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Metadata</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Prefix ID" value={ipRange.prefixId} />
-          <InfoRow label="VRF ID" value={ipRange.vrfId} />
-          <InfoRow label="Created" value={new Date(ipRange.createdAt).toLocaleDateString()} />
-          <InfoRow label="Updated" value={new Date(ipRange.updatedAt).toLocaleDateString()} />
-        </CardContent>
-      </Card>
+    <div className="grid gap-4 sm:grid-cols-2">
+      <FactCard icon={IpRangeIcon} title="IP range" description="Bounds, size and how much of it is in use.">
+        <SummaryRow label="Start">
+          <span className="font-mono">{ipRange.start}</span>
+        </SummaryRow>
+        <SummaryRow label="End">
+          <span className="font-mono">{ipRange.end}</span>
+        </SummaryRow>
+        <SummaryRow label="Size">{ipRange.size}</SummaryRow>
+        <SummaryRow label="Utilization">{ipRangeUtilization(ipRange)}</SummaryRow>
+        <SummaryRow label="Status">
+          <IpamStatusBadge status={ipRange.status} />
+        </SummaryRow>
+        <SummaryRow label="Purpose">{ipRange.purpose}</SummaryRow>
+      </FactCard>
+      <FactCard icon={Network} title="Placement" description="Prefix the range is carved from and where it applies.">
+        <SummaryRow label="Prefix">
+          <EntityChip kind="prefix" id={ipRange.prefix.id} label={ipRange.prefix.prefix} />
+        </SummaryRow>
+        <SummaryRow label="VRF">
+          <SummaryChip kind="vrf" summary={ipRange.vrf} empty={null} />
+        </SummaryRow>
+        <SummaryRow label="Zone">
+          <SummaryChip kind="zone" summary={ipRange.zone} empty={null} />
+        </SummaryRow>
+        <SummaryRow label="Role">
+          <SummaryChip kind="ipamRole" summary={ipRange.role} empty={null} />
+        </SummaryRow>
+      </FactCard>
     </div>
   );
 }

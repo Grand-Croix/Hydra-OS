@@ -91,7 +91,7 @@ export function okEnvelope(value: DhcpAtomValue, writtenAt = 0): string {
 }
 
 /** Stub logger satisfying the { debug, info, warning, error } shape used by DHCP services. */
-export function makeLogger() {
+export function makeLogger(): Record<'debug' | 'info' | 'warning' | 'error', ReturnType<typeof vi.fn>> {
   return { debug: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() };
 }
 

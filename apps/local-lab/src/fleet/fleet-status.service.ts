@@ -63,12 +63,16 @@ export class FleetStatusService {
       procs = [];
     }
     const fleetProc = procs.find((p) => p.name === 'fleet');
-    const expected = resolveRoster({
-      vmNodeNames: () => this.topology.nodeNames(),
+    const roster = resolveRoster({
+      vmNodes: () => this.topology.nodeSeeds(),
       baremetalNodes: () => this.topology.baremetalView().nodes,
     });
+    const expected = roster.filter((n) => !n.dormant);
+    const dormantNames = new Set(roster.filter((n) => n.dormant).map((n) => n.name));
     const list = machines ?? (await this.power.machines().catch(() => []));
-    const running = list.filter((m) => m.configured && m.power === 'on');
+    const on = list.filter((m) => m.configured && m.power === 'on');
+    // a dormant node the hub powered on for an enrich runs, but it is not one of the fleet's expected members
+    const running = on.filter((m) => !dormantNames.has(m.name));
     const unreachable = list.filter((m) => m.configured && m.power === 'unknown').length;
     const prog = this.reader.readProgress();
     const status = (fleetProc?.status ?? '').toLowerCase();
@@ -83,7 +87,12 @@ export class FleetStatusService {
       Date.now(),
       lastError,
       this.spokesDown(procs),
-      { planes: this.overlay.planes(), unreachable },
+      {
+        planes: this.overlay.planes(),
+        unreachable,
+        dormant: roster.length - expected.length,
+        dormantOn: on.length - running.length,
+      },
     );
   }
 }

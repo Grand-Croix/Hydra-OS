@@ -5,11 +5,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
+import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { CDU_ROLE, invalidateRoleDevice } from '~/components/devices/device-roles';
 import { tsr } from '~/lib/api';
 
 const wholeNumber = z.string().regex(/^\d*$/, 'Must be a whole number');
@@ -17,6 +19,7 @@ const decimalNumber = z.string().regex(/^(\d+(\.\d*)?|\.\d+)?$/, 'Must be a numb
 
 const editSchema = z.object({
   nickname: z.string(),
+  description: z.string(),
   coolantType: z.string(),
   ratedFlowRateLpm: decimalNumber,
   ratedThermalCapacityKw: wholeNumber,
@@ -52,19 +55,15 @@ function EditCduPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getCduById.useQuery({
-    queryKey: ['cdu', deviceId],
-    queryData: { params: { deviceId } },
-  });
+  const { item: cdu, isPending: isLoading } = CDU_ROLE.useItem(deviceId);
 
   const updateMutation = tsr.updateCdu.useMutation({ meta: { successMessage: 'CDU updated' } });
-
-  const cdu = data?.status === 200 ? data.body : null;
 
   const { control, handleSubmit, reset } = useForm<EditFormData>({
     resolver: zodResolver(editSchema),
     defaultValues: {
       nickname: '',
+      description: '',
       coolantType: '',
       ratedFlowRateLpm: '',
       ratedThermalCapacityKw: '',
@@ -75,14 +74,18 @@ function EditCduPage() {
 
   useEffect(() => {
     if (cdu) {
-      reset({
-        nickname: cdu.nickname ?? '',
-        coolantType: cdu.coolantType ?? '',
-        ratedFlowRateLpm: cdu.ratedFlowRateLpm != null ? String(cdu.ratedFlowRateLpm) : '',
-        ratedThermalCapacityKw: cdu.ratedThermalCapacityKw != null ? String(cdu.ratedThermalCapacityKw) : '',
-        airflow: cdu.airflow,
-        powerStatus: cdu.powerStatus ?? '',
-      });
+      reset(
+        {
+          nickname: cdu.nickname ?? '',
+          description: cdu.description ?? '',
+          coolantType: cdu.coolantType ?? '',
+          ratedFlowRateLpm: cdu.ratedFlowRateLpm != null ? String(cdu.ratedFlowRateLpm) : '',
+          ratedThermalCapacityKw: cdu.ratedThermalCapacityKw != null ? String(cdu.ratedThermalCapacityKw) : '',
+          airflow: cdu.airflow,
+          powerStatus: cdu.powerStatus ?? '',
+        },
+        { keepDirtyValues: true },
+      );
     }
   }, [cdu, reset]);
 
@@ -113,6 +116,7 @@ function EditCduPage() {
       params: { deviceId },
       body: {
         nickname: formData.nickname.trim() || null,
+        description: formData.description,
         coolantType: formData.coolantType === '' ? null : formData.coolantType,
         ratedFlowRateLpm: toNum(formData.ratedFlowRateLpm),
         ratedThermalCapacityKw: toNum(formData.ratedThermalCapacityKw),
@@ -120,8 +124,7 @@ function EditCduPage() {
         powerStatus: formData.powerStatus === '' ? null : formData.powerStatus,
       },
     });
-    await queryClient.invalidateQueries({ queryKey: ['cdu', deviceId] });
-    await queryClient.invalidateQueries({ queryKey: ['cdus-active'] });
+    await invalidateRoleDevice(CDU_ROLE, queryClient, deviceId);
     navigate({ to: '/dcim/cdus/$deviceId', params: { deviceId } });
   };
 
@@ -134,6 +137,12 @@ function EditCduPage() {
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <FormInput control={control} name="nickname" label="Nickname" />
+          <FormTextarea
+            control={control}
+            name="description"
+            label="Description"
+            description="Operator notes: what it feeds, quirks, who to call."
+          />
           <FormInput control={control} name="coolantType" label="Coolant" description="e.g. water, glycol." />
           <FormInput
             control={control}

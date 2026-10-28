@@ -1,21 +1,4 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
-import { LoggerService } from 'src/logger/logger.service';
-
-export function extractOrganizationIdFromApiKeyMetadata(
-  metadata: unknown,
-  logger: Pick<LoggerService, 'warn'>,
-  warnMessage = 'Failed to parse API key metadata',
-): string | undefined {
-  try {
-    const parsed = typeof metadata === 'string' ? JSON.parse(metadata) : metadata;
-    if (parsed === null || typeof parsed !== 'object') return undefined;
-    const value = (parsed as Record<string, unknown>).organizationId;
-    return typeof value === 'string' ? value : undefined;
-  } catch {
-    logger.warn(warnMessage);
-    return undefined;
-  }
-}
 
 export function assertOrganizationNotDeleted(organization: { deletedAt: Date | null }): void {
   if (!organization.deletedAt) return;

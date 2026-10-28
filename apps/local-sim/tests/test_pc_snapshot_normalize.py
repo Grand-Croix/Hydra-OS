@@ -34,3 +34,12 @@ def test_still_erases_the_repo_path_and_home():
 
     assert normalize_str(f"{REPO_ROOT}/apps") == "$REPO/apps"
     assert normalize_str(f"{Path.home()}/.ssh") == "$HOME/.ssh"
+
+
+def test_finds_the_task_file_in_both_devenv_tasks_command_forms():
+    from pc_config import _TASK_FILE_RE
+
+    spaced = f"exec {_TASKS} run --task-file /nix/store/abc-tasks.json --mode all devenv:processes:spoke"
+    quoted = f"exec {_TASKS} run '--mode=all' '--task-file=/nix/store/abc-tasks.json' devenv:processes:spoke"
+    for command in (spaced, quoted):
+        assert _TASK_FILE_RE.search(command).group(1) == "/nix/store/abc-tasks.json"

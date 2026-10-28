@@ -71,8 +71,8 @@ describe('executeInitrdBuild argv assembly', () => {
     const calls: ExecCall[] = [];
     const utils = new CommonInitrdUtils('job-1', fakeExec(calls, { exitCode: 1, stderr: 'cpio: boom' }));
 
-    await expect(utils.executeInitrdBuild('/tmp/d', '/out/i.img', 'ubuntu-rescue-os')).rejects.toThrowError(
-      'Failed to build ubuntu-rescue-os initrd image',
+    await expect(utils.executeInitrdBuild('/tmp/d', '/out/i.img', 'brokkr-discovery')).rejects.toThrowError(
+      'Failed to build brokkr-discovery initrd image',
     );
   });
 

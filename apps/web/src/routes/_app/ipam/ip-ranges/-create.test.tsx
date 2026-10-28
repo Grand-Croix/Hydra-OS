@@ -1,26 +1,97 @@
-import { describe, expect, it } from 'vitest';
-import { filterPrefixesByZone } from '~/components/fk-comboboxes';
-import { UNASSIGNED_ZONE_VALUE, zoneFilterFromSelection } from './create';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useController, type Control, type FieldValues, type Path } from 'react-hook-form';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-describe('zoneFilterFromSelection (zone select → prefix combobox filter)', () => {
-  it('applies no filter before a zone is chosen', () => {
-    expect(zoneFilterFromSelection('')).toBeUndefined();
+const { navigate, useCreateMutation } = vi.hoisted(() => ({ navigate: vi.fn(), useCreateMutation: vi.fn() }));
+
+vi.mock('@tanstack/react-router', () => ({
+  createFileRoute: () => (options: unknown) => options,
+  useNavigate: () => navigate,
+}));
+
+vi.mock('~/lib/api', () => ({ tsr: { createIpRange: { useMutation: useCreateMutation } } }));
+
+function TextField<T extends FieldValues>({
+  control,
+  name,
+  label,
+}: {
+  control: Control<T>;
+  name: Path<T>;
+  label?: string;
+}) {
+  const { field } = useController({ control, name });
+  return <input aria-label={label} value={field.value} onChange={field.onChange} />;
+}
+
+vi.mock('~/components/fk-comboboxes', () => ({
+  ZoneCombobox: (props: { control: Control; name: 'zoneId' }) => <TextField {...props} label="Zone" />,
+  PrefixCombobox: (props: { control: Control; name: 'prefixId' }) => <TextField {...props} label="Prefix" />,
+  PrefixRoleCombobox: (props: { control: Control; name: 'roleId' }) => <TextField {...props} label="Role" />,
+}));
+
+import { CreateIpRangePage } from './create';
+
+function renderPage() {
+  const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+  render(
+    <QueryClientProvider client={queryClient}>
+      <CreateIpRangePage />
+    </QueryClientProvider>,
+  );
+  return { invalidate };
+}
+
+function fill(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
+describe('CreateIpRangePage', () => {
+  const mutateAsync = vi.fn();
+
+  beforeEach(() => {
+    navigate.mockReset();
+    mutateAsync.mockReset().mockResolvedValue({ status: 201 });
+    useCreateMutation.mockReturnValue({ mutateAsync, isPending: false });
   });
 
-  it('maps the unassigned option to the null-zone filter', () => {
-    expect(zoneFilterFromSelection(UNASSIGNED_ZONE_VALUE)).toBeNull();
+  it('sends the chosen zone and role with the range, then refreshes the list', async () => {
+    const { invalidate } = renderPage();
+
+    fill('Start Address', '10.0.0.10');
+    fill('End Address', '10.0.0.20');
+    fill('Zone', 'zone-1');
+    fill('Prefix', 'prefix-1');
+    fill('Role', 'role-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Create IP Range' }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/ipam/ip-ranges' }));
+    expect(mutateAsync).toHaveBeenCalledWith({
+      body: {
+        start: '10.0.0.10',
+        end: '10.0.0.20',
+        status: 'ACTIVE',
+        purpose: undefined,
+        prefixId: 'prefix-1',
+        zoneId: 'zone-1',
+        roleId: 'role-1',
+      },
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['ip-ranges'] });
   });
 
-  it('passes a real zone id through unchanged', () => {
-    expect(zoneFilterFromSelection('zone-1')).toBe('zone-1');
-  });
+  it('sends no zone and no role when the range is unassigned', async () => {
+    renderPage();
 
-  it('keeps zone-less prefixes reachable via the unassigned option', () => {
-    const prefixes = [
-      { id: 'p-zoned', zoneId: 'zone-1' },
-      { id: 'p-orphan', zoneId: null },
-    ];
-    const visible = filterPrefixesByZone(prefixes, zoneFilterFromSelection(UNASSIGNED_ZONE_VALUE));
-    expect(visible.map((p) => p.id)).toEqual(['p-orphan']);
+    fill('Start Address', '10.0.0.10');
+    fill('End Address', '10.0.0.20');
+    fill('Zone', 'null');
+    fill('Prefix', 'prefix-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Create IP Range' }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(mutateAsync.mock.calls[0][0].body).toMatchObject({ zoneId: null, roleId: null });
   });
 });

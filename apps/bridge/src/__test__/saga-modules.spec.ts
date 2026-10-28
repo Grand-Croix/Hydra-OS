@@ -2,7 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
 
-import { Dispatcher } from '../agent/dispatch/dispatcher.service';
+import { Dispatcher } from '@repo/agent-channel-server';
 import {
   AGENT_UNIT_RENDER_STARTUP_LOGGER,
   AgentUnitRenderStartupService,
@@ -37,6 +37,7 @@ class GlobalLoggerStubModule {}
 
 import { BenchmarksModule } from '../benchmarks/benchmarks.module';
 import { CheckCcModeStep } from '../benchmarks/steps/check-cc-mode.step';
+import { CheckGpusStep } from '../benchmarks/steps/check-gpus.step';
 import { ReportResultsStep } from '../benchmarks/steps/report-results.step';
 import { RunBenchmarksStep } from '../benchmarks/steps/run-benchmarks.step';
 import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
@@ -44,14 +45,17 @@ import { CollectionModule } from '../collection/collection.module';
 import { CollectHardwareStep } from '../collection/steps/collect-hardware.step';
 import { ProbeSerialPortStep } from '../collection/steps/probe-serial-port.step';
 import { WaitForBrokkrLiveStep } from '../collection/steps/wait-for-brokkr-live.step';
+import { CommissionModule } from '../commission/commission.module';
 import { DeprovisionModule } from '../deprovision/deprovision.module';
 import { EfiCleanupStep } from '../deprovision/steps/efi-cleanup.step';
 import { DeviceHealthCheckModule } from '../device-health-check/device-health-check.module';
 import { CheckDeviceHealthStep } from '../device-health-check/steps/check-device-health.step';
 import { EnrichViaPxeModule } from '../enrich-via-pxe/enrich-via-pxe.module';
+import { InferenceBenchmarksModule } from '../inference-benchmarks/inference-benchmarks.module';
+import { ReportInferenceResultsStep } from '../inference-benchmarks/steps/report-inference-results.step';
+import { RunInferenceBenchmarksStep } from '../inference-benchmarks/steps/run-inference-benchmarks.step';
 import { WaitForAgentSessionStep } from '../lifecycle-deploy/steps/wait-for-agent-session.step';
 import { WipeDisksStep } from '../lifecycle-deploy/steps/wipe-disks.step';
-import { CommissionModule } from '../commission/commission.module';
 import { OobModule } from '../oob/oob.module';
 import { PowerManagementServiceFactory } from '../oob/power/power-management.service';
 import { DisableOsBootStep } from '../oob/redfish/steps/disable-os-boot.step';
@@ -175,7 +179,18 @@ describe('saga module DI smoke', () => {
   });
 
   it('BenchmarksModule compiles + OnModuleInit fires', async () => {
-    await compileWithStubs(BenchmarksModule, [CheckCcModeStep, RunBenchmarksStep, ReportResultsStep]);
+    await compileWithStubs(BenchmarksModule, [CheckGpusStep, CheckCcModeStep, RunBenchmarksStep, ReportResultsStep]);
+  });
+
+  it('InferenceBenchmarksModule compiles + OnModuleInit fires', async () => {
+    await compileWithStubs(InferenceBenchmarksModule, [
+      CheckGpusStep,
+      CheckCcModeStep,
+      RunBenchmarksStep,
+      ReportResultsStep,
+      RunInferenceBenchmarksStep,
+      ReportInferenceResultsStep,
+    ]);
   });
 
   it('PowerOpsModule compiles with all 5 saga steps wired (BmcReset/PowerOn/PowerOff/PowerStatus/Reboot)', async () => {

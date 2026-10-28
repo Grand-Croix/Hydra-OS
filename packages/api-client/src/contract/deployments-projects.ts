@@ -9,7 +9,7 @@ import {
 import { ErrorResponseSchema } from '../schemas/index';
 import { createPaginatedResponseSchema, PaginationQuerySchema } from '../schemas/pagination';
 import { type RouteMetadata } from './metadata';
-import { authedErrorResponses } from './responses';
+import { authedRoleGatedErrorResponses } from './responses';
 
 const c = initContract();
 
@@ -19,7 +19,7 @@ export const deploymentsProjectsRoutes = c.router({
     path: '/deployments/projects',
     body: CreateDeploymentProjectRequestSchema,
     responses: {
-      ...authedErrorResponses,
+      ...authedRoleGatedErrorResponses,
       201: DeploymentProjectSchema,
       400: ErrorResponseSchema,
     },
@@ -34,7 +34,7 @@ export const deploymentsProjectsRoutes = c.router({
     path: '/deployments/projects',
     query: PaginationQuerySchema,
     responses: {
-      ...authedErrorResponses,
+      ...authedRoleGatedErrorResponses,
       200: createPaginatedResponseSchema(DeploymentProjectSchema),
     },
     summary: 'Get all projects for an organization',
@@ -48,7 +48,7 @@ export const deploymentsProjectsRoutes = c.router({
     path: '/deployments/projects/:projectId',
     pathParams: z.object({ projectId: z.string() }),
     responses: {
-      ...authedErrorResponses,
+      ...authedRoleGatedErrorResponses,
       200: DeploymentProjectSchema,
       404: ErrorResponseSchema,
     },
@@ -63,7 +63,7 @@ export const deploymentsProjectsRoutes = c.router({
     pathParams: z.object({ projectId: z.string() }),
     body: UpdateDeploymentProjectRequestSchema,
     responses: {
-      ...authedErrorResponses,
+      ...authedRoleGatedErrorResponses,
       200: DeploymentProjectSchema,
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
@@ -79,7 +79,7 @@ export const deploymentsProjectsRoutes = c.router({
     path: '/deployments/projects/:projectId',
     pathParams: z.object({ projectId: z.string() }),
     responses: {
-      ...authedErrorResponses,
+      ...authedRoleGatedErrorResponses,
       200: DeploymentProjectSchema,
       404: ErrorResponseSchema,
     },
@@ -95,7 +95,7 @@ export const deploymentsProjectsRoutes = c.router({
     pathParams: z.object({ projectId: z.string() }),
     body: MoveDeploymentsToProjectRequestSchema,
     responses: {
-      ...authedErrorResponses,
+      ...authedRoleGatedErrorResponses,
       200: createPaginatedResponseSchema(DeploymentProjectSchema),
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,

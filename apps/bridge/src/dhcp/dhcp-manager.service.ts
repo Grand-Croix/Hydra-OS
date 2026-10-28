@@ -3,7 +3,7 @@ import * as dgram from 'node:dgram';
 
 import { getTelemetryMeter } from '@repo/telemetry';
 
-import { BOOT_CODES } from '@repo/utils';
+import { BOOT_CODE, BOOT_CODES } from '@repo/utils';
 import { type NetworkInterface, selfInterfaces, selfPrimary } from '../bridge-network/self-network.js';
 import { getErrorMessage } from '../common/error-utils.js';
 import { getLeaderService } from '../leader-election/leader-election.service.js';
@@ -21,14 +21,14 @@ import type { DhcpAtomValue, DhcpZoneOpsAtomValue } from './dhcp-atom-value.sche
 import { latchMacWarning } from './dhcp-boot-defaults.js';
 import { DhcpParseError, PXE_PORT } from './dhcp-options.js';
 import { validateDhcpPoolConsistency } from './dhcp-pool-validation.js';
-import { DhcpEngine, type DhcpReply } from './dhcp-server.js';
+import { DhcpEngine, type DhcpReply, countDroppedStandby } from './dhcp-server.js';
 import { type DhcpRuntimeConfig, intToIp } from './dhcp.config.js';
 import { BROADCAST_MAC, FrameParseError, buildFrame, ipToBuffer, macToBuffer, parseFrame } from './l2/frame.js';
 import { type NativeSocketResult, type PacketSocket, tryCreateNativeSocket } from './l2/packet-socket.js';
 import { type ReplyTransport, chooseNakRoute, chooseReplyRoute } from './l2/reply-routing.js';
 import type { LeaseStore } from './lease-store/lease-store.js';
 import { type DhcpMessage, parsePacket } from './protocol.js';
-import type { PxeDecision, PxeObserver } from './pxe-decision.js';
+import type { ClientLeaseOutcome, PxeDecision, PxeDecisionMode, PxeObserver } from './pxe-decision.js';
 import { ReplySocketSet } from './reply-sockets.js';
 import type { SubnetConfig } from './subnet.js';
 const WILDCARD_ADDRESS = '0.0.0.0';
@@ -90,7 +90,14 @@ export interface DhcpServerDeps {
   publishAtomServedIps?: (ips: Array<{ interface: string; ip: string; cidr: string }>, relayedCidrs?: string[]) => void;
   /** Releases composition-owned resources (the atom/lease Redis client) on stop. */
   onStop?: () => Promise<void>;
-  recordPxeDecision?: (mac: string, decision: PxeDecision, atMs: number) => Promise<void>;
+  recordPxeDecision?: (mac: string, decision: PxeDecision, mode: PxeDecisionMode, atMs: number) => Promise<void>;
+  recordClientLease?: (
+    mac: string,
+    outcome: ClientLeaseOutcome,
+    mode: PxeDecisionMode,
+    ip: string,
+    atMs: number,
+  ) => Promise<void>;
 }
 
 export class DhcpServerService implements BackgroundService {
@@ -201,22 +208,29 @@ export class DhcpServerService implements BackgroundService {
 
     const refusalWarned = new Set<string>();
     const record = deps.recordPxeDecision;
+    const recordLease = deps.recordClientLease;
     this.pxeObserver = {
-      onDecision: (mac, decision) => {
+      onDecision: (mac, decision, mode) => {
         if (decision === 'refused-allowlist') {
           this.proxyRefusals.add(1);
           if (latchMacWarning(refusalWarned, mac)) {
-            const spec = BOOT_CODES['PXE-110'];
+            const spec = BOOT_CODES[BOOT_CODE.refused];
             const message = `${spec.code} ${spec.title}: ${mac} is not in the proxy allowlist. ${spec.remedy}`;
             if (spec.severity === 'error') this.logger.error(message, { jobId: '' });
             else this.logger.warn(message, { jobId: '' });
           }
         }
         if (record !== undefined) {
-          void record(mac, decision, Date.now()).catch((error) => {
+          void record(mac, decision, mode, Date.now()).catch((error) => {
             void logDebug(`DHCP PXE decision write for ${mac} failed: ${getErrorMessage(error)}`);
           });
         }
+      },
+      onClientLease: (mac, outcome, mode, ip) => {
+        if (recordLease === undefined) return;
+        void recordLease(mac, outcome, mode, ip, Date.now()).catch((error) => {
+          void logDebug(`DHCP client lease write for ${mac} failed: ${getErrorMessage(error)}`);
+        });
       },
     };
 
@@ -935,7 +949,10 @@ export class DhcpServerService implements BackgroundService {
 
     // Sole answer gate (NOT writesEnabled, which only guards lease writes) — this is what
     // makes a standby drop packets.
-    if (!this.isLeader() || !this.hydrated) return;
+    if (!this.isLeader() || !this.hydrated) {
+      countDroppedStandby();
+      return;
+    }
 
     // Under FULL coverage drop the ingress-less dgram copy of a direct ciaddr==0 request: the L2
     // copy must win the first-copy-wins dedup or groupAllocate flattens subnets; relays/:4011 stay.

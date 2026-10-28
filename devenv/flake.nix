@@ -94,7 +94,7 @@
             jsTools.pnpm # pnpm — shared with devenv.nix via js-tools.nix
             pythonEnv # python 3.12 + ruff-less patched sim runtime (vbmc/sushy/pyghmi)
             ruff # rust binary, top-level (not in python-env.nix)
-            postgresql_16 # psql / pg_isready — match devenv postgres + the postgres:16 CI service
+            postgresql_16 # psql / pg_isready — the postgres:16 CI service
             vault-bin # deploy jobs resolve their own secrets (DB URL, tokens) from Vault at run time
             go-task # provides `task`
             treefmtWrapper # config-baked `treefmt` for `task check:format` (formatters bundled)

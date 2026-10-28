@@ -32,7 +32,7 @@ describe('DiscoveryEventsService', () => {
       deviceId: 'd1',
       zonePrefix: 'z1',
       jobId: 'j1',
-      storageLayouts: { configs: [] },
+      serverUpdate: { storageLayouts: { configs: [] } },
       rawBundle: {},
       collectorsApplied: ['bmc', 'lsblk'],
       collectorsSkipped: [],

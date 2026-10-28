@@ -1,4 +1,6 @@
 import { bmcCredentials, type BmcCredentials } from '../../common/bmc.types';
+import { getErrorMessage } from '../../common/error-utils';
+import { logDebug } from '../../logger/logger.service';
 
 import { extractBmcIp, getCachedDeviceData, type ActiveDevicesCache } from './active-devices.service';
 
@@ -76,9 +78,16 @@ export class AtomBmcCredentialsLookup implements BmcCredentialsLookup {
   }
 
   async get(deviceId: string): Promise<BmcCredentials | null> {
-    const secret = await this.secretSource().getBmcSecret(deviceId, BMC_SECRET_PURPOSE, BMC_SECRET_KIND, {
-      jobId: this.jobId,
-    });
+    const source = this.secretSource();
+    let secret: OpenedBmcSecret | null;
+    try {
+      secret = await source.getBmcSecret(deviceId, BMC_SECRET_PURPOSE, BMC_SECRET_KIND, { jobId: this.jobId });
+    } catch (error) {
+      await logDebug(`bmc_creds_lookup: secret fetch failed for ${deviceId}: ${getErrorMessage(error)}`, {
+        jobId: this.jobId,
+      });
+      return null;
+    }
     if (secret === null || !secret.username || !secret.password) {
       return null;
     }

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { Prisma, type PrismaClient } from '@repo/database';
+import { Prisma, type PrismaClient, type Tag } from '@repo/database';
 import { paginateQuery, type PaginationQuery } from '@repo/database/pagination';
 import { slugify } from '@repo/utils';
 import { tagsPaginationConfig } from './tag.pagination';
@@ -19,6 +19,25 @@ export interface UpdateTagInput {
 
 export type TagPrisma = Pick<PrismaClient, 'tag'>;
 
+export const tagSummarySelect = { id: true, name: true, color: true, organizationId: true } as const;
+
+export interface TagSummaryRow {
+  id: string;
+  name: string;
+  color: string | null;
+  /** null for a global tag; lets pickers disambiguate an org tag from a global one of the same name. */
+  organizationId: string | null;
+}
+
+export interface ListPaginatedOptions {
+  organizationId?: string;
+  includeGlobal?: boolean;
+  ids?: string[];
+  include?: Prisma.TagInclude;
+}
+
+export type TagListRow = Tag & { organization?: { id: string; name: string } | null };
+
 const DUPLICATE_TAG_MESSAGE = (organizationId: string | null) =>
   organizationId === null
     ? 'A tag with this name or slug already exists globally'
@@ -37,30 +56,58 @@ function readScope(organizationId: string | null) {
   return organizationId !== null ? { OR: [{ organizationId }, { organizationId: null }] } : {};
 }
 
+// Tags an actor may put on an object: its org's plus global; a null org (admin, object without org) gets global only.
+export function assignableScope(organizationId: string | null): Prisma.TagWhereInput {
+  return organizationId === null ? { organizationId: null } : readScope(organizationId);
+}
+
 // Nest-free tag persistence shared by the hub and admin-api. Construct with a
 // Prisma client (or `{ tag }` pick); the app owns DI, permissions, and audit.
 export class TagRepository {
   constructor(private readonly prisma: TagPrisma) {}
 
-  async list(organizationId: string | null) {
+  // No organizationId → all tags across tenants. With it → that org only, or own-org plus
+  // global when `includeGlobal` (the customer read scope). `ids` pins the page to a subset.
+  async listPaginated(paginationQuery: PaginationQuery, options: ListPaginatedOptions = {}) {
+    const { organizationId, includeGlobal, ids, include } = options;
+    const scope = organizationId === undefined ? {} : includeGlobal ? readScope(organizationId) : { organizationId };
+    const where = ids === undefined ? scope : { ...scope, id: { in: ids } };
+
+    return paginateQuery<TagListRow>(this.prisma.tag, paginationQuery, tagsPaginationConfig, { where, include });
+  }
+
+  /** Own-org plus global tags ordered by name; `null` yields global tags only. */
+  async listVisibleTo(organizationId: string | null): Promise<TagSummaryRow[]> {
     return this.prisma.tag.findMany({
-      where: readScope(organizationId),
-      orderBy: [{ organizationId: { sort: 'asc', nulls: 'first' } }, { name: 'asc' }],
+      where: assignableScope(organizationId),
+      select: tagSummarySelect,
+      orderBy: { name: 'asc' },
     });
   }
 
-  // No organizationId → all tags across tenants; with it → strict org scope
-  // (no global-tag union).
-  async listPaginated(paginationQuery: PaginationQuery, options: { organizationId?: string } = {}) {
-    const where = options.organizationId !== undefined ? { organizationId: options.organizationId } : readScope(null);
-
-    return paginateQuery(this.prisma.tag, paginationQuery, tagsPaginationConfig, { where });
+  /** The tags among `ids` the caller may read, ordered by name. */
+  async listSummariesByIds(ids: string[], organizationId: string | null): Promise<TagSummaryRow[]> {
+    if (ids.length === 0) return [];
+    return this.prisma.tag.findMany({
+      where: { id: { in: ids }, ...readScope(organizationId) },
+      select: tagSummarySelect,
+      orderBy: { name: 'asc' },
+    });
   }
 
-  async findById(id: string, organizationId: string | null) {
-    const tag = await this.prisma.tag.findFirst({
-      where: { id, ...readScope(organizationId) },
+  /** The subset of `ids` the caller may assign: own-org or global tags. */
+  async findVisibleIds(ids: string[], organizationId: string | null): Promise<string[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const rows = await this.prisma.tag.findMany({
+      where: { id: { in: unique }, ...assignableScope(organizationId) },
+      select: { id: true },
     });
+    return rows.map((row) => row.id);
+  }
+
+  async findById(id: string, organizationId: string | null, include?: Prisma.TagInclude): Promise<TagListRow> {
+    const tag = await this.prisma.tag.findFirst({ where: { id, ...readScope(organizationId) }, include });
     if (!tag) {
       throw new NotFoundException('Tag not found');
     }

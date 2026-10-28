@@ -184,28 +184,6 @@ describe('TagRepository', () => {
     await expect(repo.findById('tag-foreign', 'caller-org')).rejects.toThrow(NotFoundException);
   });
 
-  it('customer list includes global tags via OR-with-null filter', async () => {
-    mockPrisma.tag.findMany.mockResolvedValue([]);
-
-    await repo.list('caller-org');
-
-    expect(mockPrisma.tag.findMany).toHaveBeenCalledWith({
-      where: { OR: [{ organizationId: 'caller-org' }, { organizationId: null }] },
-      orderBy: [{ organizationId: { sort: 'asc', nulls: 'first' } }, { name: 'asc' }],
-    });
-  });
-
-  it('admin list returns all tags (no scope filter)', async () => {
-    mockPrisma.tag.findMany.mockResolvedValue([]);
-
-    await repo.list(null);
-
-    expect(mockPrisma.tag.findMany).toHaveBeenCalledWith({
-      where: {},
-      orderBy: [{ organizationId: { sort: 'asc', nulls: 'first' } }, { name: 'asc' }],
-    });
-  });
-
   it('listPaginated without organizationId returns all tags', async () => {
     mockPrisma.tag.findMany.mockResolvedValue([]);
     mockPrisma.tag.count.mockResolvedValue(0);
@@ -225,6 +203,75 @@ describe('TagRepository', () => {
 
     const findManyCall = mockPrisma.tag.findMany.mock.calls.at(-1)?.[0];
     expect(findManyCall?.where).toEqual({ organizationId: 'org-1' });
+  });
+
+  it('listPaginated with includeGlobal reads own-org plus global tags, pinned to the given ids', async () => {
+    mockPrisma.tag.findMany.mockResolvedValue([]);
+    mockPrisma.tag.count.mockResolvedValue(0);
+
+    await repo.listPaginated({ page: 1 }, { organizationId: 'org-1', includeGlobal: true, ids: ['tag-1'] });
+
+    const findManyCall = mockPrisma.tag.findMany.mock.calls.at(-1)?.[0];
+    expect(findManyCall?.where).toEqual({
+      OR: [{ organizationId: 'org-1' }, { organizationId: null }],
+      id: { in: ['tag-1'] },
+    });
+  });
+
+  it('listPaginated passes the include through for admin organization summaries', async () => {
+    mockPrisma.tag.findMany.mockResolvedValue([]);
+    mockPrisma.tag.count.mockResolvedValue(0);
+    const include = { organization: { select: { id: true, name: true } } };
+
+    await repo.listPaginated({ page: 1 }, { include });
+
+    expect(mockPrisma.tag.findMany.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ where: {}, include }));
+  });
+
+  it('listVisibleTo returns own-org plus global summaries by name, global only for the admin scope', async () => {
+    mockPrisma.tag.findMany.mockResolvedValue([]);
+
+    await repo.listVisibleTo('org-1');
+    await repo.listVisibleTo(null);
+
+    expect(mockPrisma.tag.findMany.mock.calls[0][0]).toEqual({
+      where: { OR: [{ organizationId: 'org-1' }, { organizationId: null }] },
+      select: { id: true, name: true, color: true, organizationId: true },
+      orderBy: { name: 'asc' },
+    });
+    expect(mockPrisma.tag.findMany.mock.calls[1][0].where).toEqual({ organizationId: null });
+  });
+
+  it('listSummariesByIds reads the ids in the caller scope by name, across tenants for the admin scope', async () => {
+    mockPrisma.tag.findMany.mockResolvedValue([]);
+
+    await repo.listSummariesByIds(['tag-1', 'tag-2'], 'org-1');
+    await repo.listSummariesByIds(['tag-1'], null);
+
+    expect(mockPrisma.tag.findMany.mock.calls[0][0]).toEqual({
+      where: { id: { in: ['tag-1', 'tag-2'] }, OR: [{ organizationId: 'org-1' }, { organizationId: null }] },
+      select: { id: true, name: true, color: true, organizationId: true },
+      orderBy: { name: 'asc' },
+    });
+    expect(mockPrisma.tag.findMany.mock.calls[1][0].where).toEqual({ id: { in: ['tag-1'] } });
+  });
+
+  it('listSummariesByIds skips the query for no ids', async () => {
+    await expect(repo.listSummariesByIds([], 'org-1')).resolves.toEqual([]);
+    expect(mockPrisma.tag.findMany).not.toHaveBeenCalled();
+  });
+
+  it('findVisibleIds dedupes, skips the query for no ids, and keeps only visible ids', async () => {
+    mockPrisma.tag.findMany.mockResolvedValue([{ id: 'tag-1' }]);
+
+    await expect(repo.findVisibleIds([], 'org-1')).resolves.toEqual([]);
+    await expect(repo.findVisibleIds(['tag-1', 'tag-1', 'tag-2'], 'org-1')).resolves.toEqual(['tag-1']);
+
+    expect(mockPrisma.tag.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.tag.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['tag-1', 'tag-2'] }, OR: [{ organizationId: 'org-1' }, { organizationId: null }] },
+      select: { id: true },
+    });
   });
 
   it('throws NotFoundException when updating non-existent record', async () => {

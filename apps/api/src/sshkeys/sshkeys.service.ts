@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { SshKeyTypeSchema, type CreateSshKeyRequest } from '@repo/api-client';
+import { type CreateSshKeyRequest } from '@repo/api-client';
 import { Prisma } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
-import { normalizeSshKey } from '@repo/utils';
+import { normalizeSshKey, parseSshPublicKey } from '@repo/utils';
+import { createHash } from 'node:crypto';
 import { ContextService, type PermissionIntentHandle } from 'src/common/context/context.service';
 import { EventLogService } from 'src/event-log/event-log.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -193,36 +194,10 @@ export class SshKeysService {
   }
 
   async getFingerprint(publicKey: string) {
-    const normalizedKey = normalizeSshKey(publicKey);
-
-    if (normalizedKey.includes('\n')) {
-      throw new BadRequestException('Newlines are not permitted within the key data');
+    const parsed = parseSshPublicKey(publicKey);
+    if ('problem' in parsed) {
+      throw new BadRequestException(parsed.problem);
     }
-
-    const parsed = normalizedKey.split(' ');
-
-    if (parsed.length < 2) {
-      throw new BadRequestException('Incomplete or improperly formatted key');
-    }
-
-    for (let index = 0; index < parsed.length; index++) {
-      const result = SshKeyTypeSchema.safeParse(parsed[index]);
-      if (result.success) {
-        const key = parsed[index + 1];
-        if (!key) {
-          throw new BadRequestException('Incomplete or improperly formatted key');
-        }
-        const decodedKey = Buffer.from(key, 'base64');
-
-        const sha256HashBuffer = await crypto.subtle.digest('SHA-256', decodedKey);
-
-        const hashArray = new Uint8Array(sha256HashBuffer);
-        const base64Hash = Buffer.from(hashArray).toString('base64').replace(/=+$/, '');
-
-        return `SHA256:${base64Hash}`;
-      }
-    }
-
-    throw new BadRequestException('Cannot determine key type');
+    return `SHA256:${createHash('sha256').update(parsed.blob).digest('base64').replace(/=+$/, '')}`;
   }
 }

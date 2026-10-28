@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
 import { Input } from '../input';
@@ -22,13 +23,14 @@ function FormInput<T extends FieldValues>({
   className,
   ...inputProps
 }: FormInputProps<T>) {
+  const id = useId();
   return (
     <Controller
       name={name}
       control={control}
       render={({ field, fieldState }) => {
         const fieldLabel = (
-          <FieldLabel htmlFor={field.name} className={hideLabel ? 'sr-only' : undefined}>
+          <FieldLabel htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>
             {label}
           </FieldLabel>
         );
@@ -42,7 +44,7 @@ function FormInput<T extends FieldValues>({
             ) : (
               fieldLabel
             )}
-            <Input {...field} {...inputProps} id={field.name} aria-invalid={fieldState.invalid} />
+            <Input {...field} {...inputProps} id={id} aria-invalid={fieldState.invalid} />
             {description && <FieldDescription>{description}</FieldDescription>}
             {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
           </Field>

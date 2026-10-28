@@ -24,7 +24,7 @@ export const routerRoutes = c.router({
     responses: { ...authedErrorResponses, 200: RouterListResponseSchema },
     summary: 'List routers',
     description:
-      'Returns a paginated list of router-role devices. Supports `page`/`pageSize`/`sort`/`search`, a `zoneId` filter, and a `decommissioned` flag to list soft-deleted routers instead.',
+      'Returns a paginated list of router-role devices. Supports `page`/`pageSize`/`sort`/`search`, the shared device filters (zone, rack, model, manufacturer, status, tags, unracked), and a `decommissioned` flag to list soft-deleted routers instead.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getRouterById: {

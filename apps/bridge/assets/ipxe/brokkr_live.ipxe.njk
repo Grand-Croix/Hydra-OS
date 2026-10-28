@@ -1,19 +1,15 @@
 #!ipxe
 
-# Set job ID header for downloads (echoed in bridge access logs so
-# operators can correlate iPXE fetches with the originating saga).
+# mac= names the booting machine on each image fetch so the bridge records it per boot.
+# casper takes url= only when it ends in .iso, so brokkr.job_id carries the saga id to the initramfs for its x-brokkr-job-id header on the ISO fetch.
 params
 param --header x-brokkr-job-id {{ job_id | default("") }}
 
-kernel {{ bridge_url }}/api/discovery/{{ flavor }}/{{ arch }}/vmlinuz##params \
+kernel {{ bridge_url }}/api/discovery/{{ flavor }}/{{ arch }}/vmlinuz?mac=${netX/mac}##params \
   health_check={{ bridge_url }}/api/health \
   initrd=initrd.img \
-{%- if platform_type == "rescue" %}
-  initrd=ubuntu-rescue-os-{{ device_id }}.img##params \
-{%- else %}
   initrd=bridge-agent.img \
   initrd=brokkr-discovery-{{ discovery_initrd_id }}.img##params \
-{%- endif %}
   initrd=brokkr-live.img \
   boot=casper \
   netboot=url \
@@ -31,6 +27,9 @@ kernel {{ bridge_url }}/api/discovery/{{ flavor }}/{{ arch }}/vmlinuz##params \
   ip=dhcp \
 {%- endif %}
   url={{ bridge_url }}/api/discovery/{{ flavor }}/{{ arch }}/brokkr-discovery.iso \
+{%- if job_id %}
+  brokkr.job_id={{ job_id }} \
+{%- endif %}
   bdi.station_mac=${netX/mac} \
   bdi.station_arch={{ arch }} \
   bdi.station_mode={{ platform }} \
@@ -50,14 +49,10 @@ kernel {{ bridge_url }}/api/discovery/{{ flavor }}/{{ arch }}/vmlinuz##params \
   nohibernate \
   nomodeset
 
-initrd {{ bridge_url }}/api/discovery/{{ flavor }}/{{ arch }}/initrd.img##params
+initrd {{ bridge_url }}/api/discovery/{{ flavor }}/{{ arch }}/initrd.img?mac=${netX/mac}##params
 initrd {{ bridge_url }}/api/initrd/brokkr-live.img##params
-{%- if platform_type == "rescue" %}
-initrd {{ bridge_url }}/api/initrd/ubuntu-rescue-os-{{ device_id }}.img##params
-{%- else %}
 initrd {{ bridge_url }}/api/initrd/bridge-agent.img##params
 initrd {{ bridge_url }}/api/initrd/brokkr-discovery-{{ discovery_initrd_id }}.img##params
-{%- endif %}
 
 echo Booting with network settings...
 {%- if kernel_network | default([]) | length > 0 -%}

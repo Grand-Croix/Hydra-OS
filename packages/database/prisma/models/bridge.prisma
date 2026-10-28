@@ -15,11 +15,9 @@ model Bridge {
   id String @id @default(uuid())
 
   // Software build the bridge process is currently running.
-  bridgeVersion    String?
-  // BullMQ queue prefix this bridge listens on — the Zone UUID (`REDIS_PREFIX`).
-  redisQueuePrefix String?
+  bridgeVersion String?
   // Last time the bridge was observed present (heartbeat sweep bump + reconciler write-on-change).
-  lastSeenAt       DateTime?
+  lastSeenAt    DateTime?
 
   // brokkr-live OS build from the presence hash (`brokkr_live_version`), reconciler-materialized.
   brokkrLiveVersion String?

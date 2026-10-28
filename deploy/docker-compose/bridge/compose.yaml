@@ -74,6 +74,11 @@ services:
       IPXE_BUILD_ENABLED: 'false'
       CIFS_ENABLED: 'false'
       MONITORING_LOGS_ENABLED: 'false'
+      # Self-hosted bridges default to telegraf (managed bridges use zabbix via Nomad). The bridge
+      # pushes its owned-device set to the telegraf-manager (below), which renders telegraf's input
+      # config; the telegraf agent ships metrics to METRICS_REMOTE_WRITE_URL (Prometheus).
+      TELEGRAF_ENABLED: 'true'
+      TELEGRAF_MANAGER_URL: 'http://127.0.0.1:8090'
       DISABLE_STARTUP_COORDINATION: 'true'
       IPXE_SKIP_BUILD_LOCKING: 'true'
       JOB_STORAGE_BACKEND: redis
@@ -88,3 +93,53 @@ services:
       timeout: 5s
       retries: 12
       start_period: 120s
+
+  # Renders telegraf's per-device input config from the owned-device set the bridge pushes to it,
+  # writing owned.conf into the shared telegraf-conf volume that the telegraf agent watches.
+  telegraf-manager:
+    image: ${BROKKR_TELEGRAF_MANAGER_IMAGE:-hydrahost/brokkr-telegraf-manager:latest}
+    network_mode: host
+    depends_on:
+      brokkr-bridge:
+        condition: service_healthy
+    environment:
+      # Loopback only: the bridge publisher, the telegraf agent, and this manager all share the
+      # host netns and reach it via 127.0.0.1, so binding all interfaces would needlessly expose
+      # the unauthenticated PUT /api/targets control plane on the site LAN.
+      HOST: '127.0.0.1'
+      PORT: '8090'
+      BRIDGE_API_URL: http://127.0.0.1:${BRIDGE_PORT:-8000}
+      # Manager writes here; the telegraf agent loads it via --config-directory (shared volume).
+      TELEGRAF_OWNED_CONF_PATH: /telegraf.d/owned.conf
+    volumes:
+      - telegraf-conf:/telegraf.d
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8090/health']
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+  # Telegraf agent: loads the static output config (Prometheus remote_write) plus the manager-
+  # rendered inputs from the shared volume, and ships device metrics to METRICS_REMOTE_WRITE_URL.
+  telegraf:
+    image: telegraf:${TELEGRAF_VERSION:-1.39.3}
+    network_mode: host
+    depends_on:
+      - telegraf-manager
+    environment:
+      METRICS_REMOTE_WRITE_URL: ${METRICS_REMOTE_WRITE_URL}
+    volumes:
+      - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      - telegraf-conf:/telegraf.d
+    command:
+      - --config
+      - /etc/telegraf/telegraf.conf
+      - --config-directory
+      - /telegraf.d
+      - --watch-config
+      - notify
+
+volumes:
+  # Shared between the manager (writes owned.conf) and the telegraf agent (reads config-directory).
+  telegraf-conf:

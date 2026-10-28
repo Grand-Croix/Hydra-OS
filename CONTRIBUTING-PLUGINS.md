@@ -452,15 +452,18 @@ Plugins extend the host UI at **named extension slots**. Each slot type has its 
 
 Available slot names live in `EXTENSION_SLOTS`. Currently shipped:
 
-| Slot                         | Shape                                               | Host renders                                               | Use for                                                         |
-| ---------------------------- | --------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
-| `dashboard-widget`           | `{ component, label? }`                             | the plugin's component                                     | dashboard cards, custom widgets, freeform plugin UI             |
-| `sidebar-nav`                | `{ label, to, icon?, section?, external?, popup? }` | the host's typed `<Link>` (or `<a>` if `external`/`popup`) | nav entries that link to plugin routes or off-platform URLs     |
-| `address-autocomplete`       | `{ component }`                                     | the plugin's component above the address inputs            | geocoder search affordances that fill the host address forms    |
-| `inventory-page-extras`      | `{ component }`                                     | the plugin's component after the listing grid              | lead-capture walls, banners, trackers on inventory pages        |
-| `inventory-item-cta`         | `{ component }`                                     | the plugin's component in each listing-card footer         | secondary calls-to-action pre-filled with the card's specs      |
-| `inventory-device-provision` | `{ component }`                                     | primary CTA on `/_app/inventory/$deviceId` (managed only)  | HubSpot/Salesforce contract-pricing wall for unknown orgs       |
-| `app-banner`                 | `{ component }`                                     | the plugin's component above the page content              | account-wide notices (billing onboarding, expiring credentials) |
+| Slot                           | Shape                                               | Host renders                                                  | Use for                                                         |
+| ------------------------------ | --------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------- |
+| `dashboard-widget`             | `{ component, label? }`                             | the plugin's component                                        | dashboard cards, custom widgets, freeform plugin UI             |
+| `sidebar-nav`                  | `{ label, to, icon?, section?, external?, popup? }` | the host's typed `<Link>` (or `<a>` if `external`/`popup`)    | nav entries that link to plugin routes or off-platform URLs     |
+| `address-autocomplete`         | `{ component }`                                     | the plugin's component above the address inputs               | geocoder search affordances that fill the host address forms    |
+| `inventory-page-extras`        | `{ component }`                                     | the plugin's component after the listing grid                 | lead-capture walls, banners, trackers on inventory pages        |
+| `inventory-item-cta`           | `{ component }`                                     | the plugin's component in each listing-card footer            | secondary calls-to-action pre-filled with the card's specs      |
+| `inventory-device-provision`   | `{ component }`                                     | primary CTA on `/_app/inventory/$deviceId` (managed only)     | HubSpot/Salesforce contract-pricing wall for unknown orgs       |
+| `app-banner`                   | `{ component }`                                     | the plugin's component above the page content                 | account-wide notices (billing onboarding, expiring credentials) |
+| `deployment-header-actions`    | `{ component }`                                     | the plugin's component in the deployment header action row    | inline deployment actions (open a support ticket, run a tool)   |
+| `deployment-overview-cards`    | `{ component }`                                     | the plugin's component at the bottom of the overview page     | per-deployment cards (support tickets, extra status panels)     |
+| `organization-settings-extras` | `{ component }`                                     | the plugin's component at the bottom of the org settings page | per-organization settings cards (support channel, extra config) |
 
 ```tsx
 // frontend/index.ts
@@ -499,6 +502,10 @@ Optional fields:
 **`inventory-item-cta`** — rendered inside each inventory listing card's footer, below the primary action. The host passes `{ category?, userEmail?, device }` where `device` carries the card's hardware summary (GPU/CPU/memory/storage) for pre-filling forms.
 
 **`app-banner`** — rendered above the page content on every authenticated app route. The host passes `{ pathname, organizationId }` so a contribution can suppress itself on its own pages and key its queries per organization (the host's query cache survives organization switches). It mounts on every navigation, so back it with a cached query (long `staleTime`, no refetch on focus) and render `null` when there is nothing to show.
+
+**`deployment-header-actions`** and **`deployment-overview-cards`** — both rendered on a single deployment's page and share the `DeploymentSlotProps` shape `{ deploymentId, organizationId, deviceName, status }` (`status` is the deployment status value, or `null`). Header contributions render inline buttons (`size="sm"`) alongside the host's Reprovision/Settings/Rescue actions; overview contributions render a `Card` (or `null`) at the bottom of the overview page, below all host cards. The host renders neither slot until an active organization is resolved, so `organizationId` is always set. Key per-deployment queries on both `organizationId` and `deploymentId`.
+
+**`organization-settings-extras`** — rendered at the bottom of the customer organization settings page, after the host's Details card. The host passes `{ organizationId }` and renders nothing until an active organization is resolved, so `organizationId` is always set. Contributions render a `Card` (or `null`) and should key per-organization queries on `organizationId`.
 
 ## Plugin routes
 

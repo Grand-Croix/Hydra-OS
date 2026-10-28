@@ -1,7 +1,4 @@
-export type DiscoveryFlavor = 'light' | 'full';
-
-// order is the sync order: light first so VMs keep booting while the multi-GB full tree downloads
-export const DISCOVERY_FLAVORS: readonly DiscoveryFlavor[] = ['light', 'full'];
+import { DISCOVERY_FLAVORS, type DiscoveryFlavor } from '@repo/utils';
 
 // production bridges point DISCOVERY_BASE_URL at the full tree, and untagged devices must keep booting from it
 const DEFAULT_DISCOVERY_FLAVORS = 'full';
@@ -29,6 +26,7 @@ export function parseDiscoveryFlavors(raw: string | undefined): DiscoveryFlavor[
       `DISCOVERY_FLAVORS must be a comma-separated list of ${DISCOVERY_FLAVORS.join('|')}, got ${JSON.stringify(raw)}`,
     );
   }
+  // the shared order is the sync order: light first so VMs keep booting while the multi-GB full tree downloads
   return DISCOVERY_FLAVORS.filter((flavor) => requested.includes(flavor));
 }
 

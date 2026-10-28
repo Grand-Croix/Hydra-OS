@@ -28,7 +28,6 @@ export interface AllocatedIp {
 interface PrefixRow {
   prefix: string;
   status: string;
-  isPool: boolean;
   vrfId: string | null;
 }
 
@@ -36,7 +35,7 @@ export async function allocateIpInPrefix(tx: IpamTxClient, params: AllocateIpPar
   await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `ipam-allocate-ip:${params.prefixId}`);
 
   const prefixRows = await tx.$queryRawUnsafe<PrefixRow[]>(
-    'SELECT prefix::text AS prefix, status, "isPool" AS "isPool", "vrfId" AS "vrfId" ' +
+    'SELECT prefix::text AS prefix, status, "vrfId" AS "vrfId" ' +
       'FROM "Prefix" WHERE id = $1 AND "deletedAt" IS NULL',
     params.prefixId,
   );
@@ -59,7 +58,6 @@ export async function allocateIpInPrefix(tx: IpamTxClient, params: AllocateIpPar
     prefix: prefixRow.prefix,
     status: prefixRow.status === 'CONTAINER' ? PrefixStatus.Container : PrefixStatus.Active,
     vrfId: prefixRow.vrfId ?? undefined,
-    isPool: prefixRow.isPool,
   });
 
   const address = prefix.getFirstAvailableIp(ipRows.map((r) => r.address));

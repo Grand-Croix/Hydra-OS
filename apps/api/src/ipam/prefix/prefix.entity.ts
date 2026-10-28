@@ -2,7 +2,6 @@ import { CreatePrefixRequest, IpamPrefix, UpdatePrefixRequest } from '@repo/api-
 
 interface PrefixChangeSet {
   status: boolean;
-  isPool: boolean;
   role: boolean;
   zoneId: boolean;
   vrfId: boolean;
@@ -13,6 +12,7 @@ interface PrefixChangeSet {
   prefixRoleId: boolean;
   enableVlanTag: boolean;
   bondParameters: boolean;
+  description: boolean;
 }
 
 export class PrefixEntity {
@@ -27,7 +27,6 @@ export class PrefixEntity {
     this._isArchived = false;
     this._changes = {
       status: false,
-      isPool: false,
       role: false,
       zoneId: false,
       vrfId: false,
@@ -38,6 +37,7 @@ export class PrefixEntity {
       prefixRoleId: false,
       enableVlanTag: false,
       bondParameters: false,
+      description: false,
     };
   }
 
@@ -47,8 +47,8 @@ export class PrefixEntity {
         id: '',
         prefix: normalizedPrefix,
         status: input.status ?? 'ACTIVE',
-        isPool: input.isPool ?? false,
         role: input.role ?? null,
+        description: input.description || null,
         zoneId: input.zoneId ?? null,
         organizationId,
         vrfId: input.vrfId ?? null,
@@ -56,6 +56,7 @@ export class PrefixEntity {
         vlanId: null,
         gatewayIpId: null,
         vrrpVipId: null,
+        associatedPrefixId: null,
         prefixRoleId: input.prefixRoleId ?? null,
         enableVlanTag: input.enableVlanTag ?? false,
         bondParameters: input.bondParameters ?? null,
@@ -116,10 +117,6 @@ export class PrefixEntity {
       this._prefix.status = input.status;
       this._changes.status = true;
     }
-    if (input.isPool !== undefined) {
-      this._prefix.isPool = input.isPool;
-      this._changes.isPool = true;
-    }
     if (input.role !== undefined) {
       this._prefix.role = input.role ?? null;
       this._changes.role = true;
@@ -159,6 +156,10 @@ export class PrefixEntity {
     if (input.bondParameters !== undefined) {
       this._prefix.bondParameters = input.bondParameters ?? null;
       this._changes.bondParameters = true;
+    }
+    if (input.description !== undefined) {
+      this._prefix.description = input.description || null;
+      this._changes.description = true;
     }
   }
 

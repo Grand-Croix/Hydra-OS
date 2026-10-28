@@ -13,3 +13,13 @@ export type {
   SaveOptions,
 } from './active-record.types';
 export { createActiveRecord, isLeafChange } from './create-active-record';
+export {
+  containsPattern,
+  rawColumn,
+  rawConditions,
+  rawOrderBy,
+  rawPage,
+  rawPageBounds,
+  rawTable,
+  type RawIdPage,
+} from './raw-page.query';

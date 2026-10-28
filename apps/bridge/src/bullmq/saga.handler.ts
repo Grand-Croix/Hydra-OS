@@ -1,12 +1,15 @@
+import { parsePluginSagaName } from '@hydrahost/plugin-sdk';
 import { Injectable } from '@nestjs/common';
 import { getErrorMessage } from '../common/error-utils';
 
 import { isRecord } from '@repo/utils';
 
+import { TERMINAL_STATUSES } from '../saga-framework/state.types';
+
 import { coerceEnvelopeId, hasEnvelopeId } from '../saga-framework/dispatch-payload';
 import type { SagaDef } from '../saga-framework/saga.types';
 
-import { BridgeLocalPlanMissing, EPHEMERAL_SAGAS } from './bullmq.types';
+import { BridgeLocalPlanMissing, DEVICELESS_SAGAS, EPHEMERAL_SAGAS, UnknownSagaWorkflow } from './bullmq.types';
 import { DeviceLockUnavailable, type JobHandler, type ProcessableJob } from './handlers.service';
 import { lockWaitRedisKey, parseLockWaitState } from './lock-wait';
 import { redactPayloadForLog } from './redact';
@@ -25,6 +28,22 @@ export interface SagaHandlerCache {
   readLockInfo?(lockKey: string, jobId?: string): Promise<Record<string, string> | null>;
   get?(key: string, jobId?: string): Promise<string | null>;
   delete?(key: string, jobId?: string): Promise<number>;
+}
+
+export interface SagaWorkResultPurger {
+  purgeWorkForPlan(planId: string): Promise<number>;
+}
+
+const TERMINAL_PLAN_STATUSES: ReadonlySet<string> = TERMINAL_STATUSES;
+
+// a hub job enqueued after the persisted plan settled is a new run, not a redelivery of the one that settled it
+function settledBeforeJob(plan: unknown, jobCreatedAtMs: number | undefined): string | null {
+  if (!isRecord(plan) || jobCreatedAtMs === undefined) return null;
+  const status = plan.status;
+  const completedAt = plan.completed_at;
+  if (typeof status !== 'string' || typeof completedAt !== 'number') return null;
+  if (!TERMINAL_PLAN_STATUSES.has(status)) return null;
+  return completedAt * 1000 < jobCreatedAtMs ? status : null;
 }
 
 export interface SagaPlanManagerLike {
@@ -127,6 +146,7 @@ export class SagaJobHandler {
     private readonly config: SagaHandlerConfig,
     private readonly cooldownClearer: SagaCooldownClearer,
     private readonly logger: SagaHandlerLogger,
+    private readonly workResults: SagaWorkResultPurger | null = null,
   ) {}
 
   readonly handle: JobHandler = async (job) => this.run(job);
@@ -142,6 +162,8 @@ export class SagaJobHandler {
     }
     const payload = payloadRaw;
     const deviceId = coerceEnvelopeId(payload.device_id);
+    // A plugin saga's device_id names the host it acts on, not a host that just reported inventory.
+    const clearsCooldown = parsePluginSagaName(sagaName) === null;
 
     validateSagaPayload(sagaName, payload, this.schemas);
 
@@ -150,7 +172,7 @@ export class SagaJobHandler {
 
     const sagaDef = this.sagaProvider.getSagaDef(sagaName);
     if (sagaDef === null) {
-      throw new Error(`Unknown saga workflow: ${sagaName}`);
+      throw new UnknownSagaWorkflow(sagaName);
     }
 
     await this.planManager.start();
@@ -158,13 +180,28 @@ export class SagaJobHandler {
     const persistedPayload: Record<string, unknown> | undefined = EPHEMERAL_SAGAS.has(sagaName)
       ? undefined
       : JSON.parse(JSON.stringify(payload));
-    if (existing == null) {
+    const settledBefore = job.isBridgeLocal === true ? null : settledBeforeJob(existing, job.createdAtMs);
+    if (settledBefore !== null) {
+      await this.logger.info(
+        `Plan ${planId} had already reached '${settledBefore}' when this job was enqueued; starting a fresh run`,
+        { jobId: planId },
+      );
+    }
+    if (existing == null || settledBefore !== null) {
       if (job.isBridgeLocal === true) {
         await this.logger.error(
           `Bridge-local pickup for saga '${sagaName}' found no persisted plan ${planId} — failing closed instead of re-running device-mutating steps from scratch`,
           { jobId: planId },
         );
         throw new BridgeLocalPlanMissing(planId, sagaName);
+      }
+      // a hub re-enqueue reuses the plan id once the old plan expired, while its dispatch results
+      // live a day longer and would replay the wipe and the collection instead of running them
+      const purged = (await this.workResults?.purgeWorkForPlan(planId)) ?? 0;
+      if (purged > 0) {
+        await this.logger.info(`Purged ${purged} cached work results an earlier run of plan ${planId} left behind`, {
+          jobId: planId,
+        });
       }
       const metadata: Record<string, unknown> = {
         saga_name: sagaName,
@@ -237,7 +274,9 @@ export class SagaJobHandler {
           }
           if (
             sagaCompleted &&
+            clearsCooldown &&
             hasEnvelopeId(deviceId) &&
+            !DEVICELESS_SAGAS.has(sagaName) &&
             (lockReleased === true || (lockReleased === null && !lockLostEvent.isSet()))
           ) {
             await this.cooldownClearer.clearCooldownAndEnqueue(String(deviceId), planId);

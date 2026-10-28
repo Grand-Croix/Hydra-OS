@@ -19,6 +19,7 @@ interface IfaceFixture {
   type?: InterfaceType;
   enabled?: boolean;
   markConnected?: boolean;
+  untagged?: boolean;
   mtu?: number | null;
   ips?: IpFixture[];
 }
@@ -115,8 +116,8 @@ function buildContext(fix: ContextFixture): DeviceContext {
     macAddress: iface.macAddress,
     enabled: iface.enabled ?? true,
     markConnected: iface.markConnected ?? false,
+    untagged: iface.untagged ?? false,
     mtu: iface.mtu ?? null,
-    untaggedVlan: null,
     lag: null,
     parent: null,
     ipAddresses: (iface.ips ?? []).map((ip, ipIdx) => {
@@ -134,7 +135,7 @@ function buildContext(fix: ContextFixture): DeviceContext {
   const device = {
     id: 'device-1',
     name: fix.deviceName ?? 'dev1',
-    role: fix.role ?? DeviceRole.Baremetal,
+    role: fix.role ?? DeviceRole.Server,
     supplierId: 'org-1',
     zone: fix.zoneNetworkType ? { id: 'zone-1', networkType: fix.zoneNetworkType } : null,
     netplanOverride: fix.netplanOverride ?? null,
@@ -499,7 +500,7 @@ describe('NetplanService', () => {
   it('matches the NetBox Jinja output for the dev device-956 shape', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           { name: 'eno1', macAddress: '7c:c2:55:e0:b7:04' },
           {
@@ -596,47 +597,10 @@ describe('NetplanService', () => {
     );
   });
 
-  it('tags VLAN sub-interfaces for non-excluded roles when prefix has a VLAN', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Hypervisor,
-        interfaces: [
-          {
-            name: 'enp1s0',
-            macAddress: 'aa:bb:cc:00:00:01',
-            ips: [{ address: '10.0.5.10/24' }],
-          },
-        ],
-        prefixes: [
-          {
-            id: 'pfx-vlan100',
-            cidr: '10.0.5.0/24',
-            gatewayIp: '10.0.5.1',
-            vlanVid: 100,
-            vlanName: 'mgmt',
-            roleSlug: 'primary',
-          },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1', 'deploy');
-    expect(yaml).toContain('  vlans:');
-    expect(yaml).toContain('    enp1s0.100:');
-    expect(yaml).toContain('      id: 100');
-    expect(yaml).toContain('      link: enp1s0');
-    expect(yaml).toContain('        - 10.0.5.10/24');
-    expect(yaml).toContain('          via: 10.0.5.1');
-    expect(yaml).toMatch(
-      /enp1s0:\n {6}match:\n {8}macaddress: aa:bb:cc:00:00:01\n {6}dhcp4: false\n {6}optional: false/,
-    );
-    expect(yaml).toContain('          - 1.0.0.1');
-  });
-
   it('does not tag VLAN for marketplace-hosts role even when prefix has a VLAN', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'enp1s0',
@@ -664,7 +628,7 @@ describe('NetplanService', () => {
   it('tags VLAN when prefix.enableVlanTag is true, regardless of role', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'enp1s0',
@@ -690,10 +654,40 @@ describe('NetplanService', () => {
     expect(yaml).toContain('    enp1s0.100:');
   });
 
+  it('puts the IP on the interface itself when it is untagged, even if the prefix forces tagging', async () => {
+    mockBuild.mockResolvedValue(
+      buildContext({
+        role: DeviceRole.Server,
+        interfaces: [
+          {
+            name: 'enp1s0',
+            macAddress: 'aa:bb:cc:00:00:01',
+            untagged: true,
+            ips: [{ address: '10.0.5.10/24' }],
+          },
+        ],
+        prefixes: [
+          {
+            id: 'pfx-vlan',
+            cidr: '10.0.5.0/24',
+            gatewayIp: '10.0.5.1',
+            vlanVid: 100,
+            vlanName: 'mgmt',
+            enableVlanTag: true,
+          },
+        ],
+      }),
+    );
+
+    const yaml = await service.renderForDevice('device-1');
+    expect(yaml).not.toContain('vlans:');
+    expect(yaml).toContain('10.0.5.10/24');
+  });
+
   it('bonds two same-type NICs sharing a prefix with bondParameters', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -747,7 +741,7 @@ describe('NetplanService', () => {
   it('uses a routable IP when the first bonded IP has no gateway', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -790,7 +784,7 @@ describe('NetplanService', () => {
   it('keeps a no-gateway bond anchor when another prefix has a gateway', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -836,7 +830,7 @@ describe('NetplanService', () => {
   it('falls back to dhcp when the bond has no gateway and only a folded member ip carries a router', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -866,7 +860,7 @@ describe('NetplanService', () => {
   it('falls back to dhcp when bond vlans drop the bond gateway and the vlan ips have no router', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -896,7 +890,7 @@ describe('NetplanService', () => {
   it('does NOT bond when bondParameters is invalid — no fail-open bond0 without a mode', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -932,7 +926,7 @@ describe('NetplanService', () => {
   it('renders the static bond config when the only route is a synthesized L3 route on bond members', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -966,7 +960,7 @@ describe('NetplanService', () => {
   it("falls back to DHCP when a VLAN-trunk bond member's only route is a dropped non-VLAN L3 route", async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Hypervisor,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -983,7 +977,7 @@ describe('NetplanService', () => {
         ],
         prefixes: [
           { id: 'pfx-bond', cidr: '10.10.0.0/24', bondParameters: { mode: '802.3ad' } },
-          { id: 'pfx-vlan', cidr: '10.20.5.0/24', vlanVid: 200, vlanName: 'mgmt' },
+          { id: 'pfx-vlan', cidr: '10.20.5.0/24', vlanVid: 200, vlanName: 'mgmt', enableVlanTag: true },
         ],
         l3RouteIps: [{ containingPrefixId: 'pfx-bond', routingPrefix: '10.0.0.0/8', address: '10.10.0.254' }],
       }),
@@ -998,7 +992,7 @@ describe('NetplanService', () => {
   it('cancels bonding when fewer than 2 members share the bond prefix', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -1034,7 +1028,7 @@ describe('NetplanService', () => {
   it('only re-parents VLANs on bond-member interfaces, not other VLAN-tagged interfaces', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Hypervisor,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',
@@ -1068,6 +1062,7 @@ describe('NetplanService', () => {
             gatewayIp: '10.20.5.1',
             vlanVid: 200,
             vlanName: 'mgmt',
+            enableVlanTag: true,
           },
         ],
       }),
@@ -1087,7 +1082,7 @@ describe('NetplanService', () => {
   it('silently ignores IPv6 IPs on a device', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Baremetal,
+        role: DeviceRole.Server,
         interfaces: [
           {
             name: 'eno1',

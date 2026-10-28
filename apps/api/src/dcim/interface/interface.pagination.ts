@@ -1,15 +1,27 @@
-import type { Interface } from '@repo/database';
+import type { Device, Interface } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
 
-type InterfaceField = ModelFieldPaths<Interface>;
+type InterfaceField = ModelFieldPaths<Interface, { device: Device }>;
 
 export const interfacePaginationConfig = createPaginationConfig<InterfaceField>({
-  searchableFields: ['name', 'macAddress', 'description', 'guid', 'lldpNeighborName', 'lldpNeighborMgmtIp'],
+  searchableFields: [
+    'name',
+    'macAddress',
+    'description',
+    'guid',
+    'lldpNeighborName',
+    'lldpNeighborMgmtIp',
+    'device.name',
+  ],
   filterFields: {
     deviceId: 'deviceId',
+    zoneId: 'device.zoneId',
+    deviceRole: 'device.role',
+    deviceModelId: 'device.deviceModelId',
     type: 'type',
     enabled: 'enabled',
     linkType: 'linkType',
+    mgmtOnly: 'mgmtOnly',
   },
   sortableFields: {
     name: 'name',

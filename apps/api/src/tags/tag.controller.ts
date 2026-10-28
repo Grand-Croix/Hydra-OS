@@ -9,9 +9,17 @@ export class TagController {
 
   @TsRestHandler(contract.listTags)
   async list() {
-    return tsRestHandler(contract.listTags, async () => ({
+    return tsRestHandler(contract.listTags, async ({ query }) => ({
       status: 200,
-      body: await this.service.list(),
+      body: await this.service.list(query),
+    }));
+  }
+
+  @TsRestHandler(contract.listTagFilterOptions)
+  async listFilterOptions() {
+    return tsRestHandler(contract.listTagFilterOptions, async ({ query }) => ({
+      status: 200,
+      body: await this.service.filterOptions(query.objectType),
     }));
   }
 
@@ -43,6 +51,46 @@ export class TagController {
   async delete() {
     return tsRestHandler(contract.deleteTag, async ({ params }) => {
       await this.service.delete(params.id);
+      return { status: 204 as const, body: undefined };
+    });
+  }
+
+  @TsRestHandler(contract.listTagAssignments)
+  async listAssignments() {
+    return tsRestHandler(contract.listTagAssignments, async ({ params, query }) => ({
+      status: 200,
+      body: await this.service.listAssignments(params.id, query),
+    }));
+  }
+
+  @TsRestHandler(contract.assignTag)
+  async assign() {
+    return tsRestHandler(contract.assignTag, async ({ params, body }) => ({
+      status: 201,
+      body: await this.service.assign(params.id, body),
+    }));
+  }
+
+  @TsRestHandler(contract.getObjectTags)
+  async getObjectTags() {
+    return tsRestHandler(contract.getObjectTags, async ({ params }) => ({
+      status: 200,
+      body: await this.service.getObjectTags(params),
+    }));
+  }
+
+  @TsRestHandler(contract.replaceObjectTags)
+  async replaceObjectTags() {
+    return tsRestHandler(contract.replaceObjectTags, async ({ params, body }) => ({
+      status: 200,
+      body: await this.service.replaceObjectTags(params, body),
+    }));
+  }
+
+  @TsRestHandler(contract.unassignTag)
+  async unassign() {
+    return tsRestHandler(contract.unassignTag, async ({ params: { id, ...input } }) => {
+      await this.service.unassign(id, input);
       return { status: 204 as const, body: undefined };
     });
   }

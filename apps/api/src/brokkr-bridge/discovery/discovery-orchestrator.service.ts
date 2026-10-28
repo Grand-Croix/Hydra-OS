@@ -8,6 +8,7 @@ import { PrismaClient } from 'src/prisma/prisma.client';
 import { applyMutations } from './apply-mutations';
 import { CollectorRegistry } from './collectors/collector.registry';
 import type { CollectorContext, DeviceMutation, RawCollectorBundle } from './collectors/collector.types';
+import { interfaceNameResolver } from './collectors/interface-name';
 import { ComposerRegistry } from './composers/composer.registry';
 import { DiscoveryEventsService } from './discovery-events.service';
 import { DiscoveryRunIssueRecorder } from './discovery-run-issue.recorder';
@@ -42,7 +43,7 @@ export class DiscoveryOrchestratorService {
 
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId },
-      include: { server: true },
+      include: { server: true, zone: { select: { eastWestNetworkType: true } } },
     });
     if (!device) {
       this.logger.warn(`Discovery received for unknown device id=${deviceId}; no Device row yet — skipping`, jobId);
@@ -75,12 +76,16 @@ export class DiscoveryOrchestratorService {
       startedAt,
     });
 
+    const resolveInterfaceName = interfaceNameResolver(bundle.ip_a);
+    const { zone, ...deviceRow } = device;
     const ctx: CollectorContext = {
       runId,
       deviceId: device.id,
-      device,
+      device: deviceRow,
       rawBundle: bundle,
       logger: this.logger,
+      resolveInterfaceName,
+      zoneEastWestNetworkType: zone?.eastWestNetworkType ?? null,
     };
 
     const buffered: DeviceMutation = {};
@@ -134,7 +139,7 @@ export class DiscoveryOrchestratorService {
 
       try {
         const mutation = await handler.handle(parsed.data, ctx);
-        mergeMutations(buffered, mutation);
+        mergeMutations(buffered, mutation, resolveInterfaceName);
         collectorsApplied.push(collector);
         for (const warning of mutation.warnings ?? []) {
           await this.recorder.record({
@@ -181,7 +186,7 @@ export class DiscoveryOrchestratorService {
     for (const composer of this.composerRegistry.all()) {
       try {
         const mutation = await composer.compose(ctx, buffered);
-        mergeMutations(buffered, mutation);
+        mergeMutations(buffered, mutation, resolveInterfaceName);
         composersApplied.push(composer.name);
         for (const warning of mutation.warnings ?? []) {
           await this.recorder.record({
@@ -221,7 +226,30 @@ export class DiscoveryOrchestratorService {
     }
 
     try {
-      const applyResult = await applyMutations(this.prisma, device.id, buffered, this.logger);
+      const applyResult = await applyMutations(this.prisma, device.id, buffered, this.logger, {
+        resolveInterfaceName,
+      });
+      for (const clash of applyResult.interfaceMacClashes) {
+        await this.recorder.record({
+          runId,
+          deviceId: device.id,
+          phase: 'COMMIT',
+          code: 'INTERFACE_MAC_CLASH',
+          severity: 'WARN',
+          detail: { ...clash },
+        });
+      }
+      for (const issue of applyResult.issues) {
+        await this.recorder.record({
+          runId,
+          deviceId: device.id,
+          phase: 'COMMIT',
+          collector: 'ib_data',
+          code: issue.code,
+          severity: issue.severity,
+          detail: issue.detail,
+        });
+      }
       if (applyResult.upsertCounts['serverUpdate:skipped']) {
         await this.recorder.record({
           runId,
@@ -229,8 +257,7 @@ export class DiscoveryOrchestratorService {
           phase: 'COMMIT',
           code: 'SERVER_ROW_ABSENT',
           severity: 'INFO',
-          detail:
-            'serverUpdate discarded: no Server row exists yet — enrichment lands on a later pass once qualify creates it',
+          detail: 'serverUpdate deferred: no Server row exists yet — qualify writes it when it creates the row',
         });
       }
     } catch (error) {
@@ -281,7 +308,7 @@ export class DiscoveryOrchestratorService {
       deviceId: device.id,
       zonePrefix,
       jobId,
-      storageLayouts: extractStorageLayouts(buffered),
+      serverUpdate: buffered.serverUpdate ?? null,
       rawBundle: bundle,
       collectorsApplied,
       collectorsSkipped,
@@ -321,10 +348,6 @@ function extractCollectorVersion(bundle: RawCollectorBundle): string | null {
     return typeof value === 'string' ? value : null;
   }
   return null;
-}
-
-function extractStorageLayouts(mutation: DeviceMutation): unknown {
-  return mutation.serverUpdate?.storageLayouts ?? null;
 }
 
 function safeByteLength(value: unknown): number {

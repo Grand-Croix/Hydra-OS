@@ -84,7 +84,7 @@ describe('BridgeCommissioningService — createQualifyDeployment guard paths', (
     service = module.get(BridgeCommissioningService);
   });
 
-  const qualify = () => service.enqueueQualifyProvision(DEVICE_ID, JOB_ID, STORAGE_LAYOUTS);
+  const qualify = () => service.enqueueQualifyProvision(DEVICE_ID, JOB_ID);
 
   it('rejects when the Layer record is missing', async () => {
     mockDeviceFindUnique.mockResolvedValue(makeDevice());

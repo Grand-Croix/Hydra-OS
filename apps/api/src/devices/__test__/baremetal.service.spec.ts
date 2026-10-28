@@ -15,6 +15,7 @@ import {
   TeeCapability,
 } from '@repo/database';
 import { ContractType } from '@repo/utils';
+import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
 import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
@@ -73,8 +74,10 @@ describe('BaremetalService', () => {
       updateMany: vi.fn(),
     },
     ipAddress: {
+      findMany: vi.fn().mockResolvedValue([{ id: 'ip-1' }]),
       updateMany: vi.fn(),
     },
+    $queryRaw: vi.fn().mockResolvedValue([]),
   };
 
   const mockLifecycleService = {
@@ -109,6 +112,9 @@ describe('BaremetalService', () => {
     server: {
       update: vi.fn(),
     },
+    layer: {
+      findUnique: vi.fn(),
+    },
     $transaction: vi.fn(async (cb: (tx: typeof mockTx) => Promise<unknown>) => cb(mockTx)),
   };
 
@@ -122,6 +128,7 @@ describe('BaremetalService', () => {
   };
 
   const mockDhcpRepublishForDevice = vi.fn();
+  const mockLiveOsEnqueue = vi.fn();
 
   const mockRevokeBrokkrLiveTokens = vi.fn().mockResolvedValue(undefined);
   const mockRevokeDeploymentTokens = vi.fn().mockResolvedValue(undefined);
@@ -160,6 +167,7 @@ describe('BaremetalService', () => {
           useValue: { write: mockDeviceSecretWrite, invalidateAll: mockDeviceSecretInvalidateAll },
         },
         { provide: DhcpConfigPublisherService, useValue: { republishForDevice: mockDhcpRepublishForDevice } },
+        { provide: LiveOsRepublisher, useValue: { enqueue: mockLiveOsEnqueue } },
         {
           provide: DeviceTokensService,
           useValue: {
@@ -405,6 +413,54 @@ describe('BaremetalService', () => {
   });
 
   describe('updateServerInfo', () => {
+    it('writes the server live OS and republishes the device', async () => {
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({ data: { id: 'device-uuid-1' } } as never);
+      mockPrismaClient.layer.findUnique.mockResolvedValue({ id: 'layer-light' });
+      mockPrismaClient.server.update.mockResolvedValue({});
+
+      await service.updateServerInfo('device-uuid-1', { liveOs: 'brokkr-live-light' });
+
+      expect(mockPrismaClient.server.update).toHaveBeenCalledWith({
+        where: { deviceId: 'device-uuid-1' },
+        data: { liveLayerId: 'layer-light' },
+      });
+      expect(mockLiveOsEnqueue).toHaveBeenCalledWith({ level: 'device', deviceId: 'device-uuid-1' });
+    });
+
+    it('clears the server live OS to the zone default and republishes the device', async () => {
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({ data: { id: 'device-uuid-1' } } as never);
+      mockPrismaClient.server.update.mockResolvedValue({});
+
+      await service.updateServerInfo('device-uuid-1', { liveOs: null });
+
+      expect(mockPrismaClient.layer.findUnique).not.toHaveBeenCalled();
+      expect(mockPrismaClient.server.update).toHaveBeenCalledWith({
+        where: { deviceId: 'device-uuid-1' },
+        data: { liveLayerId: null },
+      });
+      expect(mockLiveOsEnqueue).toHaveBeenCalledWith({ level: 'device', deviceId: 'device-uuid-1' });
+    });
+
+    it('rejects an uncataloged live OS before writing the nickname or eco mode', async () => {
+      const record = BaremetalRecord.build({ id: 'device-uuid-1' });
+      const saveSpy = vi.spyOn(record, 'save').mockResolvedValue(undefined);
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record);
+      mockPrismaClient.layer.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.updateServerInfo('device-uuid-1', {
+          nickname: 'renamed',
+          ecoMode: true,
+          liveOs: 'brokkr-live-light',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(saveSpy).not.toHaveBeenCalled();
+      expect(mockPrismaClient.server.update).not.toHaveBeenCalled();
+      expect(mockPrismaClient.device.update).not.toHaveBeenCalled();
+      expect(mockLiveOsEnqueue).not.toHaveBeenCalled();
+    });
+
     it('rejects a caller without device:update before touching the device', async () => {
       mockContextService.requirePermission.mockImplementation((_r: string, a: string) => {
         if (a === 'update') throw new ForbiddenException();
@@ -633,10 +689,7 @@ describe('BaremetalService', () => {
       const result = await service.updateServerToDecommissioned('device-uuid-1');
 
       expect(mockRevokeBrokkrLiveTokens).toHaveBeenCalledOnce();
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        expect.stringContaining('BROKKR_LIVE'),
-        expect.any(String),
-      );
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('BROKKR_LIVE'), expect.any(String));
       expect(mockRevokeDeploymentTokens).toHaveBeenCalledWith(
         'device-uuid-1',
         DeviceTokenRevocationReason.MANUAL,
@@ -666,10 +719,7 @@ describe('BaremetalService', () => {
         expect.stringContaining('device-uuid-1'),
       );
       expect(mockRevokeDeploymentTokens).toHaveBeenCalledOnce();
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        expect.stringContaining('DEPLOYMENT_OS'),
-        expect.any(String),
-      );
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('DEPLOYMENT_OS'), expect.any(String));
       expect(result).toEqual({ success: true });
     });
 

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { DeviceRecordModule } from 'src/brokkr-bridge/device-record/device-record.module';
 import { DhcpConfigModule } from 'src/brokkr-bridge/dhcp/dhcp-config.module';
 import { DnsConfigModule } from 'src/brokkr-bridge/dns/dns-config.module';
 import { DnsRecordsModule } from 'src/brokkr-bridge/dns/dns-records.module';
@@ -13,6 +14,8 @@ import { DnsConfigController } from './dns-config.controller';
 import { DnsConfigService } from './dns-config.service';
 import { ServiceTuningController } from './service-tuning.controller';
 import { ServiceTuningService } from './service-tuning.service';
+import { ZoneLiveOsController } from './zone-live-os.controller';
+import { ZoneLiveOsService } from './zone-live-os.service';
 import { ZoneRedisAclService } from './zone-redis-acl.service';
 import { ZonesController } from './zones.controller';
 import { ZonesService } from './zones.service';
@@ -27,9 +30,23 @@ import { ZonesService } from './zones.service';
     DhcpConfigModule,
     DnsConfigModule,
     DnsRecordsModule,
+    DeviceRecordModule,
   ],
-  controllers: [ZonesController, DnsConfigController, DhcpLeasesController, ServiceTuningController],
-  providers: [ZonesService, ZoneRedisAclService, DnsConfigService, DhcpLeasesService, ServiceTuningService],
+  controllers: [
+    ZonesController,
+    DnsConfigController,
+    DhcpLeasesController,
+    ServiceTuningController,
+    ZoneLiveOsController,
+  ],
+  providers: [
+    ZonesService,
+    ZoneRedisAclService,
+    DnsConfigService,
+    DhcpLeasesService,
+    ServiceTuningService,
+    ZoneLiveOsService,
+  ],
   exports: [ZonesService, ZoneRedisAclService],
 })
 export class ZonesModule {}

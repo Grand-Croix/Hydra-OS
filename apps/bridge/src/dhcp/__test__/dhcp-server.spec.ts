@@ -37,7 +37,7 @@ import type { DhcpMode, DhcpOptionSpec } from '../dhcp.config.js';
 import type { LeaseRecord } from '../lease-store/lease-record.js';
 import type { LeaseStore } from '../lease-store/lease-store.js';
 import { type DhcpMessage, parsePacket } from '../protocol.js';
-import type { PxeDecision } from '../pxe-decision.js';
+import type { ClientLeaseOutcome, PxeDecision, PxeDecisionMode } from '../pxe-decision.js';
 import type { SubnetConfig } from '../subnet.js';
 import { request } from './test-factories.js';
 
@@ -1638,16 +1638,35 @@ describe('DhcpEngine PXE decision observer', () => {
   const LISTED_MAC = 'aa:aa:aa:aa:aa:aa';
   const UNLISTED_MAC = 'bb:bb:bb:bb:bb:bb';
 
-  function observedProxyEngine(subnets: SubnetConfig[] = [proxySubnetConfig()]) {
-    const decisions: Array<[string, PxeDecision]> = [];
+  type Observed = Array<[string, PxeDecision, PxeDecisionMode]>;
+
+  function observedEngine(mode: DhcpMode, subnets: SubnetConfig[]) {
+    const decisions: Observed = [];
     const engine = DhcpEngine.fromSubnets(
-      { mode: 'PROXY', networks: subnets.length === 0 ? [] : [{ interfaceKey: 'eth0', subnets }] },
+      { mode, networks: subnets.length === 0 ? [] : [{ interfaceKey: 'eth0', subnets }] },
       undefined,
       undefined,
       undefined,
-      { onDecision: (mac, decision) => decisions.push([mac, decision]) },
+      { onDecision: (mac, decision, decidedBy) => decisions.push([mac, decision, decidedBy]) },
     );
     return { engine, decisions };
+  }
+
+  function observedProxyEngine(subnets: SubnetConfig[] = [proxySubnetConfig()]) {
+    return observedEngine('PROXY', subnets);
+  }
+
+  function observedAuthoritativeEngine(overrides: Partial<SubnetConfig> = {}) {
+    return observedEngine('AUTHORITATIVE', [
+      makeSubnetConfig({ tftpServer: '10.0.0.7', bootfile: 'pxelinux.0', ...overrides }),
+    ]);
+  }
+
+  function selectingRequest(chaddr: string, requested: string, options: Map<number, Buffer> = new Map()) {
+    return request(DHCPREQUEST, {
+      chaddr,
+      options: new Map([...options, [OPT_SERVER_ID, encodeIp(SERVER_ID)], [OPT_REQUESTED_IP, encodeIp(requested)]]),
+    });
   }
 
   function proxySubnetConfig(): SubnetConfig {
@@ -1668,7 +1687,7 @@ describe('DhcpEngine PXE decision observer', () => {
     );
 
     expect(ack).toBeNull();
-    expect(decisions).toEqual([[UNLISTED_MAC, 'refused-allowlist']]);
+    expect(decisions).toEqual([[UNLISTED_MAC, 'refused-allowlist', 'PROXY']]);
   });
 
   it('reports a refused-allowlist decision for an unlisted mac on the offer leg', () => {
@@ -1677,7 +1696,7 @@ describe('DhcpEngine PXE decision observer', () => {
     const offer = engine.handle(request(DHCPDISCOVER, { chaddr: UNLISTED_MAC, options: PXE_VENDOR }), SERVER_ID);
 
     expect(offer).toBeNull();
-    expect(decisions).toEqual([[UNLISTED_MAC, 'refused-allowlist']]);
+    expect(decisions).toEqual([[UNLISTED_MAC, 'refused-allowlist', 'PROXY']]);
   });
 
   it('reports an offered decision for a listed mac on both legs', () => {
@@ -1695,8 +1714,8 @@ describe('DhcpEngine PXE decision observer', () => {
     expect(ack).not.toBeNull();
     expect(decodeReply(ack!.reply).messageType).toBe(DHCPACK);
     expect(decisions).toEqual([
-      [LISTED_MAC, 'offered'],
-      [LISTED_MAC, 'offered'],
+      [LISTED_MAC, 'offered', 'PROXY'],
+      [LISTED_MAC, 'offered', 'PROXY'],
     ]);
   });
 
@@ -1710,7 +1729,7 @@ describe('DhcpEngine PXE decision observer', () => {
     );
 
     expect(ack).toBeNull();
-    expect(decisions).toEqual([[LISTED_MAC, 'no-subnet']]);
+    expect(decisions).toEqual([[LISTED_MAC, 'no-subnet', 'PROXY']]);
   });
 
   it('reports nothing for a request without a pxe vendor class', () => {
@@ -1719,6 +1738,75 @@ describe('DhcpEngine PXE decision observer', () => {
     engine.handle(request(DHCPDISCOVER, { chaddr: UNLISTED_MAC }), SERVER_ID);
 
     expect(decisions).toEqual([]);
+  });
+
+  it('records leased under the authoritative mode for the offer and the ack of a pxe request', () => {
+    const { engine, decisions } = observedAuthoritativeEngine();
+
+    const offer = engine.handle(request(DHCPDISCOVER, { chaddr: LISTED_MAC, options: PXE_VENDOR }), SERVER_ID);
+    const ack = engine.handle(selectingRequest(LISTED_MAC, '10.0.0.10', PXE_VENDOR), SERVER_ID);
+
+    expect(decodeReply(offer!.reply).messageType).toBe(DHCPOFFER);
+    expect(decodeReply(ack!.reply).messageType).toBe(DHCPACK);
+    expect(decisions).toEqual([
+      [LISTED_MAC, 'leased', 'AUTHORITATIVE'],
+      [LISTED_MAC, 'leased', 'AUTHORITATIVE'],
+    ]);
+  });
+
+  it('records nothing for an ordinary dhcp client on an authoritative subnet', () => {
+    const { engine, decisions } = observedAuthoritativeEngine();
+
+    const offer = engine.handle(request(DHCPDISCOVER, { chaddr: LISTED_MAC }), SERVER_ID);
+    engine.handle(selectingRequest(LISTED_MAC, '10.0.0.10'), SERVER_ID);
+
+    expect(decodeReply(offer!.reply).messageType).toBe(DHCPOFFER);
+    expect(decisions).toEqual([]);
+  });
+
+  it('records leased-no-boot when the subnet leases an address but offers no boot file', () => {
+    const { engine, decisions } = observedAuthoritativeEngine({ tftpServer: '', bootfile: '' });
+
+    engine.handle(request(DHCPDISCOVER, { chaddr: LISTED_MAC, options: PXE_VENDOR }), SERVER_ID);
+
+    expect(decisions).toEqual([[LISTED_MAC, 'leased-no-boot', 'AUTHORITATIVE']]);
+  });
+
+  it('records leased for an ipxe user-class request even though the bootfile is suppressed', () => {
+    const { engine, decisions } = observedAuthoritativeEngine();
+    const options = new Map([...PXE_VENDOR, [OPT_USER_CLASS, Buffer.from('iPXE', 'ascii')]]);
+
+    engine.handle(request(DHCPDISCOVER, { chaddr: LISTED_MAC, options }), SERVER_ID);
+
+    expect(decisions).toEqual([[LISTED_MAC, 'leased', 'AUTHORITATIVE']]);
+  });
+
+  it('records no-address when the pool is exhausted for a pxe request', () => {
+    const { engine, decisions } = observedAuthoritativeEngine({ rangeStart: '10.0.0.10', rangeEnd: '10.0.0.10' });
+
+    engine.handle(request(DHCPDISCOVER, { chaddr: UNLISTED_MAC }), SERVER_ID);
+    const offer = engine.handle(request(DHCPDISCOVER, { chaddr: LISTED_MAC, options: PXE_VENDOR }), SERVER_ID);
+
+    expect(offer).toBeNull();
+    expect(decisions).toEqual([[LISTED_MAC, 'no-address', 'AUTHORITATIVE']]);
+  });
+
+  it('records nak when the authoritative engine refuses the requested address of a pxe request', () => {
+    const { engine, decisions } = observedAuthoritativeEngine();
+
+    const reply = engine.handle(selectingRequest(LISTED_MAC, '192.168.9.9', PXE_VENDOR), SERVER_ID);
+
+    expect(reply?.isNak).toBe(true);
+    expect(decisions).toEqual([[LISTED_MAC, 'nak', 'AUTHORITATIVE']]);
+  });
+
+  it('records no-subnet when an authoritative discover selects no subnet', () => {
+    const { engine, decisions } = observedEngine('AUTHORITATIVE', []);
+
+    const offer = engine.handle(request(DHCPDISCOVER, { chaddr: LISTED_MAC, options: PXE_VENDOR }), SERVER_ID);
+
+    expect(offer).toBeNull();
+    expect(decisions).toEqual([[LISTED_MAC, 'no-subnet', 'AUTHORITATIVE']]);
   });
 });
 
@@ -2431,5 +2519,72 @@ describe('DhcpEngine.seedDeclinesFrom (hot-swap decline preservation)', () => {
     for (const s of fresh.getSubnets()) {
       expect(s.blockedUntil.get('10.0.0.21')).toBe(fresher);
     }
+  });
+});
+
+describe('DhcpEngine client lease observer', () => {
+  const CLIENT_MAC = 'cc:cc:cc:cc:cc:cc';
+
+  type ObservedLease = Array<[string, ClientLeaseOutcome, PxeDecisionMode, string]>;
+
+  function observedEngine() {
+    const decisions: Array<[string, PxeDecision, PxeDecisionMode]> = [];
+    const leases: ObservedLease = [];
+    const engine = DhcpEngine.fromSubnets(
+      { mode: 'AUTHORITATIVE', networks: [{ interfaceKey: 'eth0', subnets: [makeSubnetConfig()] }] },
+      undefined,
+      undefined,
+      undefined,
+      {
+        onDecision: (mac, decision, mode) => decisions.push([mac, decision, mode]),
+        onClientLease: (mac, outcome, mode, ip) => leases.push([mac, outcome, mode, ip]),
+      },
+    );
+    return { engine, decisions, leases };
+  }
+
+  it('reports the offer and the ack to a client that did not ask to network boot, and no pxe decision', () => {
+    const { engine, decisions, leases } = observedEngine();
+
+    const offer = engine.handle(request(DHCPDISCOVER, { chaddr: CLIENT_MAC }), SERVER_ID);
+    const ack = engine.handle(
+      request(DHCPREQUEST, {
+        chaddr: CLIENT_MAC,
+        options: new Map([
+          [OPT_SERVER_ID, encodeIp(SERVER_ID)],
+          [OPT_REQUESTED_IP, encodeIp('10.0.0.10')],
+        ]),
+      }),
+      SERVER_ID,
+    );
+
+    expect(offer?.yiaddr).toBe('10.0.0.10');
+    expect(ack?.yiaddr).toBe('10.0.0.10');
+    expect(leases).toEqual([
+      [CLIENT_MAC, 'offered', 'AUTHORITATIVE', '10.0.0.10'],
+      [CLIENT_MAC, 'leased', 'AUTHORITATIVE', '10.0.0.10'],
+    ]);
+    expect(decisions).toEqual([]);
+  });
+
+  it('reports a pxe request as a decision and never as a client lease', () => {
+    const { engine, decisions, leases } = observedEngine();
+
+    engine.handle(request(DHCPDISCOVER, { chaddr: CLIENT_MAC, options: PXE_VENDOR }), SERVER_ID);
+
+    expect(decisions).toHaveLength(1);
+    expect(leases).toEqual([]);
+  });
+
+  it('serves a client without a lease observer bound', () => {
+    const engine = DhcpEngine.fromSubnets(
+      { mode: 'AUTHORITATIVE', networks: [{ interfaceKey: 'eth0', subnets: [makeSubnetConfig()] }] },
+      undefined,
+      undefined,
+      undefined,
+      { onDecision: () => undefined },
+    );
+
+    expect(engine.handle(request(DHCPDISCOVER, { chaddr: CLIENT_MAC }), SERVER_ID)?.yiaddr).toBe('10.0.0.10');
   });
 });

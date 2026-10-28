@@ -2,7 +2,7 @@ import type { SidebarNavContribution } from '@hydrahost/plugin-sdk';
 import { isRecord } from '@repo/utils';
 import { Puzzle } from 'lucide-react';
 
-import type { NavSection } from '~/lib/nav';
+import type { NavFlatSection } from '@repo/ui/lib/nav';
 
 import { contributionAllowed } from './contribution-permission';
 import { wrapPluginIcon } from './safe-plugin-icon';
@@ -15,8 +15,8 @@ export function buildPluginSections(
   entries: ReadonlyArray<{ pluginId: string; contribution: unknown }>,
   can: (resource: string, action: string) => boolean,
   isLoadingPermissions: boolean,
-): NavSection[] {
-  const bySection = new Map<string, NavSection>();
+): NavFlatSection[] {
+  const bySection = new Map<string, NavFlatSection>();
   for (const entry of entries) {
     if (!isSidebarNavContribution(entry.contribution)) continue;
     const c = entry.contribution;

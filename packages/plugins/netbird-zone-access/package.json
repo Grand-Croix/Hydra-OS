@@ -1,0 +1,91 @@
+{
+  "name": "@hydrahost/plugin-netbird-zone-access",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "main": "./dist/cjs/plugin.js",
+  "types": "./plugin.ts",
+  "exports": {
+    ".": {
+      "types": "./plugin.ts",
+      "require": "./dist/cjs/plugin.js",
+      "import": "./dist/cjs/plugin.js"
+    },
+    "./backend": {
+      "types": "./backend/index.ts",
+      "require": "./dist/cjs/backend/index.js",
+      "import": "./dist/cjs/backend/index.js"
+    },
+    "./contract": {
+      "types": "./contract.ts",
+      "require": "./dist/cjs/contract.js",
+      "import": "./dist/esm/contract.js"
+    },
+    "./frontend": {
+      "types": "./frontend/index.ts",
+      "import": "./dist/esm/frontend/index.js"
+    },
+    "./frontend-manifest": {
+      "types": "./plugin-frontend.ts",
+      "import": "./dist/esm/plugin-frontend.js"
+    }
+  },
+  "files": [
+    "dist",
+    "database",
+    "plugin.ts",
+    "plugin-frontend.ts",
+    "contract.ts",
+    "schemas.ts",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "dev": "tsc --build --watch",
+    "typecheck": "tsc --build",
+    "test": "vitest run",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@hydrahost/plugin-sdk": "workspace:*",
+    "@nestjs/axios": "^4.0.0",
+    "@nestjs/schedule": "^6.1.1",
+    "axios": "^1.7.0",
+    "lucide-react": "^0.562.0",
+    "zod": "^3.25.0"
+  },
+  "peerDependencies": {
+    "@nestjs/common": ">=11",
+    "@repo/api-client": "workspace:*",
+    "@repo/telemetry": "workspace:*",
+    "@repo/ui": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "@ts-rest/core": ">=3.51",
+    "@ts-rest/nest": ">=3.51",
+    "axios": ">=1.16.0",
+    "react": ">=19",
+    "react-hook-form": ">=7"
+  },
+  "devDependencies": {
+    "@hookform/resolvers": "^5.2.2",
+    "@nestjs/common": "^11.1.11",
+    "@repo/api-client": "workspace:*",
+    "@repo/telemetry": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@repo/ui": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "@testing-library/react": "^16.3.0",
+    "@ts-rest/core": "^3.51.0",
+    "@ts-rest/nest": "^3.51.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "axios": "^1.7.0",
+    "jsdom": "^27.4.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-hook-form": "^7.50.0",
+    "typescript": "^5.9.3",
+    "unplugin-swc": "^1.5.9",
+    "vitest": "^4.0.17"
+  }
+}

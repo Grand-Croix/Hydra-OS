@@ -17,10 +17,7 @@ const DEVICE_SORT_FIELDS = [
 ] as const;
 
 const DEVICE_FILTER_HINTS = [
-  'role:eq:Baremetal',
-  'role:eq:Decommissioned',
-  'role:eq:DiscoveredHost',
-  'role:eq:OffMarketplaceHost',
+  'role:eq:Server',
   'role:eq:',
   'status:eq:',
   'gpuModel:contains:',

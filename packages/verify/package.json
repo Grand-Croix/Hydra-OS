@@ -1,0 +1,28 @@
+{
+  "name": "@repo/verify",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify": "e2e run --reporter list,junit",
+    "verify:headed": "VERIFY_HEADED=1 e2e run --headed",
+    "verify:approve": "e2e run --update-snapshots",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@ai-sdk/typesafe-ai": "^3.0.19",
+    "@e2e-dev/decision": "^0.2.4",
+    "@e2e-dev/web": "^0.15.2",
+    "@openrouter/ai-sdk-provider": "^3.1.0",
+    "@repo/typescript-config": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.20.0",
+    "ai": "^7.0.134",
+    "e2e": "^0.21.2",
+    "pg": "^8.21.0",
+    "typescript": "^5.8.0",
+    "zod": "^4.6.7"
+  }
+}

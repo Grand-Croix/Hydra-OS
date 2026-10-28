@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createRunExclusive } from '../run-exclusive';
-
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
+import { deferred } from './deferred';
 
 describe('createRunExclusive', () => {
   it('runs bodies one at a time in arrival order (no interleaving)', async () => {

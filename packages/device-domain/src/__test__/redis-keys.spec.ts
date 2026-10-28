@@ -18,6 +18,20 @@ describe('deviceRedisKeys', () => {
     expect(deviceRedisKeys.discoveryPendingFor(ZONE, MAC)).toBe(`${ZONE}:discovery:pending:${MAC}`);
   });
 
+  it('builds the give-up and fetch keys for one mac', () => {
+    expect(deviceRedisKeys.ipxeGiveUp(ZONE, MAC)).toBe(`${ZONE}:ipxe:giveup:${MAC}`);
+    expect(deviceRedisKeys.discoveryFetch(ZONE, MAC)).toBe(`${ZONE}:discovery:fetch:${MAC}`);
+  });
+
+  it('builds the iso key for one device and the contact key for one address', () => {
+    expect(deviceRedisKeys.discoveryIso(ZONE, DEVICE)).toBe(`${ZONE}:discovery:iso:${DEVICE}`);
+    expect(deviceRedisKeys.liveContact(ZONE, '10.0.0.5')).toBe(`${ZONE}:live:contact:10.0.0.5`);
+  });
+
+  it('builds the live session key for one mac', () => {
+    expect(deviceRedisKeys.liveSession(ZONE, MAC)).toBe(`${ZONE}:live:session:${MAC}`);
+  });
+
   it('builds the health snapshot key', () => {
     expect(deviceRedisKeys.deviceHealthSnapshot(ZONE, DEVICE)).toBe(`${ZONE}:device-health:${DEVICE}`);
   });

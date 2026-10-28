@@ -57,6 +57,7 @@ function FormMultiSelect<T extends FieldValues>({
   searchInProgress = false,
   selectedLabelFallback,
 }: FormMultiSelectProps<T>) {
+  const id = React.useId();
   const [open, setOpen] = React.useState(false);
   const [searchInput, setSearchInput] = React.useState('');
   const allOptions = groups ? groups.flatMap((g) => g.options) : (options ?? []);
@@ -103,17 +104,17 @@ function FormMultiSelect<T extends FieldValues>({
           <Field data-invalid={fieldState.invalid} className={className}>
             {labelRight ? (
               <div className="flex items-center">
-                <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+                <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <div className="ml-auto">{labelRight}</div>
               </div>
             ) : (
-              <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+              <FieldLabel htmlFor={id}>{label}</FieldLabel>
             )}
 
             <Popover open={open} onOpenChange={setOpen}>
               <PopoverTrigger asChild>
                 <button
-                  id={field.name}
+                  id={id}
                   role="combobox"
                   aria-expanded={open}
                   aria-invalid={fieldState.invalid ? true : undefined}

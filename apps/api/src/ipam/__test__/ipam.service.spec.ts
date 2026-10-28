@@ -1,6 +1,7 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@repo/database';
+import { TagAssignmentRepository } from '@repo/tags';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
@@ -33,8 +34,11 @@ describe('IPAM resource repositories validations', () => {
     vid: 100,
     description: 'before',
     status: 'ACTIVE',
+    role: null,
     organizationId: '11111111-1111-1111-1111-111111111111',
     vrfId: null,
+    zoneId: null,
+    vlanGroupId: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,
@@ -64,6 +68,8 @@ describe('IPAM resource repositories validations', () => {
           },
         },
         { provide: NetplanLiveInvalidatorService, useValue: { forInterface: vi.fn() } },
+        { provide: `LoggerService${IpAddressService.name}`, useValue: { log: vi.fn() } },
+        { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn().mockResolvedValue(new Map()) } },
         PrefixRepository,
         IpRangeRepository,
         IpAddressRepository,
@@ -90,10 +96,15 @@ describe('IPAM resource repositories validations', () => {
               findMany: vi.fn().mockResolvedValue([]),
             },
             vlan: {
-              findMany: vi.fn().mockResolvedValue([]),
+              findMany: vi
+                .fn()
+                .mockResolvedValue([{ id: 'vlan-1', vrf: null, zone: null, vlanGroup: null, _count: { prefixes: 0 } }]),
             },
             ipRange: {
               findMany: vi.fn().mockResolvedValue([]),
+            },
+            vlanGroup: {
+              findFirst: vi.fn().mockResolvedValue(null),
             },
             device: {
               findMany: vi.fn(),
@@ -191,6 +202,22 @@ describe('IPAM resource repositories validations', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('rejects VLAN creation in a VLAN group owned by another organization', async () => {
+    const moduleRef = await createModule(vi.fn());
+    const service = moduleRef.get(VlanService);
+
+    await expect(
+      service.createVlan({ name: 'prod-vlan', vid: 100, vlanGroupId: '33333333-3333-3333-3333-333333333333' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(moduleRef.get(PrismaClient).vlanGroup.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: '33333333-3333-3333-3333-333333333333',
+        OR: [{ zone: { organizationId: '11111111-1111-1111-1111-111111111111' } }, { zoneId: null }],
+      },
+      select: { id: true },
+    });
+  });
+
   it('rejects VRF creation when name or RD already exists', async () => {
     const queryRawSpy = vi.fn();
     queryRawSpy.mockResolvedValueOnce([{ id: 'existing-vrf-id' }]);
@@ -214,7 +241,6 @@ describe('IPAM resource repositories validations', () => {
           id: 'prefix-id',
           prefix: '10.0.0.0/24',
           status: 'ACTIVE',
-          isPool: false,
           organizationId: '11111111-1111-1111-1111-111111111111',
           vrfId: null,
           parentId: null,
@@ -253,7 +279,6 @@ describe('IPAM resource repositories validations', () => {
           id: 'prefix-id',
           prefix: '10.0.0.0/24',
           status: 'ACTIVE',
-          isPool: true,
           organizationId: '11111111-1111-1111-1111-111111111111',
           vrfId: null,
           parentId: null,
@@ -302,17 +327,17 @@ describe('IPAM resource repositories validations', () => {
     const changelog = Reflect.get(prisma, 'changelog');
     const findManyMock = vi.fn().mockResolvedValue([]);
     Reflect.set(changelog, 'findMany', findManyMock);
+    Reflect.set(changelog, 'count', vi.fn().mockResolvedValue(0));
 
-    await repository.listIpamChangelog({}, '11111111-1111-1111-1111-111111111111');
+    await repository.listIpamChangelog({ page: 1 }, '11111111-1111-1111-1111-111111111111');
 
-    expect(findManyMock).toHaveBeenCalledWith({
-      where: {
-        organizationId: '11111111-1111-1111-1111-111111111111',
-        tableName: { in: ['Vrf', 'Prefix', 'IpAddress', 'Vlan', 'IpRange'] },
-      },
-      take: 50,
-      orderBy: { createdAt: 'desc' },
-    });
+    expect(findManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: expect.arrayContaining([{ organizationId: '11111111-1111-1111-1111-111111111111' }]),
+        }),
+      }),
+    );
     expect(prefixFindMany).not.toHaveBeenCalled();
     expect(vlanFindMany).not.toHaveBeenCalled();
   });
@@ -326,20 +351,21 @@ describe('IPAM resource repositories validations', () => {
     const changelog = Reflect.get(prisma, 'changelog');
     const findManyMock = vi.fn().mockResolvedValue([]);
     Reflect.set(changelog, 'findMany', findManyMock);
+    Reflect.set(changelog, 'count', vi.fn().mockResolvedValue(0));
 
     await repository.listIpamChangelog(
-      { tableName: 'Prefix', pk: 'pfx-foreign' },
+      { page: 1, tableName: 'Prefix', pk: 'pfx-foreign' },
       '11111111-1111-1111-1111-111111111111',
     );
 
-    expect(findManyMock).toHaveBeenCalledWith({
-      where: {
-        organizationId: '11111111-1111-1111-1111-111111111111',
-        tableName: { in: ['Prefix'] },
-        pk: 'pfx-foreign',
-      },
-      take: 50,
-      orderBy: { createdAt: 'desc' },
-    });
+    expect(findManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tableName: 'Prefix',
+          pk: 'pfx-foreign',
+          OR: expect.arrayContaining([{ organizationId: '11111111-1111-1111-1111-111111111111' }]),
+        }),
+      }),
+    );
   });
 });

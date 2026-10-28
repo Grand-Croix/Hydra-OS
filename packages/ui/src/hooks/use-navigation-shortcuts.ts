@@ -80,11 +80,11 @@ export const navigationShortcuts: Record<string, NavigationShortcut> = {
     route: '/dcim/bridges',
     display: '\u21e7\u2318E',
   },
-  'dcim.devices': {
+  'dcim.servers': {
     key: 'l',
     cmd: true,
     shift: true,
-    route: '/dcim/devices',
+    route: '/dcim/servers',
     display: '\u21e7\u2318L',
   },
   'dcim.monitoring': {

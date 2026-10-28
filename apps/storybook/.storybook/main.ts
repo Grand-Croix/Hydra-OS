@@ -1,10 +1,20 @@
 import type { StorybookConfig } from '@storybook/react-vite';
 import tailwindcss from '@tailwindcss/vite';
+import path from 'node:path';
 
 const config: StorybookConfig = {
   framework: '@storybook/react-vite',
   stories: ['../src/docs/**/*.mdx', '../src/stories/**/*.stories.@(ts|tsx)'],
-  addons: ['@storybook/addon-docs', '@storybook/addon-a11y'],
+  addons: [
+    '@storybook/addon-docs',
+    '@storybook/addon-a11y',
+    // Must precede addon-mcp: it wraps the /mcp reply to prepend the teaching instructions.
+    path.join(import.meta.dirname, 'mcp-teaching.ts'),
+    '@storybook/addon-mcp',
+  ],
+  // Components manifest feeds the MCP docs toolset (docs-list / docs-show) at /mcp.
+  features: { componentsManifest: true },
+  typescript: { reactDocgen: 'react-docgen-typescript' },
   async viteFinal(config) {
     const { mergeConfig } = await import('vite');
     return mergeConfig(config, {

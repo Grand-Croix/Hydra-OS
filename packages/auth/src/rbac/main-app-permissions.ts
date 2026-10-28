@@ -105,6 +105,11 @@ export const MAIN_APP_PERMISSIONS: PermissionDefinition[] = [
   { resource: 'device-model', action: 'update', description: 'Update device models', audit: 'mutating' },
   { resource: 'device-model', action: 'delete', description: 'Delete device models', audit: 'mutating' },
 
+  { resource: 'manufacturer', action: 'read', description: 'View manufacturers', audit: 'read-only' },
+  { resource: 'manufacturer', action: 'create', description: 'Create manufacturers', audit: 'mutating' },
+  { resource: 'manufacturer', action: 'update', description: 'Update manufacturers', audit: 'mutating' },
+  { resource: 'manufacturer', action: 'delete', description: 'Delete manufacturers', audit: 'mutating' },
+
   // Deliberately not `read` — Member derives all `:read` keys, and device credentials must never flow there.
   {
     resource: 'device-secret',

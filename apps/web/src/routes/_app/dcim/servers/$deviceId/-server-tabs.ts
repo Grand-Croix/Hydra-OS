@@ -14,6 +14,7 @@ export const SERVER_TABS: readonly ServerTab<ServerTabGate>[] = [
   { name: 'Diagnostics', segment: 'diagnostics' },
   { name: 'Jobs', segment: 'jobs', gate: 'jobs' },
   { name: 'Settings', segment: 'settings' },
+  { name: 'Metadata', segment: 'metadata' },
 ];
 
 export interface ServerTabGates {

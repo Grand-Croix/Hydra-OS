@@ -60,9 +60,7 @@ describe('RenderRequestDispatcher', () => {
       exp: 1_900_000_000,
     });
     writeAtomForCtx = vi.fn().mockResolvedValue(undefined);
-    mintDeployForCtx = vi
-      .fn()
-      .mockResolvedValue({ deployment_os_token: 'dep_os', endpoint: 'https://hub/phone-home' });
+    mintDeployForCtx = vi.fn().mockResolvedValue({ deployment_os_token: 'dep_os', endpoint: 'https://hub/phone-home' });
     writeDeployAtomForCtx = vi.fn().mockResolvedValue(undefined);
     resolveZoneContext = vi.fn().mockResolvedValue(makeCtx());
     deviceFindUnique = vi.fn().mockResolvedValue({ id: DEVICE_UUID });
@@ -725,6 +723,21 @@ describe('RenderRequestDispatcher', () => {
       expect(publishDeviceSecret).not.toHaveBeenCalled();
       expect(deviceFindUnique).not.toHaveBeenCalled();
     });
+
+    it.each([DeviceSecretPurpose.BROKKR_LIVE, DeviceSecretPurpose.DEPLOYMENT_OS])(
+      'throws BadRequestException on the ephemeral token purpose %s, before any publish',
+      async (purpose) => {
+        const req: RenderRequest = {
+          ...BASE,
+          domain: 'device_secret',
+          params: { entity_id: DEVICE_UUID, purpose, kind: DeviceSecretKind.TOKEN },
+        };
+
+        await expect(dispatcher.dispatch(req)).rejects.toBeInstanceOf(BadRequestException);
+        expect(publishDeviceSecret).not.toHaveBeenCalled();
+        expect(deviceFindUnique).not.toHaveBeenCalled();
+      },
+    );
 
     it('throws BadRequestException when params.entity_id is missing', async () => {
       const req: RenderRequest = {

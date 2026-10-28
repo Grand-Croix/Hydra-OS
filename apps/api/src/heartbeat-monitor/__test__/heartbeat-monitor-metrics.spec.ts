@@ -71,7 +71,11 @@ describe('HeartbeatMonitorService — zone metrics', () => {
               upsert: vi.fn().mockResolvedValue({}),
               update: vi.fn().mockResolvedValue({}),
             },
-            bridgeHeartbeat: { createMany: vi.fn().mockResolvedValue({}) },
+            bridgeHeartbeat: {
+              findFirst: vi.fn().mockResolvedValue(null),
+              create: vi.fn().mockResolvedValue({}),
+              update: vi.fn().mockResolvedValue({}),
+            },
           },
         },
         { provide: REDIS_CLIENT, useValue: { scan, hgetall: vi.fn().mockResolvedValue({}) } },

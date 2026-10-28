@@ -1,12 +1,14 @@
-import type { RearPort } from '@repo/database';
+import type { Device, RearPort } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
 
-type RearPortField = ModelFieldPaths<RearPort>;
+type RearPortField = ModelFieldPaths<RearPort, { device: Device }>;
 
 export const rearPortPaginationConfig = createPaginationConfig<RearPortField>({
-  searchableFields: ['name', 'description'],
+  searchableFields: ['name', 'description', 'device.name'],
   filterFields: {
     deviceId: 'deviceId',
+    zoneId: 'device.zoneId',
+    deviceRole: 'device.role',
     type: 'type',
   },
   sortableFields: {

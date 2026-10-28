@@ -20,8 +20,8 @@ export function IpAddressGatewayCard({
   const isIpv4 = isValidIpv4(stripHostMask(address));
 
   const { data: prefixesData, isPending } = tsr.listPrefixes.useQuery({
-    queryKey: ['prefixes'],
-    queryData: { query: {} },
+    queryKey: ['prefixes', 'containing', address],
+    queryData: { query: { contains: stripHostMask(address), pageSize: 100 } },
     enabled: isIpv4,
   });
 
@@ -32,7 +32,7 @@ export function IpAddressGatewayCard({
 
   if (isPending) return <Skeleton className="h-40" />;
 
-  const prefixes = prefixesData?.status === 200 ? prefixesData.body : [];
+  const prefixes = prefixesData?.status === 200 ? prefixesData.body.data : [];
   const containingPrefix = findContainingPrefix(prefixes, address, vrfId);
   const isCurrentGateway = containingPrefix !== null && containingPrefix.gatewayIpId === ipAddressId;
   const pending = validateMutation.isPending || setMutation.isPending;

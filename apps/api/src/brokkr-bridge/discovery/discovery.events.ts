@@ -1,4 +1,5 @@
 import type { ZodIssue } from 'zod';
+import type { ServerMutation } from './collectors/collector.types';
 
 export const DiscoveryEvent = {
   RunStarted: 'discovery.run.started',
@@ -72,7 +73,7 @@ export interface DiscoveryRunCompletedEvent {
   deviceId: string;
   zonePrefix: string;
   jobId: string;
-  storageLayouts: unknown;
+  serverUpdate: ServerMutation | null;
   rawBundle: Record<string, unknown>;
   collectorsApplied: string[];
   collectorsSkipped: string[];

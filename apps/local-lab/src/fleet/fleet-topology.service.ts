@@ -38,6 +38,7 @@ import {
   NetworkTypeSchema,
   NODE_IP_BASE,
   parseCidr,
+  resolveNodeSeed,
   type ApplyPlan,
   type BareMetalConfig,
   type BareMetalConfigWrite,
@@ -46,6 +47,7 @@ import {
   type FleetDefaults,
   type FleetNetwork,
   type FleetNodeEffective,
+  type FleetNodeSeed,
   type FleetPending,
   type HostNic,
   type RejectedEntry,
@@ -61,6 +63,16 @@ import { OverlayStoreService } from '../services/overlay-store';
 import { RenderedConfigService } from '../services/rendered-config.service';
 import type { EffectiveDefaults, EffectiveNetwork, EffectiveNode } from './effective-fleet';
 import { EffectiveDefaultsSchema, EffectiveNetworkSchema, EffectiveNodeSchema } from './effective-fleet';
+import type { RosterVmNode } from './fleet-roster';
+
+export type AddableNodeSeed = Exclude<FleetNodeSeed, 'server'>;
+
+// one row per seed mode the control center appends nodes in; the op copy, the node names and the
+// count of what already exists all read off it
+export const ADDABLE_NODE_KINDS: Record<AddableNodeSeed, { label: string; prefix: string; outcome: string }> = {
+  commissioning: { label: 'commissioning', prefix: 'onb', outcome: 'seed + boot them' },
+  none: { label: 'discoverable', prefix: 'disc', outcome: 'define them powered off, unknown to the hub' },
+};
 
 const isMac = (s: string): boolean => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s);
 
@@ -176,6 +188,11 @@ export class FleetTopologyService {
     return this.activeFleet().nodes.map((n) => n.name);
   }
 
+  /** The same nodes in the same order as nodeNames(), each with the seed mode the engine resolves for it. */
+  nodeSeeds(): RosterVmNode[] {
+    return this.activeFleet().nodes.map((n) => ({ name: n.name, seed: resolveNodeSeed(n) }));
+  }
+
   hostFacts(): Omit<HostInfo, 'ccBuild'> {
     const os = platform();
     const arch = osArch() === 'x64' ? 'amd64' : osArch() === 'arm64' ? 'arm64' : osArch();
@@ -265,6 +282,7 @@ export class FleetTopologyService {
       bmc: n.bmc ? { username: n.bmc.username ?? '', password: maskBmcPassword(n.bmc.password) } : null,
       console_port: n.console_port ?? null,
       seed_as_server: typeof n.seed_as_server === 'boolean' ? n.seed_as_server : undefined,
+      seed: n.seed,
       effective_ip: n.ip ? n.ip : ipAtOffset(cidr, NODE_IP_BASE + index) || null,
       effective_bmc_ip: n.bmc_ip ? n.bmc_ip : ipAtOffset(bmcCidr, NODE_IP_BASE + index) || null,
       effective_cpus: numOrNull(n.cpus) ?? numOrNull(d.cpus) ?? ENGINE_DEFAULTS.cpus,
@@ -733,10 +751,11 @@ export class FleetTopologyService {
     return specNodes;
   }
 
-  async addCommissioningNodesConfig(count = 2): Promise<{ added: string[]; existing: number }> {
+  async addSeededNodesConfig(seed: AddableNodeSeed, count = 2): Promise<{ added: string[]; existing: number }> {
+    const kind = ADDABLE_NODE_KINDS[seed];
     const cfg = await this.getConfig();
     const nodes = cfg.nodes;
-    const existing = nodes.filter((n) => n.seed_as_server === false).length;
+    const existing = nodes.filter((n) => resolveNodeSeed(n) === seed).length;
     const need = Math.max(0, count - existing);
     if (need === 0) return { added: [], existing };
 
@@ -756,10 +775,10 @@ export class FleetTopologyService {
     let nameN = 1;
     while (added.length < need) {
       while (usedOctets.has(octet)) octet++;
-      if (octet > 254) throw new BadRequestException('no free MAC octet left for a new commissioning node');
+      if (octet > 254) throw new BadRequestException(`no free MAC octet left for a new ${kind.label} node`);
       usedOctets.add(octet);
-      let name = `onb-${nameN}`;
-      while (names.has(name)) name = `onb-${++nameN}`;
+      let name = `${kind.prefix}-${nameN}`;
+      while (names.has(name)) name = `${kind.prefix}-${++nameN}`;
       names.add(name);
       nameN++;
       const hex = octet.toString(16).padStart(2, '0');
@@ -780,7 +799,7 @@ export class FleetTopologyService {
         ip: null,
         bmc_ip: null,
         bmc: null,
-        seed_as_server: false,
+        seed,
       });
     }
     const baseNodes: FleetNode[] = nodes.map(
@@ -803,7 +822,7 @@ export class FleetTopologyService {
         nodes: cfg.baremetal.nodes.map((n) => ({ ...n, bmc_user: null, bmc_pass: null })),
       },
     });
-    this.log.log(`added ${added.length} commissioning node(s): ${added.map((n) => n.name).join(', ')}`);
+    this.log.log(`added ${added.length} ${kind.label} node(s): ${added.map((n) => n.name).join(', ')}`);
     return { added: added.map((n) => n.name), existing };
   }
 

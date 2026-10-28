@@ -16,6 +16,7 @@ function makeConfig(): AgentConfig {
   return {
     device_id: 'dev-test',
     zone_id: '00000000-0000-4000-8000-000000000001',
+    role: 'device',
     insecure: false,
     bridges: [{ address: 'test-bridge:443' }],
     auth: { token: 'test-token' },
@@ -241,7 +242,7 @@ describe('firePhoneHomeOverGrpc', () => {
         bootIdPath,
         retryDelaysMs: [10_000, 10_000, 10_000],
       });
-      await vi.waitFor(() => expect(failing.phoneHome).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(failing.phoneHome).toHaveBeenCalledTimes(1), { timeout: 4000 });
 
       cancelPhoneHomeRetry();
       await p;

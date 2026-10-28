@@ -61,7 +61,11 @@ async function listMachines(names: string[]): Promise<Machine[]> {
       { provide: OverlayStoreService, useValue: { planes: () => ({ vm: true, baremetal: false }) } },
       {
         provide: FleetTopologyService,
-        useValue: { nodeNames: vi.fn(() => names), baremetalView: () => ({ nodes: [] }) },
+        useValue: {
+          nodeNames: vi.fn(() => names),
+          nodeSeeds: vi.fn(() => names.map((name) => ({ name, seed: 'server' }))),
+          baremetalView: () => ({ nodes: [] }),
+        },
       },
       { provide: FleetOpRegistry, useValue: {} },
     ],

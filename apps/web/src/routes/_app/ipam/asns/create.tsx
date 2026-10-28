@@ -7,15 +7,8 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
 import { tsr } from '~/lib/api';
-
-const createAsnSchema = z.object({
-  asn: z.coerce.number().int().min(1, 'ASN is required').max(2147483647, 'ASN must be at most 2147483647'),
-  description: z.string(),
-});
-
-type CreateAsnFormData = z.infer<typeof createAsnSchema>;
+import { asnFormSchema, type AsnFormData } from './-asn-form-schema';
 
 export const Route = createFileRoute('/_app/ipam/asns/create')({
   staticData: { breadcrumb: 'Create' },
@@ -31,15 +24,15 @@ function CreateAsnPage() {
     meta: { successMessage: 'ASN created' },
   });
 
-  const { control, handleSubmit } = useForm<CreateAsnFormData>({
-    resolver: zodResolver(createAsnSchema),
+  const { control, handleSubmit } = useForm<AsnFormData>({
+    resolver: zodResolver(asnFormSchema),
     defaultValues: {
       asn: 0,
       description: '',
     },
   });
 
-  const onSubmit = async (data: CreateAsnFormData) => {
+  const onSubmit = async (data: AsnFormData) => {
     await createAsn({
       body: {
         asn: data.asn,

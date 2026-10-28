@@ -1,5 +1,5 @@
 import { NODE_DESC_PATTERN } from '@repo/bridge-agent-protocol';
-import { isRecord } from '@repo/utils';
+import { isRecord, SSH_KEY_TYPES } from '@repo/utils';
 import yaml from 'js-yaml';
 
 import { assertNoControlChars, renderEnv, shellQuote, stripTrailingNewline } from './env';
@@ -50,19 +50,7 @@ export function renderCloudCfg(input: { distro: string }): string {
   return stripTrailingNewline(renderEnv.renderString(cloudCfgTemplate, { distro: input.distro }));
 }
 
-const SSH_KEY_TYPES: ReadonlySet<string> = new Set([
-  'ssh-dss',
-  'ssh-rsa',
-  'ssh-ed25519',
-  'ecdsa-sha2-nistp256',
-  'ecdsa-sha2-nistp384',
-  'ecdsa-sha2-nistp521',
-  'sk-ecdsa-sha2-nistp256@openssh.com',
-  'sk-ssh-ed25519@openssh.com',
-]);
-const SSH_KEY_TYPE_PATTERN = [...SSH_KEY_TYPES]
-  .map((keyType) => keyType.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  .join('|');
+const SSH_KEY_TYPE_PATTERN = SSH_KEY_TYPES.map((keyType) => keyType.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 const SSH_KEY_START = new RegExp(`^(?:(.*?)\\s+)?(${SSH_KEY_TYPE_PATTERN})\\s+([A-Za-z0-9+/]+={0,2})(?:\\s+(.*))?$`);
 const SSH_KEY_CONTINUATION = /^([A-Za-z0-9+/]+={0,2})(?:\s+(.*))?$/;
 

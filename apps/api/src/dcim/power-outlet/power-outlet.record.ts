@@ -1,19 +1,26 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import { FeedLegPhase, PowerOutletType } from '@repo/database';
-import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
-import { paginateQuery } from '@repo/database/pagination';
+import type { PaginatedResult } from '@repo/database/pagination';
+import type { FeedSide } from '@repo/utils';
+import { DeviceRoleSummaryRowSchema } from 'src/common/summary-select';
 import { z } from 'zod';
+import { listPortRecords, POWER_OUTLET_TABLE, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
+import { outletFeedSideIs, outletInclude, OutletInletRowSchema } from '../power-feed';
+import { PowerPortRecord } from '../power-port/power-port.record';
 import { powerOutletPaginationConfig } from './power-outlet.pagination';
 
 export const PowerOutletPersistenceSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.string().nullable(),
-  feedLegPhase: z.string().nullable(),
+  type: z.nativeEnum(PowerOutletType).nullable(),
+  feedLegPhase: z.nativeEnum(FeedLegPhase).nullable(),
   description: z.string().nullable(),
   deviceId: z.string(),
+  device: DeviceRoleSummaryRowSchema.optional(),
+  powerPortId: z.string().nullable(),
+  powerPort: OutletInletRowSchema.nullable().optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -23,6 +30,7 @@ export interface CreatePowerOutletInput {
   type?: PowerOutletType | null;
   feedLegPhase?: FeedLegPhase | null;
   description?: string | null;
+  powerPortId?: string | null;
 }
 
 export interface UpdatePowerOutletInput {
@@ -30,23 +38,25 @@ export interface UpdatePowerOutletInput {
   type?: PowerOutletType | null;
   feedLegPhase?: FeedLegPhase | null;
   description?: string | null;
+  powerPortId?: string | null;
 }
 
 export class PowerOutletRecord extends createActiveRecord(PowerOutletPersistenceSchema, 'powerOutlet', {
   tenantField: 'device.supplierId',
+  include: outletInclude,
   actions: { read: 'dcim:read', create: 'dcim:create', update: 'dcim:update', delete: 'dcim:delete' },
 }) {
-  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<PowerOutletRecord>> {
+  static async listPaginated(
+    query: PortListQuery & { feedSide?: FeedSide },
+  ): Promise<PaginatedResult<PowerOutletRecord>> {
     this.requireAction('read');
-    const result = await paginateQuery<z.infer<typeof PowerOutletPersistenceSchema>>(
-      this._delegate(),
+    return listPortRecords(
+      POWER_OUTLET_TABLE,
       query,
       powerOutletPaginationConfig,
+      (ids) => this.findMany({ where: { id: { in: ids } } }),
+      query.feedSide ? [outletFeedSideIs(query.feedSide)] : [],
     );
-    return {
-      ...result,
-      data: result.data.map((row) => this.fromRow(row)),
-    };
   }
 
   static async findByIdOrThrow(id: string): Promise<PowerOutletRecord> {
@@ -66,6 +76,7 @@ export class PowerOutletRecord extends createActiveRecord(PowerOutletPersistence
     }
     await assertParentDeviceReachable(deviceId, ctx.organizationId);
     await this.ensureNameUnique(deviceId, input.name);
+    await this.ensureInletOnDevice(deviceId, input.powerPortId);
 
     const delegate = this._unscopedDelegate();
     const created = await delegate.create({
@@ -75,7 +86,9 @@ export class PowerOutletRecord extends createActiveRecord(PowerOutletPersistence
         type: input.type ?? undefined,
         feedLegPhase: input.feedLegPhase ?? undefined,
         description: input.description ?? undefined,
+        powerPortId: input.powerPortId ?? undefined,
       },
+      include: outletInclude,
     });
     return new this(created, 'persisted');
   }
@@ -87,6 +100,7 @@ export class PowerOutletRecord extends createActiveRecord(PowerOutletPersistence
     if (input.name !== undefined) {
       await this.ensureNameUnique(record.data.deviceId, input.name, id);
     }
+    await this.ensureInletOnDevice(record.data.deviceId, input.powerPortId);
 
     record.set(input);
     await record.save();
@@ -97,6 +111,15 @@ export class PowerOutletRecord extends createActiveRecord(PowerOutletPersistence
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
     await record.delete();
+  }
+
+  /** NetBox `PowerOutlet.clean()`: the feeding power port must sit on the outlet's own device. */
+  private static async ensureInletOnDevice(deviceId: string, powerPortId: string | null | undefined) {
+    if (!powerPortId) return;
+    const inlet = await PowerPortRecord.findByIdOrThrow(powerPortId);
+    if (inlet.data.deviceId !== deviceId) {
+      throw new BadRequestException('Power port must belong to the same device');
+    }
   }
 
   private static async ensureNameUnique(deviceId: string, name: string, excludeId?: string) {

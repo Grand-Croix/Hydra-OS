@@ -6,6 +6,7 @@ model IpamPrefixVlanRole {
   description String?
 
   prefixes Prefix[]
+  ipRanges IpRange[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

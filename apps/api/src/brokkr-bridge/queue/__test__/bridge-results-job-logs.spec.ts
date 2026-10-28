@@ -64,6 +64,7 @@ function makeJobCompletedJob(overrides: Record<string, unknown> = {}) {
 
 describe('BridgeResultsConsumer — job log writes', () => {
   let jobLogWriter: { write: Mock };
+  let networkScan: { storeScanResult: Mock; storeScanProgress: Mock };
   let lifecycleInbound: { applyStepResult: Mock; applyJobCompleted: Mock; applyPhoneHome: Mock };
   let jobFindUnique: Mock;
   let deviceFindUnique: Mock;
@@ -71,6 +72,7 @@ describe('BridgeResultsConsumer — job log writes', () => {
   let processResult: (job: unknown) => Promise<void>;
 
   beforeEach(async () => {
+    networkScan = { storeScanResult: vi.fn(), storeScanProgress: vi.fn() };
     jobLogWriter = { write: vi.fn().mockResolvedValue(undefined) };
     jobFindUnique = vi.fn().mockResolvedValue({ deviceId: DEVICE_UUID });
     deviceFindUnique = vi.fn().mockResolvedValue({ id: DEVICE_UUID, zoneId: ZONE });
@@ -100,6 +102,7 @@ describe('BridgeResultsConsumer — job log writes', () => {
               createMany: vi.fn().mockResolvedValue({ count: 0 }),
             },
             job: { findUnique: jobFindUnique },
+            deployment: { findFirst: vi.fn().mockResolvedValue(null), update: vi.fn() },
             operatingSystem: { findUnique: vi.fn() },
           },
         },
@@ -110,7 +113,7 @@ describe('BridgeResultsConsumer — job log writes', () => {
         { provide: REDIS_CLIENT, useValue: { set: vi.fn(), get: vi.fn(), del: vi.fn() } },
         { provide: ZoneCryptoConfig, useValue: { privateKey: null } },
         { provide: DiscoveryIngressService, useValue: { handleDiscoveryComplete: vi.fn() } },
-        { provide: BridgeNetworkScanService, useValue: { storeScanResult: vi.fn() } },
+        { provide: BridgeNetworkScanService, useValue: networkScan },
         { provide: DeviceTestRunsService, useValue: { update: vi.fn() } },
         { provide: SanitizationReportService, useValue: { createFromStepResult: vi.fn() } },
         {
@@ -352,6 +355,42 @@ describe('BridgeResultsConsumer — job log writes', () => {
       await processResult(makeJobCompletedJob());
 
       expect(jobLogWriter.write).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('plan manifest row', () => {
+    const planRow = (overrides: Record<string, unknown> = {}) =>
+      makeStepResultJob({ step_name: '__plan__', status: 'running', result: { steps: [] }, ...overrides });
+
+    it('writes no log line and hands the row to the lifecycle engine', async () => {
+      await processResult(planRow());
+
+      expect(jobLogWriter.write).not.toHaveBeenCalled();
+      expect(lifecycleInbound.applyStepResult).toHaveBeenCalledWith(
+        expect.objectContaining({ step_name: '__plan__', status: 'running', result: { steps: [] } }),
+      );
+    });
+
+    it('runs no scan side effect and stores nothing for a saga outside the engine', async () => {
+      await processResult(planRow({ action_type: 'network_scan' }));
+
+      expect(networkScan.storeScanProgress).not.toHaveBeenCalled();
+      expect(lifecycleInbound.applyStepResult).not.toHaveBeenCalled();
+      expect(jobLogWriter.write).not.toHaveBeenCalled();
+    });
+
+    it('still logs the plan-level failure row', async () => {
+      await processResult(
+        planRow({ status: 'failed', event_type: 'job_failed', error: { message: 'lock wait exceeded' } }),
+      );
+
+      expect(jobLogWriter.write).toHaveBeenCalledWith(
+        ZONE,
+        PLAN,
+        'error',
+        'Step __plan__ failed (saga provision): lock wait exceeded',
+        'BridgeResultsConsumer',
+      );
     });
   });
 });

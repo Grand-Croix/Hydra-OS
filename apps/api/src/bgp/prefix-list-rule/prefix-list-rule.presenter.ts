@@ -1,8 +1,9 @@
-import type { PrefixListRuleRecord } from './prefix-list-rule.record';
+import type { PrefixListRule } from '@repo/api-client';
+import type { z } from 'zod';
+import type { PrefixListRulePersistenceSchema } from './prefix-list-rule.record';
 
 export class PrefixListRulePresenter {
-  static toResponse(record: PrefixListRuleRecord) {
-    const data = record.data;
+  static toResponse(data: z.infer<typeof PrefixListRulePersistenceSchema>): PrefixListRule {
     return {
       id: data.id,
       action: data.action,

@@ -537,7 +537,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Series below come from the per-bridge telegraf remote-write (`apps/bridge/assets/telegraf/owned-devices.conf.njk`, output configured in `devenv/modules/spoke.nix`). Telegraf's prometheus naming is `<measurement>_<field>`; a field named `value` collapses to the bare measurement name. Grounded prefixes: `icmp_reachable|icmp_loss_ratio|icmp_response_seconds` {device_id}; chassis `sensor_temperature_celsius|sensor_fan_rpm|sensor_fan_percent|sensor_voltage_volts|sensor_psu_watts|chassis_power_watts` {device_id, sensor}; `gpu_temperature_celsius|gpu_memory_temperature_celsius|gpu_power_watts|gpu_memory_power_watts` {device_id, gpu_index}; PDU `pdu_*` fields + `pdu_inlet_*|pdu_phase_*|pdu_breaker_*|pdu_line_*|pdu_outlet_*|pdu_outlet_switch_*|pdu_bank_*|pdu_temp_*|pdu_thd_*` tables {device_id, pdu_vendor, name, index}; CDU `cdu_*` (see `cdu-measurements.ts`) {device_id, pump/reservoir/detector/psu}. All series carry global tags bridge_id + zone."
+        "content": "Series below come from the per-bridge telegraf remote-write (`apps/bridge/assets/telegraf/owned-devices.conf.njk`, output configured in `devenv/modules/spoke.nix`). Telegraf's prometheus naming is `<measurement>_<field>`; a field named `value` collapses to the bare measurement name. Grounded prefixes: `icmp_status_*|icmp_loss_*|icmp_response_time_*`, one field per address family (`ipmi_address_api`, `private_address_api`, `public_address`) {device_id, target_type}; chassis `bmc_inlet_temperature_celsius|bmc_exhaust_temperature_celsius|sensor_fan_percent|sensor_voltage_volts|sensor_psu_watts|chassis_power_watts` {device_id, sensor}; per-component `cpu_*` {cpu}, `fan_speed_rpm` {fan}, `drive_*` {drive}, `nic_*` {nic}, `psu_*` {psu}; `gpu_temperature_celsius|gpu_dram_temperature_celsius|gpu_power_watts|gpu_dram_power_watts|gpu_voltage_volts|gpu_energy_joules` {device_id, gpu}; PDU `pdu_*` fields + `pdu_inlet_*|pdu_phase_*|pdu_branch_*|pdu_line_*|pdu_outlet_*|pdu_outlet_switch_*|pdu_sensor_*|pdu_temp_*|pdu_thd_*` tables {device_id, vendor, the table's own dimension (phase/branch/outlet/sensor), index}; CDU `cdu_*` (see `cdu-measurements.ts`) {device_id, pump/reservoir/detector/psu}. All series carry global tags bridge_id + zone."
       },
       "fieldConfig": {
         "defaults": {},
@@ -548,7 +548,7 @@
       "id": 15,
       "type": "stat",
       "title": "BMC unreachable devices",
-      "description": "Devices whose latest ICMP probe (icmp_reachable) is 0.",
+      "description": "Devices whose latest ICMP probe of the BMC address (icmp_status_ipmi_address_api) is 0.",
       "gridPos": {
         "x": 0,
         "y": 40,
@@ -562,7 +562,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(icmp_reachable == 0) or vector(0)"
+          "expr": "count(icmp_status_ipmi_address_api == 0) or vector(0)"
         }
       ],
       "options": {
@@ -659,7 +659,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(10, max by (device_id, sensor) (sensor_temperature_celsius))",
+          "expr": "topk(10, max by (device_id, sensor) (bmc_inlet_temperature_celsius or bmc_exhaust_temperature_celsius))",
           "legendFormat": "{{device_id}} {{sensor}}"
         }
       ],
@@ -790,7 +790,7 @@
       "id": 20,
       "type": "timeseries",
       "title": "PDU power draw",
-      "description": "Vendor profiles emit different fields: vertiv-geist total_real_power_watts, APC total_power_watts, APC/Enconnex per-inlet real_power — one series set per vendor fleet.",
+      "description": "Vertiv Geist, APC and Eaton expose a chassis total (pdu_total_power_watts); APC and Enconnex only per-inlet (pdu_inlet_power_watts) — one series set per vendor fleet.",
       "gridPos": {
         "x": 16,
         "y": 48,
@@ -804,17 +804,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (device_id) (pdu_total_real_power_watts)",
-          "legendFormat": "{{device_id}} total"
-        },
-        {
-          "refId": "B",
           "expr": "sum by (device_id) (pdu_total_power_watts)",
           "legendFormat": "{{device_id}} total"
         },
         {
-          "refId": "C",
-          "expr": "sum by (device_id) (pdu_inlet_real_power)",
+          "refId": "B",
+          "expr": "sum by (device_id) (pdu_inlet_power_watts)",
           "legendFormat": "{{device_id}} inlets"
         }
       ],
@@ -862,8 +857,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (device_id, name) (pdu_temp_temperature_celsius)",
-          "legendFormat": "{{device_id}} {{name}}"
+          "expr": "max by (device_id, sensor) (pdu_temp_temperature_celsius or pdu_sensor_temperature_celsius or pdu_thd_temperature_celsius)",
+          "legendFormat": "{{device_id}} {{sensor}}"
         }
       ],
       "options": {

@@ -26,6 +26,29 @@ declare module '@hydrahost/plugin-sdk' {
       organizationId: string | null;
     };
 
+    /** An east-west fabric apply for a rental verified, so a provision held for it may proceed. */
+    'deployment.fabric_applied': {
+      deploymentId: string;
+      deviceId: string | null;
+      zoneId: string;
+      organizationId: string | null;
+      pkey: string;
+      planId: string;
+    };
+
+    /** An east-west fabric write (InfiniBand partition apply or release) for a rental failed after enqueue. */
+    'deployment.fabric_failed': {
+      deploymentId: string;
+      deviceId: string | null;
+      zoneId: string;
+      organizationId: string | null;
+      operation: 'apply' | 'release';
+      pkey: string | null;
+      planId: string;
+      errorCode: string;
+      message: string;
+    };
+
     'provision.completed': LifecycleOutcome;
     'provision.failed': LifecycleOutcome & { error: string; cause?: string };
     'reprovision.completed': LifecycleOutcome;
@@ -73,6 +96,8 @@ declare module '@hydrahost/plugin-sdk' {
       source: RequestSource;
       performedBy: string;
       reason: string;
+      /** The authorize gate parked the job (an approval), or an east-west fabric write has yet to verify. */
+      cause: 'gate' | 'fabric';
     };
   }
 }

@@ -1,8 +1,14 @@
 import type { ProviderNetwork } from '@repo/api-client';
-import { Button } from '@repo/ui/components/button';
+import { Badge } from '@repo/ui/components/badge';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
+import { EntityChip } from '~/components/entity-chip';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/circuits/provider-networks/$networkId')({
@@ -31,37 +37,53 @@ function ProviderNetworkLayout() {
   if (isPending) {
     return (
       <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-4 w-96" />
         <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
   if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">Provider network not found.</p>;
+    return <p className="text-text-muted py-8 text-center">Provider network not found.</p>;
   }
 
   const network = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-lg font-medium">{network.name}</span>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/circuits/provider-networks/$networkId/edit" params={{ networkId }}>
+      <PageHeader
+        title={<TypewriterText text={network.name} />}
+        meta={
+          <>
+            <ClickToCopyString value={network.id} />
+            <EntityChip kind="provider" id={network.provider.id} label={network.provider.name} />
+            <Badge variant="secondary">Circuits {network.circuitCount}</Badge>
+          </>
+        }
+        actions={
+          <>
+            <ButtonLink
+              variant="outline"
+              size="sm"
+              to="/circuits/provider-networks/$networkId/edit"
+              params={{ networkId }}
+            >
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/circuits/provider-networks/$networkId/delete" params={{ networkId }}>
+            </ButtonLink>
+            <ButtonLink
+              variant="destructive"
+              size="sm"
+              to="/circuits/provider-networks/$networkId/delete"
+              params={{ networkId }}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      />
       <Outlet />
     </div>
   );

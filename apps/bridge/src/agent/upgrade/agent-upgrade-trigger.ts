@@ -18,7 +18,3 @@ export function setUpgradeTrigger(fn: UpgradeTriggerFn): void {
 export function getUpgradeTrigger(): UpgradeTriggerFn | null {
   return trigger;
 }
-
-export function resetUpgradeTriggerForTests(): void {
-  trigger = null;
-}

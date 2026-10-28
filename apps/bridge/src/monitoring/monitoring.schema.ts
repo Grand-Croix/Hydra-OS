@@ -2,13 +2,25 @@
 
 import { isIP } from 'node:net';
 
+import { RE2JS } from 're2js';
 import { z } from 'zod';
+
+import { MONITORING_GROUPS } from './device-sensors/device-sensors.types';
 
 export function rejectPathTraversal(value: string, fieldName: string): string | null {
   if (value.includes('..') || value.toLowerCase().includes('%2e')) {
     return `Path traversal sequences are not allowed in ${fieldName}`;
   }
   return null;
+}
+
+// Match with RE2 too: RegExp can backtrack exponentially on patterns RE2 accepts, e.g. (a|a)+.
+export function compileMetricFilter(pattern: string): RE2JS | null {
+  try {
+    return RE2JS.compile(regexToJs(pattern));
+  } catch {
+    return null;
+  }
 }
 
 function regexToJs(pattern: string): string {
@@ -24,11 +36,18 @@ export function validateRegexPattern(pattern: string): string | null {
   if (pattern.length > 200) {
     return `Regex pattern too long (${pattern.length} chars, max 200)`;
   }
+  const js = regexToJs(pattern);
   try {
-    new RegExp(regexToJs(pattern));
+    new RegExp(js);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return `Invalid regex pattern '${pattern}': ${message}`;
+  }
+  try {
+    RE2JS.compile(js);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `Unsupported regex pattern '${pattern}': ${message}`;
   }
   return null;
 }
@@ -250,6 +269,7 @@ export const pingRequestSchema = z
     packet_size: z.number().int().default(56),
     interval: z.number().int().default(1000),
     extended_metrics: z.boolean().default(false),
+    address_family: z.enum(['ipmi', 'private', 'public']).default('ipmi'),
   })
   .transform((value) => {
     const ip = value.ip != null ? value.ip.trim() || null : value.ip;
@@ -436,6 +456,7 @@ export type SnmpResponse = z.infer<typeof snmpResponseSchema>;
 
 const ipv4Pattern = /^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/;
 const redfishEndpointPattern = /^\/redfish\/v1\//;
+const PROM_LABEL_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
 export const redfishMetricsRequestSchema = z
   .object({
@@ -477,6 +498,7 @@ export type RedfishMetricsResponse = z.infer<typeof redfishMetricsResponseSchema
 export const deviceSensorsRequestSchema = z.object({
   device_id: z.string(),
   kind: z.enum(['server', 'cdu']).default('server'),
+  group: z.enum(MONITORING_GROUPS).default('all'),
   job_id: z.string().nullish(),
 });
 
@@ -550,6 +572,54 @@ export const prometheusMetricsRequestSchema = z.object({
   filter_metric: z.string().nullish(),
   filter_value: z.preprocess((v) => (v == null ? v : Number(v)), z.union([z.number(), z.nan()]).nullish()),
   filter_labels: z.array(z.string()).nullish(),
+  drop_series_where: z
+    .array(z.record(z.string()))
+    .nullish()
+    .superRefine((value, ctx) => {
+      if (value == null) return;
+      if (value.length > 20) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'drop_series_where supports at most 20 entries' });
+        return;
+      }
+      for (const cond of value) {
+        const keys = Object.keys(cond);
+        if (keys.length !== 2 || !keys.includes('label') || !keys.includes('value')) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "drop_series_where entries must have exactly 'label' and 'value' keys",
+          });
+          return;
+        }
+        if (!PROM_LABEL_NAME_RE.test(cond.label)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid label name '${cond.label}'` });
+          return;
+        }
+        if (cond.value.length > 200) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'drop_series_where value too long (max 200 chars)' });
+          return;
+        }
+      }
+    }),
+  drop_labels: z
+    .array(z.string())
+    .nullish()
+    .superRefine((value, ctx) => {
+      if (value == null) return;
+      if (value.length > 20) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'drop_labels supports at most 20 entries' });
+        return;
+      }
+      for (const name of value) {
+        if (name === '__name__') {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: '__name__ cannot be dropped' });
+          return;
+        }
+        if (!PROM_LABEL_NAME_RE.test(name)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid label name '${name}'` });
+          return;
+        }
+      }
+    }),
 });
 
 export type PrometheusMetricsRequest = z.infer<typeof prometheusMetricsRequestSchema>;

@@ -113,6 +113,29 @@ describe('filterLinkUpEthernetInterfaces (via findActiveInterfaces)', () => {
     expect(result.map((m) => m['Id'])).toEqual(['NIC.1', 'NIC.3']);
   });
 
+  it('follows stub member links before filtering on LinkStatus', async () => {
+    const h = buildBootHarness('dell', 'idrac9', 'r740');
+    h.queue({ EthernetInterfaces: { '@odata.id': '/redfish/v1/Systems/1/EthernetInterfaces' } });
+    h.queue({
+      Members: [
+        { '@odata.id': '/redfish/v1/Systems/1/EthernetInterfaces/NIC.1' },
+        { '@odata.id': '/redfish/v1/Systems/1/EthernetInterfaces/NIC.2' },
+      ],
+    });
+    h.queue({ Id: 'NIC.1', LinkStatus: 'LinkUp', MACAddress: 'aa:bb:cc:dd:ee:01' });
+    h.queue({ Id: 'NIC.2', LinkStatus: 'LinkDown', MACAddress: 'aa:bb:cc:dd:ee:02' });
+
+    const result = await h.handler.findActiveInterfaces();
+
+    expect(result.map((m) => m['Id'])).toEqual(['NIC.1']);
+    expect(h.calls.map((call) => call.endpoint)).toEqual([
+      h.device.systemEndpoint,
+      '/redfish/v1/Systems/1/EthernetInterfaces?$expand=*($levels=1)',
+      '/redfish/v1/Systems/1/EthernetInterfaces/NIC.1',
+      '/redfish/v1/Systems/1/EthernetInterfaces/NIC.2',
+    ]);
+  });
+
   it('filters out members with missing LinkStatus', async () => {
     const h = buildBootHarness('dell', 'idrac9', 'r740');
     h.queue({ EthernetInterfaces: { '@odata.id': '/redfish/v1/Systems/1/EthernetInterfaces' } });

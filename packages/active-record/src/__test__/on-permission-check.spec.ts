@@ -1,8 +1,8 @@
 import { ForbiddenException } from '@nestjs/common';
-import { PermissionContextRequiredError } from '../active-record.types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ActiveRecordRegistry } from '../active-record.registry';
+import { PermissionContextRequiredError } from '../active-record.types';
 import { createActiveRecord } from '../create-active-record';
 
 const TenantSchema = z.object({

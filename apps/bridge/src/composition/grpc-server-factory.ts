@@ -1,52 +1,47 @@
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import type { DynamicModule, ForwardReference, Type } from '@nestjs/common';
-import type { ConnectionRegistry } from '../agent/connection-registry/connection-registry.service.js';
-import type { SessionHandle } from '../agent/connection-registry/connection-registry.types.js';
+import { isRecord } from '@repo/utils';
 import type { DispatchModuleDeps, DispatchModuleOptions } from '../agent/dispatch/dispatch.module.js';
-import type {
-  AgentVersionGate,
-  CancelWorkEncoder,
-  ConnectionRegistry as DispatcherConnectionRegistry,
-  ResultPublisher as DispatcherResultPublisher,
-  DispatchLogger,
-} from '../agent/dispatch/dispatcher.service.js';
 
-import { resolveOtlpTracesTarget } from '@repo/telemetry';
-import type {
-  AgentServicerDeps,
-  AgentServicerLogger,
-  AgentServicerLoggerContext,
-  AgentTokenServicePort,
-  AgentUpgradeServicePort,
-  AuthContextPort,
-  BridgeRegistryReaderPort,
-  ConnectionRegistryPort,
-  PeerAnchorPort,
-  RedisCachePort,
-  ResultPublisherPort,
-  ResultsAdapterPort,
-  TraceRelayPort,
-} from '../agent/gateway/agent.servicer.types.js';
 import {
+  buildCancelWorkEncoder,
+  buildEndpoints,
+  getGrpcConfig,
+  type AgentServicerDeps,
+  type AgentServicerLogger,
+  type AgentServicerLoggerContext,
+  type AgentTokenServicePort,
+  type AgentUpgradeServicePort,
+  type AgentVersionGate,
   type AuthContextBinder,
+  type AuthContextPort,
   type AuthInterceptorLogger,
+  type BridgeEndpoint,
+  type BridgeRegistryReaderPort,
+  type BridgeSnapshot,
+  type ConnectionRegistry,
+  type ConnectionRegistryPort,
+  type DispatcherConnectionRegistry,
+  type DispatcherResultPublisher,
+  type DispatchLogger,
+  type HostsEntry,
+  type PeerAnchorPort,
+  type RedisCachePort,
+  type ResultPublisherPort,
+  type ResultsAdapterPort,
+  type SessionHandle,
   type TokenVerifierPort,
-} from '../agent/gateway/auth.interceptor.js';
+  type TraceRelayPort,
+} from '@repo/agent-channel-server';
+import { resolveOtlpTracesTarget } from '@repo/telemetry';
 import {
   GatewayModule,
   type AuthInterceptorDeps,
   type GatewayInjectToken,
   type GatewayModuleOptions,
 } from '../agent/gateway/gateway.module.js';
-import { getGrpcConfig } from '../agent/gateway/grpc.config.js';
-import { buildEndpoints } from '../agent/topology-broadcaster/topology-broadcaster.service.js';
-import type {
-  BridgeEndpoint,
-  BridgeSnapshot,
-  HostsEntry,
-} from '../agent/topology-broadcaster/topology-broadcaster.types.js';
+import { hostsEntriesForPeer } from '../agent/topology-broadcaster/topology-broadcaster.service.js';
 import { getUpgradeTrigger } from '../agent/upgrade/agent-upgrade-trigger.js';
 import {
   AgentUpgradeService,
@@ -62,10 +57,14 @@ import {
 import { renderAgentYaml } from '../agent/upgrade/agent-yaml-renderer.js';
 import type { AuthSubject } from '../auth/agent-token.service.js';
 import { getBridgeVersion } from '../bridge-status/bridge.config.js';
+import { buildLiveSessionRecorder } from '../bridge-status/live-contact.recorder.js';
 import { buildAgentBundleConfig } from '../brokkr-live/agent-unit-render-startup.service.js';
+import type { RedisService } from '../common/redis/redis.service.js';
+import { sha256OfFile } from '../common/sha256.js';
 import { getLeaderConfig } from '../leader-election/leader-election.config.js';
 import { logDebug, logError, logInfo, logWarning, type LogContext } from '../logger/logger.service.js';
 import { traceRelayEnabled } from '../telemetry/trace-relay-gate.js';
+import { AGENT_PROTO_INCLUDE_DIRS, AGENT_PROTO_PATH } from './agent-proto-path.js';
 
 export const BRIDGE_REGISTRY_READER = Symbol('BRIDGE_REGISTRY_READER');
 
@@ -150,26 +149,6 @@ function buildNotWiredAuthContextBinder(): AuthContextBinder {
   };
 }
 
-function buildCancelWorkEncoder(): CancelWorkEncoder {
-  const TEXT_ENCODER = new TextEncoder();
-  return {
-    encode(workId: string, reason: string): Uint8Array {
-      const w = TEXT_ENCODER.encode(workId);
-      const r = TEXT_ENCODER.encode(reason);
-      const out = new Uint8Array(2 + w.length + 2 + r.length);
-      let off = 0;
-      out[off++] = (1 << 3) | 2;
-      out[off++] = w.length;
-      out.set(w, off);
-      off += w.length;
-      out[off++] = (2 << 3) | 2;
-      out[off++] = r.length;
-      out.set(r, off);
-      return out;
-    },
-  };
-}
-
 function buildAgentVersionGate(): AgentVersionGate {
   return {
     expectedVersion: () => getBridgeVersion(),
@@ -249,6 +228,19 @@ export interface AgentServicerCollaborators {
   results: ResultsAdapterPort;
   upgradeService: AgentUpgradeServicePort;
   autoCollection: AutoCollectionPort;
+  liveMarkers: LiveMarkerStore;
+}
+
+export type LiveMarkerStore = Pick<RedisService, 'exists' | 'set'>;
+
+function isLiveMarkerStore(cache: unknown): cache is LiveMarkerStore {
+  return isRecord(cache) && typeof cache.exists === 'function' && typeof cache.set === 'function';
+}
+
+// the redis cache token resolves to the RedisService that also holds the boot markers
+export function liveMarkerStore(cache: unknown): LiveMarkerStore {
+  if (isLiveMarkerStore(cache)) return cache;
+  throw new Error('the redis cache does not expose exists and set for the live markers');
 }
 
 export function buildAgentServicerDepsFromInjected(collaborators: AgentServicerCollaborators): AgentServicerDeps {
@@ -261,8 +253,10 @@ export function buildAgentServicerDepsFromInjected(collaborators: AgentServicerC
     bridgeRegistryReader: collaborators.bridgeRegistryReader,
     peerAnchorResolver: collaborators.peerAnchorResolver,
     buildEndpoints,
+    hostsEntriesForPeer,
     maybeEnqueueCollectionOnRegister: (deviceId) =>
       collaborators.autoCollection.maybeEnqueueCollectionOnRegister(deviceId),
+    recordLiveSession: buildLiveSessionRecorder(collaborators.liveMarkers),
     results: collaborators.results,
     agentVersionConfig: { expectedAgentVersion: getBridgeVersion() },
     grpcConfig: getGrpcConfig(),
@@ -293,8 +287,7 @@ export interface AgentUpgradeServiceCollaborators {
 
 async function sha256OfFileOrEmpty(path: string): Promise<string> {
   try {
-    const bytes = await readFile(path);
-    return createHash('sha256').update(bytes).digest('hex');
+    return await sha256OfFile(path);
   } catch (error) {
     if (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT') {
       return '';
@@ -366,6 +359,8 @@ export interface GatewayModuleDeps {
 export function buildGatewayModuleOptions(deps: GatewayModuleDeps): GatewayModuleOptions {
   return {
     imports: deps.imports,
+    // Explicit proto location: the package's __dirname-relative default does not survive pnpm-deploy image layouts.
+    transportFactoryOptions: { protoPath: AGENT_PROTO_PATH, includeDirs: AGENT_PROTO_INCLUDE_DIRS },
     agentServicerDeps: (
       registry: unknown,
       publisher: unknown,
@@ -389,6 +384,7 @@ export function buildGatewayModuleOptions(deps: GatewayModuleDeps): GatewayModul
         upgradeService: upgradeService as AgentUpgradeServicePort,
         autoCollection: autoCollection as AutoCollectionPort,
         peerAnchorResolver: peerAnchorResolver as PeerAnchorPort,
+        liveMarkers: liveMarkerStore(redisCache),
       }),
     agentServicerDepsInject: [
       deps.connectionRegistryToken,

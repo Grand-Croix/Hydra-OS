@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { getTelemetryMeter } from '@repo/telemetry';
+import { projectDhcpStandbyHealth } from '../bridge-status/dhcp-standby-health.projection';
 import { getErrorMessage } from '../common/error-utils';
+import { getDhcpStandbyHealth } from '../composition/dhcp-standby-health-holder';
 import { getActiveBridgePlugins } from '../plugin-host/active-plugins-holder';
 import { emitBridgePluginEvent } from '../plugin-host/bridge-plugin-event-holder';
 
@@ -282,6 +284,7 @@ export class LeaderElectionService {
     const interfaces = await this.safeEnumerate();
     throwIfAborted(signal);
     const versions = this.versionInfo();
+    const standby = getDhcpStandbyHealth();
     const mapping: Record<string, string> = {
       instance_id: this.config.instanceId,
       is_leader: this.isLeaderFlag ? 'True' : 'False',
@@ -290,6 +293,8 @@ export class LeaderElectionService {
       registered_at: floatString(Date.now() / 1000),
       interfaces_json: JSON.stringify(interfaces),
       active_plugins_json: JSON.stringify(getActiveBridgePlugins()),
+      // the same object /api/status exposes; 'null' while DHCP is not running, absent on a bridge that predates it
+      dhcp_standby_health: JSON.stringify(standby === null ? null : projectDhcpStandbyHealth(standby)),
     };
     await this.cache.hset(key, mapping, { ttlSeconds: this.config.registryTtlSeconds });
     throwIfAborted(signal);

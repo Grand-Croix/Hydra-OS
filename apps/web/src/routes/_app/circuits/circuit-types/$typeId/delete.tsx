@@ -33,12 +33,12 @@ function DeleteCircuitTypeRoute() {
 
   const { data: circuitsData, isPending: isCircuitsLoading } = tsr.listCircuits.useQuery({
     queryKey: ['circuits', { circuitTypeId: typeId }],
-    queryData: { query: { circuitTypeId: typeId } },
+    queryData: { query: { circuitTypeId: typeId, pageSize: 5 } },
   });
 
   const circuitType = data?.status === 200 ? data.body : null;
-  const circuitsUsingType = circuitsData?.status === 200 ? circuitsData.body : [];
-  const usageCount = circuitsUsingType.length;
+  const circuitsUsingType = circuitsData?.status === 200 ? circuitsData.body.data : [];
+  const usageCount = circuitsData?.status === 200 ? circuitsData.body.meta.totalItems : 0;
   const isBlocked = usageCount > 0;
 
   useDocumentTitle(circuitType ? `Delete ${circuitType.name}` : 'Delete Circuit Type');
@@ -107,7 +107,7 @@ function DeleteCircuitTypeRoute() {
             <AlertDescription>
               <p className="mb-2">Reassign or delete the following before removing this type:</p>
               <ul className="list-disc space-y-1 pl-5">
-                {circuitsUsingType.slice(0, 5).map((c) => (
+                {circuitsUsingType.map((c) => (
                   <li key={c.id}>
                     <Link
                       to="/circuits/circuits/$circuitId"

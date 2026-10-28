@@ -24,6 +24,20 @@ end
 return 'OK'
 `;
 
+// KEYS = candidate keys, ARGV[1] = expected value; DEL only keys whose string value equals ARGV[1]
+const DELETE_IF_VALUE_LUA = `
+local deleted = 0
+for i = 1, #KEYS do
+  local current = redis.pcall('GET', KEYS[i])
+  if type(current) == 'string' and current == ARGV[1] then
+    deleted = deleted + redis.call('DEL', KEYS[i])
+  end
+end
+return deleted
+`;
+
+const deletedCountSchema = z.number().int().nonnegative();
+
 export const TTL_STABLE_SECONDS = 7 * 24 * 60 * 60;
 
 export const TTL_SAGA_EPHEMERAL_SECONDS = 60 * 60;
@@ -322,6 +336,28 @@ export class ConfigAtomWriter {
       throw new Error(`Failed to delete ${prefixedKeys.length} atom(s): ${getErrorMessage(error)}`, { cause: error });
     }
     this.logger.log(`Deleted ${prefixedKeys.length} atom(s) (first=${prefixedKeys[0]})`);
+  }
+
+  /** One EVAL, atomic across the keys: a key re-owned by another value (a pointer a new device claimed) is left alone. */
+  async deleteKeysIfValue(zoneId: string, unprefixedKeys: string[], expectedValue: string): Promise<number> {
+    if (unprefixedKeys.length === 0) return 0;
+    const prefixedKeys = unprefixedKeys.map((k) => this.prefix(zoneId, k));
+    let result: unknown;
+    try {
+      result = await this.redis.eval(DELETE_IF_VALUE_LUA, prefixedKeys.length, ...prefixedKeys, expectedValue);
+    } catch (error) {
+      throw new Error(`Failed to compare-and-delete ${prefixedKeys.length} atom(s): ${getErrorMessage(error)}`, {
+        cause: error,
+      });
+    }
+    const deleted = deletedCountSchema.safeParse(result);
+    if (!deleted.success) {
+      throw new Error(`Unexpected compare-and-delete reply (first=${prefixedKeys[0]}): ${deleted.error.message}`);
+    }
+    this.logger.log(
+      `Compare-and-deleted ${deleted.data} of ${prefixedKeys.length} atom(s) (first=${prefixedKeys[0]}, value=${expectedValue})`,
+    );
+    return deleted.data;
   }
 
   /** Plain SET would be racy — a later-landing writer can carry an EARLIER `written_at`, rolling the atom back in time; STALE propagates so losing writers skip derived side-effects. */

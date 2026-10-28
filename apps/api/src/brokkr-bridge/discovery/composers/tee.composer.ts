@@ -1,6 +1,7 @@
 import { HttpService } from '@nestjs/axios';
 import { Injectable } from '@nestjs/common';
 import { TeeCapability } from '@repo/database';
+import { isSandbox } from '@repo/utils';
 import { firstValueFrom } from 'rxjs';
 import { getErrorMessage } from 'src/common/error-utils';
 import {
@@ -152,6 +153,10 @@ export class TeeComposer implements Composer {
   }
 
   private async refreshAttestation(ctx: CollectorContext): Promise<void> {
+    if (isSandbox(process.env)) {
+      ctx.logger.log('tee: sandbox, NVIDIA attestation not fetched');
+      return;
+    }
     if (Date.now() - this.attestationFetchedAt < NVIDIA_ATTESTATION_TTL_MS) return;
     try {
       const res = await firstValueFrom(this.httpService.get(NVIDIA_ATTESTATION_URL, { timeout: 15000 }));

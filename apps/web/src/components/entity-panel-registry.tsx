@@ -1,0 +1,74 @@
+import { peerGroupPanel } from '~/routes/_app/bgp/peer-groups/-panel';
+import { prefixListPanel } from '~/routes/_app/bgp/prefix-lists/-panel';
+import { bgpSessionPanel } from '~/routes/_app/bgp/sessions/-panel';
+import { circuitTypePanel } from '~/routes/_app/circuits/circuit-types/-panel';
+import { circuitPanel } from '~/routes/_app/circuits/circuits/-panel';
+import { providerNetworkPanel } from '~/routes/_app/circuits/provider-networks/-panel';
+import { providerPanel } from '~/routes/_app/circuits/providers/-panel';
+import { colocationPanel } from '~/routes/_app/dcim/facilities/$facilityId/colocations/-panel';
+import { facilityPanel } from '~/routes/_app/dcim/facilities/-panel';
+import { rackRolePanel } from '~/routes/_app/dcim/rack-roles/-panel';
+import { rackPanel } from '~/routes/_app/dcim/racks/-panel';
+import { regionPanel } from '~/routes/_app/dcim/regions/-panel';
+import { asnPanel } from '~/routes/_app/ipam/asns/-panel';
+import { ipRangePanel } from '~/routes/_app/ipam/ip-ranges/-panel';
+import { prefixPanel } from '~/routes/_app/ipam/prefixes/-panel';
+import { ipamRolePanel } from '~/routes/_app/ipam/roles/-panel';
+import { manufacturerPanel } from '~/routes/_app/manufacturers/-panel';
+import { tagPanel } from '~/routes/_app/tags/-panel';
+import { cablePanel } from './cables/cable-panel';
+import { cduPanel, patchPanelPanel, pduPanel, rackBrushPanel, routerPanel, switchPanel } from './devices/device-panel';
+import { interfacePanel } from './interfaces/interface-panel';
+import {
+  consolePortPanel,
+  consoleServerPortPanel,
+  frontPortPanel,
+  powerOutletPanel,
+  powerPortPanel,
+  rearPortPanel,
+} from './ports/port-panel';
+import { vlanGroupPanel } from './vlan-groups/vlan-group-panel';
+import { vlanPanel } from './vlans/vlan-panel';
+import { vrfPanel } from './vrfs/vrf-panel';
+
+import type { PanelContent } from '@repo/ui/components/entity-panel';
+import type { EntityKind } from './entity-chip';
+
+/** One entry per list page that opens `EntityPanel`; each page ticket adds its own `-panel.tsx` here. */
+export const panelRegistry: Partial<Record<EntityKind, PanelContent>> = {
+  asn: asnPanel,
+  bgpSession: bgpSessionPanel,
+  cable: cablePanel,
+  cdu: cduPanel,
+  circuit: circuitPanel,
+  circuitType: circuitTypePanel,
+  colocation: colocationPanel,
+  consolePort: consolePortPanel,
+  consoleServerPort: consoleServerPortPanel,
+  facility: facilityPanel,
+  frontPort: frontPortPanel,
+  interface: interfacePanel,
+  ipRange: ipRangePanel,
+  ipamRole: ipamRolePanel,
+  manufacturer: manufacturerPanel,
+  patchPanel: patchPanelPanel,
+  pdu: pduPanel,
+  peerGroup: peerGroupPanel,
+  powerOutlet: powerOutletPanel,
+  powerPort: powerPortPanel,
+  prefix: prefixPanel,
+  prefixList: prefixListPanel,
+  provider: providerPanel,
+  providerNetwork: providerNetworkPanel,
+  rack: rackPanel,
+  rackBrush: rackBrushPanel,
+  rackRole: rackRolePanel,
+  rearPort: rearPortPanel,
+  region: regionPanel,
+  router: routerPanel,
+  switch: switchPanel,
+  tag: tagPanel,
+  vlan: vlanPanel,
+  vlanGroup: vlanGroupPanel,
+  vrf: vrfPanel,
+};

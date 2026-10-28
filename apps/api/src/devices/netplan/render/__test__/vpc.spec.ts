@@ -15,6 +15,7 @@ interface IfaceFixture {
   type?: InterfaceType;
   enabled?: boolean;
   markConnected?: boolean;
+  untagged?: boolean;
   mac?: string | null;
   northSouth?: boolean;
   inBand?: boolean;
@@ -76,8 +77,8 @@ function buildContext(fix: {
       macAddress: iface.mac === undefined ? `AA:BB:CC:00:00:0${idx}` : iface.mac,
       enabled: iface.enabled ?? true,
       markConnected: iface.markConnected ?? false,
+      untagged: iface.untagged ?? false,
       mtu: null,
-      untaggedVlan: null,
       lag: null,
       parent: null,
       ipAddresses: (iface.ips ?? []).map((address, i) => ({
@@ -236,7 +237,7 @@ describe('vpc-native generator', () => {
 
   it('keeps a duplicate-mac vlan parent so every vlan link resolves', () => {
     const yaml = render({
-      role: DeviceRole.Hypervisor,
+      role: DeviceRole.Bridge,
       interfaces: [
         { name: 'eno1', mac: 'aa:bb:cc:dd:ee:ff', ips: ['10.0.0.5/24'] },
         { name: 'eno2', mac: 'AA:BB:CC:DD:EE:FF', ips: ['10.0.100.5/24'] },
@@ -356,8 +357,8 @@ describe('vpc-native generator', () => {
 
   it('falls back to 1.0.0.1 for VLAN nameservers, not 8.8.8.8', () => {
     const yaml = render({
-      // Hypervisor tags VLANs by role, unlike marketplace-hosts.
-      role: DeviceRole.Hypervisor,
+      // Bridge tags VLANs by role, unlike marketplace-hosts.
+      role: DeviceRole.Bridge,
       interfaces: [{ name: 'eno1', ips: ['10.0.100.5/24'] }],
       prefixes: [{ id: 'p1', cidr: '10.0.100.0/24', gatewayIp: '10.0.100.1', vlanVid: 100, roleSlug: 'primary' }],
     });
@@ -365,5 +366,16 @@ describe('vpc-native generator', () => {
     expect(yaml).toContain(`${O}  vlans:`);
     expect(yaml).toContain(`${O}    eno1.100:`);
     expect(yaml).toMatch(/ {8}vlans:[\s\S]*\n {16}- 1\.1\.1\.1\n {16}- 1\.0\.0\.1/);
+  });
+
+  it('puts the IP on an untagged interface itself, even for a role that tags VLANs', () => {
+    const yaml = render({
+      role: DeviceRole.Bridge,
+      interfaces: [{ name: 'eno1', untagged: true, ips: ['10.0.100.5/24'] }],
+      prefixes: [{ id: 'p1', cidr: '10.0.100.0/24', gatewayIp: '10.0.100.1', vlanVid: 100, roleSlug: 'primary' }],
+    });
+
+    expect(yaml).not.toContain('vlans:');
+    expect(yaml).toContain('10.0.100.5/24');
   });
 });

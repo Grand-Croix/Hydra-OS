@@ -1,4 +1,10 @@
 import type { BmcCredentials } from '../../common/bmc.types';
+import {
+  ADDRESS_FAMILY_IPMI,
+  extractAddress,
+  getCachedDeviceData,
+  type ActiveDevicesCache,
+} from './active-devices.service';
 
 export interface BmcCredentialsLookup {
   get(deviceId: string): Promise<BmcCredentials | null>;
@@ -6,25 +12,48 @@ export interface BmcCredentialsLookup {
   getIp?(deviceId: string): Promise<string | null>;
 }
 
-export class DeviceCredentialResolver {
-  private readonly cache = new Map<string, BmcCredentials>();
-  private lock: Promise<void> = Promise.resolve();
+// invalidate() only fires on a 401, but a BMC that hangs/times out on bad creds never 401s — so
+// without a TTL a rotated secret is served stale until a restart. Bounds staleness. (hydra-zlt.7)
+export const DEFAULT_CRED_TTL_MS = 5 * 60 * 1000;
 
-  constructor(private readonly lookup: BmcCredentialsLookup) {}
+export class DeviceCredentialResolver {
+  private readonly cache = new Map<string, { creds: BmcCredentials; expiresAt: number }>();
+  private lock: Promise<void> = Promise.resolve();
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(
+    private readonly lookup: BmcCredentialsLookup,
+    private readonly deviceDataCache: ActiveDevicesCache | null = null,
+    options: { ttlMs?: number; now?: () => number } = {},
+  ) {
+    this.ttlMs = options.ttlMs ?? DEFAULT_CRED_TTL_MS;
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  private getFresh(deviceId: string): BmcCredentials | undefined {
+    const entry = this.cache.get(deviceId);
+    if (entry === undefined) return undefined;
+    if (entry.expiresAt <= this.now()) {
+      this.cache.delete(deviceId);
+      return undefined;
+    }
+    return entry.creds;
+  }
 
   async resolve(deviceId: string): Promise<BmcCredentials | null> {
-    const cached = this.cache.get(deviceId);
+    const cached = this.getFresh(deviceId);
     if (cached !== undefined) {
       return cached;
     }
     return this.withLock(async () => {
-      const reCached = this.cache.get(deviceId);
+      const reCached = this.getFresh(deviceId);
       if (reCached !== undefined) {
         return reCached;
       }
       const creds = await this.lookup.get(deviceId);
       if (creds !== null) {
-        this.cache.set(deviceId, creds);
+        this.cache.set(deviceId, { creds, expiresAt: this.now() + this.ttlMs });
       }
       return creds;
     });
@@ -37,12 +66,21 @@ export class DeviceCredentialResolver {
         return ip;
       }
     }
-    const cached = this.cache.get(deviceId);
+    const cached = this.getFresh(deviceId);
     if (cached !== undefined) {
       return cached.bmcIp;
     }
     const creds = await this.resolve(deviceId);
     return creds === null ? null : creds.bmcIp;
+  }
+
+  // ipmi routes through resolveIp (the credential chain / BMC address, the prior default); private
+  // and public read the cached device blob instead — they are not credential-adjacent.
+  async resolveAddress(deviceId: string, family: string): Promise<string | null> {
+    if (family === ADDRESS_FAMILY_IPMI) return this.resolveIp(deviceId);
+    if (this.deviceDataCache === null) return null;
+    const data = await getCachedDeviceData(this.deviceDataCache, deviceId);
+    return extractAddress(data, family);
   }
 
   /** Call only when the BMC was reachable and rejected auth, never on network failures. */

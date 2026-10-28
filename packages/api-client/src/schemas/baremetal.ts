@@ -3,23 +3,26 @@ import { z } from 'zod';
 import { BooleanQueryParamSchema, IpxeBootUrlSchema } from './common';
 import { SelectableContractTypeSchema } from './contract-type';
 import { availableLayersFields } from './customizations';
+import { DevicePrimaryIpsSchema } from './device-primary-ips';
 import { InterfaceSchema } from './interface';
 import { IpxeBuildTargetSchema } from './ipam';
 import { PaginationQuerySchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
 import { customizationsField, provisionCommonFields, teeField } from './provision';
+import { LiveOsSlugSchema } from './zone-live-os';
 
 const BillingFrequencySchema = zodEnumFromPrisma(BillingFrequency).describe('Billing cadence for the reservation');
 
-const DeviceRoleValues = [
-  'Hypervisor',
-  'Baremetal',
-  'Cluster',
+export const DeviceRoleValues = [
+  'Server',
   'Bridge',
-  'VM',
-  'Decommissioned',
-  'DiscoveredHost',
-  'OffMarketplaceHost',
+  'Switch',
+  'Router',
+  'PDU',
+  'CDU',
+  'RackBrush',
+  'PatchPanel',
+  'NetworkSwitch',
 ] as const;
 
 const DeviceRoleSchema = z.preprocess((val) => {
@@ -242,6 +245,7 @@ export const ServerSchema = z.object({
   dcim: dcimInfoSchema.describe('DCIM metadata'),
   listing: listingSchema.describe('Marketplace listing and pricing information'),
   networking: networkingSchema.describe('Network configuration and addresses'),
+  ...DevicePrimaryIpsSchema.shape,
   interfaces: z.array(InterfaceSchema).describe('Network interfaces attached to the server'),
   specs: specsSchema.describe('Hardware specifications'),
   tenant: tenantSchema.describe('Tenant organization that owns the device'),
@@ -260,6 +264,7 @@ export const ServerSchema = z.object({
   ipxeBuildTarget: IpxeBuildTargetSchema.nullable()
     .optional()
     .describe('Per-device PXE boot firmware override. Null means inherit from prefix or system default.'),
+  liveOs: LiveOsSlugSchema.nullable().optional().describe("The server's own live OS. Null means the zone default."),
   isTeeCapable: z.boolean().default(false).describe('Whether the device supports Trusted Execution Environment'),
   isHealthy: z
     .boolean()
@@ -267,6 +272,8 @@ export const ServerSchema = z.object({
     .describe(
       'Result of the latest GPU burn-in test: true when it passed, false when it failed or did not complete, null when no test has run. Bridge health lives on the health routes.',
     ),
+  createdAt: z.string().describe('When the device record was created (ISO-8601)'),
+  updatedAt: z.string().describe('When the device record was last updated (ISO-8601)'),
   deletedAt: z
     .string()
     .nullable()
@@ -370,6 +377,9 @@ export const UpdateServerInfoRequestSchema = z.object({
       'Per-device PXE boot firmware override. Null clears the override (inherits from prefix). ' +
         'Omit to leave unchanged.',
     ),
+  liveOs: LiveOsSlugSchema.nullable()
+    .optional()
+    .describe('Per-server live OS. Null clears it so the zone default applies; omit to leave unchanged.'),
 });
 
 export type UpdateServerInfoRequest = z.infer<typeof UpdateServerInfoRequestSchema>;
@@ -485,7 +495,6 @@ export const ReservationBaremetalInviteSchema = z.object({
   price: z.number().nullable().describe('Total price per billing period'),
   billingFrequency: z.string().describe('Billing cadence for the reservation'),
   reservationType: z.enum(['Pending', 'Active', 'Past']).describe('Current lifecycle stage of the reservation'),
-  deviceMetadataId: z.number().optional().describe('Internal device metadata record ID'),
   orgId: z.string().optional().describe('Organization ID of the supplier'),
 });
 

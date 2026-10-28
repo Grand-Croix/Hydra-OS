@@ -38,6 +38,7 @@ export class InterfaceController {
         speed: body.speed,
         mgmtOnly: body.mgmtOnly,
         markConnected: body.markConnected,
+        untagged: body.untagged,
         mode: body.mode,
         description: body.description,
         linkType: body.linkType,
@@ -51,7 +52,6 @@ export class InterfaceController {
         lldpNeighborMgmtIp: body.lldpNeighborMgmtIp,
         lagId: body.lagId,
         parentId: body.parentId,
-        untaggedVlanId: body.untaggedVlanId,
       }),
     }));
   }

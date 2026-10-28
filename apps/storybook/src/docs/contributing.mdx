@@ -15,6 +15,9 @@ How stories in this Storybook are written, and the rules that keep them portable
   preview `storySort` order: `Guides`, `Foundations`, `Actions`, `Forms` (with `Primitives`
   and `React Hook Form` subcategories), `Data Display`, `Charts`, `Feedback`, `Overlay`,
   `Navigation`, `Branding`, `Domain`, `Hooks`, `Utilities`.
+- **Sample pages live under `Overview/`.** `Listing Page` and `Inner Page` are full-page
+  templates with placeholder copy ("Title 1", "Card of this and that"); the recipe is in
+  Guides → Building Pages. Add a new page shape there, not inside a component story.
 - **Story order within a file.** `Default` first, then variants, then states (disabled,
   loading, error), then a composed real-world example last.
 - **`StoryForm` harness for RHF.** Components under `@repo/ui/form/*` take a `control` prop
@@ -31,6 +34,27 @@ How stories in this Storybook are written, and the rules that keep them portable
   `src/lib/fixtures.ts`. Domain-heavy fixtures (storage layouts, server prices,
   customization layers) stay inline in their own story file so each story remains
   self-contained.
+
+## MCP server for AI agents
+
+The dev server exposes the official Storybook MCP server at `http://localhost:6006/mcp`
+(`@storybook/addon-mcp`, registered in `.storybook/main.ts`). Point your agent at it:
+
+```bash
+claude mcp add --transport http storybook http://localhost:6006/mcp
+```
+
+Every MCP session starts with the teaching instructions: `.storybook/mcp-teaching.ts` prepends the
+Overview template ids and file paths plus the full Building Pages guide to the server's
+`initialize` reply, so an agent sees them before its first tool call.
+
+Its `docs-list` / `docs-show` tools read the components manifest
+(`/manifests/components.json`, debugger at `/manifests/components.html`). The manifest is
+built from the story files, so the **Overview** templates come first and their component
+JSDoc is the teaching text an agent sees before any primitive. A component must be imported
+into its story file from its own module to appear; a component declared inline in a
+`.stories.tsx` is reported as `No component import found` and gets no props or description.
+Keep sample pages as `overview/<page>.tsx` + `overview/<page>.stories.tsx` for that reason.
 
 ## Portability rule
 

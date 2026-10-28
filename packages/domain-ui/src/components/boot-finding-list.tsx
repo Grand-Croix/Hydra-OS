@@ -3,6 +3,7 @@ import { Badge } from '@repo/ui/components/badge';
 import { cn } from '@repo/ui/utils';
 import { BOOT_CODES, type BootSeverity, PREFIX_FINDING_CODES } from '@repo/utils';
 import { Link } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
 import { useDiagnosticsApi } from '../hooks/use-diagnostics-api';
 
 const SEVERITY_VARIANT: Record<BootSeverity, 'destructive' | 'warning' | 'info'> = {
@@ -28,11 +29,14 @@ export function BootFindingList({
   bootExpected,
   canOpenPrefix,
   emptyText,
+  linkFor,
 }: {
   findings: BootReadinessFinding[];
   bootExpected: boolean | null;
   canOpenPrefix: boolean;
   emptyText: string;
+  /** A page link for codes the prefix DHCP settings do not fix, rendered after the remedy. */
+  linkFor?: (finding: BootReadinessFinding) => ReactNode;
 }) {
   if (findings.length === 0) return <p className="text-muted-foreground text-sm">{emptyText}</p>;
   // null means the expectation is unknown, so the severity style stays
@@ -55,6 +59,7 @@ export function BootFindingList({
             <p className="text-muted-foreground text-sm">{finding.message}</p>
             <p className="text-sm">{spec.remedy}</p>
             {linkable && prefixId !== null && <PrefixLink prefixId={prefixId} />}
+            {linkFor?.(finding)}
           </li>
         );
       })}

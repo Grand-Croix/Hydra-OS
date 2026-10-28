@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { Combobox, type ComboboxProps } from '../combobox';
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
@@ -20,6 +21,7 @@ function FormCombobox<T extends FieldValues>({
   className,
   ...comboboxProps
 }: FormComboboxProps<T>) {
+  const id = useId();
   return (
     <Controller
       name={name}
@@ -28,15 +30,15 @@ function FormCombobox<T extends FieldValues>({
         <Field data-invalid={fieldState.invalid} className={className}>
           {labelRight ? (
             <div className="flex items-center">
-              <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+              <FieldLabel htmlFor={id}>{label}</FieldLabel>
               <div className="ml-auto">{labelRight}</div>
             </div>
           ) : (
-            <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
           )}
           <Combobox
             {...comboboxProps}
-            id={field.name}
+            id={id}
             value={field.value}
             setValue={(val) => {
               field.onChange(val);

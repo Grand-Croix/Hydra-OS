@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouter } from '@tanstack/react-router';
+import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import type { Server } from '@repo/api-client';
@@ -14,6 +15,7 @@ import {
   AlertDialogTitle,
 } from '@repo/ui/components/alert-dialog';
 import { Button } from '@repo/ui/components/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { tsr } from '~/lib/api';
 import { LIFECYCLE_JOBS_KEY } from '~/lib/query-keys';
 
@@ -60,29 +62,30 @@ export function DecommissionSection({ device }: { device: Server }) {
   };
 
   return (
-    <div className="my-8 max-w-3xl">
-      <div className="grid grid-cols-1 gap-x-8 gap-y-10 md:grid-cols-3">
-        <div>
-          <h2 className="text-base leading-7 font-semibold">Decommission Server</h2>
-          <p className="text-muted-foreground mt-1 text-sm leading-6">
-            This action is not reversible. All information related to this server will be deleted permanently.
-          </p>
-          {isButtonDisabled && (
-            <Alert className="mt-4 border-orange-400/20 bg-orange-400/10">
-              <AlertDescription className="text-orange-400">{getDisabledReason()}</AlertDescription>
-            </Alert>
-          )}
-        </div>
-        <div className="flex items-end">
-          <Button
-            variant="destructive"
-            onClick={() => !isButtonDisabled && setOpenDialog(true)}
-            disabled={isButtonDisabled}
-          >
-            Decommission Server
-          </Button>
-        </div>
-      </div>
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Trash2 className="h-5 w-5" />
+          Decommission Server
+        </CardTitle>
+        <CardDescription>
+          This action is not reversible. All information related to this server will be deleted permanently.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {isButtonDisabled && (
+          <Alert variant="warning">
+            <AlertDescription>{getDisabledReason()}</AlertDescription>
+          </Alert>
+        )}
+        <Button
+          variant="destructive"
+          onClick={() => !isButtonDisabled && setOpenDialog(true)}
+          disabled={isButtonDisabled}
+        >
+          Decommission Server
+        </Button>
+      </CardContent>
 
       <AlertDialog open={openDialog} onOpenChange={setOpenDialog}>
         <AlertDialogContent className="sm:max-w-[425px]">
@@ -103,6 +106,6 @@ export function DecommissionSection({ device }: { device: Server }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </Card>
   );
 }

@@ -103,7 +103,8 @@ export function buildStartupArgs(env: NodeJS.ProcessEnv = process.env): RunStart
         version: getBridgeVersion(),
         zoneId: (env.BROKKR_ZONE_ID ?? '').trim(),
       },
-      syncDiscoveryImages: (jobId: string) => runDiscoverySync(discoverySyncVersionCache, jobId),
+      syncDiscoveryImages: (jobId: string) =>
+        runDiscoverySync(discoverySyncVersionCache, jobId, { verifyOnDisk: true }),
     },
     zoneCryptoBootstrap: buildZoneCryptoBootstrapFactory({
       cacheFactory: getZoneCryptoBootstrapCache,

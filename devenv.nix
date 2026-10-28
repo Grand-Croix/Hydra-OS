@@ -2,6 +2,7 @@
   pkgs,
   lib,
   config,
+  inputs,
   ...
 }:
 
@@ -25,6 +26,8 @@ let
 
   # node + pnpm shared with devenv/flake.nix (the CI ciImage) so dev and CI can't drift.
   jsTools = import ./devenv/pkgs/js-tools.nix { inherit pkgs; };
+
+  telegrafPkg = import ./devenv/pkgs/telegraf.nix { inherit pkgs inputs; };
 
   # Nix qemu ships its EDK2 firmware blobs in the store, not under /usr/share —
   # these arch-explicit names match what host_os.detect_edk2_* already probes.
@@ -82,6 +85,11 @@ let
   # the hermetic local stack (native datastores + control center + seed). False under the dev/stg
   # profiles (remoteInfra.enable), where only hub-api + hub-web run against remote infra.
   localStack = !config.remoteInfra.enable;
+
+  # upstream's own supportsWantedBy (src/modules/tasks.nix): below 2.3.2 the CLI ignores the
+  # wantedBy fix for cachix/devenv#3184, so the shell-entry task guards stay on for it.
+  cliHonorsWantedBy =
+    config.devenv.cli.version == null || lib.versionAtLeast config.devenv.cli.version "2.3.2";
 in
 {
   # ./devenv/modules/overrides.nix declares the stackOverrides option; the control center writes a
@@ -112,9 +120,9 @@ in
   ++ lib.optionals (builtins.pathExists ./env.local.nix) [ ./env.local.nix ]
   ++ lib.optionals (builtins.pathExists ./stack.slot.nix) [ ./stack.slot.nix ];
 
-  # upstream tagged v2.2.2 with src/modules/latest-version still reading 2.2.1, so the built-in
+  # upstream tagged v2.4.0 with src/modules/latest-version still reading 2.3.1, so the built-in
   # update check nags for a release that does not exist. Track the tag the lock actually pins.
-  devenv.latestVersion = "2.2.2";
+  devenv.latestVersion = "2.4.0";
 
   overlays = [
     (import ./devenv/pkgs/python-overlay.nix)
@@ -191,7 +199,7 @@ in
     pkgs.dnsmasq # libvirt network helper
     pkgs.nginx # OS-layer cache (services.nginx); on PATH for `nginx -t`
     pkgs.thanos # receive placeholder (processes.thanos); CLI on PATH
-    pkgs.telegraf # per-bridge telemetry agent (spoke.nix mkTelegraf); remote_writes to thanos
+    telegrafPkg # per-bridge telemetry agent (spoke.nix mkTelegraf); remote_writes to thanos
     pkgs.bats # devenv/tests/**.bats runner (task test:devenv / task test:devenv:all)
     processCompose
   ]
@@ -287,11 +295,12 @@ in
   dotenv.enable = true;
 
   # datastores run natively (no docker). Each exposes its CLI (psql/redis-cli)
-  # into the shell. postgres matches the old postgres:16 image; the brokkr role is
-  # SUPERUSER so Hub's Prisma migrate (extensions) succeeds, mirroring POSTGRES_USER=brokkr.
+  # into the shell. Sim Postgres is 18; CI and deploy stay on 16. A 16 datadir
+  # will not open — `task local:reset` once, then `task up`. The brokkr role is
+  # SUPERUSER so Prisma migrate can create extensions.
   services.postgres = {
     enable = localStack;
-    package = pkgs.postgresql_16;
+    package = pkgs.postgresql_18;
     listen_addresses = lib.concatStringsSep "," P.bindHostList;
     port = config.ports.postgres;
     initialDatabases = [
@@ -867,12 +876,12 @@ in
     # that enterShell trigger; the hook + check task stay intact.
     "devenv:treefmt:run".before = lib.mkForce [ ];
 
-    # same class, different task. `devenv:git-hooks:run` is `prek run -a` — every hook over every
-    # file — wired `before` enterTest, which is itself `after` enterShell. devenv >=2.3 selects a
-    # root's dependents AND their prerequisites, so shell entry pulls the whole-repo run in through
-    # that pair; both edges have to go. Upstream fix: cachix/devenv#3207; drop these once released.
-    "devenv:enterTest".after = lib.mkForce [ ];
-    "devenv:git-hooks:run".before = lib.mkForce [ ];
+    # same class, different task. `devenv:git-hooks:run` is `prek run -a`, wired `before` enterTest,
+    # which is `after` enterShell; a 2.3.0/2.3.1 CLI pulls that pair's prerequisites into shell entry.
+    # Where the CLI honors wantedBy, upstream's fix is live and both edges must stay: `devenv test`
+    # reaches its shell setup only through enterTest.after.
+    "devenv:enterTest".after = lib.mkIf (!cliHonorsWantedBy) (lib.mkForce [ ]);
+    "devenv:git-hooks:run".before = lib.mkIf (!cliHonorsWantedBy) (lib.mkForce [ ]);
 
     # every tier, including the ones that need nix or mutate this checkout — `task test:devenv`
     # is the container-safe subset CI gates on.

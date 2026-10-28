@@ -26,6 +26,14 @@ export class CableController {
     }));
   }
 
+  @TsRestHandler(contract.getDcimCableTrace)
+  async trace() {
+    return tsRestHandler(contract.getDcimCableTrace, async ({ params }) => ({
+      status: 200,
+      body: await this.service.trace(params.portType, params.portId),
+    }));
+  }
+
   @TsRestHandler(contract.createDcimCable)
   async create() {
     return tsRestHandler(contract.createDcimCable, async ({ body }) => {
@@ -48,6 +56,14 @@ export class CableController {
     return tsRestHandler(contract.updateDcimCable, async ({ params, body }) => ({
       status: 200,
       body: await this.service.update(params.id, body),
+    }));
+  }
+
+  @TsRestHandler(contract.setDcimCableTermination)
+  async setTermination() {
+    return tsRestHandler(contract.setDcimCableTermination, async ({ params, body }) => ({
+      status: 200,
+      body: await this.service.setTermination(params.id, params.side, body),
     }));
   }
 

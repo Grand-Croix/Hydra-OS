@@ -1,5 +1,11 @@
-import type { PaginatedResult, PaginationConfig, PaginationQuery } from './paginate';
-import { buildPaginatedResponse, defaultSortTerms, parseFiltersString, resolvePageSize } from './paginate';
+import type { AdvancedFilterFieldType, PaginatedResult, PaginationConfig, PaginationQuery } from './paginate';
+import {
+  absentRelationWanted,
+  buildPaginatedResponse,
+  defaultSortTerms,
+  parseFiltersString,
+  resolvePageSize,
+} from './paginate';
 
 type SortPair = { fieldPath: string; direction: 'asc' | 'desc'; nullsLast: boolean };
 
@@ -14,7 +20,7 @@ function fieldAccessor(item: unknown, dotPath: string): unknown {
   return current;
 }
 
-function coerceValue(rawValue: string, fieldType: 'string' | 'number' | 'enum' | 'date'): unknown {
+function coerceValue(rawValue: string, fieldType: AdvancedFilterFieldType): unknown {
   if (fieldType === 'number') {
     const n = Number(rawValue);
     return isNaN(n) ? null : n;
@@ -30,8 +36,12 @@ function matchesOperator(
   fieldValue: unknown,
   operator: string,
   rawValue: string,
-  fieldType: 'string' | 'number' | 'enum' | 'date',
+  fieldType: AdvancedFilterFieldType,
 ): boolean {
+  if (fieldType === 'absent') {
+    const absent = absentRelationWanted(operator, rawValue);
+    return absent !== null && absent === (fieldValue === null || fieldValue === undefined);
+  }
   if (fieldValue === null || fieldValue === undefined) return false;
 
   const coerced = coerceValue(rawValue, fieldType);
@@ -131,10 +141,13 @@ export function paginateArray<T>(items: T[], query: PaginationQuery, config: Pag
   for (const [paramName, fieldPath] of Object.entries(config.filterFields ?? {})) {
     const value = query[paramName];
     if (value !== undefined && value !== null && value !== '') {
-      filtered = filtered.filter((item) => {
-        const fieldValue = fieldAccessor(item, fieldPath);
-        return fieldValue !== null && fieldValue !== undefined && String(fieldValue) === String(value);
-      });
+      const paths = Array.isArray(fieldPath) ? fieldPath : [fieldPath];
+      filtered = filtered.filter((item) =>
+        paths.some((path) => {
+          const fieldValue = fieldAccessor(item, path);
+          return fieldValue !== null && fieldValue !== undefined && String(fieldValue) === String(value);
+        }),
+      );
     }
   }
 

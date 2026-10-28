@@ -8,15 +8,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
 import { tsr } from '~/lib/api';
-
-const editAsnSchema = z.object({
-  asn: z.coerce.number().int().min(1, 'ASN is required').max(2147483647, 'ASN must be at most 2147483647'),
-  description: z.string(),
-});
-
-type EditAsnFormData = z.infer<typeof editAsnSchema>;
+import { asnFormSchema, type AsnFormData } from '../-asn-form-schema';
 
 export const Route = createFileRoute('/_app/ipam/asns/$asnId/edit')({
   staticData: { breadcrumb: 'Edit' },
@@ -39,8 +32,8 @@ function EditAsnPage() {
 
   const asn = data?.status === 200 ? data.body : null;
 
-  const { control, handleSubmit, reset } = useForm<EditAsnFormData>({
-    resolver: zodResolver(editAsnSchema),
+  const { control, handleSubmit, reset } = useForm<AsnFormData>({
+    resolver: zodResolver(asnFormSchema),
     defaultValues: { asn: 0, description: '' },
   });
 
@@ -56,7 +49,7 @@ function EditAsnPage() {
   if (isLoading) return <Skeleton className="h-64" />;
   if (!asn) return null;
 
-  const onSubmit = async (formData: EditAsnFormData) => {
+  const onSubmit = async (formData: AsnFormData) => {
     await updateMutation.mutateAsync({
       params: { id: asnId },
       body: {

@@ -231,3 +231,48 @@ describe('buildDhcpServerDeps — startup info log', () => {
     expect(logInfoSpy).toHaveBeenCalledWith(expect.stringContaining(ZONE_UUID));
   });
 });
+
+describe('buildDhcpServerDeps — client lease markers', () => {
+  const MAC = 'cc:cc:cc:cc:cc:cc';
+  const AT_MS = 1_700_000_000_000;
+
+  afterEach(() => {
+    holder.resetDhcpLeaseCacheForTests();
+    registryHolder.resetDhcpRegistryRedisForTests();
+    serverIdHolder.resetDhcpServerIdGetterForTests();
+    vi.restoreAllMocks();
+  });
+
+  it('writes the dhcp:client marker and indexes the leased address for live contact on a non-pxe lease', async () => {
+    const set = vi.spyOn(RedisClient.prototype, 'set').mockResolvedValue('OK');
+    capturedDeps.length = 0;
+    buildDhcpServerDeps(process.env).createService();
+
+    await capturedDeps.at(-1)?.recordClientLease?.(MAC, 'leased', 'AUTHORITATIVE', '10.0.0.44', AT_MS);
+
+    expect(set.mock.calls).toEqual([
+      [
+        `dhcp:client:${MAC}`,
+        JSON.stringify({ at: AT_MS, outcome: 'leased', mode: 'AUTHORITATIVE', ip: '10.0.0.44' }),
+        86_400,
+      ],
+      ['live:kernel-ip:10.0.0.44', JSON.stringify({ atMs: AT_MS, mac: MAC }), 86_400],
+    ]);
+  });
+
+  it('indexes no address for a pxe lease', async () => {
+    const set = vi.spyOn(RedisClient.prototype, 'set').mockResolvedValue('OK');
+    const hset = vi.spyOn(RedisClient.prototype, 'hset').mockResolvedValue(1);
+    capturedDeps.length = 0;
+    buildDhcpServerDeps(process.env).createService();
+
+    await capturedDeps.at(-1)?.recordPxeDecision?.(MAC, 'leased', 'AUTHORITATIVE', AT_MS);
+
+    expect(hset).toHaveBeenCalledWith(
+      `dhcp:pxe:${MAC}`,
+      { outcome: 'leased', at: String(AT_MS), mode: 'AUTHORITATIVE' },
+      604_800,
+    );
+    expect(set).not.toHaveBeenCalled();
+  });
+});

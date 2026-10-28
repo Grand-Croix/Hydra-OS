@@ -13,7 +13,7 @@ export class VlanGroupController {
   async list() {
     return tsRestHandler(contract.listVlanGroups, async ({ query }) => ({
       status: 200,
-      body: await this.service.list({ zoneId: query.zoneId }),
+      body: await this.service.list(query),
     }));
   }
 

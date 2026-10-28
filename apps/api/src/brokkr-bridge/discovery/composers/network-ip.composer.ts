@@ -6,7 +6,7 @@ import type {
   InterfaceUpsert,
   NatMappingUpsert,
 } from '../collectors/collector.types';
-import { isUsbIpmiNicName, osInterfaceName } from '../collectors/interface-name';
+import { isUsbIpmiNicName } from '../collectors/interface-name';
 import { ipASchema, ipInterfaceSchema } from '../collectors/ip_a/ip_a.schema';
 import { publicIpSchema } from '../collectors/public_ip/public_ip.schema';
 import { routeSchema } from '../collectors/route/route.schema';
@@ -38,8 +38,7 @@ export class NetworkIpComposer implements Composer {
     const interfaceUpserts: InterfaceUpsert[] = [];
     for (const iface of interfaces) {
       const ipAddresses = globalCidrs(iface);
-      const name = osInterfaceName(iface.ifname, iface.altnames);
-      if (ipAddresses.length) interfaceUpserts.push({ name, ipAddresses });
+      if (ipAddresses.length) interfaceUpserts.push({ name: iface.ifname, ipAddresses });
     }
 
     const natMappings = this.deriveNatMappings(interfaces, defaultIface4, publicIp);

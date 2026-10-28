@@ -96,10 +96,22 @@ describe('IpamRoleRepository', () => {
     await expect(repo.delete('ir-missing')).rejects.toThrow('IPAM role not found');
   });
 
+  it("counts only the caller's live prefixes and ranges", async () => {
+    mockPrisma.ipamPrefixVlanRole.findUnique.mockResolvedValue({ id: 'ir-1', _count: { prefixes: 2, ipRanges: 1 } });
+
+    await repo.findById('ir-1', 'org-1');
+
+    const owned = { organizationId: 'org-1', deletedAt: null };
+    expect(mockPrisma.ipamPrefixVlanRole.findUnique).toHaveBeenCalledWith({
+      where: { id: 'ir-1' },
+      include: { _count: { select: { prefixes: { where: owned }, ipRanges: { where: owned } } } },
+    });
+  });
+
   it('throws NotFoundException when finding by non-existent ID', async () => {
     mockPrisma.ipamPrefixVlanRole.findUnique.mockResolvedValue(null);
 
-    await expect(repo.findById('ir-missing')).rejects.toThrow(NotFoundException);
-    await expect(repo.findById('ir-missing')).rejects.toThrow('IPAM role not found');
+    await expect(repo.findById('ir-missing', 'org-1')).rejects.toThrow(NotFoundException);
+    await expect(repo.findById('ir-missing', 'org-1')).rejects.toThrow('IPAM role not found');
   });
 });

@@ -1,74 +1,36 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Skeleton } from '@repo/ui/components/skeleton';
-import { createFileRoute } from '@tanstack/react-router';
-import { tsr } from '~/lib/api';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { createFileRoute, getRouteApi } from '@tanstack/react-router';
+import { entityIcon } from '~/components/entity-chip';
+import { SummaryChip } from '~/components/summary-chips';
+
+const parentRoute = getRouteApi('/_app/bgp/peer-groups/$peerGroupId');
+
+const PeerGroupIcon = entityIcon('peerGroup');
 
 export const Route = createFileRoute('/_app/bgp/peer-groups/$peerGroupId/')({
   component: BgpPeerGroupOverview,
 });
 
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="border-border-dim flex justify-between border-b py-1.5 last:border-b-0">
-      <span className="text-muted-foreground text-sm">{label}</span>
-      <span className="text-sm font-medium">{value ?? <span className="text-muted-foreground">--</span>}</span>
-    </div>
-  );
-}
-
 function BgpPeerGroupOverview() {
-  const { peerGroupId } = Route.useParams();
-
-  const { data, isPending } = tsr.getBgpPeerGroup.useQuery({
-    queryKey: ['bgp-peer-group', peerGroupId],
-    queryData: { params: { id: peerGroupId } },
-  });
-
-  if (isPending) {
-    return (
-      <div className="grid gap-6 md:grid-cols-2">
-        {[1, 2].map((i) => (
-          <Card key={i}>
-            <CardContent className="space-y-3 pt-6">
-              {[1, 2, 3].map((j) => (
-                <Skeleton key={j} className="h-4 w-full" />
-              ))}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    );
-  }
-
-  if (!data || data.status !== 200) {
-    return null;
-  }
-
-  const peerGroup = data.body;
+  const group = parentRoute.useLoaderData();
 
   return (
-    <div className="grid gap-6 md:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>Details</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="Name" value={peerGroup.name} />
-          <InfoRow label="Description" value={peerGroup.description} />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Metadata</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <InfoRow label="ID" value={peerGroup.id} />
-          <InfoRow label="Organization ID" value={peerGroup.organizationId} />
-          <InfoRow label="Created" value={new Date(peerGroup.createdAt).toLocaleDateString()} />
-          <InfoRow label="Updated" value={new Date(peerGroup.updatedAt).toLocaleDateString()} />
-        </CardContent>
-      </Card>
-    </div>
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <PeerGroupIcon className="h-5 w-5" />
+          Peer group
+        </CardTitle>
+        <CardDescription>Policy template shared by the sessions in the group.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <SummaryRow label="Name">{group.name}</SummaryRow>
+        <SummaryRow label="Description">{group.description}</SummaryRow>
+        <SummaryRow label="Organization">
+          <SummaryChip kind="organization" summary={group.organization} />
+        </SummaryRow>
+      </CardContent>
+    </Card>
   );
 }

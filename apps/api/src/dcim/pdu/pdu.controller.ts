@@ -25,6 +25,14 @@ export class PduController {
     }));
   }
 
+  @TsRestHandler(contract.getPduPowerUtilization)
+  async powerUtilization() {
+    return tsRestHandler(contract.getPduPowerUtilization, async ({ params }) => ({
+      status: 200,
+      body: await this.service.powerUtilization(params.deviceId),
+    }));
+  }
+
   @TsRestHandler(contract.updatePdu)
   async update() {
     return tsRestHandler(contract.updatePdu, async ({ params, body }) => ({

@@ -2,24 +2,24 @@ import { ConsoleLogger, Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
 
-import { ConnectionRegistry } from '../agent/connection-registry/connection-registry.service';
-import { Dispatcher } from '../agent/dispatch/dispatcher.service';
+import { ConnectionRegistry, Dispatcher } from '@repo/agent-channel-server';
 import { BenchmarksModule } from '../benchmarks/benchmarks.module';
 import { ATOM_FETCHER } from '../bridge-network/netplan-atom.service';
 import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
 import { BullmqQueueService } from '../bullmq/queue.service';
 import { CollectionModule } from '../collection/collection.module';
+import { CommissionModule } from '../commission/commission.module';
 import { RedisService } from '../common/redis/redis.service';
 import { BULLMQ_RESULTS_SERVICE } from '../composition/composition-tokens';
 import { DeprovisionModule } from '../deprovision/deprovision.module';
 import { DeviceHealthCheckModule } from '../device-health-check/device-health-check.module';
 import { NetplanAtomService } from '../device-record/netplan/netplan-atom.service';
 import { EnrichViaPxeModule } from '../enrich-via-pxe/enrich-via-pxe.module';
+import { InferenceBenchmarksModule } from '../inference-benchmarks/inference-benchmarks.module';
 import { EFI_BOOT_DISPATCH } from '../lifecycle-deploy/efi-boot.service';
 import { LifecycleDeployModule } from '../lifecycle-deploy/lifecycle-deploy.module';
 import { ContextLogger } from '../logger/logger.service';
 import { NetworkScanModule } from '../network-scan/network-scan.module';
-import { CommissionModule } from '../commission/commission.module';
 import { OobModule } from '../oob/oob.module';
 import { PowerOpsModule } from '../power-ops/power-ops.module';
 import { ProvisionModule } from '../provision/provision.module';
@@ -93,6 +93,10 @@ describe('saga workflow modules mount via AppModule-equivalent env', () => {
 
   it('BenchmarksModule', async () => {
     await mount(BenchmarksModule);
+  });
+
+  it('InferenceBenchmarksModule', async () => {
+    await mount(InferenceBenchmarksModule);
   });
 
   it('DeprovisionModule', async () => {

@@ -18,3 +18,7 @@ export const LifecycleJobPersistenceSchema = z.object({
   createdAt: z.date(),
   updatedAt: z.date(),
 });
+
+/** Payload the hub writes for a system job; the zone lives here because such a job may have no Device row. */
+export const SystemJobPayloadSchema = z.object({ source: z.string(), zoneId: z.string() });
+export type SystemJobPayload = z.infer<typeof SystemJobPayloadSchema>;

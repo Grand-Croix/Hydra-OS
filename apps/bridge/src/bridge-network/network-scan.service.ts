@@ -5,11 +5,15 @@ import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { getErrorMessage } from '../common/error-utils';
 
-import { ipv4ToInt, isRecord } from '@repo/utils';
+import { ipv4ToInt, isRecord, type ScanFailureReason as RegistryScanFailureReason } from '@repo/utils';
 
 import { CommandFailed, CommandTimeout, run } from '../common/process/run-command';
 import { ipmiPingWithRetry } from '../oob/ipmi/ping';
-import { type BmcCoordinates, redfishProbeCoordinates } from '../redfish/bmc-coordinates.js';
+import {
+  type BmcCoordinates,
+  REDFISH_PROBE_COORDINATES_MAX,
+  redfishProbeCoordinates,
+} from '../redfish/bmc-coordinates.js';
 import {
   buildRedfishConfig,
   isTlsCertVerificationError,
@@ -20,6 +24,10 @@ import {
 import { getNetworkConfig, type NetworkConfig } from './network.config';
 
 const APP_CLASS_NAME = 'service-network-scan';
+const SCAN_FAILED_MESSAGE = 'scan failed';
+const IPMI_PING_ATTEMPTS = 3;
+const IPMI_PING_BACKOFF_SECONDS = 0.25;
+const PROBE_BUDGET_CAP_MS = 60_000;
 
 const probeLogger = new Logger(APP_CLASS_NAME);
 let warnedTlsVerificationFailure = false;
@@ -32,8 +40,18 @@ function warnRedfishTlsVerificationFailureOnce(host: string): void {
 const ARP_AN_LINE_RE = /\(([0-9.]+)\)\s+at\s+([0-9a-fA-F:]+)\s+on\s+\S+/;
 const NMAP_HOST_LINE_RE = /^Host:\s+(\S+)\s+(?:\([^)]*\)\s+)?Status:\s+Up\b/;
 
+// the hub keys its remedy text off this code and shows the error text verbatim
+// the bridge names the reasons it can tell apart; the hub registry owns the vocabulary and the remedies
+export type ScanFailureReason = Extract<
+  RegistryScanFailureReason,
+  'discovery_timeout' | 'nmap_failed' | 'subnet_too_broad' | 'bridge_failed'
+>;
+
 export class NetworkScanError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly reason: ScanFailureReason,
+  ) {
     super(message);
     this.name = 'NetworkScanError';
   }
@@ -41,14 +59,14 @@ export class NetworkScanError extends Error {
 
 export class NetworkScanValidationError extends NetworkScanError {
   constructor(message: string) {
-    super(message);
+    super(message, 'bridge_failed');
     this.name = 'NetworkScanValidationError';
   }
 }
 
 export class NetworkScanTimeoutError extends NetworkScanError {
   constructor(message: string) {
-    super(message);
+    super(message, 'discovery_timeout');
     this.name = 'NetworkScanTimeoutError';
   }
 }
@@ -63,11 +81,15 @@ export interface SubnetScanResultInternal {
   errored: boolean;
   results: Map<string, HostResult>;
   errorMessage: string | null;
+  errorReason: ScanFailureReason | null;
 }
 
 export interface SubnetScanOutput {
   errored: boolean;
   results: Record<string, HostResult>;
+  // both present only on an errored subnet; the hub shows the text and classifies the failure by the code
+  error?: string;
+  reason?: ScanFailureReason;
 }
 
 export interface RunResultLike {
@@ -250,6 +272,29 @@ export function tryParseCidr(value: string): ParsedNetwork | null {
   return { family: 6, bits: networkBits, prefix };
 }
 
+export function discoveryTimeoutSeconds(mask: number, base: number): number | null {
+  if (mask <= 16) return null;
+  if (mask < 22) return base * 8;
+  if (mask < 24) return base * 2;
+  return base;
+}
+
+// the wall-clock bound the scan step publishes as its deadline; null when the subnet cannot be scanned
+export function computeScanBudgetMs(subnet: string, config: NetworkConfig): number | null {
+  const parsed = tryParseCidr(subnet);
+  if (parsed === null) return null;
+  const discoverySeconds = discoveryTimeoutSeconds(parsed.prefix, config.defaultScanTimeout);
+  if (discoverySeconds === null) return null;
+  const hostBits = (parsed.family === 4 ? 32 : 128) - parsed.prefix;
+  const batches = Math.ceil(2 ** hostBits / config.maxConcurrentScans);
+  const ipmiWorstMs =
+    IPMI_PING_ATTEMPTS * config.ipmiTimeoutMs + (IPMI_PING_ATTEMPTS - 1) * IPMI_PING_BACKOFF_SECONDS * 1000;
+  const redfishWorstMs = REDFISH_PROBE_COORDINATES_MAX * config.redfishTimeoutMs;
+  // the IPMI and Redfish batches run in parallel, so the slower family bounds each batch
+  const probeMs = Math.min(PROBE_BUDGET_CAP_MS, batches * Math.max(ipmiWorstMs, redfishWorstMs));
+  return discoverySeconds * 1000 + probeMs;
+}
+
 export function cidrContains(network: ParsedNetwork, addr: string): boolean {
   const family = isIP(addr);
   if (family === 0 || family !== network.family) return false;
@@ -277,7 +322,7 @@ function redfishProbe(ip: string, coords: BmcCoordinates, timeoutMs: number): Pr
       {
         host: ip,
         port: coords.port,
-        path: '/redfish/v1',
+        path: '/redfish/v1/',
         method: 'GET',
         timeout: timeoutMs,
         ...(isHttps ? { rejectUnauthorized } : {}),
@@ -334,9 +379,9 @@ export class NetworkScanService {
           port: this.config.ipmiPort,
           timeout: this.config.ipmiTimeoutMs / 1000,
           jobId: this.jobId,
-          maxAttempts: 3,
+          maxAttempts: IPMI_PING_ATTEMPTS,
           // short: retries cover packet loss, not a BMC that needs time to come up
-          backoffSeconds: 0.25,
+          backoffSeconds: IPMI_PING_BACKOFF_SECONDS,
         }));
     this.redfishCheckFn = deps.redfishCheckFn ?? ((ip: string): Promise<boolean> => this.checkRedfish(ip));
     this.localIpsProvider = deps.localIpsProvider ?? ((network: string): Set<string> => this.getLocalIps(network));
@@ -347,6 +392,10 @@ export class NetworkScanService {
 
   private logTag(): string {
     return `[${APP_CLASS_NAME}]${this.jobId ? ` job=${this.jobId}` : ''}`;
+  }
+
+  scanBudgetMs(subnet: string): number | null {
+    return computeScanBudgetMs(subnet, this.config);
   }
 
   async scanNetworks(subnets: string[]): Promise<Record<string, SubnetScanOutput>> {
@@ -371,10 +420,10 @@ export class NetworkScanService {
       subnets.forEach((subnet, idx) => {
         const outcome = settled[idx];
         if (outcome === undefined || outcome.status === 'rejected') {
-          const reason =
+          const message =
             outcome !== undefined && outcome.status === 'rejected' ? getErrorMessage(outcome.reason) : 'missing result';
-          this.logger.error(`Subnet ${subnet} scan failed: ${reason} ${this.logTag()}`);
-          output[subnet] = { errored: true, results: {} };
+          this.logger.error(`Subnet ${subnet} scan failed: ${message} ${this.logTag()}`);
+          output[subnet] = { errored: true, results: {}, error: message, reason: 'bridge_failed' };
           return;
         }
         const result = outcome.value;
@@ -382,7 +431,14 @@ export class NetworkScanService {
         for (const [ip, host] of result.results) {
           hostResults[ip] = { mac: host.mac, ipmi: host.ipmi, redfish: host.redfish };
         }
-        output[subnet] = { errored: result.errored, results: hostResults };
+        output[subnet] = result.errored
+          ? {
+              errored: true,
+              results: hostResults,
+              error: result.errorMessage ?? SCAN_FAILED_MESSAGE,
+              reason: result.errorReason ?? 'bridge_failed',
+            }
+          : { errored: false, results: hostResults };
       });
 
       const deviceCount = Object.values(output)
@@ -395,7 +451,7 @@ export class NetworkScanService {
       if (e instanceof NetworkScanValidationError) throw e;
       const msg = getErrorMessage(e);
       this.logger.error(`Network scan operation failed: ${msg} ${this.logTag()}`);
-      throw new NetworkScanError(`Network scan failed: ${msg}`);
+      throw new NetworkScanError(`Network scan failed: ${msg}`, 'bridge_failed');
     }
   }
 
@@ -423,7 +479,7 @@ export class NetworkScanService {
 
       if (hosts.length === 0) {
         this.logger.debug(`No hosts discovered in ${subnet} ${this.logTag()}`);
-        return { errored: false, results: new Map(), errorMessage: null };
+        return { errored: false, results: new Map(), errorMessage: null, errorReason: null };
       }
 
       this.logger.debug(`Discovered ${hosts.length} hosts in ${subnet} ${this.logTag()}`);
@@ -446,7 +502,7 @@ export class NetworkScanService {
 
       if (hosts.length === 0) {
         this.logger.debug(`No hosts remaining after local IP filtering in ${subnet} ${this.logTag()}`);
-        return { errored: false, results: new Map(), errorMessage: null };
+        return { errored: false, results: new Map(), errorMessage: null, errorReason: null };
       }
 
       const macMap = await this.resolveMacs(hosts, subnet);
@@ -467,7 +523,7 @@ export class NetworkScanService {
 
       this.logger.log(`Subnet ${subnet} scan complete: ${results.size} hosts ${this.logTag()}`);
 
-      return { errored: false, results, errorMessage: null };
+      return { errored: false, results, errorMessage: null, errorReason: null };
     } catch (e) {
       const msg = getErrorMessage(e);
       if (e instanceof NetworkScanTimeoutError) {
@@ -475,7 +531,8 @@ export class NetworkScanService {
       } else {
         this.logger.error(`Subnet ${subnet} scan failed: ${msg} ${this.logTag()}`);
       }
-      return { errored: true, results: new Map(), errorMessage: msg };
+      const errorReason = e instanceof NetworkScanError ? e.reason : 'bridge_failed';
+      return { errored: true, results: new Map(), errorMessage: msg, errorReason };
     }
   }
 
@@ -504,13 +561,9 @@ export class NetworkScanService {
 
     const parsed = tryParseCidr(network);
     const mask = parsed === null ? 0 : parsed.prefix;
-    let timeout = this.config.defaultScanTimeout;
-    if (mask >= 22 && mask < 24) {
-      timeout *= 2;
-    } else if (mask > 16 && mask < 22) {
-      timeout *= 8;
-    } else if (mask <= 16) {
-      throw new NetworkScanError(`scans will not continue: /${mask} is too broad`);
+    const timeout = discoveryTimeoutSeconds(mask, this.config.defaultScanTimeout);
+    if (timeout === null) {
+      throw new NetworkScanError(`scans will not continue: /${mask} is too broad`, 'subnet_too_broad');
     }
 
     let result: RunResultLike;
@@ -523,15 +576,15 @@ export class NetworkScanService {
       }
       if (e instanceof CommandFailed) {
         this.logger.error(`nmap scan failed for ${network}: ${e.stderr} ${this.logTag()}`);
-        throw new NetworkScanError(`nmap scan failed: ${e.stderr}`);
+        throw new NetworkScanError(`nmap scan failed: ${e.stderr}`, 'nmap_failed');
       }
       this.logger.error(`nmap scan failed for ${network}: ${getErrorMessage(e)} ${this.logTag()}`);
-      throw new NetworkScanError(`nmap scan failed: ${getErrorMessage(e)}`);
+      throw new NetworkScanError(`nmap scan failed: ${getErrorMessage(e)}`, 'nmap_failed');
     }
 
     if (result.exitCode !== 0) {
       this.logger.error(`nmap scan failed for ${network}: ${result.stderr} ${this.logTag()}`);
-      throw new NetworkScanError(`nmap scan failed: ${result.stderr}`);
+      throw new NetworkScanError(`nmap scan failed: ${result.stderr}`, 'nmap_failed');
     }
 
     const hosts = parseNmapGreppableOutput(result.stdout);

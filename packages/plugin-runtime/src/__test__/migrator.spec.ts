@@ -152,6 +152,17 @@ describe('PluginMigrator — checksum + idempotency + rollback', () => {
   });
 });
 
+describe('PluginMigrator — private CA', () => {
+  it('passes the CA to the pg client', async () => {
+    migrationsDir({ '0001_init.sql': 'SELECT 1;' });
+    await new PluginMigrator('postgres://test', { log: vi.fn(), warn: vi.fn() }, 'ca-body').applyAll([manifest()]);
+    expect(h.ClientCtor).toHaveBeenCalledWith({
+      connectionString: 'postgres://test',
+      ssl: { ca: 'ca-body' },
+    });
+  });
+});
+
 describe('PluginMigrator — advisory lock lifecycle', () => {
   it('takes and releases a pg advisory lock around the apply', async () => {
     migrationsDir({ '0001_init.sql': 'SELECT 1;' });

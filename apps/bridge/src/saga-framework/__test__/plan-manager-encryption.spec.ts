@@ -1,11 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RedisEncryptor } from '../../common/redis/redis-client/redis-encryptor.js';
-import {
-  PlanManagerService,
-  type RedisLike,
-  serializeLifecyclePlan,
-} from '../plan-manager.service.js';
+import { AtRestEncryptor } from '@repo/crypto';
+
+import { PlanManagerService, type RedisLike, serializeLifecyclePlan } from '../plan-manager.service.js';
 import type { LifecyclePlan, LifecyclePlanStep } from '../plan.types.js';
 import { JobStatus } from '../state.types.js';
 
@@ -68,13 +65,8 @@ function plan(id: string, overrides: Partial<LifecyclePlan> = {}): LifecyclePlan
   };
 }
 
-function manager(redis: RedisLike, encryptor?: RedisEncryptor): PlanManagerService {
-  return new PlanManagerService(
-    { redisKeyPrefix: PREFIX, defaultJobTtlSeconds: 7200 },
-    redis,
-    SILENT,
-    encryptor,
-  );
+function manager(redis: RedisLike, encryptor?: AtRestEncryptor): PlanManagerService {
+  return new PlanManagerService({ redisKeyPrefix: PREFIX, defaultJobTtlSeconds: 7200 }, redis, SILENT, encryptor);
 }
 
 function seed(redis: MemoryRedis, value: LifecyclePlan): void {
@@ -93,7 +85,7 @@ afterEach(() => {
 describe('plan payload encryption', () => {
   it('encrypts payloads on persist and decrypts them on read', async () => {
     const redis = new MemoryRedis();
-    const encryptor = new RedisEncryptor(Buffer.alloc(32, 1).toString('base64'), () => Buffer.alloc(12, 2));
+    const encryptor = new AtRestEncryptor(Buffer.alloc(32, 1).toString('base64'), () => Buffer.alloc(12, 2));
     const service = manager(redis, encryptor);
     await service.createPlanFromSaga({
       planId: 'plan-1',
@@ -165,9 +157,9 @@ describe('resumable plan scan', () => {
   it('returns plans with only a stale running step', async () => {
     const redis = new MemoryRedis();
     seed(redis, plan('stale', { status: JobStatus.RUNNING, steps: [step(JobStatus.RUNNING, NOW - 1801)] }));
-    await expect(manager(redis).scanResumablePlans({ graceSecs: 60, staleSecs: 1800, batchSize: 10 })).resolves.toMatchObject([
-      { planId: 'stale' },
-    ]);
+    await expect(
+      manager(redis).scanResumablePlans({ graceSecs: 60, staleSecs: 1800, batchSize: 10 }),
+    ).resolves.toMatchObject([{ planId: 'stale' }]);
   });
 
   it('limits the result count to the batch size', async () => {

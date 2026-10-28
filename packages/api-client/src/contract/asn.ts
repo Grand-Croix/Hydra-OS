@@ -1,6 +1,12 @@
 import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
-import { AsnListQuerySchema, AsnSchema, CreateAsnRequestSchema, UpdateAsnRequestSchema } from '../schemas/asn';
+import {
+  AsnListQuerySchema,
+  AsnListResponseSchema,
+  AsnSchema,
+  CreateAsnRequestSchema,
+  UpdateAsnRequestSchema,
+} from '../schemas/asn';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
 import { authedErrorResponses } from './responses';
@@ -16,9 +22,9 @@ export const asnRoutes = c.router({
     method: 'GET',
     path: '/asns',
     query: AsnListQuerySchema,
-    responses: { ...authedErrorResponses, 200: z.array(AsnSchema) },
+    responses: { ...authedErrorResponses, 200: AsnListResponseSchema },
     summary: 'List ASNs',
-    description: 'Returns a list of Autonomous System Numbers, optionally filtered by organization.',
+    description: 'Returns a paginated list of Autonomous System Numbers, searchable by number and description.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getAsn: {

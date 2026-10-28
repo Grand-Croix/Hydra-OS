@@ -1,20 +1,12 @@
-export const NIL_JOB_ID = '00000000-0000-0000-0000-000000000000';
-
-export const REPORTLOGS_MAX_MESSAGE_BYTES = 8 * 1024;
-export const REPORTLOGS_MAX_FIELDS_JSON_BYTES = 64 * 1024;
-
-export type AgentLogEmitter = 'log_debug' | 'log_info' | 'log_warning' | 'log_error';
-
-export const AGENT_LOG_DEFAULT_EMITTER: AgentLogEmitter = 'log_info';
-
-export const AGENT_LOG_LEVEL_TO_EMITTER: Record<string, AgentLogEmitter> = {
-  trace: 'log_debug',
-  debug: 'log_debug',
-  info: 'log_info',
-  warn: 'log_warning',
-  warning: 'log_warning',
-  error: 'log_error',
-};
+// Agent-log ingestion constants moved to the shared agent-channel package; re-exported for app consumers.
+export {
+  AGENT_LOG_DEFAULT_EMITTER,
+  AGENT_LOG_LEVEL_TO_EMITTER,
+  NIL_JOB_ID,
+  REPORTLOGS_MAX_FIELDS_JSON_BYTES,
+  REPORTLOGS_MAX_MESSAGE_BYTES,
+  type AgentLogEmitter,
+} from '@repo/agent-channel-server';
 
 export const DEFAULT_LOG_SUPPRESS_JOB_ID_PREFIXES: readonly string[] = ['health-cron-', 'heartbeat-'];
 

@@ -15,11 +15,19 @@ export const ALLOWED_TRANSITIONS: Record<LifecycleJobPhase, readonly LifecycleJo
     LifecycleJobPhase.ABORTED,
   ],
   [LifecycleJobPhase.DEFERRED]: [LifecycleJobPhase.AUTHORIZING, LifecycleJobPhase.ABORTED],
-  [LifecycleJobPhase.DISPATCHED]: [LifecycleJobPhase.RUNNING, LifecycleJobPhase.SCHEDULED, LifecycleJobPhase.FAILED],
+  // DISPATCHED/RUNNING → ABORTED is the operator cancel: the bridge ends a cancelled wait without a notification,
+  // so the hub records the terminal phase itself
+  [LifecycleJobPhase.DISPATCHED]: [
+    LifecycleJobPhase.RUNNING,
+    LifecycleJobPhase.SCHEDULED,
+    LifecycleJobPhase.FAILED,
+    LifecycleJobPhase.ABORTED,
+  ],
   [LifecycleJobPhase.RUNNING]: [
     LifecycleJobPhase.AWAITING_PHONE_HOME,
     LifecycleJobPhase.COMPLETED,
     LifecycleJobPhase.FAILED,
+    LifecycleJobPhase.ABORTED,
   ],
   [LifecycleJobPhase.AWAITING_PHONE_HOME]: [LifecycleJobPhase.COMPLETED, LifecycleJobPhase.FAILED],
   [LifecycleJobPhase.COMPLETED]: [],
@@ -56,14 +64,20 @@ export type BridgeEventType = 'stage_changed' | 'job_failed' | 'job_completed';
 
 const AWAITS_PHONE_HOME: ReadonlySet<JobType> = new Set([JobType.Provision, JobType.Reprovision]);
 
-export type SystemJobType = typeof JobType.InventoryCollection | typeof JobType.Benchmarks;
+export type SystemJobType =
+  | typeof JobType.InventoryCollection
+  | typeof JobType.Benchmarks
+  | typeof JobType.InferenceBenchmarks
+  | typeof JobType.Enrichment;
 
-export type SystemSagaName = 'inventory_collection' | 'benchmarks';
+export type SystemSagaName = 'inventory_collection' | 'benchmarks' | 'inference_benchmarks' | 'enrich_via_pxe';
 
 /** Bridge sagas the hub starts without an actor, deployment or gate; their outcome never writes the device's lifecycle or power status. Each wire saga name is declared here once for the dispatching services and the results consumer. */
 export const SYSTEM_JOB_SAGAS: Readonly<Record<SystemJobType, SystemSagaName>> = {
   [JobType.InventoryCollection]: 'inventory_collection',
   [JobType.Benchmarks]: 'benchmarks',
+  [JobType.InferenceBenchmarks]: 'inference_benchmarks',
+  [JobType.Enrichment]: 'enrich_via_pxe',
 };
 
 export const SYSTEM_JOB_TYPES: ReadonlySet<JobType> = new Set(

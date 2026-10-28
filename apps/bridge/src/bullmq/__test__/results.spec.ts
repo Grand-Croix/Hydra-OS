@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { canonicalizeAad } from '@repo/crypto';
+import type { StepDeadline, StepWarning } from '../../saga-framework/saga.types.js';
 import type { ZoneCryptoSnapshot } from '../../zone-crypto/zone-crypto.service.js';
 import { resetBullmqConfigForTests } from '../bullmq.config.js';
 import {
@@ -223,6 +224,45 @@ describe('enqueueResult', () => {
       actionType: 'inventory_collection',
     });
     expect(plain(queue.added[0].data).action_type).toBe('inventory_collection');
+  });
+
+  it('sends the deadline, budget and warning beside the result, as the hub reads them', async () => {
+    const queue = new FakeResultsQueue();
+    const service = makeService({ queue });
+    const deadline: StepDeadline = { deadline_at_ms: 1_890_000, budget_ms: 1_800_000 };
+    const warning: StepWarning = { code: 'PXE-117', message: 'the kernel booted with ip=dhcp' };
+    await service.enqueueResult({
+      planId: 'plan-1',
+      stepName: 'wait_for_brokkr_live',
+      status: 'running',
+      deviceId: 42,
+      actionType: 'commission',
+      deadline,
+      warning,
+    });
+    const data = plain(queue.added[0].data);
+    expect(data.deadline_at_ms).toBe(1_890_000);
+    expect(data.budget_ms).toBe(1_800_000);
+    expect(data.warning).toEqual(warning);
+    expect(data.result).toBeNull();
+  });
+
+  it('omits the deadline, budget and warning keys when a step sends none', async () => {
+    const queue = new FakeResultsQueue();
+    const service = makeService({ queue });
+    await service.enqueueResult({
+      planId: 'plan-1',
+      stepName: 'deploy_os',
+      status: 'completed',
+      deviceId: 42,
+      actionType: 'provision',
+      result: { ok: true },
+    });
+    const data = plain(queue.added[0].data);
+    expect(data).not.toHaveProperty('deadline_at_ms');
+    expect(data).not.toHaveProperty('budget_ms');
+    expect(data).not.toHaveProperty('warning');
+    expect(data.result).toEqual({ ok: true });
   });
 
   it('returns false when the queue is unavailable', async () => {

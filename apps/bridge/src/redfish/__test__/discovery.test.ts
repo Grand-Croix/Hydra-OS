@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { JsonRecord, RedfishDevice } from '../vendor/base/base.js';
+import { JsonRecord, logger, RedfishDevice } from '../vendor/base/base.js';
 import { RedfishDiscoveryHandler } from '../vendor/base/discovery.js';
+import { HGX_BASEBOARD_PATH, hgxAmiMultiSystemBlob, HOST_SYSTEM_PATH } from './hgx-ami-multi-system.testutil.js';
 import {
   discoverSupermicroTeeHandler,
   FakeSupermicroBmc,
@@ -438,5 +439,74 @@ describe('unsupported vendor dispatch', () => {
 
     expect(handler.device.vendor).toBe('exoticorp');
     expect(handler.device.systemEndpoint).toBe('/redfish/v1/Systems/1');
+  });
+});
+
+describe('host system selection on multi-system BMCs', () => {
+  it('binds the host system, not the HGX baseboard listed first', async () => {
+    const { handler, queried } = makeHandler(hgxAmiMultiSystemBlob());
+
+    await handler.discover();
+
+    const device = handler.device;
+    expect(device.systemEndpoint).toBe(HOST_SYSTEM_PATH);
+    expect(device.systemEndpoint).not.toBe(HGX_BASEBOARD_PATH);
+    expect(device.biosGetEndpoint).toBe('/redfish/v1/Systems/System_0/Bios');
+    expect(device.rebootEndpoint).toBe('/redfish/v1/Systems/System_0/Actions/ComputerSystem.Reset');
+    expect(device.managerEndpoint).toBe('/redfish/v1/Managers/BMC_0');
+    expect(device.tag()).toBe('ami.bmc.822949622');
+    expect(queried).not.toContain(HGX_BASEBOARD_PATH);
+  });
+
+  it('keeps a lone baseboard member, since the filter never empties a single-member collection', async () => {
+    const blob = hgxAmiMultiSystemBlob();
+    blob['/redfish/v1/Systems'] = { Members: [{ '@odata.id': HGX_BASEBOARD_PATH }] };
+    const { handler } = makeHandler(blob);
+
+    await handler.discover();
+
+    expect(handler.device.systemEndpoint).toBe(HGX_BASEBOARD_PATH);
+  });
+
+  it('falls back to the first member and warns when no member looks like a host', async () => {
+    const warning = vi.spyOn(logger, 'warning');
+    const blob = hgxAmiMultiSystemBlob();
+    blob['/redfish/v1/Systems'] = {
+      Members: [{ '@odata.id': HGX_BASEBOARD_PATH }, { '@odata.id': '/redfish/v1/Systems/UBB' }],
+    };
+    const { handler } = makeHandler(blob);
+
+    await handler.discover();
+
+    expect(handler.device.systemEndpoint).toBe(HGX_BASEBOARD_PATH);
+    expect(warning).toHaveBeenCalledWith(
+      `no host system among /Systems members, using the first: ${HGX_BASEBOARD_PATH}, /redfish/v1/Systems/UBB`,
+      expect.anything(),
+    );
+  });
+
+  it('skips members without a string @odata.id when picking the host', async () => {
+    const blob = hgxAmiMultiSystemBlob();
+    blob['/redfish/v1/Systems'] = {
+      Members: [{ '@odata.id': HGX_BASEBOARD_PATH }, { Id: 'broken' }, { '@odata.id': HOST_SYSTEM_PATH }],
+    };
+    const { handler } = makeHandler(blob);
+
+    await handler.discover();
+
+    expect(handler.device.systemEndpoint).toBe(HOST_SYSTEM_PATH);
+  });
+
+  it('issues the same GET sequence for a single-member collection as before', async () => {
+    const { handler, queried } = makeHandler({
+      '/redfish': { v1: '/redfish/v1' },
+      '/redfish/v1': { Vendor: 'ExotiCorp', Oem: {}, Systems: { '@odata.id': '/redfish/v1/Systems' } },
+      '/redfish/v1/Systems': { Members: [{ '@odata.id': '/redfish/v1/Systems/1' }] },
+      '/redfish/v1/Systems/1': { Model: 'Z1' },
+    });
+
+    await handler.discover();
+
+    expect(queried).toEqual(['/redfish', '/redfish/v1', '/redfish/v1/Systems', '/redfish/v1/Systems/1']);
   });
 });

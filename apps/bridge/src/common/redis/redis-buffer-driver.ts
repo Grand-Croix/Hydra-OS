@@ -204,6 +204,13 @@ class IoredisBufferDriver implements BufferAwareRedisDriver {
     return this.client.del(key);
   }
 
+  async scan(pattern: string): Promise<string[]> {
+    const keys: string[] = [];
+    const stream: AsyncIterable<string[]> = this.client.scanStream({ match: pattern, count: this.config.scanCount });
+    for await (const batch of stream) keys.push(...batch);
+    return keys;
+  }
+
   async hgetall(key: string): Promise<Record<string, string>> {
     return this.client.hgetall(key);
   }

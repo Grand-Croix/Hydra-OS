@@ -8,15 +8,14 @@ import {
   type Type,
 } from '@nestjs/common';
 
-import { getErrorMessage } from '../../common/error-utils';
-import { logWarning } from '../../logger/logger.service';
-import { getGrpcConfig } from '../gateway/grpc.config';
-
-import { ConnectionRegistry } from '../connection-registry/connection-registry.service';
 import {
+  ConnectionRegistry,
+  getGrpcConfig,
   QueueFullError,
   type SessionHandle as RegistrySessionHandle,
-} from '../connection-registry/connection-registry.types';
+} from '@repo/agent-channel-server';
+import { getErrorMessage } from '../../common/error-utils';
+import { logWarning } from '../../logger/logger.service';
 
 import { DEFAULT_POLL_INTERVAL_MS, TopologyBroadcasterService } from './topology-broadcaster.service';
 import type {

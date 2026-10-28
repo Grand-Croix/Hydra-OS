@@ -12,6 +12,7 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { ROUTER_ROLE, invalidateRoleDevice } from '~/components/devices/device-roles';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/routers/$deviceId/decommission')({
@@ -24,12 +25,7 @@ function DecommissionRouterRoute() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getRouterById.useQuery({
-    queryKey: ['router', deviceId],
-    queryData: { params: { deviceId } },
-  });
-
-  const rtr = data?.status === 200 ? data.body : null;
+  const { item: rtr, isPending: isLoading } = ROUTER_ROLE.useItem(deviceId);
 
   useDocumentTitle(rtr ? `Decommission ${rtr.name}` : 'Decommission Router');
 
@@ -41,9 +37,7 @@ function DecommissionRouterRoute() {
 
   const onDecommission = async () => {
     await decommissionRouter({ params: { deviceId }, body: {} });
-    await queryClient.invalidateQueries({ queryKey: ['router', deviceId] });
-    await queryClient.invalidateQueries({ queryKey: ['routers-active'] });
-    await queryClient.invalidateQueries({ queryKey: ['routers-decommissioned'] });
+    await invalidateRoleDevice(ROUTER_ROLE, queryClient, deviceId);
     navigate({ to: '/dcim/routers' });
   };
 

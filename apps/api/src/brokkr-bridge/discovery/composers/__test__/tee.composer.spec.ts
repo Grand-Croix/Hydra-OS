@@ -1,7 +1,7 @@
 import type { HttpService } from '@nestjs/axios';
 import { TeeCapability } from '@repo/database';
 import { of, throwError } from 'rxjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CollectorContext } from '../../collectors/collector.types';
 import { TeeComposer } from '../tee.composer';
 
@@ -73,6 +73,10 @@ describe('TeeComposer', () => {
 
   beforeEach(() => {
     composer = new TeeComposer(mockHttp());
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it('writes FALSE when CPU family/model is not TEE-capable', async () => {
@@ -179,6 +183,15 @@ describe('TeeComposer', () => {
   it('writes PATCH when attestation does not contain the vBIOS', async () => {
     composer = new TeeComposer(mockHttp(['NV_GPU_VBIOS_H100_80G_SXM_OTHERSTRING']));
     const mutation = await composer.compose(makeCtx(capableBundle('DEADBEEF')));
+    expect(mutation.serverUpdate).toEqual({ teeCapable: TeeCapability.PATCH });
+  });
+
+  it('does not fetch the NVIDIA attestation in sandbox mode', async () => {
+    vi.stubEnv('BROKKR_SANDBOX', 'true');
+    const http = mockHttp(['NV_GPU_VBIOS_H200_80G_SXM_DEADBEEF']);
+    composer = new TeeComposer(http);
+    const mutation = await composer.compose(makeCtx(capableBundle('DEADBEEF')));
+    expect(http.get).not.toHaveBeenCalled();
     expect(mutation.serverUpdate).toEqual({ teeCapable: TeeCapability.PATCH });
   });
 
@@ -314,9 +327,7 @@ describe('TeeComposer', () => {
 
   it('writes FALSE when ghw_cpu reports an AMD vendor even though the vBIOS attestation matches', async () => {
     composer = new TeeComposer(mockHttp(['NV_GPU_VBIOS_H200_80G_SXM_DEADBEEF']));
-    const mutation = await composer.compose(
-      makeCtx({ ...capableBundle('DEADBEEF'), ghw_cpu: ghwCpu('AuthenticAMD') }),
-    );
+    const mutation = await composer.compose(makeCtx({ ...capableBundle('DEADBEEF'), ghw_cpu: ghwCpu('AuthenticAMD') }));
     expect(mutation.serverUpdate).toEqual({ teeCapable: TeeCapability.FALSE });
   });
 

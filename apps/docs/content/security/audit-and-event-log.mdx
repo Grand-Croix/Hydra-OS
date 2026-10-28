@@ -57,7 +57,7 @@ Alongside the event log, {BRAND_NAME} keeps a changelog of row-level before and 
   addresses that left the wire. Unlike the device table, the IPAM tables have no database trigger to catch these writes.
 </Note>
 
-Query the IPAM changelog at `GET /api/v1/ipam/changelog`. Results are filterable by table and record. The endpoint requires the `ipam:read` permission. See [IP address management](/network/ipam).
+Query the IPAM changelog at `GET /api/v1/ipam/changelog`. Results are page-numbered (`page`, `pageSize`, entries in `data`) and filterable by table and record, and each entry returns its action, actor, actor type, and per-field changes. The `limit` parameter and the `diff` field of the earlier bare-array response are gone. The endpoint requires the `ipam:read` permission. See [IP address management](/network/ipam).
 
 ## Webhook delivery forensics
 

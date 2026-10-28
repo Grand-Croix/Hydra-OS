@@ -1,7 +1,7 @@
 import { Puzzle } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 
-import type { NavIcon } from '~/lib/nav';
+import type { NavIcon } from '@repo/ui/lib/nav';
 
 import { buildPluginSections } from '../build-plugin-sections';
 

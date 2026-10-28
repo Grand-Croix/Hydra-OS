@@ -48,19 +48,29 @@ export const fleetRoutes = {
     method: 'POST',
     path: '/api/fleet/machines/discover',
     body: z.object({ name: z.string() }),
-    responses: { 200: z.object({ runId: z.string() }), 404: ErrorBodySchema, 409: ErrorBodySchema },
+    responses: {
+      200: z.object({ runId: z.string() }),
+      400: ErrorBodySchema,
+      404: ErrorBodySchema,
+      409: ErrorBodySchema,
+    },
     summary: 'Force hardware rediscovery on a node',
     description:
-      'Forces inventory_collection on the node so discovery recomposes storageLayouts from its real disks, reflecting the VM as currently configured; returns a runId that streams over SSE. Use after changing a node disk topology. Returns 404 for an unknown machine. Returns 409 while another power/discover op holds this node or a reset/stack fleet op is running. Loopback-only: a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
+      'Forces inventory_collection on the node so discovery recomposes storageLayouts from its real disks, reflecting the VM as currently configured; returns a runId that streams over SSE. Use after changing a node disk topology. Returns 400 for a dormant seed: none node, which has no hub device to discover. Returns 404 for an unknown machine. Returns 409 while another power/discover op holds this node or a reset/stack fleet op is running. Loopback-only: a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
   },
   resetMachine: {
     method: 'POST',
     path: '/api/fleet/machines/reset',
     body: z.object({ name: z.string() }),
-    responses: { 200: z.object({ runId: z.string() }), 404: ErrorBodySchema, 409: ErrorBodySchema },
+    responses: {
+      200: z.object({ runId: z.string() }),
+      400: ErrorBodySchema,
+      404: ErrorBodySchema,
+      409: ErrorBodySchema,
+    },
     summary: 'Reset a node to clean INVENTORY',
     description:
-      'Destructive: tears the node back to INVENTORY by closing active Reservations + Deployments, setting Server.lifecycleStatus=INVENTORY, deleting Job history, and DEL-ing spoke Redis atoms + BullMQ device-status-effects. Returns a runId that streams progress over SSE. Returns 404 for an unknown machine. Returns 409 while any power/discover/reset op or a fleet-mutating stack op is running (reset is fleet-wide exclusive; independent layer cache/seed runs are not gated). Loopback-only: a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
+      'Destructive: tears the node back to INVENTORY by closing active Reservations + Deployments, setting Server.lifecycleStatus=INVENTORY, deleting Job history, and DEL-ing spoke Redis atoms + BullMQ device-status-effects. Returns a runId that streams progress over SSE. Returns 400 for a dormant seed: none node, which has no hub device to reset. Returns 404 for an unknown machine. Returns 409 while any power/discover/reset op or a fleet-mutating stack op is running (reset is fleet-wide exclusive; independent layer cache/seed runs are not gated). Loopback-only: a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
   },
   execMachine: {
     method: 'POST',

@@ -16,11 +16,6 @@ export function archSlug(buildarch: string | null | undefined): string | null {
   return Object.prototype.hasOwnProperty.call(ARCH_MAP, buildarch) ? ARCH_MAP[buildarch] : null;
 }
 
-export function platformTypeFromTags(platformTags: string[] | null | undefined): string {
-  if (!platformTags) return 'inventory';
-  return platformTags.includes('rescue') ? 'rescue' : 'inventory';
-}
-
 export function needsPciReallocOff(deviceType: string | null | undefined): boolean {
   return needsPciReallocOffFromSlug(deviceType ?? null);
 }

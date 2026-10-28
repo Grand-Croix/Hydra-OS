@@ -11,6 +11,7 @@ export const FLEET_MUTATING_STACK_OP_IDS: ReadonlySet<string> = new Set([
   'fleet-apply',
   'fleet-planes-apply',
   'fleet-add-commissioning',
+  'fleet-add-discoverable',
   'baremetal-uplink-prefix',
   'fleet-nuke',
   'reinit',

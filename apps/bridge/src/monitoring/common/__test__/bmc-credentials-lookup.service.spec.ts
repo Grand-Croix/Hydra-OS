@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { bmcCredentials } from '../../../common/bmc.types';
+import type * as loggerModule from '../../../logger/logger.service';
 import type { ActiveDevicesCache } from '../active-devices.service';
 import {
   AtomBmcCredentialsLookup,
@@ -8,6 +9,17 @@ import {
   type BmcSecretSource,
   type OpenedBmcSecret,
 } from '../bmc-credentials-lookup.service';
+
+const { logDebugMock } = vi.hoisted(() => ({ logDebugMock: vi.fn(async () => {}) }));
+
+vi.mock('../../../logger/logger.service', async (importOriginal) => {
+  const actual = await importOriginal<typeof loggerModule>();
+  return { ...actual, logDebug: logDebugMock };
+});
+
+beforeEach(() => {
+  logDebugMock.mockClear();
+});
 
 interface DeviceDataMap {
   [deviceId: string]: Record<string, unknown>;
@@ -118,6 +130,31 @@ describe('AtomBmcCredentialsLookup', () => {
     const lookup = new AtomBmcCredentialsLookup(source, dataCache);
     expect(await lookup.get('42')).toBeNull();
     expect(dataCache.get).not.toHaveBeenCalled();
+  });
+
+  it('returns null when the secret source throws so one device cannot abort the telegraf writer tick', async () => {
+    const source: BmcSecretSource = {
+      getBmcSecret: vi.fn(async () => {
+        throw new Error('redis connection reset');
+      }),
+    };
+    const dataCache = fakeDataCache({ '42': deviceDataWithBmc('10.0.0.1') });
+    const lookup = new AtomBmcCredentialsLookup(source, dataCache, 'job-1');
+    expect(await lookup.get('42')).toBeNull();
+    expect(logDebugMock).toHaveBeenCalledTimes(1);
+    expect(logDebugMock).toHaveBeenCalledWith(expect.stringContaining('42'), { jobId: 'job-1' });
+    expect(logDebugMock).toHaveBeenCalledWith(expect.stringContaining('redis connection reset'), { jobId: 'job-1' });
+    expect(dataCache.get).not.toHaveBeenCalled();
+  });
+
+  it('still throws when the secret source holder was never bound because that is a wiring bug', async () => {
+    const lookup = new AtomBmcCredentialsLookup(
+      (): BmcSecretSource => {
+        throw new Error('BMC secret source holder not populated');
+      },
+      fakeDataCache({ '42': deviceDataWithBmc('10.0.0.1') }),
+    );
+    await expect(lookup.get('42')).rejects.toThrow('BMC secret source holder not populated');
   });
 
   it('getIp resolves the mgmt IP without touching the secret source (PDU/CDU have no sealed secret)', async () => {

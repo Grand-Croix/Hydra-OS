@@ -1,4 +1,4 @@
-import type { DiscoveryFlavor } from '../download/discovery.config.js';
+import type { DiscoveryFlavor } from '@repo/utils';
 
 export type DiscoverySyncOutcome = 'ok' | 'skipped' | 'failed';
 

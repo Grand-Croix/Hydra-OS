@@ -8,7 +8,20 @@ import {
 import { fetchLiveNetplanForInitrd } from '../bridge-network/initrd-netplan';
 import { NetplanAtomService } from '../bridge-network/netplan-atom.service';
 import { BULLMQ_QUEUE_FACTORY, BullmqQueueService, type BullmqQueueFactory } from '../bullmq/queue.service';
-import { deviceDeployToken, deviceIpxeUrl, ipxeChainHit, normalizeDiscoveryMac } from '../common/redis/redis-keys';
+import {
+  BOOT_MARKER_TTL_S,
+  type IpxeChainMarker,
+  type IpxeGiveupMarker,
+  type LiveKernelIpMarker,
+} from '../common/redis/boot-markers.schema';
+import {
+  deviceDeployToken,
+  deviceIpxeUrl,
+  ipxeChainHit,
+  ipxeGiveup,
+  liveKernelIp,
+  normalizeDiscoveryMac,
+} from '../common/redis/redis-keys';
 import { RedisService } from '../common/redis/redis.service';
 import { createRealBullmqQueueFactory } from '../composition/bullmq-factories';
 import { getAtom, type EnqueueRenderRequest } from '../device-record/atom/atom-fetcher';
@@ -22,7 +35,12 @@ import {
 import { DeviceService, type AtomFetcherLike, type GetLiveNetplanFn } from '../devices/device.service';
 import { getLeaderConfig } from '../leader-election/leader-election.config';
 import { logDebug, logError, logInfo, logWarning } from '../logger/logger.service';
-import { PLAN_PERSISTER_PROVIDER, type PlanPersisterProvider } from '../saga-framework/plan-manager-holder';
+import {
+  getPlanReader,
+  PLAN_PERSISTER_PROVIDER,
+  type PlanPersisterProvider,
+} from '../saga-framework/plan-manager-holder';
+import { canFetchDeviceTokenAtom, deviceTokenAtomValueSchema } from '../zone-crypto/device-token-atom-open';
 import { ZoneCryptoModule } from '../zone-crypto/zone-crypto.module';
 import { ZoneCryptoService } from '../zone-crypto/zone-crypto.service';
 
@@ -31,22 +49,28 @@ import {
   IPXE_INVENTORY_TRIGGER,
   IPXE_INVENTORY_TRIGGER_LOGGER,
   IPXE_KERNEL_NETWORK_BUILDER,
+  IPXE_LIVE_OS_OVERRIDE_LOOKUP,
   IPXE_REDIS_IPXE_URL_LOOKUP,
   IPXE_RENDERER,
   type InventoryTrigger,
   type KernelNetworkBuilder,
+  type LiveOsOverrideLookup,
   type RedisIpxeUrlLookup,
 } from './chain.service';
-import type { InventoryTriggerLogger } from './chain.types';
+import { NO_KERNEL_NETWORK, type InventoryTriggerLogger } from './chain.types';
+import { enrichLiveOsOverrideLookup } from './enrich-live-os-override';
 import { IpxeTemplateRenderer, type DeployTokenAtomFetcher } from './ipxe-renderer.service';
 import { getIpxeConfig } from './ipxe.config';
 import {
   IPXE_CHAIN_HIT_RECORDER,
+  IPXE_GIVEUP_RECORDER,
   IPXE_PENDING_DEVICE_REGISTRAR,
   IpxeController,
   type ChainHitRecorder,
+  type GiveupRecorder,
   type PendingDeviceRegistrar,
 } from './ipxe.controller';
+import { isFallbackDhcpNetplan } from './netplan-fallback';
 
 export const IPXE_RENDER_REQUEST_ENQUEUER = Symbol('IpxeRenderRequestEnqueuer');
 
@@ -59,17 +83,20 @@ const ipxeRendererProvider: Provider = {
   provide: IPXE_RENDERER,
   useFactory: (redis: RedisService, enqueueRenderRequest: EnqueueRenderRequest) => {
     const config = getIpxeConfig();
-    const fetcher: DeployTokenAtomFetcher = (request) =>
-      getAtom({
+    const fetcher: DeployTokenAtomFetcher = async (request) => {
+      const expected = { deviceId: request.entityId, domain: request.domain, jobId: request.jobId };
+      if (!canFetchDeviceTokenAtom(expected)) return null;
+      return getAtom({
         cache: redis,
         enqueueRenderRequest,
         bridgeId: getLeaderConfig().instanceId,
         domain: request.domain,
         entityId: request.entityId,
         atomKey: request.atomKey,
-        valueSchema: deployTokenAtomSchema,
+        valueSchema: deviceTokenAtomValueSchema(deployTokenAtomSchema, expected),
         jobId: request.jobId,
       });
+    };
     return new IpxeTemplateRenderer(config, fetcher);
   },
   inject: [RedisService, IPXE_RENDER_REQUEST_ENQUEUER],
@@ -86,11 +113,17 @@ const redisIpxeUrlLookupProvider: Provider = {
   inject: [RedisService],
 };
 
+const liveOsOverrideLookupProvider: Provider = {
+  provide: IPXE_LIVE_OS_OVERRIDE_LOOKUP,
+  useFactory: (redis: RedisService): LiveOsOverrideLookup => enrichLiveOsOverrideLookup(redis, getPlanReader),
+  inject: [RedisService],
+};
+
 function hostnameFromRecord(record: DeviceRecord): string {
   return `host-${record.id}`;
 }
 
-// Failures log + return [] so a broken netplan never blocks boot; DHCP fallback recovers on the next chain hit.
+// Failures log + return no params so a broken netplan never blocks boot; DHCP fallback recovers on the next chain hit.
 const kernelNetworkBuilderProvider: Provider = {
   provide: IPXE_KERNEL_NETWORK_BUILDER,
   useFactory: (
@@ -106,7 +139,7 @@ const kernelNetworkBuilderProvider: Provider = {
         }
         if (!netplanYaml || !netplanYaml.trim()) {
           await logDebug(`No valid netplan data for device ${record.id}, using DHCP fallback`, { jobId });
-          return [];
+          return NO_KERNEL_NETWORK;
         }
 
         let bridgeIp = '';
@@ -134,13 +167,14 @@ const kernelNetworkBuilderProvider: Provider = {
           `Generated ${casperParams.length} Casper network parameters for device ${record.id} with hostname ${hostnameFromRecord(record)}`,
           { jobId },
         );
-        return casperParams;
+        if (casperParams.length > 0) return { params: casperParams, mode: 'static' };
+        return { params: [], mode: isFallbackDhcpNetplan(netplanYaml) ? 'dhcp-fallback' : 'dhcp' };
       } catch (exc) {
         await logError(
           `Failed to generate Casper network parameters for device ${record.id}: ${exc instanceof Error ? exc.message : String(exc)}`,
           { jobId },
         );
-        return [];
+        return NO_KERNEL_NETWORK;
       }
     };
   },
@@ -162,11 +196,12 @@ const inventoryTriggerProvider: Provider = {
       });
       if (enqueued) {
         await logInfo(`Triggered inventory_collection saga for device ${deviceId} (plan=${planId})`, { jobId });
-      } else {
-        await logWarning(`Failed to trigger inventory_collection saga for device ${deviceId} (queue unavailable)`, {
-          jobId,
-        });
+        return planId;
       }
+      await logWarning(`Failed to trigger inventory_collection saga for device ${deviceId} (queue unavailable)`, {
+        jobId,
+      });
+      return null;
     };
   },
   inject: [BullmqQueueService],
@@ -212,18 +247,29 @@ const pendingDeviceRegistrarProvider: Provider = {
   inject: [RedisService],
 };
 
-const CHAIN_HIT_TTL_S = 86_400;
-
 const chainHitRecorderProvider: Provider = {
   provide: IPXE_CHAIN_HIT_RECORDER,
   useFactory: (redis: RedisService): ChainHitRecorder => {
-    return async (jobId, mac, deviceId): Promise<void> => {
-      await redis.set(
-        ipxeChainHit(normalizeDiscoveryMac(mac)),
-        JSON.stringify({ atMs: Date.now(), deviceId }),
-        CHAIN_HIT_TTL_S,
-        jobId,
-      );
+    return async (jobId, mac, deviceId, handoff): Promise<void> => {
+      const normalizedMac = normalizeDiscoveryMac(mac);
+      const atMs = Date.now();
+      const marker: IpxeChainMarker = { atMs, deviceId, ...(handoff ?? {}) };
+      await redis.set(ipxeChainHit(normalizedMac), JSON.stringify(marker), BOOT_MARKER_TTL_S, jobId);
+      if (handoff?.kernelIp) {
+        const index: LiveKernelIpMarker = { atMs, mac: normalizedMac };
+        await redis.set(liveKernelIp(handoff.kernelIp), JSON.stringify(index), BOOT_MARKER_TTL_S, jobId);
+      }
+    };
+  },
+  inject: [RedisService],
+};
+
+const giveupRecorderProvider: Provider = {
+  provide: IPXE_GIVEUP_RECORDER,
+  useFactory: (redis: RedisService): GiveupRecorder => {
+    return async (jobId, mac, attempts): Promise<void> => {
+      const marker: IpxeGiveupMarker = { atMs: Date.now(), attempts };
+      await redis.set(ipxeGiveup(normalizeDiscoveryMac(mac)), JSON.stringify(marker), BOOT_MARKER_TTL_S, jobId);
     };
   },
   inject: [RedisService],
@@ -296,11 +342,13 @@ export class IpxeModule {
       DeviceRecordService,
       ipxeRendererProvider,
       redisIpxeUrlLookupProvider,
+      liveOsOverrideLookupProvider,
       kernelNetworkBuilderProvider,
       inventoryTriggerProvider,
       inventoryTriggerLoggerProvider,
       pendingDeviceRegistrarProvider,
       chainHitRecorderProvider,
+      giveupRecorderProvider,
       ChainService,
     ];
 

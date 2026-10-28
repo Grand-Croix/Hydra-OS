@@ -10,7 +10,7 @@ export const IPXE_BUILD_TARGETS = ['snponly', 'ipxe', 'snp'] as const;
 export const IPXE_BUILD_EXT = 'efi';
 export const IPXE_BUILD_FILENAMES = IPXE_BUILD_TARGETS.map((target) => `${target}.${IPXE_BUILD_EXT}`);
 
-// written beside the binaries by the iPXE bake (apps/local-sim/scripts/local/ipxe_build.py)
+// written beside the binaries by the bridge image build and by the local-sim iPXE bake
 export const IPXE_CHAIN_STAMP_FILENAME = '.chain-stamp.json';
 
 const ChainStampSchema = z.object({ chain_base_url: z.string() });

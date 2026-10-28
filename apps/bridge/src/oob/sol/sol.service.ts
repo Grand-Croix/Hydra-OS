@@ -220,6 +220,7 @@ export interface ScanStreamParams {
   tokens: readonly string[];
   stream: AsyncIterable<Buffer>;
   timeout: number;
+  signal?: AbortSignal;
 }
 
 export interface ProbeForTokensParams {
@@ -230,6 +231,7 @@ export interface ProbeForTokensParams {
   timeout: number | string;
   port?: unknown;
   deviceId?: unknown;
+  signal?: AbortSignal;
 }
 
 export interface DeactivateSessionParams {
@@ -292,7 +294,7 @@ export class SOLService {
   }
 
   async scanStream(params: ScanStreamParams): Promise<Record<string, unknown>> {
-    const { tokens, stream, timeout } = params;
+    const { tokens, stream, timeout, signal } = params;
     const start = this.nowFn();
     let buffer = '';
     let linesSeen = 0;
@@ -303,7 +305,7 @@ export class SOLService {
 
     try {
       for await (const chunk of stream) {
-        if (this.nowFn() - start > timeout) {
+        if (this.nowFn() - start > timeout || signal?.aborted) {
           break;
         }
 
@@ -396,7 +398,7 @@ export class SOLService {
     try {
       const timeout = coerceTimeoutStrict(params.timeout);
       try {
-        result = await this.scanStream({ tokens, stream: deferred, timeout });
+        result = await this.scanStream({ tokens, stream: deferred, timeout, signal: params.signal });
       } finally {
         if (inner !== null) {
           await inner.return(undefined);

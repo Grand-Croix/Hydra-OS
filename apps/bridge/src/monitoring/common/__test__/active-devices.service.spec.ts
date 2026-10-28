@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  extractAddress,
   extractBmcIp,
   getCachedDeviceData,
   iterActiveDeviceIds,
@@ -127,5 +128,58 @@ describe('extractBmcIp', () => {
 
   it('returns null when interfaces key is missing', () => {
     expect(extractBmcIp({})).toBeNull();
+  });
+});
+
+describe('extractAddress', () => {
+  const blob = (interfaces: unknown[]) => ({ interfaces });
+
+  it('reads the ipmi family from the mgmt_only interface', () => {
+    const data = blob([
+      { mgmt_only: false, ip_addresses: [{ address: '10.1.1.5/24' }] },
+      { mgmt_only: true, ip_addresses: [{ address: '10.31.246.36/24' }] },
+    ]);
+    expect(extractAddress(data, 'ipmi')).toBe('10.31.246.36');
+  });
+
+  it('never returns the bmc for private or public', () => {
+    const data = blob([{ mgmt_only: true, ip_addresses: [{ address: '10.31.246.36/24' }] }]);
+    expect(extractAddress(data, 'private')).toBeNull();
+    expect(extractAddress(data, 'public')).toBeNull();
+  });
+
+  it('classifies rfc1918 as private and routable space as public', () => {
+    const data = blob([
+      { mgmt_only: false, ip_addresses: [{ address: '192.168.7.9/24' }] },
+      { mgmt_only: false, ip_addresses: [{ address: '203.0.113.10/24' }] },
+    ]);
+    expect(extractAddress(data, 'private')).toBe('192.168.7.9');
+    expect(extractAddress(data, 'public')).toBe('203.0.113.10');
+  });
+
+  it('treats rfc6598 cgnat as private, not public', () => {
+    const data = blob([{ mgmt_only: false, ip_addresses: [{ address: '100.64.3.1/24' }] }]);
+    expect(extractAddress(data, 'private')).toBe('100.64.3.1');
+    expect(extractAddress(data, 'public')).toBeNull();
+  });
+
+  it('excludes multicast and this-network from public', () => {
+    for (const address of ['224.0.0.5/32', '0.0.0.0/32', '255.255.255.255/32']) {
+      expect(extractAddress(blob([{ mgmt_only: false, ip_addresses: [{ address }] }]), 'public')).toBeNull();
+    }
+  });
+
+  it('classifies ipv6 unique-local as private and documentation space as public', () => {
+    expect(extractAddress(blob([{ mgmt_only: false, ip_addresses: [{ address: 'fd00::1/64' }] }]), 'private')).toBe(
+      'fd00::1',
+    );
+    expect(extractAddress(blob([{ mgmt_only: false, ip_addresses: [{ address: '2001:db8::1/64' }] }]), 'public')).toBe(
+      '2001:db8::1',
+    );
+  });
+
+  it('returns null for an unknown family or absent blob', () => {
+    expect(extractAddress(blob([{ mgmt_only: false, ip_addresses: [{ address: '10.0.0.1/8' }] }]), 'wan')).toBeNull();
+    expect(extractAddress(null, 'private')).toBeNull();
   });
 });

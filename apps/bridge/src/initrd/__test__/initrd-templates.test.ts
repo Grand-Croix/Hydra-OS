@@ -126,23 +126,3 @@ describe('brokkr-discovery templates', () => {
     expect(out).toContain('ssh-rsa BBBB b');
   });
 });
-
-describe('ubuntu-rescue-os templates', () => {
-  it('bakes the bearer header into the phone-home script', async () => {
-    const out = await render('ubuntu-rescue-os/brokkr/usr/local/bin/phone-home.njk', {
-      brokkr_live_token: 'test-live-token',
-      phone_home_endpoint: 'https://hub/api/v1/bmc/phone-home/dev-1',
-    });
-
-    expect(out).toContain('Authorization: Bearer test-live-token');
-    expect(out).toContain('"https://hub/api/v1/bmc/phone-home/dev-1"');
-    expect(out.startsWith('#!/bin/bash')).toBe(true);
-  });
-
-  it('renders the rescue hostname and netplan passthrough', async () => {
-    expect(await render('ubuntu-rescue-os/brokkr/etc/hostname.njk', { device_id: 'dev-7' })).toBe('rescue-dev-7');
-    expect(await render('ubuntu-rescue-os/brokkr/etc/netplan/zz-brokkr.yaml.njk', { netplan: 'network: {}\n' })).toBe(
-      'network: {}\n',
-    );
-  });
-});

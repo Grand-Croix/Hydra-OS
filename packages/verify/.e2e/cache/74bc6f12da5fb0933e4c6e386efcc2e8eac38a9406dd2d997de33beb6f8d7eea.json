@@ -1,0 +1,172 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-27T20:34:45.642Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "tap",
+        "summary": "tap textbox \"First Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "First Name",
+          "placeholder": "John"
+        }
+      },
+      {
+        "name": "type",
+        "summary": "type \"Verify\" into textbox \"First Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "First Name",
+          "placeholder": "John"
+        },
+        "value": "Verify"
+      },
+      {
+        "name": "tap",
+        "summary": "tap textbox \"Last Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "Last Name",
+          "placeholder": "Doe"
+        }
+      },
+      {
+        "name": "type",
+        "summary": "type \"User\" into textbox \"Last Name\"",
+        "target": {
+          "role": "textbox",
+          "name": "Last Name",
+          "placeholder": "Doe"
+        },
+        "value": "User"
+      },
+      {
+        "name": "tap",
+        "summary": "tap textbox \"Email\"",
+        "target": {
+          "role": "textbox",
+          "name": "Email",
+          "placeholder": "m@example.com"
+        }
+      },
+      {
+        "name": "type",
+        "summary": "type \"verify-signup-1793133266198-3uwgmf@brok…\" into textbox \"Email\"",
+        "target": {
+          "role": "textbox",
+          "name": "Email",
+          "placeholder": "m@example.com"
+        },
+        "value": "{{param:/email}}"
+      },
+      {
+        "name": "typeSecret",
+        "summary": "fill secret \"test-password\" into textbox \"Password\"",
+        "target": {
+          "role": "textbox",
+          "name": "Password",
+          "placeholder": "Create a password (min 12 characters)",
+          "inputPurpose": "password"
+        },
+        "secret": "test-password"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Sign Up\"",
+        "target": {
+          "role": "button",
+          "name": "Sign Up"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/sign-up.e2e.ts::a%20new%20user%20signs%20up%20and%20reaches%20two-factor%20setup",
+      "targetId": "web",
+      "instructionDigest": "160bdfd251a865841ee0854d9960d318c2bcc4199d61fd48969bccb871fb514d",
+      "paramsDigest": "a6ae9427f26fe5a2b1ec65301515ab0a47261826e67f63c3f542f3a4c6a24f48",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=0.690, confidence 0.530).",
+    "startPath": "/auth/signup",
+    "endPath": "/auth/setup-two-factor",
+    "endAnchors": [
+      {
+        "role": "heading",
+        "name": "Set Up Two-Factor Authentication"
+      },
+      {
+        "text": "Two-factor authentication is required to use BoSS. Set up your authenticator app to continue."
+      },
+      {
+        "text": "Confirm your password"
+      },
+      {
+        "role": "textbox",
+        "name": "Confirm your password",
+        "placeholder": "Enter your password",
+        "inputPurpose": "password"
+      },
+      {
+        "role": "button",
+        "name": "Continue"
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ●○ ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ○○ │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "heading",
+        "name": "Create an account"
+      },
+      {
+        "text": "Enter your details to get started with BoSS."
+      },
+      {
+        "text": "First Name"
+      },
+      {
+        "role": "textbox",
+        "name": "First Name",
+        "placeholder": "John"
+      },
+      {
+        "text": "Last Name"
+      },
+      {
+        "role": "textbox",
+        "name": "Last Name",
+        "placeholder": "Doe"
+      },
+      {
+        "text": "Email"
+      },
+      {
+        "role": "textbox",
+        "name": "Email",
+        "placeholder": "m@example.com"
+      }
+    ],
+    "endWaitMs": 10198,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "58ce5c57291b431e15f294b790cc0c8a92d0b3c287c96a6fe3ebac46da9f0f58",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

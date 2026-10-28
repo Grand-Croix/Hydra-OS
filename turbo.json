@@ -30,14 +30,47 @@
       "persistent": true,
       "envMode": "loose"
     },
+    "live-agent#dev": {
+      "cache": false,
+      "persistent": true,
+      "envMode": "loose",
+      "dependsOn": ["@repo/agent-channel-client#gen"]
+    },
+    "bridge-agent#dev": {
+      "cache": false,
+      "persistent": true,
+      "envMode": "loose",
+      "dependsOn": ["@repo/agent-channel-client#gen"]
+    },
     "gen": {
       "inputs": ["$TURBO_ROOT$/proto/**", "$TURBO_ROOT$/buf.gen.yaml", "$TURBO_ROOT$/buf.yaml"],
       "outputs": ["src/gen/**"]
+    },
+    "@repo/agent-channel-client#build": {
+      "dependsOn": ["^build", "gen"],
+      "outputs": []
     },
     "build": {
       "dependsOn": ["^build", "gen"],
       "outputs": ["dist/**"],
       "env": ["AGENT_VERSION"]
+    },
+    // The local plugin file lives at the repo root and is read while this package generates frontend imports.
+    "@hydrahost/plugins-config#build": {
+      "dependsOn": ["^build", "gen"],
+      "outputs": ["dist/**"],
+      "env": ["BROKKR_PLUGINS_FILE"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hydraos.config.json"]
+    },
+    "@hydrahost/plugins-config#typecheck": {
+      "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
+      "env": ["BROKKR_PLUGINS_FILE"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hydraos.config.json"]
+    },
+    "api#plugins:migrate": {
+      "cache": false,
+      "env": ["DATABASE_URL", "BROKKR_PLUGINS_FILE", "NODE_EXTRA_CA_CERTS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hydraos.config.json"]
     },
     "@repo/database#build": {
       "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
@@ -84,22 +117,23 @@
     "test": {
       "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
       "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
-      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING"]
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"]
+    },
+    "@repo/database#test": {
+      "dependsOn": ["^build", "gen", "@repo/database#db:generate", "@repo/database#build"],
+      "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"]
     },
     "test:int": {
       "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
       "cache": false,
       "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
-      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING"]
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"]
     },
     "test:e2e": {
       "dependsOn": ["^build"],
       "cache": false,
-      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING"]
-    },
-    "test:playwright": {
-      "dependsOn": ["^build"],
-      "cache": false
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"]
     }
   }
 }

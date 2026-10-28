@@ -1,10 +1,7 @@
-import { Injectable } from '@nestjs/common';
 import { getErrorMessage } from '../common/error-utils';
 
 import type { OperationName, OperationOutput } from '@repo/bridge-agent-protocol';
 import { isRecord } from '@repo/utils';
-
-import { ContextLogger } from '../logger/logger.service';
 
 export interface BenchmarkServiceLogger {
   info(message: string, context?: { jobId?: string }): Promise<void>;
@@ -42,6 +39,7 @@ export interface ReportResultsArgs {
   benchmarkResult: Record<string, unknown>;
   ncclJobId: unknown;
   gpuBurnJobId: unknown;
+  gpuCheck?: Record<string, unknown> | null;
 }
 
 export class BenchmarkService {
@@ -82,6 +80,40 @@ export class BenchmarkService {
     }
   }
 
+  async checkGpus(deviceId: string): Promise<Record<string, unknown>> {
+    await this.logger.info(`Checking for NVIDIA GPUs on device ${deviceId}`, { jobId: this.jobId });
+    try {
+      const result = await this.dispatch(
+        String(deviceId),
+        'benchmark.checkGpus',
+        {},
+        { jobId: this.jobId, timeoutS: 120 },
+      );
+      if (result.skip_benchmarks) {
+        await this.logger.warning(
+          `No usable NVIDIA GPUs on device ${deviceId}, benchmarks will be skipped` +
+            (result.gpu_check_error ? ` (${result.gpu_check_error})` : ''),
+          { jobId: this.jobId },
+        );
+        return {
+          gpu_count: result.gpu_count,
+          gpus: result.gpus,
+          skip_benchmarks: true,
+          gpu_check_error: result.gpu_check_error,
+        };
+      }
+      await this.logger.info(`Found ${result.gpu_count} NVIDIA GPU(s): ${result.gpus.join(', ')}`, {
+        jobId: this.jobId,
+      });
+      return { gpu_count: result.gpu_count, gpus: result.gpus, skip_benchmarks: false };
+    } catch (error) {
+      await this.logger.warning(`GPU check dispatch failed, benchmarks will be skipped: ${getErrorMessage(error)}`, {
+        jobId: this.jobId,
+      });
+      return { gpu_count: 0, gpus: [], skip_benchmarks: true, gpu_check_error: getErrorMessage(error) };
+    }
+  }
+
   async runBenchmarks(args: RunBenchmarksArgs): Promise<Record<string, unknown>> {
     const { deviceId, benchmarkType, duration } = args;
     await this.logger.info(
@@ -114,7 +146,11 @@ export class BenchmarkService {
   }
 
   async reportResults(args: ReportResultsArgs): Promise<Record<string, unknown>> {
-    const { planId, deviceId, benchmarkResult, ncclJobId, gpuBurnJobId } = args;
+    const { planId, deviceId, benchmarkResult, ncclJobId, gpuBurnJobId, gpuCheck } = args;
+    const gpuCheckData = gpuCheck ? { gpu_check: gpuCheck } : {};
+    if (benchmarkResult.skipped) {
+      return this.reportSkipped(args);
+    }
     const gpuBenchmarksRaw = isRecord(benchmarkResult.gpu_benchmarks) ? benchmarkResult.gpu_benchmarks : {};
 
     let gpuBurnEntry: unknown = undefined;
@@ -127,7 +163,7 @@ export class BenchmarkService {
       if (!isRecord(gpuBurnEntry)) {
         throw new TypeError('Expected benchmark entry to be an object');
       }
-      const gpuBurnData = { ...gpuBurnEntry, deviceId: String(deviceId), jobId: gpuBurnJobId };
+      const gpuBurnData = { ...gpuBurnEntry, ...gpuCheckData, deviceId: String(deviceId), jobId: gpuBurnJobId };
 
       await this.results.enqueueResult({
         planId,
@@ -155,7 +191,7 @@ export class BenchmarkService {
       if (!isRecord(ncclEntry)) {
         throw new TypeError('Expected benchmark entry to be an object');
       }
-      const ncclData = { ...ncclEntry, deviceId: String(deviceId), jobId: ncclJobId };
+      const ncclData = { ...ncclEntry, ...gpuCheckData, deviceId: String(deviceId), jobId: ncclJobId };
 
       await this.results.enqueueResult({
         planId,
@@ -180,17 +216,45 @@ export class BenchmarkService {
       nccl_reported: ncclReported,
     };
   }
-}
 
-@Injectable()
-export class BenchmarkServiceFactory {
-  constructor(
-    private readonly dispatch: BenchmarkDispatchFn,
-    private readonly results: BenchmarkResultProducer,
-    private readonly logger: ContextLogger,
-  ) {}
-
-  async create(jobId: string): Promise<BenchmarkService> {
-    return new BenchmarkService(jobId, this.dispatch, this.results, this.logger);
+  private async reportSkipped(args: ReportResultsArgs): Promise<Record<string, unknown>> {
+    const { planId, deviceId, benchmarkResult, ncclJobId, gpuBurnJobId, gpuCheck } = args;
+    const reason = typeof benchmarkResult.reason === 'string' ? benchmarkResult.reason : 'Benchmarks skipped';
+    const runs = [
+      { stepName: 'gpu_burn_result', testType: 'GpuBurnIn', testRunId: gpuBurnJobId },
+      { stepName: 'nccl_result', testType: 'NcclPerformance', testRunId: ncclJobId },
+    ].filter((run) => run.testRunId);
+    for (const run of runs) {
+      await this.results.enqueueResult({
+        planId,
+        stepName: run.stepName,
+        status: 'completed',
+        deviceId,
+        eventType: 'stage_changed',
+        actionType: 'benchmarks',
+        result: {
+          test_type: run.testType,
+          test_run_id: run.testRunId,
+          test_passed: false,
+          data: {
+            skipped: true,
+            reason,
+            gpu_check: gpuCheck ?? null,
+            deviceId: String(deviceId),
+            jobId: run.testRunId,
+          },
+        },
+      });
+    }
+    await this.logger.info(`Benchmark skip reported to hub for ${runs.length} test run(s): ${reason}`, {
+      jobId: this.jobId,
+    });
+    return {
+      reported: true,
+      skipped: true,
+      reason,
+      gpu_burn_reported: runs.some((run) => run.stepName === 'gpu_burn_result'),
+      nccl_reported: runs.some((run) => run.stepName === 'nccl_result'),
+    };
   }
 }

@@ -1,11 +1,55 @@
 import { Controller } from '@nestjs/common';
 import { contract } from '@repo/api-client';
 import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
+import { CommissioningDiagnosticsService } from './commissioning-diagnostics.service';
 import { CommissioningService } from './commissioning.service';
 
 @Controller()
 export class CommissioningController {
-  constructor(private readonly commissioningService: CommissioningService) {}
+  constructor(
+    private readonly commissioningService: CommissioningService,
+    private readonly diagnostics: CommissioningDiagnosticsService,
+  ) {}
+
+  @TsRestHandler(contract.getCommissioningPreflight)
+  async getCommissioningPreflight() {
+    return tsRestHandler(contract.getCommissioningPreflight, async ({ params }) => {
+      const result = await this.diagnostics.getPreflight(params.zoneId);
+      return { status: 200 as const, body: result };
+    });
+  }
+
+  @TsRestHandler(contract.getCommissioningBootTrail)
+  async getCommissioningBootTrail() {
+    return tsRestHandler(contract.getCommissioningBootTrail, async ({ params, query }) => {
+      const result = await this.diagnostics.getBootTrail(params.zoneId, query);
+      return { status: 200 as const, body: result };
+    });
+  }
+
+  @TsRestHandler(contract.listCommissioningAttempts)
+  async listCommissioningAttempts() {
+    return tsRestHandler(contract.listCommissioningAttempts, async ({ params, query }) => {
+      const result = await this.diagnostics.listAttempts(params.zoneId, query);
+      return { status: 200 as const, body: result };
+    });
+  }
+
+  @TsRestHandler(contract.listCommissioningAttemptEvents)
+  async listCommissioningAttemptEvents() {
+    return tsRestHandler(contract.listCommissioningAttemptEvents, async ({ params }) => {
+      const result = await this.diagnostics.listAttemptEvents(params.zoneId, params.jobId);
+      return { status: 200 as const, body: result };
+    });
+  }
+
+  @TsRestHandler(contract.getCommissioningAttemptLogs)
+  async getCommissioningAttemptLogs() {
+    return tsRestHandler(contract.getCommissioningAttemptLogs, async ({ params, query }) => {
+      const result = await this.diagnostics.getAttemptLogs(params.zoneId, params.jobId, query);
+      return { status: 200 as const, body: result };
+    });
+  }
 
   @TsRestHandler(contract.scanZoneManagementSubnets)
   async scanZoneManagementSubnets() {

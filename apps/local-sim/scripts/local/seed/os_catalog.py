@@ -10,6 +10,7 @@ import yaml
 
 from local.config import get_settings
 from local.logger import log
+from local.seed.live_os import LIVE_OS_GROUP_SLUG
 
 # Cloudflare in front of the asset host 403s the default Python-urllib UA.
 _USER_AGENT = "local-environment-seed/1.0"
@@ -53,10 +54,10 @@ def try_fetch_manifest() -> dict[str, Any] | None:
     except Exception as exc:
         log.warn(f"OS-layers manifest unavailable — {exc}")
         log.warn(
-            "seeding system layers only (rescue, brokkr-discovery, custom-iPXE): the sim will have "
+            "seeding system layers only (live OS, brokkr-discovery, custom-iPXE): the sim will have "
             "NO selectable OS bases, so provisioning a customer OS fails until this is fixed. Point "
             "SIM_OS_LAYERS_MANIFEST_INDEX_URL (devenv: the osLayerCache.originHost knob) at a "
-            "reachable manifest, then re-run `devenv tasks run sim:seed`."
+            "reachable manifest, then re-run `devenv tasks run sim:seed --mode single`."
         )
         return None
 
@@ -67,8 +68,10 @@ def normalize_selection_type(s: str | None) -> str:
     return s if s in ("SINGLE_SELECT", "MULTI_SELECT") else "SINGLE_SELECT"
 
 
-def normalize_kind(k: str) -> str:
+def normalize_kind(k: str, group: str | None = None) -> str:
     """Map manifest lowercase ``base|component|legacy`` to the uppercase
-    Prisma enum ``BASE|COMPONENT|LEGACY|INTERNAL``."""
+    Prisma enum ``BASE|COMPONENT|LEGACY|INTERNAL``; a ``liveOS`` entry is a ``LIVE`` image the bridge boots."""
+    if group == LIVE_OS_GROUP_SLUG:
+        return "LIVE"
     m = {"base": "BASE", "component": "COMPONENT", "legacy": "LEGACY", "internal": "INTERNAL"}
     return m.get(k.lower(), k.upper())

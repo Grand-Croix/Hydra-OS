@@ -29,6 +29,7 @@ import { Queue } from 'bullmq';
 import { bridgeTimestampToDate, type JobCompletedData, type JobResultData } from 'src/brokkr-bridge/types/queue.types';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { JOB_EVENT_RECORDED } from 'src/events/events.types';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -115,6 +116,8 @@ export class LifecycleInboundService {
       result: this.toJson(data.result),
       error: data.error?.message ?? null,
       attempt: data.attempt,
+      deadlineAt: data.deadline_at_ms != null ? new Date(data.deadline_at_ms) : null,
+      warning: data.warning ?? null,
       occurredAt: this.bridgeStamp(data.timestamp, data.plan_id),
     });
 
@@ -523,6 +526,17 @@ export class LifecycleInboundService {
         { jobId: job.data.id },
         { delay: PHONE_HOME_DEADLINE_MS, jobId: job.data.id },
       );
+      // the watchdog goes first, so a failed append cannot leave the wait without its deadline
+      await LifecycleJobRecord.appendEvent({
+        jobId: job.data.id,
+        sagaName: 'phone_home',
+        stepName: 'phone_home',
+        operation: PHONE_HOME_OPERATION,
+        eventType: PHONE_HOME_EVENT_TYPE,
+        status: 'running',
+        deadlineAt: job.data.phoneHomeDeadline,
+        occurredAt: new Date(),
+      });
     }
     return true;
   }
@@ -611,34 +625,38 @@ export class LifecycleInboundService {
   }
 
   private async writeServer(deviceId: string, jobId: string, write: ServerStatusWrite): Promise<void> {
-    const newStatus = write.lifecycleStatus;
-    // Detect a real transition atomically for the metric: the conditional updateMany
-    // matches (count 1) only on an actual change, so a re-write can't double-count.
-    let transitioned = false;
-    if (newStatus !== undefined) {
-      // First-write detection must be atomic: the unique deviceId lets exactly one
-      // concurrent creator win createMany; the rest fall to the conditional change check.
-      const { count: created } = await this.prisma.server.createMany({
-        data: [{ deviceId, ...write, lifecycleStatus: newStatus }],
-        skipDuplicates: true,
-      });
-      transitioned = created === 1;
-      if (!transitioned) {
-        const { count } = await this.prisma.server.updateMany({
-          where: { deviceId, lifecycleStatus: { not: newStatus } },
-          data: { lifecycleStatus: newStatus },
+    // Only a write that itself fails the server names this job as the transition's cause (see withTransitionCause).
+    const cause = write.lifecycleStatus === ServerLifecycleStatus.FAILED ? { jobId } : null;
+    await withTransitionCause(cause, async () => {
+      const newStatus = write.lifecycleStatus;
+      // Detect a real transition atomically for the metric: the conditional updateMany
+      // matches (count 1) only on an actual change, so a re-write can't double-count.
+      let transitioned = false;
+      if (newStatus !== undefined) {
+        // First-write detection must be atomic: the unique deviceId lets exactly one
+        // concurrent creator win createMany; the rest fall to the conditional change check.
+        const { count: created } = await this.prisma.server.createMany({
+          data: [{ deviceId, ...write, lifecycleStatus: newStatus }],
+          skipDuplicates: true,
         });
-        transitioned = count === 1;
+        transitioned = created === 1;
+        if (!transitioned) {
+          const { count } = await this.prisma.server.updateMany({
+            where: { deviceId, lifecycleStatus: { not: newStatus } },
+            data: { lifecycleStatus: newStatus },
+          });
+          transitioned = count === 1;
+        }
+        // Count before the auxiliary write: the status already landed, and an upsert
+        // failure would otherwise strand the transition forever (retry detects nothing).
+        if (transitioned) {
+          this.lifecycleTransitions.add(1, { to_status: newStatus, source: 'lifecycle_engine' });
+        }
       }
-      // Count before the auxiliary write: the status already landed, and an upsert
-      // failure would otherwise strand the transition forever (retry detects nothing).
-      if (transitioned) {
-        this.lifecycleTransitions.add(1, { to_status: newStatus, source: 'lifecycle_engine' });
-      }
-    }
-    await this.prisma.device.update({
-      where: { id: deviceId },
-      data: { lastJobId: jobId, server: { upsert: { create: write, update: write } } },
+      await this.prisma.device.update({
+        where: { id: deviceId },
+        data: { lastJobId: jobId, server: { upsert: { create: write, update: write } } },
+      });
     });
   }
 

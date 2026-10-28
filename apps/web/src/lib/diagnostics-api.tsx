@@ -86,3 +86,29 @@ export function HubDeploymentDiagnosticsProvider({
   const api = useHubDeploymentDiagnosticsApi(deploymentId);
   return <DiagnosticsApiProvider api={api}>{children}</DiagnosticsApiProvider>;
 }
+
+export function useHubZoneOnboardingDiagnosticsApi(zoneId: string): DiagnosticsApi {
+  const hub = useHubDiagnosticsApi();
+
+  return useMemo(
+    () => ({
+      ...hub,
+      zoneReadiness: async (id) => okBody(await tsr.getCommissioningPreflight.query({ params: { zoneId: id } })),
+      zoneBootTrail: async (id, query) =>
+        okBody(await tsr.getCommissioningBootTrail.query({ params: { zoneId: id }, query })),
+      listJobs: async (_scope, query) =>
+        okBody(await tsr.listCommissioningAttempts.query({ params: { zoneId }, query })),
+      jobEvents: async (jobId) => okBody(await tsr.listCommissioningAttemptEvents.query({ params: { zoneId, jobId } })),
+      jobLogsPage: async (jobId, cursor, limit) =>
+        okBody(await tsr.getCommissioningAttemptLogs.query({ params: { zoneId, jobId }, query: { cursor, limit } })),
+      // the commissioning routes carry their own gate (the commissioning role plus zone ownership), so whoever reached the page may read its attempts
+      gates: { isLoading: hub.gates.isLoading, can: (gate) => gate === 'jobs.view' || hub.gates.can(gate) },
+    }),
+    [hub, zoneId],
+  );
+}
+
+export function HubZoneOnboardingDiagnosticsProvider({ zoneId, children }: { zoneId: string; children: ReactNode }) {
+  const api = useHubZoneOnboardingDiagnosticsApi(zoneId);
+  return <DiagnosticsApiProvider api={api}>{children}</DiagnosticsApiProvider>;
+}

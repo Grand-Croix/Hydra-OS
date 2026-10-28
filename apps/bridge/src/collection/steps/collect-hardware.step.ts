@@ -3,12 +3,7 @@ import { getErrorMessage } from '../../common/error-utils';
 
 import type { OperationName, OperationOutput } from '@repo/bridge-agent-protocol';
 
-import {
-  AgentNotConnected,
-  AgentNotResponsive,
-  DispatchFailed,
-  DispatchTimeout,
-} from '../../agent/dispatch/grpc.exceptions';
+import { AgentNotConnected, AgentNotResponsive, DispatchFailed, DispatchTimeout } from '@repo/agent-channel-server';
 import type { SagaContext } from '../../saga-framework/saga.types';
 
 interface DispatcherLike {

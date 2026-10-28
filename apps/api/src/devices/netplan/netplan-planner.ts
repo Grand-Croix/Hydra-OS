@@ -110,7 +110,7 @@ export function buildInterfacePlans(ctx: DeviceContext, opts: PlannerOptions): I
       if (!isIpv4(ip.address)) continue;
       const ipPlan = planIp(ctx, iface, ip);
       if (!ipPlan) continue;
-      if (shouldVlanTag(ipPlan.prefix, opts.deviceRoleSlug)) {
+      if (shouldVlanTag(ipPlan.prefix, iface, opts.deviceRoleSlug)) {
         const vlan = ipPlan.prefix.vlan;
         if (!vlan) continue;
         addToVlanGroup(plan, iface.name, vlan.vid, vlan.name, ipPlan);
@@ -183,10 +183,11 @@ export function mostSpecific(prefixes: PrefixWithRelations[]): PrefixWithRelatio
   });
 }
 
-const NEVER_TAG_ROLES = new Set(['marketplace-hosts', 'decommissioned-hosts', 'discovered-hosts']);
+export const NEVER_TAG_ROLES = new Set(['marketplace-hosts']);
 
-function shouldVlanTag(prefix: PrefixWithRelations, deviceRoleSlug: string | null): boolean {
+function shouldVlanTag(prefix: PrefixWithRelations, iface: DeviceInterface, deviceRoleSlug: string | null): boolean {
   if (!prefix.vlan) return false;
+  if (iface.untagged) return false;
   if (prefix.enableVlanTag) return true;
   if (deviceRoleSlug === 'brokkr-bridge') return true;
   if (deviceRoleSlug && !NEVER_TAG_ROLES.has(deviceRoleSlug)) return true;

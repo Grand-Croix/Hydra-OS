@@ -1,4 +1,5 @@
 import type { DeviceJob, LifecycleJobSummary } from '@repo/api-client';
+import { Button } from '@repo/ui/components/button';
 import { JobTypeBadge } from '@repo/ui/components/job-type-badge';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { SplitPane } from '@repo/ui/components/split-pane';
@@ -6,12 +7,19 @@ import { useFillScrollParent } from '@repo/ui/hooks/use-fill-scroll-parent';
 import { cn } from '@repo/ui/utils';
 import { useQuery } from '@tanstack/react-query';
 import type { Table } from '@tanstack/react-table';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isForbiddenError } from '../hooks/api-errors';
 import { diagnosticsKeys, useDiagnosticsApi, type DiagnosticsApi } from '../hooks/use-diagnostics-api';
 import { useServerTable, type ServerColumnDef } from '../hooks/use-server-table';
 import { JobDetail, jobRefFromDeviceJob, jobRefFromSummary, type JobRef } from './job-detail';
-import { formatDate, JOB_COLUMNS, NO_LIFECYCLE_JOBS_MESSAGE, useLifecycleJobs } from './job-history-columns';
+import {
+  formatDate,
+  JOB_COLUMNS,
+  NO_LIFECYCLE_JOBS_MESSAGE,
+  PENDING_PHASES,
+  useLifecycleJobs,
+} from './job-history-columns';
 import { NO_JOB_LOG_ACCESS_MESSAGE } from './job-log-viewer';
 import { ServerDataTable } from './server-data-table';
 
@@ -49,6 +57,90 @@ function newestJob<T extends { createdAt: string }>(jobs: readonly T[]): T | und
   );
 }
 
+interface RailJob {
+  id: string;
+  jobType: string;
+  phase: string;
+  createdAt: string;
+}
+
+const LIST_FOLDED_KEY = 'jobs-console-list-folded';
+
+function readListFolded(): boolean {
+  try {
+    return localStorage.getItem(LIST_FOLDED_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function useListFold(): [boolean, (folded: boolean) => void] {
+  const [folded, setFolded] = useState(readListFolded);
+  const fold = (next: boolean) => {
+    setFolded(next);
+    try {
+      localStorage.setItem(LIST_FOLDED_KEY, String(next));
+    } catch (error) {
+      console.info('Failed to persist the job list fold', error);
+    }
+  };
+  return [folded, fold];
+}
+
+// device jobs report legacy statuses beside the engine phases
+const PHASE_DOT: Partial<Record<string, string>> = {
+  COMPLETED: 'bg-status-online',
+  Completed: 'bg-status-online',
+  FAILED: 'bg-status-offline',
+  Failed: 'bg-status-offline',
+  ABORTED: 'bg-text-muted',
+  InProgress: 'bg-status-info',
+};
+
+function phaseDot(phase: string): string {
+  return PHASE_DOT[phase] ?? (PENDING_PHASES.has(phase) ? 'bg-status-info' : 'bg-text-dim');
+}
+
+function JobRail({
+  jobs,
+  selectedJobId,
+  onSelectJob,
+  onExpand,
+}: {
+  jobs: readonly RailJob[];
+  selectedJobId: string | undefined;
+  onSelectJob: (jobId: string) => void;
+  onExpand: () => void;
+}) {
+  return (
+    <nav aria-label="Jobs" className="flex w-16 shrink-0 flex-col gap-1 overflow-y-auto">
+      <Button type="button" variant="ghost" size="sm" aria-label="Show the job list" onClick={onExpand}>
+        <PanelLeftOpen className="h-4 w-4" aria-hidden />
+      </Button>
+      {jobs.map((job) => {
+        const selected = job.id === selectedJobId;
+        return (
+          <button
+            key={job.id}
+            type="button"
+            aria-current={selected ? 'true' : undefined}
+            aria-label={`${job.jobType} job ${job.id.slice(0, 8)}, ${job.phase}`}
+            title={`${job.jobType} · ${formatDate(job.createdAt)}`}
+            onClick={() => onSelectJob(job.id)}
+            className={cn(
+              'border-border-dim hover:bg-hover-bg/70 flex items-center gap-1.5 rounded-sm border px-1.5 py-1 font-mono text-[10px] uppercase',
+              selected && 'border-accent bg-hover-bg',
+            )}
+          >
+            <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', phaseDot(job.phase))} aria-hidden />
+            {job.jobType.slice(0, 3)}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
 export function JobsConsole(props: JobsConsoleProps) {
   const api = useDiagnosticsApi();
 
@@ -68,9 +160,25 @@ interface ConsoleLayoutProps {
   listPending: boolean;
   emptyMessage: string;
   footer: JobsConsoleProps['footer'];
+  railJobs: readonly RailJob[];
+  onSelectJob: (jobId: string) => void;
+  folded: boolean;
+  onFold: (folded: boolean) => void;
 }
 
-function ConsoleLayout({ deviceId, list, selectedJobId, job, listPending, emptyMessage, footer }: ConsoleLayoutProps) {
+function ConsoleLayout({
+  deviceId,
+  list,
+  selectedJobId,
+  job,
+  listPending,
+  emptyMessage,
+  footer,
+  railJobs,
+  onSelectJob,
+  folded,
+  onFold,
+}: ConsoleLayoutProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   useFillScrollParent(wrapperRef);
 
@@ -92,16 +200,36 @@ function ConsoleLayout({ deviceId, list, selectedJobId, job, listPending, emptyM
 
   return (
     <div ref={wrapperRef} className="min-h-[32rem] lg:h-(--console-fill)">
-      <SplitPane
-        className="h-full"
-        primary={<div className="h-full min-h-0 overflow-y-auto">{list}</div>}
-        secondary={detail}
-        defaultPrimaryWidth={360}
-        minPrimaryWidth={260}
-        maxPrimaryWidth={640}
-        stackBelow="lg"
-        handleLabel="Resize job list"
-      />
+      {folded ? (
+        <div className="flex h-full gap-4">
+          <JobRail
+            jobs={railJobs}
+            selectedJobId={selectedJobId}
+            onSelectJob={onSelectJob}
+            onExpand={() => onFold(false)}
+          />
+          <div className="h-full min-w-0 flex-1">{detail}</div>
+        </div>
+      ) : (
+        <SplitPane
+          className="h-full"
+          primary={
+            <div className="h-full min-h-0 space-y-2 overflow-y-auto">
+              <Button type="button" variant="ghost" size="sm" onClick={() => onFold(true)}>
+                <PanelLeftClose className="mr-1 h-3.5 w-3.5" aria-hidden />
+                Fold the job list
+              </Button>
+              {list}
+            </div>
+          }
+          secondary={detail}
+          defaultPrimaryWidth={360}
+          minPrimaryWidth={260}
+          maxPrimaryWidth={640}
+          stackBelow="lg"
+          handleLabel="Resize job list"
+        />
+      )}
     </div>
   );
 }
@@ -113,6 +241,7 @@ function LifecycleJobsConsole({ deviceId, requestedJobId, onSelectJob, columns, 
   });
   const jobs = useLifecycleJobs(table, { deviceId });
   const tableRef = useRef<Table<LifecycleJobSummary> | null>(null);
+  const [folded, onFold] = useListFold();
   const selectedJobId = requestedJobId ?? newestJob(jobs.rows)?.id;
   const selected = jobs.rows.find((row) => row.id === selectedJobId);
 
@@ -122,7 +251,7 @@ function LifecycleJobsConsole({ deviceId, requestedJobId, onSelectJob, columns, 
     if (!instance) return;
     const row = jobs.rows.find((candidate) => candidate.id === selectedJobId);
     instance.setRowSelection(row ? { [row.id]: true } : {});
-  }, [jobs.rows, selectedJobId]);
+  }, [jobs.rows, selectedJobId, folded]);
 
   return (
     <ConsoleLayout
@@ -151,6 +280,10 @@ function LifecycleJobsConsole({ deviceId, requestedJobId, onSelectJob, columns, 
       listPending={jobs.isPending}
       emptyMessage={NO_LIFECYCLE_JOBS_MESSAGE}
       footer={footer}
+      railJobs={jobs.rows}
+      onSelectJob={onSelectJob}
+      folded={folded}
+      onFold={onFold}
     />
   );
 }
@@ -167,6 +300,7 @@ function DeviceJobsConsole({
     queryFn: () => listDeviceJobs(deviceId),
   });
   const jobs = data ?? NO_DEVICE_JOBS;
+  const [folded, onFold] = useListFold();
   const selectedJobId = isError ? undefined : (requestedJobId ?? newestJob(jobs)?.id);
   const selected = jobs.find((job) => job.id === selectedJobId);
 
@@ -194,6 +328,10 @@ function DeviceJobsConsole({
       listPending={isPending || isError}
       emptyMessage={NO_DEVICE_JOBS_MESSAGE}
       footer={footer}
+      railJobs={jobs.map((job) => ({ id: job.id, jobType: job.jobType, phase: job.status, createdAt: job.createdAt }))}
+      onSelectJob={onSelectJob}
+      folded={folded}
+      onFold={onFold}
     />
   );
 }

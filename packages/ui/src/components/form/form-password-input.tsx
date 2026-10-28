@@ -1,5 +1,5 @@
 import { CheckCircle2, Circle, Eye, EyeOff } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { z } from 'zod';
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
@@ -146,6 +146,7 @@ function FormPasswordInput<T extends FieldValues>({
   className,
   ...inputProps
 }: FormPasswordInputProps<T>) {
+  const id = useId();
   const [showPassword, setShowPassword] = useState(false);
   const [focused, setFocused] = useState(false);
 
@@ -161,17 +162,17 @@ function FormPasswordInput<T extends FieldValues>({
           <Field data-invalid={fieldState.invalid} className={className}>
             {labelRight ? (
               <div className="flex items-center">
-                <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+                <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <div className="ml-auto">{labelRight}</div>
               </div>
             ) : (
-              <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+              <FieldLabel htmlFor={id}>{label}</FieldLabel>
             )}
             <div className="relative">
               <Input
                 {...field}
                 {...inputProps}
-                id={field.name}
+                id={id}
                 type={showPassword ? 'text' : 'password'}
                 aria-invalid={fieldState.invalid}
                 onFocus={(e) => {

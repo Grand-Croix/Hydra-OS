@@ -217,7 +217,3 @@ export class IPMIMonitoringService {
     }
   }
 }
-
-export function createIpmiMonitoringService(deps: IPMIMonitoringServiceDeps, jobId = ''): IPMIMonitoringService {
-  return new IPMIMonitoringService(deps, jobId);
-}

@@ -7,7 +7,7 @@ export const Route = createFileRoute('/_app/dcim/servers/$deviceId/netplan')({
     throw redirect({
       to: '/dcim/servers/$deviceId/networking',
       params,
-      search: { tab: 'netplan', phase: search.phase },
+      search: { phase: search.phase },
       replace: true,
     });
   },

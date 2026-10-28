@@ -1,17 +1,24 @@
 import type { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
+import type Redis from 'ioredis';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEVICE_DATA_RECONCILE_JOB, DEVICE_DATA_RECONCILE_SCHEDULE } from '../device-data-reconcile.types';
 import { DeviceRecordModule } from '../device-record.module';
+import { LIVE_OS_REPUBLISH_ALL_JOB, LIVE_OS_REPUBLISH_ALL_MARKER } from '../live-os-republish.types';
 
-function buildModule(enabled?: string) {
+function buildModule(enabled?: string, markerSet: 'OK' | null = null) {
   const upsertJobScheduler = vi.fn().mockResolvedValue(undefined);
   const removeJobScheduler = vi.fn().mockResolvedValue(undefined);
   const queue = { upsertJobScheduler, removeJobScheduler } as unknown as Queue;
   const configService = { get: vi.fn().mockReturnValue(enabled) } as unknown as ConfigService;
-  const module = new DeviceRecordModule(queue, configService);
-  return { module, upsertJobScheduler, removeJobScheduler };
+  const liveOsAdd = vi.fn().mockResolvedValue(undefined);
+  const liveOsQueue = { add: liveOsAdd } as unknown as Queue;
+  const redisSet = vi.fn().mockResolvedValue(markerSet);
+  const redisDel = vi.fn().mockResolvedValue(1);
+  const redis = { set: redisSet, del: redisDel } as unknown as Redis;
+  const module = new DeviceRecordModule(queue, configService, liveOsQueue, redis);
+  return { module, upsertJobScheduler, removeJobScheduler, liveOsAdd, redisSet, redisDel };
 }
 
 describe('DeviceRecordModule.onModuleInit', () => {
@@ -47,5 +54,26 @@ describe('DeviceRecordModule.onModuleInit', () => {
 
     expect(removeJobScheduler).not.toHaveBeenCalled();
     expect(upsertJobScheduler).not.toHaveBeenCalled();
+  });
+
+  it('enqueues the one-shot live OS republish only when it claims the marker', async () => {
+    const first = buildModule(undefined, 'OK');
+    await first.module.onModuleInit();
+
+    expect(first.redisSet).toHaveBeenCalledWith(LIVE_OS_REPUBLISH_ALL_MARKER, expect.any(String), 'NX');
+    expect(first.liveOsAdd).toHaveBeenCalledWith(LIVE_OS_REPUBLISH_ALL_JOB, {}, expect.any(Object));
+
+    const later = buildModule(undefined, null);
+    await later.module.onModuleInit();
+
+    expect(later.liveOsAdd).not.toHaveBeenCalled();
+  });
+
+  it('releases the marker when the one-shot republish fails to enqueue', async () => {
+    const built = buildModule(undefined, 'OK');
+    built.liveOsAdd.mockRejectedValueOnce(new Error('queue unavailable'));
+
+    await expect(built.module.onModuleInit()).rejects.toThrow('queue unavailable');
+    expect(built.redisDel).toHaveBeenCalledWith(LIVE_OS_REPUBLISH_ALL_MARKER);
   });
 });

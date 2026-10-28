@@ -2,18 +2,18 @@ import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 
-import { ConnectionRegistryModule } from '../../agent/connection-registry/connection-registry.module.js';
-import { ConnectionRegistry } from '../../agent/connection-registry/connection-registry.service.js';
-import { DispatchModule } from '../../agent/dispatch/dispatch.module.js';
-import { Dispatcher } from '../../agent/dispatch/dispatcher.service.js';
-import { decodeWorkResponse } from '../../agent/dispatch/protobuf-codec.js';
-import { AgentServicer } from '../../agent/gateway/agent.servicer.js';
 import {
+  AgentServicer,
+  ConnectionRegistry,
+  decodeWorkResponse,
+  Dispatcher,
   GrpcStatusCode,
   WorkResponseStatus,
   type ServicerContextLike,
   type WorkResponseRequest,
-} from '../../agent/gateway/agent.servicer.types.js';
+} from '@repo/agent-channel-server';
+import { ConnectionRegistryModule } from '../../agent/connection-registry/connection-registry.module.js';
+import { DispatchModule } from '../../agent/dispatch/dispatch.module.js';
 import { GatewayModule } from '../../agent/gateway/gateway.module.js';
 import { dispatchMetaKey, resultKey } from '../../agent/result-publisher/result-publisher.keys.js';
 import {
@@ -66,6 +66,11 @@ class InMemoryBufferDriver implements BufferAwareRedisDriver {
 
   async del(key: string): Promise<number> {
     return this.strings.delete(key) ? 1 : 0;
+  }
+
+  async scan(pattern: string): Promise<string[]> {
+    const re = new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+    return [...this.strings.keys()].filter((key) => re.test(key));
   }
 
   async hgetall(): Promise<Record<string, string>> {

@@ -1,5 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { DeviceSecretRevealStatusResponseSchema } from '../device-secrets';
+import {
+  DeviceSecretAuditEventSchema,
+  DeviceSecretRevealStatusResponseSchema,
+  DeviceSecretVersionParamsSchema,
+  DeviceSecretWriteRequestSchema,
+} from '../device-secrets';
+
+const DEVICE_ID = '00000000-0000-0000-0000-0000000000aa';
+
+describe('persisted device-secret purposes', () => {
+  it.each(['BMC', 'CONSOLE'])('accepts %s for writes and reveals', (purpose) => {
+    expect(DeviceSecretWriteRequestSchema.safeParse({ purpose, kind: 'USER', secret: {} }).success).toBe(true);
+    expect(DeviceSecretVersionParamsSchema.safeParse({ deviceId: DEVICE_ID, purpose, version: '1' }).success).toBe(
+      true,
+    );
+  });
+
+  it.each(['BROKKR_LIVE', 'DEPLOYMENT_OS'])('rejects the token purpose %s for writes and reveals', (purpose) => {
+    expect(DeviceSecretWriteRequestSchema.safeParse({ purpose, kind: 'TOKEN', secret: {} }).success).toBe(false);
+    expect(DeviceSecretVersionParamsSchema.safeParse({ deviceId: DEVICE_ID, purpose, version: '1' }).success).toBe(
+      false,
+    );
+  });
+
+  it('keeps token purposes in audit events', () => {
+    expect(DeviceSecretAuditEventSchema.shape.purpose.safeParse('BROKKR_LIVE').success).toBe(true);
+  });
+});
 
 describe('DeviceSecretRevealStatusResponseSchema', () => {
   it('accepts the pending variant with null secret', () => {

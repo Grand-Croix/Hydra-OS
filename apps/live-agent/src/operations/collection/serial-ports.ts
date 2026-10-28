@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@repo/utils';
-import { access, readFile } from 'node:fs/promises';
+import { access, readdir, readFile } from 'node:fs/promises';
 import { registerOperation } from '../../dispatch/registry';
 import { run } from '../../exec';
 import { makeLogger } from '../../logger';
@@ -7,6 +7,9 @@ import { makeLogger } from '../../logger';
 const logger = makeLogger('collection');
 
 const IPMI_PATHS = ['/dev/ipmi0', '/dev/ipmi/0', '/dev/ipmidev/0'];
+
+const SYSFS_TTY = '/sys/class/tty';
+const PL011_TTY = /^ttyAMA(\d+)$/;
 
 async function pathExists(path: string): Promise<boolean> {
   try {
@@ -89,6 +92,22 @@ async function readProcSerialInfo(): Promise<Record<number, Partial<PortInfo>>> 
   return info;
 }
 
+async function listPl011Lines(): Promise<number[]> {
+  let entries: string[];
+  try {
+    entries = await readdir(SYSFS_TTY);
+  } catch (error) {
+    logger.debug('sysfs tty listing failed', { path: SYSFS_TTY, error: getErrorMessage(error) });
+    return [];
+  }
+  const lines: number[] = [];
+  for (const name of entries) {
+    const m = PL011_TTY.exec(name);
+    if (m?.[1] !== undefined) lines.push(Number.parseInt(m[1], 10));
+  }
+  return lines.sort((a, b) => a - b);
+}
+
 async function detectPorts(): Promise<Record<string, PortInfo>> {
   const ports: Record<string, PortInfo> = {};
   const procInfo = await readProcSerialInfo();
@@ -116,6 +135,17 @@ async function detectPorts(): Promise<Record<string, PortInfo>> {
     port.physically_accessible = await pathExists(device);
 
     ports[`ttyS${n}`] = port;
+  }
+
+  // PL011 answers no setserial; a bound sysfs device link is the hardware evidence instead
+  for (const n of await listPl011Lines()) {
+    const name = `ttyAMA${n}`;
+    ports[name] = {
+      hardware_line: n,
+      uart_type: 'PL011',
+      hardware_status: (await pathExists(`${SYSFS_TTY}/${name}/device`)) ? 'active' : 'inactive',
+      physically_accessible: await pathExists(`/dev/${name}`),
+    };
   }
 
   return ports;
@@ -187,8 +217,15 @@ export function resolveSerialConsole(detected: Record<string, PortInfo>, sol: So
     return { port, baud, source: 'modem_hint', confirmed: false, notes };
   }
 
-  const pick = active.find(([n]) => n === 'ttyS1') ?? active.find(([n]) => n === 'ttyS0') ?? active[0]!;
-  notes.push(`multiple active UARTs (${active.map(([n]) => n).join(', ')}); chose ${pick[0]} by BMC/COM2 convention`);
+  // a PL011 exists only on arm machines, so an active ttyAMA0 is itself the architecture check
+  const pick =
+    active.find(([n]) => n === 'ttyS1') ??
+    active.find(([n]) => n === 'ttyS0') ??
+    active.find(([n]) => n === 'ttyAMA0') ??
+    active[0]!;
+  notes.push(
+    `multiple active UARTs (${active.map(([n]) => n).join(', ')}); chose ${pick[0]} by BMC console convention`,
+  );
   return { port: pick[0], baud, source: 'vendor_table', confirmed: false, notes };
 }
 

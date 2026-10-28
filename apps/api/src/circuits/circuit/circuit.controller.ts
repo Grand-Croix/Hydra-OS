@@ -2,6 +2,7 @@ import { Controller, UseGuards } from '@nestjs/common';
 import { contract } from '@repo/api-client';
 import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
 import { SupplyOrganizationGuard } from 'src/auth/guards/supply-organization.guard';
+import { AuditAction } from 'src/event-log/audit-action.decorator';
 import { CircuitService } from './circuit.service';
 
 @UseGuards(SupplyOrganizationGuard)
@@ -13,12 +14,7 @@ export class CircuitController {
   async list() {
     return tsRestHandler(contract.listCircuits, async ({ query }) => ({
       status: 200,
-      body: await this.service.list({
-        providerId: query.providerId,
-        circuitTypeId: query.circuitTypeId,
-        status: query.status,
-        search: query.search,
-      }),
+      body: await this.service.list(query),
     }));
   }
 
@@ -62,5 +58,14 @@ export class CircuitController {
       await this.service.delete(params.id);
       return { status: 204 as const, body: undefined };
     });
+  }
+
+  @AuditAction({ actionKey: 'circuit.terminations-swapped', resource: 'circuit', action: 'update' })
+  @TsRestHandler(contract.swapCircuitTerminations)
+  async swapTerminations() {
+    return tsRestHandler(contract.swapCircuitTerminations, async ({ params }) => ({
+      status: 200,
+      body: await this.service.swapTerminations(params.circuitId),
+    }));
   }
 }

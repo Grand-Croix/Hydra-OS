@@ -80,7 +80,7 @@ The Bridge asserts all three files are present for every architecture it serves 
 The Bridge does not fetch the discovery OS unless you enable sync. Set `BRIDGE_SYNC_ENABLED=true` in the Bridge's `.env`, then point it at an asset host:
 
 ```bash
-# deploy/self-hosted/bridge/.env
+# the Bridge unit's .env
 BRIDGE_SYNC_ENABLED=true
 DISCOVERY_BASE_URL=https://brokkr.assets.hydra.host/brokkr-live-light
 OS_LAYER_URL=https://brokkr.assets.hydra.host/os-layers/blobs

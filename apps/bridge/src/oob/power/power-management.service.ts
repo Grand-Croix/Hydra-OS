@@ -71,6 +71,7 @@ export interface SleeperLike {
 
 export interface ClockLike {
   monotonic(): number;
+  now(): number;
 }
 
 export interface PowerManagementDeps {
@@ -204,7 +205,7 @@ export class PowerManagementService {
         await this.deps.logger.info(`Power off verified after ${elapsed}s (soft shutdown)`, {
           jobId: this.jobId,
         });
-        return { verified: true, elapsed_seconds: elapsed, method: 'soft' };
+        return { verified: true, elapsed_seconds: elapsed, method: 'soft', powered_off_at_ms: this.deps.clock.now() };
       }
       await this.deps.sleeper.sleep(pollInterval);
     }
@@ -222,7 +223,7 @@ export class PowerManagementService {
         await this.deps.logger.info(`Power off verified after ${elapsed}s (hard shutdown)`, {
           jobId: this.jobId,
         });
-        return { verified: true, elapsed_seconds: elapsed, method: 'hard' };
+        return { verified: true, elapsed_seconds: elapsed, method: 'hard', powered_off_at_ms: this.deps.clock.now() };
       }
       await this.deps.sleeper.sleep(pollInterval);
     }
@@ -302,9 +303,16 @@ export class PowerManagementService {
     }
 
     await this.deps.logger.info('Sending power on', { jobId: this.jobId });
+    // stamped before the command goes out, so no request from this boot can predate the anchor
+    const poweredOnAtMs = this.deps.clock.now();
     await this.deps.retry.performIpmiWithRetry(device, 'on', this.jobId, { maxRetries: 3 });
 
-    return { power_state: 'on' };
+    return { power_state: 'on', powered_on_at_ms: poweredOnAtMs };
+  }
+
+  async powerStatus(creds: BmcCredentials): Promise<string> {
+    const device = await this.resolveDevice(creds);
+    return this.deps.powerHandlers.powerStatus(device);
   }
 
   async verifyPowerOn(
@@ -327,7 +335,7 @@ export class PowerManagementService {
         await this.deps.logger.info(`Power on verified after ${elapsed}s`, {
           jobId: this.jobId,
         });
-        return { verified: true, elapsed_seconds: elapsed };
+        return { verified: true, elapsed_seconds: elapsed, powered_on_at_ms: this.deps.clock.now() };
       }
       await this.deps.sleeper.sleep(pollInterval);
     }

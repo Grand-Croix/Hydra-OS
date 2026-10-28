@@ -30,6 +30,7 @@ import { LifecycleRepository } from './lifecycle.repository';
 import { LifecycleService } from './lifecycle.service';
 import { DeploymentLifecycleActionObserver } from './observers/deployment-lifecycle-action.observer';
 import { DeploymentWebhookObserver } from './observers/deployment-webhook.observer';
+import { FabricHoldObserver } from './observers/fabric-hold.observer';
 import { InfrastructureAlertNotificationObserver } from './observers/infrastructure-alert-notification.observer';
 import { InterruptionEmailObserver } from './observers/interruption-email.observer';
 import { ProvisionOutcomeNotificationObserver } from './observers/provision-outcome-notification.observer';
@@ -82,6 +83,7 @@ import { PowerStatusWatchdogCron } from './power-status-watchdog.cron';
     ProvisionOutcomeNotificationObserver,
     InfrastructureAlertNotificationObserver,
     DeploymentWebhookObserver,
+    FabricHoldObserver,
     OperatorDeviceOpsService,
   ],
   exports: [LifecycleService, LifecycleInboundService, OperatorDeviceOpsService],

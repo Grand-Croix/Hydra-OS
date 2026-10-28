@@ -3,12 +3,12 @@ import type { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IpAddressRepository } from '../ip-address/ip-address.repository';
 import { PrefixRepository } from '../prefix/prefix.repository';
+import { captureSql } from './sql-capture';
 
 const PREFIX_ROW = {
   id: 'prefix-1',
   prefix: '10.0.1.0/24',
   status: 'ACTIVE',
-  isPool: false,
   role: null,
   zoneId: null,
   organizationId: 'org-1',
@@ -29,24 +29,11 @@ const UTILIZATION_ROW = {
   prefixId: 'prefix-1',
   prefix: '10.0.1.0/24',
   family: 4,
-  isPool: false,
   poolCapacity: BigInt(254),
   assignedIps: BigInt(3),
 };
 
 const GATEWAY_IP_ROW = { id: 'ip-1', vrfId: null, address: '10.0.1.1/24' };
-
-type SqlLike = { strings: readonly string[]; values: readonly unknown[] };
-
-const isSqlLike = (value: unknown): value is SqlLike =>
-  typeof value === 'object' && value !== null && 'strings' in value && 'values' in value;
-
-const flattenSql = (strings: readonly string[], values: readonly unknown[]): string =>
-  strings.reduce((acc, part, index) => {
-    const value = values[index - 1];
-    const rendered = isSqlLike(value) ? flattenSql(value.strings, value.values) : '?';
-    return `${acc}${rendered}${part}`;
-  });
 
 describe('masked ip containment queries', () => {
   let captured: Array<{ sql: string; values: unknown[] }>;
@@ -67,10 +54,10 @@ describe('masked ip containment queries', () => {
       return [];
     };
 
-    const queryRaw = vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
-      const sql = flattenSql(strings, values);
-      captured.push({ sql, values });
-      return Promise.resolve(routeRows(sql));
+    const queryRaw = vi.fn((first: TemplateStringsArray, ...rest: unknown[]) => {
+      const query = captureSql(first, rest);
+      captured.push(query);
+      return Promise.resolve(routeRows(query.sql));
     });
 
     const prisma = { $queryRaw: queryRaw } as unknown as PrismaClient;
@@ -96,7 +83,7 @@ describe('masked ip containment queries', () => {
   });
 
   it('listIpAddresses prefix filter matches ip rows stored with the subnet mask', async () => {
-    await ipRepo.listIpAddresses({ prefix: '10.0.1.0/24' });
+    await ipRepo.listIpAddresses({ page: 1, prefix: '10.0.1.0/24' });
 
     const query = captured.find((c) => c.sql.includes('FROM "IpAddress" ip') && c.sql.includes('ip.address <<='));
     expect(query?.sql).toContain('ip.address <<= ?::cidr');

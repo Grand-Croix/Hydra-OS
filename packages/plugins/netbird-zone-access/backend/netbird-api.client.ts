@@ -1,0 +1,241 @@
+import { getPluginConfigToken } from '@hydrahost/plugin-sdk';
+import { HttpService } from '@nestjs/axios';
+import { HttpException, HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { AxiosError, type AxiosRequestConfig, type RawAxiosRequestHeaders } from 'axios';
+import { firstValueFrom } from 'rxjs';
+import { z, ZodError } from 'zod';
+
+import {
+  type NetbirdGroup,
+  NetbirdGroupListSchema,
+  NetbirdGroupSchema,
+  type NetbirdNetwork,
+  NetbirdNetworkListSchema,
+  NetbirdNetworkResourceSchema,
+  NetbirdNetworkSchema,
+  type NetbirdPolicy,
+  type NetbirdPolicyDetail,
+  NetbirdPolicyListSchema,
+  NetbirdPolicySchema,
+  NetbirdRouterSchema,
+  NetbirdSetupKeySchema,
+  type NetbirdZoneAccessConfig,
+} from '../schemas';
+
+const NETBIRD_CONFIG_TOKEN = getPluginConfigToken('netbird-zone-access');
+
+const REQUEST_TIMEOUT_MS = 15_000;
+const MAX_RETRIES = 5;
+const RETRY_BACKOFF_MS = 500;
+const NON_IDEMPOTENT_METHODS = new Set(['POST', 'PATCH', 'PUT']);
+
+export interface NetbirdPolicySpec {
+  name: string;
+  description?: string;
+  enabled: boolean;
+  rules: Array<{
+    name: string;
+    enabled: boolean;
+    action: 'accept' | 'drop';
+    bidirectional: boolean;
+    protocol: 'all' | 'tcp' | 'udp' | 'icmp';
+    sources: string[];
+    destinations: string[];
+  }>;
+}
+
+@Injectable()
+export class NetbirdApiClient {
+  private readonly baseHeaders: RawAxiosRequestHeaders;
+
+  constructor(
+    private readonly httpService: HttpService,
+    @Inject(NETBIRD_CONFIG_TOKEN)
+    private readonly config: NetbirdZoneAccessConfig,
+  ) {
+    this.baseHeaders = {
+      Authorization: `Token ${this.config.apiToken}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+  }
+
+  async request<T extends z.ZodType>(
+    cfg: Pick<AxiosRequestConfig, 'method' | 'url' | 'data' | 'params' | 'headers'> & {
+      schema: T;
+    },
+  ): Promise<z.infer<T>> {
+    const { method, url, schema, params, data, headers } = cfg;
+
+    const requestConfig: AxiosRequestConfig = {
+      headers: { ...this.baseHeaders, ...headers },
+      baseURL: this.config.apiBaseUrl,
+      timeout: REQUEST_TIMEOUT_MS,
+      method,
+      url,
+      params,
+      data,
+    };
+
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        const response = await firstValueFrom(this.httpService.request(requestConfig));
+        return schema.parse(response.data);
+      } catch (error) {
+        lastError = error;
+        if (attempt < MAX_RETRIES && this.isRetryable(error, method)) {
+          const delay = RETRY_BACKOFF_MS * Math.pow(2, attempt - 1);
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          continue;
+        }
+        break;
+      }
+    }
+
+    return this.throwHttpException(lastError);
+  }
+
+  private isRetryable(error: unknown, method: AxiosRequestConfig['method']): boolean {
+    if (!(error instanceof AxiosError)) return false;
+    if (NON_IDEMPOTENT_METHODS.has((method ?? 'GET').toUpperCase())) return false;
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || error.code === 'ECONNRESET') {
+      return true;
+    }
+    const status = error.response?.status;
+    return status !== undefined && status >= 500 && status <= 599;
+  }
+
+  private throwHttpException(error: unknown): never {
+    if (error instanceof ZodError) {
+      throw new HttpException(
+        `NetBird response failed Zod validation: ${error.issues.map((i) => `[${i.path.join('.')}] ${i.message}`).join('; ')}`,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+    if (error instanceof AxiosError) {
+      // NetBird returns 404 for a missing resource, but 400 with a "not found" body for a missing group.
+      if (error.response?.status === 404 || this.bodyIndicatesNotFound(error.response?.data)) {
+        throw new NotFoundException('NetBird resource not found');
+      }
+      throw new HttpException(
+        `NetBird request failed: ${error.response?.status ?? 'no-response'} ${error.message}`,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+    throw new HttpException('NetBird request failed: unknown error', HttpStatus.INTERNAL_SERVER_ERROR);
+  }
+
+  private bodyIndicatesNotFound(data: unknown): boolean {
+    if (data === null || typeof data !== 'object') return false;
+    if ('code' in data && data.code === 404) return true;
+    const message = 'message' in data && typeof data.message === 'string' ? data.message : '';
+    return /not found|does not exist|no such/i.test(message);
+  }
+
+  listGroups(): Promise<NetbirdGroup[]> {
+    return this.request({ method: 'GET', url: '/api/groups', schema: NetbirdGroupListSchema });
+  }
+
+  createGroup(name: string): Promise<NetbirdGroup> {
+    return this.request({ method: 'POST', url: '/api/groups', data: { name }, schema: NetbirdGroupSchema });
+  }
+
+  updateGroup(group: Pick<NetbirdGroup, 'id' | 'resources'>, name: string, peers: string[]): Promise<NetbirdGroup> {
+    return this.request({
+      method: 'PUT',
+      url: `/api/groups/${group.id}`,
+      data: { name, peers, resources: group.resources ?? [] },
+      schema: NetbirdGroupSchema,
+    });
+  }
+
+  async deleteGroup(id: string): Promise<void> {
+    await this.request({ method: 'DELETE', url: `/api/groups/${id}`, schema: z.unknown() });
+  }
+
+  createNetwork(name: string): Promise<NetbirdNetwork> {
+    return this.request({ method: 'POST', url: '/api/networks', data: { name }, schema: NetbirdNetworkSchema });
+  }
+
+  listNetworks(): Promise<NetbirdNetwork[]> {
+    return this.request({ method: 'GET', url: '/api/networks', schema: NetbirdNetworkListSchema });
+  }
+
+  updateNetwork(id: string, name: string): Promise<NetbirdNetwork> {
+    return this.request({ method: 'PUT', url: `/api/networks/${id}`, data: { name }, schema: NetbirdNetworkSchema });
+  }
+
+  async deleteNetwork(id: string): Promise<void> {
+    await this.request({ method: 'DELETE', url: `/api/networks/${id}`, schema: z.unknown() });
+  }
+
+  createRouter(networkId: string, peerGroupId: string) {
+    return this.request({
+      method: 'POST',
+      url: `/api/networks/${networkId}/routers`,
+      data: { peer_groups: [peerGroupId], metric: 9999, masquerade: true, enabled: true },
+      schema: NetbirdRouterSchema,
+    });
+  }
+
+  async deleteRouter(networkId: string, id: string): Promise<void> {
+    await this.request({ method: 'DELETE', url: `/api/networks/${networkId}/routers/${id}`, schema: z.unknown() });
+  }
+
+  createNetworkResource(networkId: string, name: string, address: string, groups: string[]) {
+    return this.request({
+      method: 'POST',
+      url: `/api/networks/${networkId}/resources`,
+      data: { name, address, enabled: true, groups },
+      schema: NetbirdNetworkResourceSchema,
+    });
+  }
+
+  async deleteNetworkResource(networkId: string, id: string): Promise<void> {
+    await this.request({ method: 'DELETE', url: `/api/networks/${networkId}/resources/${id}`, schema: z.unknown() });
+  }
+
+  createPolicy(spec: NetbirdPolicySpec): Promise<NetbirdPolicy> {
+    return this.request({ method: 'POST', url: '/api/policies', data: spec, schema: NetbirdPolicySchema });
+  }
+
+  listPolicies(): Promise<NetbirdPolicyDetail[]> {
+    return this.request({ method: 'GET', url: '/api/policies', schema: NetbirdPolicyListSchema });
+  }
+
+  updatePolicy(id: string, spec: NetbirdPolicySpec): Promise<NetbirdPolicy> {
+    return this.request({ method: 'PUT', url: `/api/policies/${id}`, data: spec, schema: NetbirdPolicySchema });
+  }
+
+  async deletePolicy(id: string): Promise<void> {
+    await this.request({ method: 'DELETE', url: `/api/policies/${id}`, schema: z.unknown() });
+  }
+
+  createSetupKey(input: {
+    name: string;
+    expiresSeconds: number;
+    autoGroups: string[];
+    ephemeral?: boolean;
+    allowExtraDnsLabels?: boolean;
+  }) {
+    return this.request({
+      method: 'POST',
+      url: '/api/setup-keys',
+      data: {
+        name: input.name,
+        type: 'one-off',
+        expires_in: input.expiresSeconds,
+        auto_groups: input.autoGroups,
+        usage_limit: 1,
+        ...(input.ephemeral !== undefined && { ephemeral: input.ephemeral }),
+        ...(input.allowExtraDnsLabels !== undefined && { allow_extra_dns_labels: input.allowExtraDnsLabels }),
+      },
+      schema: NetbirdSetupKeySchema,
+    });
+  }
+
+  async deleteSetupKey(id: string): Promise<void> {
+    await this.request({ method: 'DELETE', url: `/api/setup-keys/${id}`, schema: z.unknown() });
+  }
+}

@@ -1,4 +1,4 @@
-import { LayerRelationType, LayerSelectionType } from '@repo/database/enums';
+import { LayerKind, LayerRelationType, LayerSelectionType } from '@repo/database/enums';
 import { z } from 'zod';
 import { zodEnumFromPrisma } from './prisma-enum';
 
@@ -70,6 +70,21 @@ export const BaseLayerSchema = z.object({
   family: z.string().nullable().describe('Stack-ordering family (typically "base")'),
 });
 export type BaseLayer = z.infer<typeof BaseLayerSchema>;
+
+export const AppliedLayerSchema = z.object({
+  slug: z.string().describe('Slug of the layer provisioned onto the deployment'),
+  name: z.string().describe('Display name of the provisioned layer'),
+  kind: z
+    .enum([LayerKind.BASE, LayerKind.LEGACY, LayerKind.COMPONENT])
+    .describe('Layer kind: BASE or LEGACY for the base OS, COMPONENT for a customization'),
+  group: z
+    .object({
+      slug: z.string().describe('Slug of the layer group (e.g. gpuDriver, miscSoftware)'),
+      name: z.string().describe('Display name of the layer group'),
+    })
+    .describe('Layer group the provisioned layer belongs to'),
+});
+export type AppliedLayer = z.infer<typeof AppliedLayerSchema>;
 
 export const availableLayersFields = {
   availableBaseLayers: z

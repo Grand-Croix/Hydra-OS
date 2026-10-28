@@ -29,3 +29,14 @@ export function activeTab<G extends string>(
   const segment = rest.split('/')[0] ?? '';
   return tabs.find((tab) => tab.segment === segment);
 }
+
+/** Appends a related-record count to each tab whose segment is a key of `counts`, e.g. `VLANs (7)`. */
+export function withTabCounts<G extends string>(
+  tabs: readonly ServerTab<G>[],
+  counts: Partial<Record<string, number>>,
+): ServerTab<G>[] {
+  return tabs.map((tab) => {
+    const count = counts[tab.segment];
+    return count === undefined ? tab : { ...tab, name: `${tab.name} (${count})` };
+  });
+}

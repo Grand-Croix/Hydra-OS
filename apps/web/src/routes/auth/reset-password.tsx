@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 const resetPasswordSchema = z
   .object({
-    password: z.string().min(8, 'Password must be at least 8 characters'),
+    password: z.string().min(12, 'Password must be at least 12 characters'),
     confirmPassword: z.string().min(1, 'Please confirm your password'),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -125,7 +125,7 @@ function ResetPasswordPage() {
           name="password"
           label="New Password"
           type="password"
-          placeholder="Enter your new password (min 8 characters)"
+          placeholder="Enter your new password (min 12 characters)"
           autoFocus
         />
 

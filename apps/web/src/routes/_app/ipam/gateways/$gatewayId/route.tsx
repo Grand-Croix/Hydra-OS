@@ -1,12 +1,32 @@
-import { Button } from '@repo/ui/components/button';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import type { Gateway } from '@repo/api-client';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { GATEWAY_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
 import { tsr } from '~/lib/api';
+import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
 export const Route = createFileRoute('/_app/ipam/gateways/$gatewayId')({
-  staticData: { breadcrumb: 'Gateway Detail' },
+  staticData: {
+    breadcrumb: (data) => {
+      const gateway = data as Gateway | null;
+      return gateway ? gateway.gatewayIp.address : 'Gateway';
+    },
+  },
+  loader: async ({ context: { queryClient }, params }) => {
+    const response = await queryClient.fetchQuery({
+      queryKey: ['gateway', params.gatewayId],
+      queryFn: () => tsr.getGateway.query({ params: { id: params.gatewayId } }),
+    });
+    return response.status === 200 ? response.body : null;
+  },
   component: GatewayLayout,
+  pendingComponent: IpamDetailLayoutSkeleton,
 });
 
 function GatewayLayout() {
@@ -19,14 +39,7 @@ function GatewayLayout() {
 
   useDocumentTitle(data?.status === 200 ? `Gateway ${data.body.gatewayIp.address}` : 'Gateway Detail');
 
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
+  if (isPending) return <IpamDetailLayoutSkeleton />;
 
   if (!data || data.status !== 200) {
     return <p className="text-muted-foreground py-8 text-center">Gateway not found.</p>;
@@ -36,26 +49,29 @@ function GatewayLayout() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-lg font-medium">Gateway</span>
-          <span className="text-muted-foreground font-mono text-sm">
-            {gateway.gatewayIp.address} on {gateway.prefix.prefix}
-          </span>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/ipam/gateways/$gatewayId/edit" params={{ gatewayId }}>
+      <PageHeader
+        title={<TypewriterText text={`Gateway ${gateway.gatewayIp.address}`} />}
+        meta={
+          <>
+            <ClickToCopyString value={gateway.id} />
+            <span className="font-mono">on {gateway.prefix.prefix}</span>
+          </>
+        }
+        actions={
+          <>
+            <ButtonLink variant="outline" size="sm" to="/ipam/gateways/$gatewayId/edit" params={{ gatewayId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/ipam/gateways/$gatewayId/delete" params={{ gatewayId }}>
+            </ButtonLink>
+            <ButtonLink variant="destructive" size="sm" to="/ipam/gateways/$gatewayId/delete" params={{ gatewayId }}>
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs basePath={`/ipam/gateways/${gatewayId}`} tabs={GATEWAY_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

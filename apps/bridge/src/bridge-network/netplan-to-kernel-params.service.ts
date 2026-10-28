@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { parse as yamlLoad } from 'yaml';
+import { YAMLParseError, parse as yamlLoad } from 'yaml';
 
 import { intToIpv4 } from '@repo/utils';
 
@@ -57,6 +57,9 @@ export class NetplanToKernelParamsService {
 
       return this.convertNetplanDictToKernelParams(network, hostname, bridgeIp, activeBridgeIps);
     } catch (error) {
+      if (error instanceof YAMLParseError) {
+        throw new NetplanToKernelParamsError(`Failed to parse Netplan YAML: ${getErrorMessage(error)}`);
+      }
       throw new NetplanToKernelParamsError(`Failed to convert Netplan to kernel params: ${getErrorMessage(error)}`);
     }
   }
@@ -67,11 +70,15 @@ export class NetplanToKernelParamsService {
     bridgeIp: string,
     activeBridgeIps: string[],
   ): string[] {
+    const ipParams = generateIpParams(networkConfig, hostname, bridgeIp, activeBridgeIps);
+    // casper configures the network only when an ip= line exists; a bare ifname= would
+    // switch off the chain's ip=dhcp default and leave the initramfs with no network
+    if (ipParams.length === 0) return [];
     return [
       ...generateIfnameParams(networkConfig),
       ...generateBondParams(networkConfig),
       ...generateVlanParams(networkConfig),
-      ...generateIpParams(networkConfig, hostname, bridgeIp, activeBridgeIps),
+      ...ipParams,
     ];
   }
 }

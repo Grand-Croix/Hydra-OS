@@ -125,8 +125,9 @@ async function discoveryFlavorFor(configured: string, rec: ResolveResult): Promi
   }
 }
 
-const untagged = (): DeviceRecord => record({ installed_os: null, platform_tags: [] });
-const lightTagged = (): DeviceRecord => record({ installed_os: null, platform_tags: ['discovery-light'] });
+const noLiveOs = (): DeviceRecord => record({ installed_os: null, live_os: null });
+const liveLight = (): DeviceRecord => record({ installed_os: null, live_os: 'brokkr-live-light' });
+const liveFull = (): DeviceRecord => record({ installed_os: null, live_os: 'brokkr-live' });
 
 void IPXE_RENDERER;
 
@@ -250,7 +251,6 @@ describe('ChainService.renderForRecord', () => {
     expect(result).toBe('discovery script');
     const kwargs = events[0]?.kwargs as Record<string, unknown>;
     expect(kwargs.arch).toBe('amd64');
-    expect(kwargs.platform_type).toBe('inventory');
     expect(kwargs.pci_realloc_off).toBe(false);
   });
 
@@ -304,6 +304,7 @@ describe('ChainService.renderForRecord', () => {
       undefined,
       async () => {
         triggerCalls++;
+        return null;
       },
       undefined,
     );
@@ -365,10 +366,11 @@ describe('ChainService.renderForRecord', () => {
       undefined,
       async () => {
         triggerCalls++;
+        return null;
       },
       undefined,
     );
-    const rec = record({ installed_os: 'ubuntu-rescue-os' });
+    const rec = record({ installed_os: 'brokkr-discovery' });
     expect(await chain.renderForRecord(rec, request('x86_64'), 'test-job-123')).toBe('discovery script');
     expect(triggerCalls).toBe(0);
   });
@@ -386,27 +388,30 @@ describe('ChainService.renderForRecord', () => {
     expect((events[0]?.kwargs as Record<string, unknown>).pci_realloc_off).toBe(true);
   });
 
-  it('rescue platform tag passes rescue platform_type', async () => {
-    const { chain, events } = makeService();
-    const rec = record({ rescue_os: 'brokkr-discovery', platform_tags: ['rescue'] });
-    await chain.renderForRecord(rec, request('x86_64'), 'test-job-123');
-    expect((events[0]?.kwargs as Record<string, unknown>).platform_type).toBe('rescue');
-  });
-
   it('serves the only configured flavor to every device', async () => {
-    expect(await discoveryFlavorFor('light', untagged())).toBe('light');
-    expect(await discoveryFlavorFor('light', lightTagged())).toBe('light');
+    expect(await discoveryFlavorFor('light', noLiveOs())).toBe('light');
+    expect(await discoveryFlavorFor('light', liveFull())).toBe('light');
     expect(await discoveryFlavorFor('light', ResolveOutcome.UNKNOWN)).toBe('light');
-    expect(await discoveryFlavorFor('full', lightTagged())).toBe('full');
+    expect(await discoveryFlavorFor('full', liveLight())).toBe('full');
   });
 
-  it('serves light to a device tagged discovery-light when both flavors are configured', async () => {
-    expect(await discoveryFlavorFor('light,full', lightTagged())).toBe('light');
+  it('serves the flavor of the published live OS when both flavors are configured', async () => {
+    expect(await discoveryFlavorFor('light,full', liveLight())).toBe('light');
+    expect(await discoveryFlavorFor('light,full', liveFull())).toBe('full');
   });
 
-  it('serves full to an untagged device when both flavors are configured', async () => {
-    expect(await discoveryFlavorFor('light,full', untagged())).toBe('full');
+  it('serves the default live OS flavor when the record names none or an unknown one', async () => {
+    expect(await discoveryFlavorFor('light,full', noLiveOs())).toBe('full');
+    expect(await discoveryFlavorFor('light,full', record({ installed_os: null, live_os: 'ubuntu-rescue-os' }))).toBe(
+      'full',
+    );
     expect(await discoveryFlavorFor('light,full', ResolveOutcome.UNKNOWN)).toBe('full');
+  });
+
+  it('ignores a discovery-light tag', async () => {
+    expect(
+      await discoveryFlavorFor('light,full', record({ installed_os: null, platform_tags: ['discovery-light'] })),
+    ).toBe('full');
   });
 
   it('placeholder on custom slug renders discovery', async () => {

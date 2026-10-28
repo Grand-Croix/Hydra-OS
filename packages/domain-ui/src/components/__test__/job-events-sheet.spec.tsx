@@ -45,6 +45,8 @@ const event = (over: Partial<LifecycleJobEvent> = {}): LifecycleJobEvent => ({
   error: null,
   attempt: 0,
   occurredAt: '2026-09-16T12:00:00.000Z',
+  deadlineAtMs: null,
+  warning: null,
   recordedAt: '2026-09-16T12:00:00.000Z',
   origin: 'bridge',
   ...over,
@@ -91,7 +93,7 @@ describe('JobEventsSheet', () => {
     );
     renderWithDiagnostics(<JobEventsSheet job={job()} onClose={() => {}} />, fakeApi(jobEvents));
 
-    expect(await screen.findByText('The bridge retried power_cycle 2 times.')).toBeInTheDocument();
+    expect(await screen.findByText('2 attempts')).toBeInTheDocument();
     expect(jobEvents).toHaveBeenCalledWith('job-1');
     expect(screen.getByText('Job details')).toBeInTheDocument();
     expect(screen.getByText('Open in server jobs').getAttribute('href')).toBe('/servers/device-1/jobs?job=job-1');

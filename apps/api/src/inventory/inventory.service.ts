@@ -320,6 +320,7 @@ export class InventoryService {
   async triggerListingEvent(eventType: WebhookEventType, deviceId: string): Promise<void> {
     const webhooks = await this.webhookRepo.findMany({
       isActive: true,
+      deletedAt: null,
       events: { has: eventType },
     });
 

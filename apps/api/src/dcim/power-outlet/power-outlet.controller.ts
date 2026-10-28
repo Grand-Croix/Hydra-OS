@@ -34,6 +34,7 @@ export class PowerOutletController {
         type: body.type,
         feedLegPhase: body.feedLegPhase,
         description: body.description,
+        powerPortId: body.powerPortId,
       }),
     }));
   }

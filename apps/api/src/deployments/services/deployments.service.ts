@@ -30,10 +30,11 @@ import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { assertTeeAllowed, isTeeRequested } from 'src/provision/assert-tee-allowed';
 import { CloudInitProcessor, flattenCustomizations, ProvisionValidatorService } from 'src/provision/processors';
-import { PowerControlDeploymentJob, RESCUE_OS_SLUG } from 'src/provision/provision.types';
+import { PowerControlDeploymentJob } from 'src/provision/provision.types';
 import { WebhookDeliveryService } from 'src/webhook/webhook-delivery.service';
 import { WebhookRepository } from 'src/webhook/webhook.repository';
 import { WebhookEventDTO } from 'src/webhook/webhook.types';
+import { hydrateDeploymentCatalogs } from '../deployment-catalogs';
 import { DeploymentProjectRecord } from '../deployment-project.record';
 import { DeploymentPresenter } from '../deployment.presenter';
 import { DeploymentRecord } from '../deployment.record';
@@ -113,7 +114,10 @@ export class DeploymentsService {
 
   public async getDeploymentsForOrganizations(query: PaginationQuery) {
     const deployments = await DeploymentRecord.findActiveAggregatesForCaller();
-    const responses = deployments.map((deployment) => DeploymentPresenter.toResponse(deployment));
+    const catalogs = await hydrateDeploymentCatalogs(deployments, this.logger);
+    const responses = deployments.map((deployment) =>
+      DeploymentPresenter.toResponse(deployment, catalogs.get(deployment.id)),
+    );
     return paginateArray(responses, query, { searchableFields: [] });
   }
 
@@ -220,10 +224,7 @@ export class DeploymentsService {
 
   async powerControlDevice(
     deploymentId: string,
-    data: Omit<
-      PowerControlDeploymentJob,
-      'source' | 'userId' | 'organizationId' | 'deviceId' | 'deviceMetadataId' | 'jobId'
-    >,
+    data: Omit<PowerControlDeploymentJob, 'source' | 'userId' | 'organizationId' | 'deviceId' | 'jobId'>,
   ) {
     this.contextService.requirePermission('device', 'power-control');
     const aggregate = await DeploymentRecord.findActiveAggregateById(deploymentId);
@@ -309,7 +310,7 @@ export class DeploymentsService {
       deviceId: aggregate.server.device.id,
       aggregate,
       record,
-      rescueOsSlug: RESCUE_OS_SLUG,
+      access: 'renter',
       opLabel: 'rescue activate',
     });
   }
@@ -361,6 +362,7 @@ export class DeploymentsService {
 
     const webhooks = await this.webhookRepo.findMany({
       isActive: true,
+      deletedAt: null,
       events: { has: eventType },
       organizationId,
     });

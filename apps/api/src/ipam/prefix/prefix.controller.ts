@@ -53,6 +53,14 @@ export class PrefixController {
     }));
   }
 
+  @TsRestHandler(contract.getPrefixTree)
+  async getPrefixTree() {
+    return tsRestHandler(contract.getPrefixTree, async ({ query }) => ({
+      status: 200,
+      body: await this.prefixService.getPrefixTree(query),
+    }));
+  }
+
   @TsRestHandler(contract.listChildPrefixes)
   async listChildPrefixes() {
     return tsRestHandler(contract.listChildPrefixes, async ({ params }) => ({

@@ -9,8 +9,11 @@ import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { BridgeAlertingService } from './bridge-alerting.service';
 import { formatZone } from './heartbeat-monitor.constants';
+import { continuesObservation, type HeartbeatObservationState } from './heartbeat-observation';
 import { ZoneAlertingService } from './zone-alerting.service';
 import { ZoneFlapAlertingService } from './zone-flap-alerting.service';
+
+type HeartbeatObservation = HeartbeatObservationState & { instanceId: string };
 
 interface ZonePresenceStatus {
   zoneId: string;
@@ -112,7 +115,7 @@ export class HeartbeatMonitorService {
           if (keys.length > 0) {
             try {
               const heartbeatRecords = await Promise.all(
-                keys.map(async (key) => {
+                keys.map(async (key): Promise<HeartbeatObservation> => {
                   const data = await this.redis.hgetall(key);
                   return {
                     zoneId,
@@ -126,7 +129,8 @@ export class HeartbeatMonitorService {
                 }),
               );
 
-              await this.prisma.bridgeHeartbeat.createMany({ data: heartbeatRecords });
+              const now = new Date();
+              await Promise.all(heartbeatRecords.map((record) => this.recordHeartbeatObservation(record, now)));
             } catch (error) {
               this.logger.error(`Failed to write heartbeat records for zone ${zoneId}: ${getErrorMessage(error)}`);
             }
@@ -211,6 +215,20 @@ export class HeartbeatMonitorService {
       this.logger.error(`Failed to check bridge presence: ${getErrorMessage(error)}`);
       throw error;
     }
+  }
+
+  // read-then-write takes no lock: the BullMQ scheduler is the only writer, and an
+  // overlapping slow tick can at worst open one extra row.
+  private async recordHeartbeatObservation(observation: HeartbeatObservation, now: Date): Promise<void> {
+    const prior = await this.prisma.bridgeHeartbeat.findFirst({
+      where: { instanceId: observation.instanceId },
+      orderBy: { lastSeenAt: 'desc' },
+    });
+    if (prior && continuesObservation(prior, observation, now)) {
+      await this.prisma.bridgeHeartbeat.update({ where: { id: prior.id }, data: { lastSeenAt: now } });
+      return;
+    }
+    await this.prisma.bridgeHeartbeat.create({ data: { ...observation, firstSeenAt: now, lastSeenAt: now } });
   }
 
   // The suppression decision is passed in (not recomputed) so the flap-episode

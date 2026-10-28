@@ -15,6 +15,7 @@ import { buildProvisionSaga } from '../../../../src/provision/provision.workflow
 import { ArmCustomIpxeBootStep } from '../../../../src/provision/steps/arm-custom-ipxe-boot.step';
 import { SUPERMICRO_BIOS_PATH, SUPERMICRO_RESET_PATH } from '../../../../src/redfish/__test__/supermicro-tee.testutil';
 import type { TeeSetResult, TeeVerificationResult } from '../../../../src/redfish/vendor/base/tee';
+import { stubBootWait } from '../../../../src/saga-framework/__test__/stub-saga-steps';
 import type { SagaContext, SagaStepExecutor } from '../../../../src/saga-framework/saga.types';
 import { BmcStub } from './bmc-stub';
 
@@ -269,6 +270,8 @@ describe('arm_custom_ipxe_boot production wiring and ordering', () => {
       pcVerifyBootDevice: stubStep,
       pcPowerOn: stubStep,
       pcVerifyPowerOn: stubStep,
+      waitForDhcpOffer: stubBootWait,
+      waitForIpxeChain: stubBootWait,
       waitForBrokkrLive: stubStep,
       disableOsBoot: stubStep,
       teeConfig: stubStep,

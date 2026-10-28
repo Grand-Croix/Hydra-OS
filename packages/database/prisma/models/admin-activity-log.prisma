@@ -1,0 +1,36 @@
+enum AdminActivityOutcome {
+  SUCCEEDED
+  DENIED
+}
+
+model AdminActivityLog {
+  id String @id @default(uuid())
+
+  // No FK to User: a row must outlive the account it names.
+  actorUserId String
+  actorEmail  String
+
+  organizationId String?
+
+  action     String
+  targetType String?
+  targetId   String?
+
+  outcome AdminActivityOutcome
+
+  requestId String?
+  ipAddress String?
+  userAgent String?
+
+  /// Free-form. Consumers must not depend on its shape.
+  internalDetail Json?
+
+  createdAt DateTime @default(now())
+
+  // Every index must end in `id` so the sort is a total order for offset paging.
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([organizationId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([action, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([targetId, createdAt(sort: Desc), id(sort: Desc)])
+}

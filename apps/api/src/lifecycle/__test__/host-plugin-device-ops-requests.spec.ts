@@ -6,6 +6,7 @@ describe('HostPluginDeviceOpsRequests', () => {
   const deviceOps = {
     forceDiscovery: vi.fn(),
     runBenchmarks: vi.fn(),
+    runInferenceBenchmarks: vi.fn(),
     activateRescueMode: vi.fn(),
     deactivateRescueMode: vi.fn(),
   };
@@ -45,6 +46,27 @@ describe('HostPluginDeviceOpsRequests', () => {
     deviceOps.runBenchmarks.mockResolvedValue({ skipped: true });
 
     const result = await adapter.requestRunBenchmarks({ deviceId: 'device-1' });
+
+    expect(result).toEqual({ enqueued: false, skipped: true });
+  });
+
+  it('maps an enqueued inference benchmarks result and forwards the suites', async () => {
+    deviceOps.runInferenceBenchmarks.mockResolvedValue({
+      enqueued: true,
+      plan_id: 'plan-2',
+      test_run_ids: { llm: 'run-llm' },
+    });
+
+    const result = await adapter.requestRunInferenceBenchmarks({ deviceId: 'device-1', suites: ['llm'] });
+
+    expect(deviceOps.runInferenceBenchmarks).toHaveBeenCalledWith('device-1', ['llm']);
+    expect(result).toEqual({ enqueued: true, planId: 'plan-2', testRunIds: { llm: 'run-llm' } });
+  });
+
+  it('maps a skipped inference benchmarks result', async () => {
+    deviceOps.runInferenceBenchmarks.mockResolvedValue({ skipped: true });
+
+    const result = await adapter.requestRunInferenceBenchmarks({ deviceId: 'device-1' });
 
     expect(result).toEqual({ enqueued: false, skipped: true });
   });

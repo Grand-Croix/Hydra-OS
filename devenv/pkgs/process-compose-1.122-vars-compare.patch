@@ -1,0 +1,47 @@
+--- a/src/types/process.go
++++ b/src/types/process.go
+@@ -1,6 +1,8 @@
+ package types
+ 
+ import (
++	"bytes"
++	"encoding/json"
+ 	"fmt"
+ 	"math"
+ 	"os"
+@@ -123,6 +125,19 @@
+ 	return isExitCodeSuccess(code, p.SuccessExitCodes)
+ }
+ 
++// varsEquivalent reports whether two Vars encode to identical JSON.
++func varsEquivalent(a, b Vars) bool {
++	if len(a) == 0 && len(b) == 0 {
++		return true
++	}
++	aj, errA := json.Marshal(a)
++	bj, errB := json.Marshal(b)
++	if errA != nil || errB != nil {
++		return reflect.DeepEqual(a, b)
++	}
++	return bytes.Equal(aj, bj)
++}
++
+ // Compare returns true if two process configs are equal
+ func (p *ProcessConfig) Compare(another *ProcessConfig) bool {
+ 	if p == nil || another == nil {
+@@ -156,12 +171,14 @@
+ // split out of Compare to keep that function within the project's cyclomatic
+ // complexity limit; add new composite fields here.
+ func (p *ProcessConfig) compareCompositeFields(another *ProcessConfig) bool {
++	if !varsEquivalent(p.Vars, another.Vars) {
++		return false
++	}
+ 	composites := []struct{ a, b any }{
+ 		{p.LoggerConfig, another.LoggerConfig},
+ 		{p.LivenessProbe, another.LivenessProbe},
+ 		{p.ReadinessProbe, another.ReadinessProbe},
+ 		{p.ShutDownParams, another.ShutDownParams},
+-		{p.Vars, another.Vars},
+ 		{p.Extensions, another.Extensions},
+ 		{p.DependsOn, another.DependsOn},
+ 		{p.RestartPolicy, another.RestartPolicy},

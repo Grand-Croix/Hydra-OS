@@ -23,9 +23,8 @@ import {
   bootReadinessPath,
   containingPrefix,
   dhcpConfigPath,
-  HubPrefixListSchema,
   networkCidr,
-  PREFIXES_PATH,
+  readAllHubPrefixes,
   type HubPrefix,
 } from './hub-prefix';
 import { simNetworkCidrs } from './sim-network';
@@ -351,23 +350,19 @@ async function hubFindings(
     };
   }
 
-  const list = await hubGet(session, PREFIXES_PATH);
-  if ('error' in list)
+  const read = await readAllHubPrefixes((path) => hubGet(session, path));
+  if ('failed' in read) {
+    const reason = 'error' in read.failed ? read.failed.error : read.failed.code;
     return {
-      findings: [unevaluated(null, `The hub prefix list could not be read (${list.error}), so no prefix check ran.`)],
+      findings: [unevaluated(null, `The hub prefix list could not be read (${reason}), so no prefix check ran.`)],
       checkedNodes: NO_NODES,
     };
-  const prefixes = list.code === 200 ? HubPrefixListSchema.safeParse(list.body) : null;
-  if (!prefixes?.success)
-    return {
-      findings: [unevaluated(null, `The hub prefix list could not be read (${list.code}), so no prefix check ran.`)],
-      checkedNodes: NO_NODES,
-    };
+  }
 
   const results = await Promise.all(
     Object.entries(READINESS_BY_KIND).map(([kind, check]) => {
       const group = nodes.filter((n) => n.kind === kind);
-      return group.length === 0 ? Promise.resolve(NO_READINESS) : check(session, group, prefixes.data, sources);
+      return group.length === 0 ? Promise.resolve(NO_READINESS) : check(session, group, read.prefixes, sources);
     }),
   );
   return {

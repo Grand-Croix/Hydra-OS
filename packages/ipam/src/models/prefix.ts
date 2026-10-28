@@ -12,7 +12,6 @@ export interface PrefixConfig {
   prefix: string;
   status: PrefixStatus;
   vrfId?: string;
-  isPool?: boolean;
 }
 
 export class Prefix {
@@ -20,7 +19,6 @@ export class Prefix {
   readonly prefix: string;
   readonly status: PrefixStatus;
   readonly vrfId?: string;
-  readonly isPool: boolean;
 
   private addr: Address4 | Address6;
 
@@ -29,7 +27,6 @@ export class Prefix {
     this.prefix = config.prefix;
     this.status = config.status;
     this.vrfId = config.vrfId;
-    this.isPool = config.isPool ?? false;
 
     try {
       this.addr = this.prefix.includes(':') ? new Address6(this.prefix) : new Address4(this.prefix);
@@ -89,7 +86,7 @@ export class Prefix {
     const endIp = this.addr.endAddress().bigInt();
 
     let candidate = startIp;
-    if (!this.isPool && this.version === 4) {
+    if (this.version === 4) {
       candidate += BigInt(1);
     }
 
@@ -101,8 +98,7 @@ export class Prefix {
       }
     }
 
-    const allowLast = this.isPool || this.version === 6;
-    return (allowLast ? candidate <= endIp : candidate < endIp) ? this.formatBigIntToIp(candidate) : null;
+    return (this.version === 6 ? candidate <= endIp : candidate < endIp) ? this.formatBigIntToIp(candidate) : null;
   }
 
   getDepth(allPrefixes: Prefix[]): number {

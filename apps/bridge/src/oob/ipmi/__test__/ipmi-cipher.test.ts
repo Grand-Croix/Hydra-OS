@@ -147,7 +147,7 @@ describe('resolveCipher detection and caching', () => {
     expect(fake.secretHset).not.toHaveBeenCalled();
   });
 
-  it('does NOT cache when all probes fail', async () => {
+  it('negative-caches on total probe failure so the next call backs off', async () => {
     const { fake, redis } = fakeRedis();
     mockedRun.mockResolvedValue(transportResult(false));
 
@@ -155,7 +155,19 @@ describe('resolveCipher detection and caching', () => {
 
     expect(result).toEqual({ found: false, cipher: null });
     expect(fake.secretHset).not.toHaveBeenCalled();
-    expect(fake.set).not.toHaveBeenCalled();
+    const call = fake.set.mock.calls[0];
+    expect(call?.[0]).toBe('device:dev-1:bmc:cipher');
+    expect(call?.[1]).toBe('__failed__');
+  });
+
+  it('a negative-cache hit backs off without re-probing the BMC', async () => {
+    const { fake, redis } = fakeRedis();
+    fake.get.mockResolvedValue('__failed__');
+
+    const result = await resolveCipher(redis, device, 'dev-1');
+
+    expect(result).toEqual({ found: false, cipher: null });
+    expect(mockedRun).not.toHaveBeenCalled();
   });
 
   it('getCipherForDevice drops the found signal', async () => {

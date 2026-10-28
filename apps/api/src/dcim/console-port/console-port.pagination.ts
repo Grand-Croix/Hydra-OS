@@ -1,12 +1,14 @@
-import type { ConsolePort } from '@repo/database';
+import type { ConsolePort, Device } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
 
-type ConsolePortField = ModelFieldPaths<ConsolePort>;
+type ConsolePortField = ModelFieldPaths<ConsolePort, { device: Device }>;
 
 export const consolePortPaginationConfig = createPaginationConfig<ConsolePortField>({
-  searchableFields: ['name', 'description'],
+  searchableFields: ['name', 'description', 'device.name'],
   filterFields: {
     deviceId: 'deviceId',
+    zoneId: 'device.zoneId',
+    deviceRole: 'device.role',
     type: 'type',
   },
   sortableFields: {

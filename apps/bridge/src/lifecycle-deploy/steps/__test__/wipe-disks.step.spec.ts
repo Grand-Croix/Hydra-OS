@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  AgentNotConnected,
-  AgentNotResponsive,
-  DispatchFailed,
-  DispatchStalled,
-} from '../../../agent/dispatch/grpc.exceptions.js';
+import { AgentNotConnected, AgentNotResponsive, DispatchFailed, DispatchStalled } from '@repo/agent-channel-server';
 import type { SagaContext } from '../../../saga-framework/saga.types.js';
 import { WipeDisksStep } from '../wipe-disks.step.js';
 

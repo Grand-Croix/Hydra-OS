@@ -52,9 +52,9 @@ export class WebhookDeliveryRepository {
     });
   }
 
-  public async getDeliveryDetails(deliveryId: string) {
+  public async getDeliveryDetails(deliveryId: string, organizationId: string) {
     return this.prisma.webhookDelivery.findUnique({
-      where: { id: deliveryId },
+      where: { id: deliveryId, webhook: { organizationId } },
       include: {
         webhook: {
           select: {

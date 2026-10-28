@@ -1,9 +1,8 @@
-
 import { Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { setGrpcServerStatus } from '../../../../src/agent/gateway/grpc-server.service.js';
+import { setGrpcServerStatus } from '@repo/agent-channel-server';
 import { HealthController } from '../../../../src/bridge-status/health.controller.js';
 import type {
   RedisConfig,
@@ -77,8 +76,7 @@ class HealthyInMemoryDriver implements RedisDriver {
   async hgetall(): Promise<Record<string, string>> {
     return {};
   }
-  async *scanMatch(): AsyncIterable<string> {
-  }
+  async *scanMatch(): AsyncIterable<string> {}
   async eval(): Promise<unknown> {
     return null;
   }
@@ -88,8 +86,7 @@ class HealthyInMemoryDriver implements RedisDriver {
   multi(): RedisDriverPipeline {
     return new FakePipeline();
   }
-  async close(): Promise<void> {
-  }
+  async close(): Promise<void> {}
 }
 
 class BrokenInMemoryDriver implements RedisDriver {
@@ -150,8 +147,7 @@ class BrokenInMemoryDriver implements RedisDriver {
   multi(): RedisDriverPipeline {
     this.fail();
   }
-  async close(): Promise<void> {
-  }
+  async close(): Promise<void> {}
 }
 
 const FAKE_REDIS_CONFIG: RedisConfig = {
@@ -168,6 +164,7 @@ const FAKE_REDIS_CONFIG: RedisConfig = {
   socketConnectTimeout: 5,
   retryOnError: true,
   maxConnections: 1,
+  scanCount: 100,
   encryptionKey: 'wmjZhYLXlEQTYtwCVFNg1Q4k+5yQEQHLa87eDmf0Tmo=',
   ttls: {
     deviceNetplan: 120,

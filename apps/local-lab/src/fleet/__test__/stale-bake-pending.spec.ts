@@ -39,7 +39,10 @@ describe('FleetTopologyService.pending — stale iPXE bake', () => {
 
   const applied = (planes: FleetPlanes): void => {
     mkdirSync(join(stateDir, 'state/run'), { recursive: true });
-    const manifest = { nodes: planes.vm ? [{ name: 'cpu-1' }] : [], bmNodes: planes.baremetal ? [{ name: 'bm-1' }] : [] };
+    const manifest = {
+      nodes: planes.vm ? [{ name: 'cpu-1' }] : [],
+      bmNodes: planes.baremetal ? [{ name: 'bm-1' }] : [],
+    };
     writeFileSync(join(stateDir, 'state/run/fleet-applied.json'), JSON.stringify(manifest));
   };
 

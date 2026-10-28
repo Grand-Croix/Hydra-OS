@@ -11,13 +11,19 @@ import {
   DEVICE_HEALTH_CHECK_JOB,
   DEVICE_HEALTH_CHECK_QUEUE,
   DEVICE_HEALTH_CHECK_SCHEDULE,
+  deviceHealthCheckEnabled,
 } from './device-health-check.types';
 import { DeviceHealthRequestController } from './device-health-request.controller';
 import { DeviceHealthRequestService } from './device-health-request.service';
 import { HealthCheckDispatcher } from './health-check-dispatcher';
 import { HeartbeatMonitorCron } from './heartbeat-monitor.cron';
 import { HeartbeatMonitorService } from './heartbeat-monitor.service';
-import { HEARTBEAT_MONITOR_JOB, HEARTBEAT_MONITOR_QUEUE, HEARTBEAT_MONITOR_SCHEDULE } from './heartbeat-monitor.types';
+import {
+  HEARTBEAT_MONITOR_JOB,
+  HEARTBEAT_MONITOR_QUEUE,
+  HEARTBEAT_MONITOR_SCHEDULE,
+  heartbeatMonitorEnabled,
+} from './heartbeat-monitor.types';
 import { HeartbeatRetentionCron } from './heartbeat-retention.cron';
 import { ZoneAlertingService } from './zone-alerting.service';
 import { ZoneFlapAlertingService } from './zone-flap-alerting.service';
@@ -59,15 +65,16 @@ export class HeartbeatMonitorModule implements OnModuleInit {
     private readonly configService: ConfigService,
   ) {}
 
+  // each scheduler registration and its worker read the same enable predicate, so they cannot disagree
   async onModuleInit(): Promise<void> {
-    if (this.configService.get('DEVICE_HEALTH_CHECK_ENABLED') !== 'false') {
+    if (deviceHealthCheckEnabled(this.configService)) {
       await this.deviceHealthQueue.upsertJobScheduler(
         DEVICE_HEALTH_CHECK_JOB,
         { pattern: DEVICE_HEALTH_CHECK_SCHEDULE },
         { name: DEVICE_HEALTH_CHECK_JOB, opts: repeatableOpts },
       );
     }
-    if (this.configService.get('HEARTBEAT_MONITOR_ENABLED') !== 'false') {
+    if (heartbeatMonitorEnabled(this.configService)) {
       await this.heartbeatQueue.upsertJobScheduler(
         HEARTBEAT_MONITOR_JOB,
         { pattern: HEARTBEAT_MONITOR_SCHEDULE },

@@ -5,6 +5,7 @@ import { DeviceRole, ServerLifecycleStatus, ServerPowerStatus } from '@repo/data
 import { getBullMqTelemetry } from '@repo/telemetry';
 import { Job } from 'bullmq';
 import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
+import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
@@ -19,6 +20,7 @@ export class InventoryCollectionCron extends WorkerHost implements OnApplication
   constructor(
     private readonly prisma: PrismaClient,
     private readonly inventoryCollection: BridgeInventoryCollectionService,
+    private readonly bridgeQueueService: BridgeQueueService,
     private readonly configService: ConfigService,
     @Logger(InventoryCollectionCron.name) private readonly logger: LoggerService,
   ) {
@@ -72,6 +74,13 @@ export class InventoryCollectionCron extends WorkerHost implements OnApplication
       let enqueued = 0;
 
       for (const [zoneId, zoneDeviceList] of zoneDevices) {
+        if (!(await this.bridgeQueueService.isZoneEnrolled(zoneId))) {
+          this.logger.warn(
+            `Skipping ${zoneDeviceList.length} devices in zone ${zoneId}: zone not enrolled for sealed transport`,
+          );
+          continue;
+        }
+
         for (const device of zoneDeviceList) {
           try {
             await this.inventoryCollection.startInventoryCollection(device.id, zoneId, 'cron');

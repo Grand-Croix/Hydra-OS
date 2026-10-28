@@ -4,7 +4,6 @@ import { ActiveRecordRegistry } from '../active-record.registry';
 import type { ChangeSet, LeafChange } from '../active-record.types';
 import { createActiveRecord, isLeafChange } from '../create-active-record';
 
-
 const ServerSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -155,7 +154,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: { ecoMode: true, teeEnabled: false, monitored: true },
       });
@@ -169,7 +168,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       expect(record.data).toEqual({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: { ecoMode: true, teeEnabled: false, monitored: true },
       });
@@ -179,7 +178,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         ipxeBuildTarget: 'unused-by-schema',
         server: {
@@ -222,21 +221,21 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: { ecoMode: true, teeEnabled: false, monitored: true },
       });
       device.findMany.mockResolvedValue([]);
 
       await ServerRecord.findOne({ where: { name: 'host-1' } });
-      await ServerRecord.findMany({ where: { role: 'Baremetal' } });
+      await ServerRecord.findMany({ where: { role: 'Bridge' } });
 
       expect(device.findFirst).toHaveBeenCalledWith({
         where: { name: 'host-1', organizationId: 'org-1' },
         include: { server: true },
       });
       expect(device.findMany).toHaveBeenCalledWith({
-        where: { role: 'Baremetal', organizationId: 'org-1' },
+        where: { role: 'Bridge', organizationId: 'org-1' },
         include: { server: true },
       });
     });
@@ -245,7 +244,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: { ecoMode: true, teeEnabled: false, monitored: true },
       });
@@ -265,7 +264,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: { ecoMode: true, teeEnabled: false, monitored: true },
       });
@@ -293,7 +292,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: {
           ecoMode: false,
@@ -329,7 +328,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: {
           ecoMode: false,
@@ -363,7 +362,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findUnique.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-other',
         server: { ecoMode: false, teeEnabled: false, monitored: false },
       });
@@ -383,7 +382,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: initialServer,
       });
@@ -423,7 +422,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       expect(record.data).toEqual({
         id: 'd1',
         name: 'host-2',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: { ecoMode: true, teeEnabled: true, monitored: false },
       });
@@ -461,7 +460,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.create.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: { ecoMode: false, teeEnabled: false, monitored: false },
       });
@@ -469,7 +468,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       const record = ServerRecord.build({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         server: { ecoMode: false, teeEnabled: false, monitored: false },
       });
       await record.save();
@@ -478,7 +477,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
         data: {
           id: 'd1',
           name: 'host-1',
-          role: 'Baremetal',
+          role: 'Server',
           organizationId: 'org-1',
           server: { create: { ecoMode: false, teeEnabled: false, monitored: false } },
         },
@@ -494,7 +493,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       const row = {
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: initialServer,
       };
@@ -566,7 +565,7 @@ describe('extension policy — single-level chain (Device → Server)', () => {
       device.findFirst.mockResolvedValue({
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: { ecoMode: false, teeEnabled: false, monitored: false },
       });
@@ -601,7 +600,7 @@ describe('extension policy — two-level chain (Device → Server → Marketplac
     device.findFirst.mockResolvedValue({
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       organizationId: 'org-1',
       server: {
         ecoMode: false,
@@ -624,7 +623,7 @@ describe('extension policy — two-level chain (Device → Server → Marketplac
     device.create.mockResolvedValue({
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       organizationId: 'org-1',
       server: {
         ecoMode: false,
@@ -637,7 +636,7 @@ describe('extension policy — two-level chain (Device → Server → Marketplac
     const record = MarketplaceServerRecord.build({
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       server: {
         ecoMode: false,
         teeEnabled: false,
@@ -651,7 +650,7 @@ describe('extension policy — two-level chain (Device → Server → Marketplac
       data: {
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: {
           create: {
@@ -671,7 +670,7 @@ describe('extension policy — two-level chain (Device → Server → Marketplac
       const row = {
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: {
           ecoMode: false,
@@ -794,7 +793,7 @@ describe('extension policy — four-layer chain (proves arbitrary depth)', () =>
     device.findFirst.mockResolvedValue({
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       organizationId: 'org-1',
       server: {
         ecoMode: false,
@@ -820,7 +819,7 @@ describe('extension policy — four-layer chain (proves arbitrary depth)', () =>
     device.create.mockResolvedValue({
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       organizationId: 'org-1',
       server: {
         ecoMode: false,
@@ -831,7 +830,7 @@ describe('extension policy — four-layer chain (proves arbitrary depth)', () =>
     const record = AuctionListingRecord.build({
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       server: {
         ecoMode: false,
         marketplaceServer: {
@@ -846,7 +845,7 @@ describe('extension policy — four-layer chain (proves arbitrary depth)', () =>
       data: {
         id: 'd1',
         name: 'host-1',
-        role: 'Baremetal',
+        role: 'Server',
         organizationId: 'org-1',
         server: {
           create: {
@@ -870,7 +869,7 @@ describe('extension policy — four-layer chain (proves arbitrary depth)', () =>
     const row = {
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       organizationId: 'org-1',
       server: {
         ecoMode: false,
@@ -908,7 +907,7 @@ describe('extension policy — four-layer chain (proves arbitrary depth)', () =>
     const row = {
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       organizationId: 'org-1',
       server: {
         ecoMode: false,
@@ -954,7 +953,6 @@ describe('extension policy — four-layer chain (proves arbitrary depth)', () =>
     });
   });
 });
-
 
 describe('extension policy — collisions with user fields named `from` / `to`', () => {
   const DateRangeSchema = z.object({
@@ -1105,7 +1103,6 @@ describe('extension policy — collisions with user fields named `from` / `to`',
   });
 });
 
-
 describe('ChangeSet type honesty + isLeafChange narrow', () => {
   class ServerRecord extends createActiveRecord(ServerSchema, 'device', {
     tenantField: 'organizationId',
@@ -1123,7 +1120,7 @@ describe('ChangeSet type honesty + isLeafChange narrow', () => {
     device.findFirst.mockResolvedValue({
       id: 'd1',
       name: 'host-1',
-      role: 'Baremetal',
+      role: 'Server',
       organizationId: 'org-1',
       server: { ecoMode: false, teeEnabled: false, monitored: true },
     });

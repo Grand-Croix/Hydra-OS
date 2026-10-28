@@ -7,6 +7,9 @@ import { FleetStatusService } from '../fleet-status.service';
 
 const bridge = (proc: string) => ({ proc, zone: 'sim-zone', replica: 0, port: 8000, grpc: 9082 });
 
+const seeded = (names: string[], seeds: Record<string, string> = {}) =>
+  names.map((name) => ({ name, seed: seeds[name] ?? 'server' }));
+
 const mk = (
   pc: PcProcess[],
   names: string[],
@@ -15,10 +18,11 @@ const mk = (
   tailError: (name: string) => string | undefined = () => undefined,
   tailTaskLog: (name: string) => string | undefined = () => undefined,
   bridges: ReturnType<typeof bridge>[] = [],
+  seeds: Record<string, string> = {},
 ) =>
   new FleetStatusService(
     { listAll: async () => pc, tailError, tailTaskLog } as any,
-    { nodeNames: () => names, baremetalView: () => ({ nodes: [] }) } as any,
+    { nodeSeeds: () => seeded(names, seeds), baremetalView: () => ({ nodes: [] }) } as any,
     {
       machines: async () =>
         names.map((name) => ({
@@ -116,7 +120,7 @@ describe('FleetStatusService.status', () => {
         tailError: () => undefined,
         tailTaskLog: () => undefined,
       } as any,
-      { nodeNames: () => ['cpu-1'], baremetalView: () => ({ nodes: [] }) } as any,
+      { nodeSeeds: () => seeded(['cpu-1']), baremetalView: () => ({ nodes: [] }) } as any,
       {
         machines: async () => [
           { name: 'cpu-1', power: 'on', configured: true, deviceId: null },
@@ -194,7 +198,7 @@ describe('FleetStatusService.status with the spoke that serves the boot chain', 
         tailError: () => undefined,
         tailTaskLog: () => undefined,
       } as any,
-      { nodeNames: () => ['cpu-1'], baremetalView: () => ({ nodes: [] }) } as any,
+      { nodeSeeds: () => seeded(['cpu-1']), baremetalView: () => ({ nodes: [] }) } as any,
       { machines: async () => [] } as any,
       { labBridges: () => [bridge('spoke')], planes: () => ({ vm: true, baremetal: false }) } as any,
       { readProgress: () => null } as any,
@@ -212,7 +216,7 @@ describe('FleetStatusService.status with a caller-supplied snapshot', () => {
         tailError: () => undefined,
         tailTaskLog: () => undefined,
       } as any,
-      { nodeNames: () => ['cpu-1', 'cpu-2'], baremetalView: () => ({ nodes: [] }) } as any,
+      { nodeSeeds: () => seeded(['cpu-1', 'cpu-2']), baremetalView: () => ({ nodes: [] }) } as any,
       {
         machines: async () => {
           probes += 1;
@@ -251,7 +255,7 @@ describe('FleetStatusService.status with bare-metal machines', () => {
         tailError: () => undefined,
         tailTaskLog: () => undefined,
       } as any,
-      { nodeNames: () => [], baremetalView: () => ({ nodes }) } as any,
+      { nodeSeeds: () => [], baremetalView: () => ({ nodes }) } as any,
       { machines: async () => machines } as any,
       { labBridges: () => [], planes: () => ({ vm: false, baremetal: true }) } as any,
       { readProgress: () => null } as any,
@@ -276,6 +280,58 @@ describe('FleetStatusService.status with bare-metal machines', () => {
       [{ name: 'metal-1', power: 'on', configured: true, deviceId: null }],
     );
     expect((await svc.status()).machinesExpected).toBe(1);
+  });
+});
+
+describe('FleetStatusService.status with discoverable nodes', () => {
+  const fleetUp: PcProcess[] = [{ name: 'fleet', status: 'Running', is_ready: 'Ready' }];
+
+  it('leaves a seed: none node out of the expected count and reports it dormant', async () => {
+    const svc = mk(
+      fleetUp,
+      ['cpu-1', 'onb-1', 'disc-1', 'disc-2'],
+      ['cpu-1', 'onb-1'],
+      null,
+      undefined,
+      undefined,
+      [],
+      { 'onb-1': 'commissioning', 'disc-1': 'none', 'disc-2': 'none' },
+    );
+    const s = await svc.status();
+    expect(s.health).toBe('ready');
+    expect(s.machinesExpected).toBe(2);
+    expect(s.machinesRunning).toBe(2);
+    expect(s.machinesDormant).toBe(2);
+    expect(s.machinesDormantOn).toBe(0);
+    expect(s.detail).toBe('ready · 2/2 VMs running · 2 dormant');
+  });
+
+  it('counts a dormant node the hub powered on beside the dormant total, not as running', async () => {
+    const svc = mk(
+      fleetUp,
+      ['cpu-1', 'cpu-2', 'cpu-3', 'cpu-4', 'disc-1', 'disc-2'],
+      ['cpu-1', 'cpu-2', 'cpu-3', 'cpu-4', 'disc-1'],
+      null,
+      undefined,
+      undefined,
+      [],
+      { 'disc-1': 'none', 'disc-2': 'none' },
+    );
+    const s = await svc.status();
+    expect(s.health).toBe('ready');
+    expect(s.machinesExpected).toBe(4);
+    expect(s.machinesRunning).toBe(4);
+    expect(s.machinesDormant).toBe(2);
+    expect(s.machinesDormantOn).toBe(1);
+    expect(s.detail).toBe('ready · 4/4 VMs running · 2 dormant (1 on)');
+  });
+
+  it('reports no dormant nodes for an all-seeded fleet', async () => {
+    const svc = mk(fleetUp, ['cpu-1'], ['cpu-1'], null);
+    const s = await svc.status();
+    expect(s.machinesDormant).toBe(0);
+    expect(s.machinesDormantOn).toBe(0);
+    expect(s.detail).toBe('ready · 1/1 VMs running');
   });
 });
 

@@ -1,68 +1,21 @@
-import type { DcimRearPort } from '@repo/api-client';
-import { Button } from '@repo/ui/components/button';
-import { Skeleton } from '@repo/ui/components/skeleton';
-import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
-import { tsr } from '~/lib/api';
+import { isRecord } from '@repo/utils';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { PortDetailLayout } from '~/components/ports/port-detail';
+import { PORT_KINDS } from '~/components/ports/port-kinds';
+
+const config = PORT_KINDS.rearPort;
 
 export const Route = createFileRoute('/_app/dcim/rear-ports/$portId')({
-  staticData: { breadcrumb: (data) => (data as DcimRearPort)?.name ?? 'Rear Port' },
-  loader: async ({ context: { queryClient }, params }) => {
-    const response = await queryClient.fetchQuery({
-      queryKey: ['dcim-rear-port', params.portId],
-      queryFn: () => tsr.getDcimRearPort.query({ params: { id: params.portId } }),
-    });
-    if (response.status !== 200) throw new Error('Failed to load rear port');
-    return response.body;
-  },
+  staticData: { breadcrumb: (data) => (isRecord(data) && typeof data.name === 'string' ? data.name : 'Rear Port') },
+  loader: ({ context: { queryClient }, params }) => config.loadItem(queryClient, params.portId),
   component: RearPortLayout,
 });
 
 function RearPortLayout() {
   const { portId } = Route.useParams();
-
-  const { data, isPending } = tsr.getDcimRearPort.useQuery({
-    queryKey: ['dcim-rear-port', portId],
-    queryData: { params: { id: portId } },
-  });
-
-  useDocumentTitle(data?.status === 200 ? data.body.name : 'Rear Port Detail');
-
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
-
-  if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">Rear port not found.</p>;
-  }
-
-  const port = data.body;
-
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-lg font-medium">{port.name}</span>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/dcim/rear-ports/$portId/edit" params={{ portId }}>
-              Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/dcim/rear-ports/$portId/delete" params={{ portId }}>
-              Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+    <PortDetailLayout kind="rearPort" portId={portId}>
       <Outlet />
-    </div>
+    </PortDetailLayout>
   );
 }

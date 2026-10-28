@@ -1,8 +1,9 @@
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { LifecycleJobPhase, Prisma, type LifecycleJob, type LifecycleJobEvent } from '@repo/database';
+import type { LifecycleJobEventWarning } from '@repo/api-client';
+import { LifecycleJobPhase, Prisma, type JobType, type LifecycleJob, type LifecycleJobEvent } from '@repo/database';
 import { paginateQuery, type PaginatedResult, type PaginationQuery } from '@repo/database/pagination';
 import { lifecycleJobPaginationConfig } from './lifecycle-job.pagination';
-import { LifecycleJobPersistenceSchema } from './lifecycle-job.schema';
+import { LifecycleJobPersistenceSchema, SystemJobPayloadSchema } from './lifecycle-job.schema';
 import { assertTransition } from './lifecycle-state.machine';
 
 /** Inbound paths (results consumer, grace timer, watchdog) have no request context — load via the `*Unscoped` finders; mutate `phase` only through the transition methods. */
@@ -57,6 +58,12 @@ export class LifecycleJobRecord extends createActiveRecord(LifecycleJobPersisten
     return this.set({ deploymentId });
   }
 
+  /** Zone a system job runs in; an actor job carries a request payload instead and reads null. */
+  systemZoneId(): string | null {
+    const parsed = SystemJobPayloadSchema.safeParse(this.data.payload);
+    return parsed.success ? parsed.data.zoneId : null;
+  }
+
   static async claimTransition(
     jobId: string,
     from: LifecycleJobPhase,
@@ -73,12 +80,15 @@ export class LifecycleJobRecord extends createActiveRecord(LifecycleJobPersisten
 
   static async findPageByTargetUnscoped(
     query: PaginationQuery,
-    target: { deviceId?: string; deploymentId?: string },
+    target: { deviceId?: string; deploymentId?: string; zoneId?: string; jobType?: JobType },
   ): Promise<PaginatedResult<LifecycleJob>> {
     return paginateQuery<LifecycleJob>(this._unscopedDelegate(), query, lifecycleJobPaginationConfig, {
       where: {
         ...(target.deviceId ? { deviceId: target.deviceId } : {}),
         ...(target.deploymentId ? { deploymentId: target.deploymentId } : {}),
+        // a system job carries its zone in the payload, the field systemZoneId reads
+        ...(target.zoneId ? { payload: { path: ['zoneId'], equals: target.zoneId } } : {}),
+        ...(target.jobType ? { jobType: target.jobType } : {}),
       },
     });
   }
@@ -102,6 +112,8 @@ export class LifecycleJobRecord extends createActiveRecord(LifecycleJobPersisten
     result?: Prisma.InputJsonValue;
     error?: string | null;
     attempt?: number;
+    deadlineAt?: Date | null;
+    warning?: LifecycleJobEventWarning | null;
     occurredAt: Date;
   }): Promise<void> {
     await ActiveRecordRegistry.client.lifecycleJobEvent.createMany({
@@ -116,6 +128,8 @@ export class LifecycleJobRecord extends createActiveRecord(LifecycleJobPersisten
           result: data.result,
           error: data.error ?? null,
           attempt: data.attempt ?? 0,
+          deadlineAt: data.deadlineAt ?? null,
+          warning: data.warning ?? undefined,
           occurredAt: data.occurredAt,
         },
       ],

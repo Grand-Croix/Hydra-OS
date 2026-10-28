@@ -1,6 +1,10 @@
 import { Module, type OnModuleInit } from '@nestjs/common';
 
-import { Dispatcher } from '../agent/dispatch/dispatcher.service';
+import { Dispatcher } from '@repo/agent-channel-server';
+
+import { BootWatchModule } from '../boot-watch/boot-watch.module';
+import { WaitForDhcpOfferStep } from '../boot-watch/steps/wait-for-dhcp-offer.step';
+import { WaitForIpxeChainStep } from '../boot-watch/steps/wait-for-ipxe-chain.step';
 import { ATOM_FETCHER, type AtomFetcher } from '../bridge-network/netplan-atom.service';
 import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
 import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
@@ -75,7 +79,7 @@ function buildDeployFactory(
 }
 
 @Module({
-  imports: [OobModule, BrokkrLiveModule, CollectionModule, LifecycleDeployModule],
+  imports: [OobModule, BrokkrLiveModule, CollectionModule, LifecycleDeployModule, BootWatchModule],
   providers: [
     {
       provide: ArmCustomIpxeBootStep,
@@ -143,6 +147,8 @@ export class ProvisionModule implements OnModuleInit {
     private readonly pcVerifyBootDevice: PcVerifyBootDeviceStep,
     private readonly pcPowerOn: PcPowerOnStep,
     private readonly pcVerifyPowerOn: PcVerifyPowerOnStep,
+    private readonly waitForDhcpOffer: WaitForDhcpOfferStep,
+    private readonly waitForIpxeChain: WaitForIpxeChainStep,
     private readonly waitForBrokkrLive: WaitForBrokkrLiveStep,
     private readonly disableOsBoot: DisableOsBootStep,
     private readonly teeConfig: TeeConfigStep,
@@ -169,6 +175,8 @@ export class ProvisionModule implements OnModuleInit {
         pcVerifyBootDevice: this.pcVerifyBootDevice,
         pcPowerOn: this.pcPowerOn,
         pcVerifyPowerOn: this.pcVerifyPowerOn,
+        waitForDhcpOffer: this.waitForDhcpOffer,
+        waitForIpxeChain: this.waitForIpxeChain,
         waitForBrokkrLive: this.waitForBrokkrLive,
         disableOsBoot: this.disableOsBoot,
         teeConfig: this.teeConfig,

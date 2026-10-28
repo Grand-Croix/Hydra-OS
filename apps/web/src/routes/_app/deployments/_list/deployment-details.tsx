@@ -1,6 +1,5 @@
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link } from '@tanstack/react-router';
 import { ExternalLink, Info, MapPin, MoveUpRight, Power } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { z } from 'zod';
 
 import type { Deployment } from '@repo/api-client';
@@ -9,11 +8,12 @@ import { Avatar, AvatarFallback } from '@repo/ui/components/avatar';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { DetailSheetSkeleton } from '@repo/ui/components/detail-sheet-skeleton';
 import { Separator } from '@repo/ui/components/separator';
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@repo/ui/components/sheet';
-import { Skeleton } from '@repo/ui/components/skeleton';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@repo/ui/components/tooltip';
-import { cn, navigatePreservingSearch } from '@repo/ui/utils';
+import { useDetailSheet } from '@repo/ui/hooks/use-detail-sheet';
+import { cn } from '@repo/ui/utils';
 import { formatSize } from '@repo/utils';
 import { tsr } from '~/lib/api';
 import { formatLegacyOsSlug } from '~/lib/format-os';
@@ -28,30 +28,9 @@ export const Route = createFileRoute('/_app/deployments/_list/deployment-details
   component: DeploymentDetailsSheet,
 });
 
-const ANIMATION_DURATION = 300;
-
 function DeploymentDetailsSheet() {
   const { deploymentId, project: projectId } = Route.useSearch();
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    setOpen(true);
-  }, []);
-
-  const closeSheet = () => {
-    setOpen(false);
-    setTimeout(
-      () =>
-        navigatePreservingSearch(navigate, {
-          to: '/deployments',
-          search: (prev) => {
-            return Object.fromEntries(Object.entries(prev).filter(([k]) => k !== 'deploymentId'));
-          },
-        }),
-      ANIMATION_DURATION,
-    );
-  };
+  const { open, closeSheet } = useDetailSheet({ to: '/deployments', searchKey: 'deploymentId' });
 
   const { data, isPending } = tsr.getDeploymentById.useQuery({
     queryKey: ['deployment', deploymentId],
@@ -69,7 +48,7 @@ function DeploymentDetailsSheet() {
     >
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-[50vw]">
         {isPending ? (
-          <DeploymentDetailsSkeleton />
+          <DetailSheetSkeleton />
         ) : deployment ? (
           <DeploymentDetailContent deployment={deployment} projectId={projectId} />
         ) : (
@@ -93,22 +72,6 @@ function DeploymentDetailsSheet() {
         </SheetFooter>
       </SheetContent>
     </Sheet>
-  );
-}
-
-function DeploymentDetailsSkeleton() {
-  return (
-    <>
-      <SheetHeader>
-        <Skeleton className="h-7 w-48" />
-        <Skeleton className="h-5 w-64" />
-      </SheetHeader>
-      <div className="mt-6 space-y-4">
-        <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
-      </div>
-    </>
   );
 }
 

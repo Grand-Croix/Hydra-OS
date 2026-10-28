@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { WS_TOKEN_PROTOCOL } from '@repo/local-lab-contract';
 import { type AuditEventRow, closeDb } from '../../db/db';
 import { AuditStore } from '../../ledger/audit-store';
-import { WS_TOKEN_PROTOCOL } from '@repo/local-lab-contract';
 
 import { attemptUpgrade } from './ws-upgrade-harness';
 
@@ -41,9 +41,7 @@ const upgrade = (path: string, peer: string, headers: IncomingHttpHeaders = {}) 
 
 describe('ws upgrade audit on attach', () => {
   it('records the fleet console attach of a loopback peer', async () => {
-    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1')).resolves.toBe(
-      'HTTP/1.1 101 Switching Protocols',
-    );
+    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1')).resolves.toBe('HTTP/1.1 101 Switching Protocols');
 
     expect(onlyRow()).toMatchObject({
       method: 'WS',
@@ -173,9 +171,7 @@ describe('ws upgrade audit write failure', () => {
       throw new Error('database is locked');
     });
 
-    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1')).resolves.toBe(
-      'HTTP/1.1 101 Switching Protocols',
-    );
+    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1')).resolves.toBe('HTTP/1.1 101 Switching Protocols');
   });
 
   it('still destroys a denied socket when the audit write throws', async () => {

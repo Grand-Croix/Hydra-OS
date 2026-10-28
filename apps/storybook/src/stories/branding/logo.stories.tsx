@@ -1,4 +1,4 @@
-import { Logo } from '@repo/ui/logo';
+import { Logo, LogoMark } from '@repo/ui/logo';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 
 const meta = {
@@ -59,4 +59,8 @@ export const ColoredVsCurrentColor: Story = {
       </div>
     </div>
   ),
+};
+
+export const Mark: Story = {
+  render: () => <LogoMark className="h-10 w-auto" />,
 };

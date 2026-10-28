@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { DcimFeedLegPhaseSchema, DcimPowerOutletTypeSchema } from '@repo/api-client';
+import { FEED_LEG_PHASE_OPTIONS, POWER_OUTLET_TYPE_OPTIONS } from '@repo/domain-ui/components/power';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { FormInput } from '@repo/ui/form/form-input';
@@ -8,11 +9,11 @@ import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useForm } from 'react-hook-form';
+import { useEffect } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
-import { DeviceCombobox } from '~/components/fk-comboboxes';
+import { DeviceCombobox, PowerPortCombobox, usePowerPortOptions } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 const createSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -20,6 +21,7 @@ const createSchema = z.object({
   feedLegPhase: DcimFeedLegPhaseSchema.or(z.literal('')),
   description: z.string(),
   deviceId: z.string().min(1, 'Device ID is required'),
+  powerPortId: z.string(),
 });
 
 type CreateFormData = z.infer<typeof createSchema>;
@@ -38,7 +40,7 @@ function CreatePowerOutletPage() {
     meta: { successMessage: 'Power outlet created' },
   });
 
-  const { control, handleSubmit } = useForm<CreateFormData>({
+  const { control, handleSubmit, setValue } = useForm<CreateFormData>({
     resolver: zodResolver(createSchema),
     defaultValues: {
       name: '',
@@ -46,8 +48,17 @@ function CreatePowerOutletPage() {
       feedLegPhase: '',
       description: '',
       deviceId: '',
+      powerPortId: '',
     },
   });
+
+  const deviceId = useWatch({ control, name: 'deviceId' });
+  const inlets = usePowerPortOptions(deviceId || undefined);
+  const onlyInletId = inlets.length === 1 ? inlets[0].value : '';
+
+  useEffect(() => {
+    setValue('powerPortId', onlyInletId);
+  }, [deviceId, onlyInletId, setValue]);
 
   const onSubmit = async (data: CreateFormData) => {
     await create({
@@ -57,6 +68,7 @@ function CreatePowerOutletPage() {
         feedLegPhase: data.feedLegPhase || undefined,
         description: data.description || undefined,
         deviceId: data.deviceId,
+        powerPortId: data.powerPortId || undefined,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['dcim-power-outlets'] });
@@ -76,17 +88,18 @@ function CreatePowerOutletPage() {
               control={control}
               name="type"
               label="Type"
-              options={enumOptions(DcimPowerOutletTypeSchema)}
+              options={POWER_OUTLET_TYPE_OPTIONS}
               placeholder="Select type"
             />
             <FormSelect
               control={control}
               name="feedLegPhase"
               label="Feed Leg Phase"
-              options={enumOptions(DcimFeedLegPhaseSchema)}
+              options={FEED_LEG_PHASE_OPTIONS}
               placeholder="Select feed leg phase"
             />
             <DeviceCombobox control={control} name="deviceId" />
+            <PowerPortCombobox control={control} name="powerPortId" deviceId={deviceId || undefined} />
             <FormTextarea control={control} name="description" label="Description" />
           </CardContent>
         </Card>

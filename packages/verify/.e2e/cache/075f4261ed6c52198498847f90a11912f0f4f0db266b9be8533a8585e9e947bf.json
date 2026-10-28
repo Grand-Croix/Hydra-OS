@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-10-27T20:35:02.399Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "typeSecret",
+        "summary": "fill secret \"reset-password\" into textbox \"New Password\"",
+        "target": {
+          "role": "textbox",
+          "name": "New Password",
+          "placeholder": "Enter your new password (min 12 characters)",
+          "inputPurpose": "password"
+        },
+        "secret": "reset-password"
+      },
+      {
+        "name": "typeSecret",
+        "summary": "fill secret \"reset-password\" into textbox \"Confirm Password\"",
+        "target": {
+          "role": "textbox",
+          "name": "Confirm Password",
+          "placeholder": "Confirm your new password",
+          "inputPurpose": "password"
+        },
+        "secret": "reset-password"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Reset Password\"",
+        "target": {
+          "role": "button",
+          "name": "Reset Password"
+        }
+      }
+    ],
+    "executor": {
+      "name": "decision",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "tests/password-reset.e2e.ts::a%20password%20reset%20replaces%20the%20old%20password%20and%20signs%20out%20the%20previous%20session",
+      "targetId": "web",
+      "instructionDigest": "dfcaafc4a21809e0d9953604d7cc28336963924c3a0db45d3067497ee68a3ab5",
+      "paramsDigest": "3a542f2588137d3a9809a2f22a318bd15b943af5f517659eb810730d0f96397e",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "openrouter",
+      "model": "inception/mercury-2.5"
+    },
+    "summary": "The screen shows the step is done (p=1.000, confidence 1.000).",
+    "startPath": "/auth/reset-password?token=PG1SAF4K2lePu1i55wuG1iqb",
+    "endPath": "/auth/reset-password?token=PG1SAF4K2lePu1i55wuG1iqb",
+    "endAnchors": [
+      {
+        "role": "heading",
+        "name": "Password Reset"
+      },
+      {
+        "text": "Your password has been reset successfully. You can now log in with your new password."
+      },
+      {
+        "role": "button",
+        "name": "Go to login"
+      },
+      {
+        "text": "╔═══════════════════════════════════════════════════════╗ ║ ■ BoSS AI FACTORY ■ ║ ╠═══════════════════════════════════════════════════════╣ ║ ┌───────────────────────────────────────────────────┐ ║ ║ │ ●● ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ○● │ ║ ║ └────────────────────────────────────────…"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "heading",
+        "name": "Reset Password"
+      },
+      {
+        "text": "Enter your new password below."
+      },
+      {
+        "text": "New Password"
+      },
+      {
+        "role": "textbox",
+        "name": "New Password",
+        "placeholder": "Enter your new password (min 12 characters)",
+        "inputPurpose": "password"
+      },
+      {
+        "text": "Confirm Password"
+      },
+      {
+        "role": "textbox",
+        "name": "Confirm Password",
+        "placeholder": "Confirm your new password",
+        "inputPurpose": "password"
+      },
+      {
+        "role": "button",
+        "name": "Reset Password"
+      },
+      {
+        "text": "Remember your password?"
+      }
+    ],
+    "endWaitMs": 10224,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "f10590a4645a7a4f5e0903725eec69c920bcf120c0a36e4cf0c4ef9cac37d869",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "58ce5c57291b431e15f294b790cc0c8a92d0b3c287c96a6fe3ebac46da9f0f58",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

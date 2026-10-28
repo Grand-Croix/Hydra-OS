@@ -18,6 +18,7 @@ function fakeDriver(close: () => Promise<void>): BufferAwareRedisDriver {
     set: unused,
     get: unused,
     del: unused,
+    scan: unused,
     hgetall: unused,
     pipeline: (): BufferAwareDriverPipeline => unused(),
     subscribePubSub: (): ResultPubSub => unused(),

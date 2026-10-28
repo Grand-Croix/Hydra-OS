@@ -54,7 +54,7 @@ function ScreenRouter({ client }: { client: CliApiClient }) {
     case 'servers':
       return <ServersListScreen client={client} />;
     case 'decommissioned-servers':
-      return <ServersListScreen client={client} role="Decommissioned" />;
+      return <ServersListScreen client={client} decommissioned />;
     case 'server-detail':
       return <ServerDetailScreen client={client} id={current.params!.id!} />;
     case 'inventory-list':

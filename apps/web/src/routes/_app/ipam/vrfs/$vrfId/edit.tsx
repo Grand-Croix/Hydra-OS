@@ -2,22 +2,19 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
-import { FormInput } from '@repo/ui/form/form-input';
-import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
+import { invalidateVrf, useVrf } from '~/components/vrfs/use-vrf';
+import {
+  VrfFormFields,
+  emptyVrfForm,
+  vrfFormSchema,
+  vrfFormValues,
+  type VrfFormData,
+} from '~/components/vrfs/vrf-form';
 import { tsr } from '~/lib/api';
-
-const editVrfSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  rd: z.string(),
-  description: z.string(),
-});
-
-type EditVrfFormData = z.infer<typeof editVrfSchema>;
 
 export const Route = createFileRoute('/_app/ipam/vrfs/$vrfId/edit')({
   staticData: { breadcrumb: 'Edit' },
@@ -28,65 +25,49 @@ function EditVrfPage() {
   const { vrfId } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-
-  const { data, isPending: isLoading } = tsr.getVrf.useQuery({
-    queryKey: ['vrf', vrfId],
-    queryData: { params: { id: vrfId } },
-  });
+  const { item: vrf, isPending: isLoading } = useVrf(vrfId);
 
   const updateMutation = tsr.updateVrf.useMutation({
     meta: { successMessage: 'VRF updated' },
   });
 
-  const vrf = data?.status === 200 ? data.body : null;
-
-  const { control, handleSubmit, reset } = useForm<EditVrfFormData>({
-    resolver: zodResolver(editVrfSchema),
-    defaultValues: { name: '', rd: '', description: '' },
+  const { control, handleSubmit, reset } = useForm<VrfFormData>({
+    resolver: zodResolver(vrfFormSchema),
+    defaultValues: emptyVrfForm,
   });
 
   useEffect(() => {
-    if (vrf) {
-      reset({
-        name: vrf.name,
-        rd: vrf.rd ?? '',
-        description: vrf.description ?? '',
-      });
-    }
+    if (vrf) reset(vrfFormValues(vrf));
   }, [vrf, reset]);
 
   if (isLoading) return <Skeleton className="h-64" />;
   if (!vrf) return null;
 
-  const onSubmit = async (formData: EditVrfFormData) => {
+  const onSubmit = async (formData: VrfFormData) => {
     await updateMutation.mutateAsync({
       params: { id: vrfId },
       body: {
         name: formData.name,
         rd: formData.rd || null,
         description: formData.description || null,
+        zoneId: formData.zoneId || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['vrfs'] });
-    await queryClient.invalidateQueries({ queryKey: ['vrf', vrfId] });
+    await invalidateVrf(queryClient, vrfId);
     navigate({ to: '/ipam/vrfs/$vrfId', params: { vrfId } });
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Edit VRF</CardTitle>
-        <CardDescription>Update details for {vrf.name}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <FormInput control={control} name="name" label="Name" />
-          <FormInput control={control} name="rd" label="Route Distinguisher" description="e.g. 65000:100" />
-          <FormTextarea control={control} name="description" label="Description" />
-          <div className="flex gap-2 pt-2">
-            <Button type="submit" disabled={updateMutation.isPending}>
-              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
-            </Button>
+    <form onSubmit={handleSubmit(onSubmit)}>
+      <Card>
+        <CardHeader>
+          <CardTitle>Edit VRF</CardTitle>
+          <CardDescription>Update details for {vrf.name}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <VrfFormFields control={control} vrf={vrf} />
+          <div className="flex justify-end gap-2">
             <Button
               type="button"
               variant="outline"
@@ -94,9 +75,12 @@ function EditVrfPage() {
             >
               Cancel
             </Button>
+            <Button type="submit" disabled={updateMutation.isPending}>
+              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
+            </Button>
           </div>
-        </form>
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+    </form>
   );
 }

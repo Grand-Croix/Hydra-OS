@@ -22,8 +22,7 @@ export const healthCheckDeviceSelect = {
 
 export type HealthCheckDevice = Prisma.DeviceGetPayload<{ select: typeof healthCheckDeviceSelect }>;
 
-// canonical role for new rows is Server; Baremetal is the legacy import value
-export const HEALTH_CHECK_ROLES: DeviceRole[] = [DeviceRole.Baremetal, DeviceRole.Server];
+export const HEALTH_CHECK_ROLES: DeviceRole[] = [DeviceRole.Server];
 
 export const HEALTH_CHECK_ELIGIBLE_WHERE = {
   deletedAt: null,

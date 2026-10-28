@@ -3,6 +3,71 @@
 # This file contains the custom logic for configuring multiple network interfaces
 # When sourced by the configure_networking function, it executes directly
 
+# ifname=<name>:<mac> names the NIC Brokkr calls <name>; it never renames it. The NIC keeps the name
+# udev gave it, so discovery reports udev's name, and every cmdline reference to <name> (ip= device,
+# bond= slave, vlan= parent) is translated to that name. Renaming would also fail outright when <name>
+# is one of the NIC's udev altnames: the kernel refuses that rename and busybox ip cannot drop an altname.
+_BROKKR_IFMAP=/run/brokkr-ifnames
+
+# MAC that ifname= gives a Brokkr name (lowercase), or nothing
+_brokkr_mac_for_name() {
+	tr ' ' '\n' < /proc/cmdline | awk -v n="$1" '
+		index($0, "ifname=" n ":") == 1 { print tolower(substr($0, length("ifname=" n ":") + 1)); exit }'
+}
+
+# Current name of the physical NIC with this MAC, or nothing. Bonds and VLANs copy a member's MAC but
+# have no device link, so they never match.
+_brokkr_nic_with_mac() {
+	local d
+	for d in /sys/class/net/*; do
+		[ -e "$d/device" ] && [ -f "$d/address" ] || continue
+		if [ "$(tr 'A-F' 'a-f' < "$d/address")" = "$1" ]; then
+			echo "${d##*/}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# Name of the NIC Brokkr calls $1, or $1 itself when it has no ifname= (a bond, a VLAN) or the NIC has not
+# appeared yet. A resolved name is cached: once a NIC is a bond slave it carries the bond's MAC.
+_brokkr_nic_name() {
+	local mac nic
+	nic=$(awk -v n="$1" '$1 == n { print $2; exit }' "$_BROKKR_IFMAP" 2>/dev/null)
+	if [ -n "$nic" ]; then
+		echo "$nic"
+		return
+	fi
+	mac=$(_brokkr_mac_for_name "$1")
+	nic=$([ -n "$mac" ] && _brokkr_nic_with_mac "$mac")
+	if [ -z "$nic" ]; then
+		echo "$1"
+		return
+	fi
+	# a NIC that just appeared still has its kernel name (name_assign_type 1) until udev renames it
+	if [ "$(cat "/sys/class/net/$nic/name_assign_type" 2>/dev/null)" = 1 ]; then
+		udevadm settle --timeout=10 2>/dev/null || true
+		nic=$(_brokkr_nic_with_mac "$mac")
+		if [ -z "$nic" ]; then
+			echo "$1"
+			return
+		fi
+	fi
+	echo "$1 $nic" >> "$_BROKKR_IFMAP"
+	echo "$nic"
+}
+
+# An ip= value with its device field (the 6th) naming the NIC udev named
+_brokkr_ip_spec() {
+	local dev
+	dev=$(echo "$1" | cut -d: -f6)
+	if [ -z "$dev" ]; then
+		echo "$1"
+		return
+	fi
+	echo "$1" | awk -F: -v OFS=: -v d="$(_brokkr_nic_name "$dev")" '{ $6 = d; print }'
+}
+
 if [ -n "${BOOTIF}" ]; then
 	# pxelinux sets BOOTIF to a value based on the mac address of the
 	# network card used to PXE boot, so use this value for DEVICE rather
@@ -63,8 +128,9 @@ if [ -n "$_brokkr_first_ip" ]; then
 	set +f
 	unset IFS
 	if [ -n "${6-}" ]; then
-		DEVICE="$6"
-		DEVICE6="$6"
+		_brokkr_device_name="$6"
+		DEVICE=$(_brokkr_nic_name "$6")
+		DEVICE6="$DEVICE"
 	fi
 fi
 
@@ -158,8 +224,8 @@ if [ -n "$_brokkr_bonds" ]; then
 fi
 
 # ============================================================
-# BROKKR: Enforce ifname= MAC-to-name mappings for all interfaces
-# Must run before bond enslavement so slaves match bond= names.
+# BROKKR: Resolve every ifname= to the NIC udev named
+# Must run before bond enslavement, while each NIC still has its own MAC.
 # ============================================================
 
 for _brokkr_tok in $(cat /proc/cmdline); do
@@ -167,44 +233,24 @@ for _brokkr_tok in $(cat /proc/cmdline); do
 		ifname=*)
 			_brokkr_ifspec="${_brokkr_tok#ifname=}"
 			_brokkr_want_name="${_brokkr_ifspec%%:*}"
-			_brokkr_want_mac="${_brokkr_ifspec#*:}"
-
-			# Skip if already correct
-			if [ -e "/sys/class/net/${_brokkr_want_name}" ]; then
-				_brokkr_cur_mac=$(cat "/sys/class/net/${_brokkr_want_name}/address" 2>/dev/null)
-				if [ "$_brokkr_cur_mac" = "$_brokkr_want_mac" ]; then
-					continue
-				fi
+			_brokkr_nic=$(_brokkr_nic_name "$_brokkr_want_name")
+			if [ "$_brokkr_nic" != "$_brokkr_want_name" ]; then
+				log_begin_msg "BROKKR: ${_brokkr_want_name} (${_brokkr_ifspec#*:}) is ${_brokkr_nic}"
+				log_end_msg
 			fi
-
-			# Find by MAC and rename
-			for _brokkr_dev in /sys/class/net/*; do
-				[ -f "$_brokkr_dev/address" ] || continue
-				_brokkr_dev_mac=$(cat "$_brokkr_dev/address")
-				if [ "$_brokkr_dev_mac" = "$_brokkr_want_mac" ]; then
-					_brokkr_cur_name="${_brokkr_dev##*/}"
-					if [ "$_brokkr_cur_name" != "$_brokkr_want_name" ]; then
-						log_begin_msg "BROKKR: Renaming ${_brokkr_cur_name} (${_brokkr_want_mac}) to ${_brokkr_want_name}"
-						log_end_msg
-						ip link set "$_brokkr_cur_name" down 2>/dev/null || true
-						if ip link set "$_brokkr_cur_name" name "$_brokkr_want_name" 2>/dev/null; then
-							ip link set "$_brokkr_want_name" up 2>/dev/null || true
-						else
-							log_begin_msg "BROKKR: WARN rename ${_brokkr_cur_name} to ${_brokkr_want_name} failed"
-							log_end_msg
-							ip link set "$_brokkr_cur_name" up 2>/dev/null || true
-						fi
-					fi
-					break
-				fi
-			done
 			;;
 	esac
 done
 
+# DEVICE was resolved before udev settled; a NIC renamed since then has its final name now
+if [ -n "${_brokkr_device_name:-}" ]; then
+	DEVICE=$(_brokkr_nic_name "$_brokkr_device_name")
+	DEVICE6="$DEVICE"
+fi
+
 # ============================================================
 # BROKKR: Bond and VLAN creation from kernel parameters
-# Runs after ifname= renames; bond masters exist before vlan= on bond.
+# Runs after ifname= resolution; bond masters exist before vlan= on bond.
 # ============================================================
 
 if [ -n "$_brokkr_bonds$_brokkr_vlans" ]; then
@@ -294,9 +340,11 @@ if [ -n "$_brokkr_bonds$_brokkr_vlans" ]; then
 		for _brokkr_slave in $_brokkr_bslaves; do
 			[ -z "$_brokkr_slave" ] && continue
 			_brokkr_sw=0
+			_brokkr_slave=$(_brokkr_nic_name "$_brokkr_slave")
 			while [ ! -d "/sys/class/net/$_brokkr_slave" ] && [ $_brokkr_sw -lt 120 ]; do
 				sleep 1
 				_brokkr_sw=$((_brokkr_sw + 1))
+				_brokkr_slave=$(_brokkr_nic_name "$_brokkr_slave")
 			done
 			if [ -d "/sys/class/net/$_brokkr_slave" ]; then
 				ip link set "$_brokkr_slave" down 2>/dev/null || true
@@ -327,7 +375,7 @@ if [ -n "$_brokkr_bonds$_brokkr_vlans" ]; then
 	# --- Create VLANs ---
 	for _brokkr_vspec in $_brokkr_vlans; do
 		_brokkr_vname="${_brokkr_vspec%%:*}"
-		_brokkr_vparent="${_brokkr_vspec#*:}"
+		_brokkr_vparent=$(_brokkr_nic_name "${_brokkr_vspec#*:}")
 		_brokkr_vid="${_brokkr_vname##*.}"
 
 		log_begin_msg "BROKKR: Creating VLAN $_brokkr_vname (id $_brokkr_vid) on $_brokkr_vparent"
@@ -352,6 +400,7 @@ if [ -n "$_brokkr_bonds$_brokkr_vlans" ]; then
 		while [ ! -d "/sys/class/net/$_brokkr_vparent" ] && [ $_brokkr_pw -lt "$_brokkr_pw_max" ]; do
 			sleep 1
 			_brokkr_pw=$((_brokkr_pw + 1))
+			_brokkr_vparent=$(_brokkr_nic_name "$_brokkr_vparent")
 		done
 
 		if [ -d "/sys/class/net/$_brokkr_vparent" ]; then
@@ -458,78 +507,38 @@ fi
 
 if [ -n "${DEVICE}" ]; then
 	# ============================================================
-	# BROKKR: MAC-aware device wait with rename support
-	# Runs after bond/VLAN creation and ifname= renames, so bond
-	# interfaces are already present and physical interfaces already
-	# have their final names. For a bond DEVICE this exits on the
-	# first check; for a slow-probing physical NIC the full 300s
-	# budget is still available.
+	# BROKKR: MAC-aware device wait
+	# Runs after bond/VLAN creation, so a bond DEVICE exits on the
+	# first check; a slow-probing physical NIC still gets the full
+	# 300s budget, and DEVICE becomes the name udev gives it.
 	# ============================================================
 
-	# Build MAC lookup from ifname= params on kernel cmdline
-	_brokkr_device_mac=""
-	for _brokkr_tok in $(cat /proc/cmdline); do
-		case "$_brokkr_tok" in
-			ifname=*)
-				_brokkr_ifspec="${_brokkr_tok#ifname=}"
-				_brokkr_if_name="${_brokkr_ifspec%%:*}"
-				_brokkr_if_mac="${_brokkr_ifspec#*:}"
-				if [ "$_brokkr_if_name" = "${DEVICE}" ]; then
-					_brokkr_device_mac="$_brokkr_if_mac"
-				fi
-				;;
-		esac
-	done
+	_brokkr_device_name="${_brokkr_device_name:-$DEVICE}"
+	_brokkr_device_mac=$(_brokkr_mac_for_name "$_brokkr_device_name")
 
 	netdevwait=300
 	if [ -n "$_brokkr_device_mac" ]; then
-		log_begin_msg "BROKKR: Waiting up to ${netdevwait}s for ${DEVICE} (MAC ${_brokkr_device_mac})"
+		log_begin_msg "BROKKR: Waiting up to ${netdevwait}s for ${_brokkr_device_name} (MAC ${_brokkr_device_mac})"
 		log_end_msg
 
 		_brokkr_found=0
 		_brokkr_nd_elapsed=0
 		while [ "$_brokkr_nd_elapsed" -lt "$netdevwait" ]; do
-			# Check if device already exists with correct name and MAC
-			if [ -e "/sys/class/net/${DEVICE}" ]; then
-				_brokkr_cur_mac=$(cat "/sys/class/net/${DEVICE}/address" 2>/dev/null)
-				if [ "$_brokkr_cur_mac" = "$_brokkr_device_mac" ]; then
-					_brokkr_found=1
-					break
-				fi
+			DEVICE=$(_brokkr_nic_name "$_brokkr_device_name")
+			if [ -e "/sys/class/net/${DEVICE}" ] &&
+				[ "$(tr 'A-F' 'a-f' < "/sys/class/net/${DEVICE}/address")" = "$_brokkr_device_mac" ]; then
+				_brokkr_found=1
+				break
 			fi
-
-			# Check if MAC exists on a differently-named interface
-			for _brokkr_dev in /sys/class/net/*; do
-				[ -f "$_brokkr_dev/address" ] || continue
-				_brokkr_dev_mac=$(cat "$_brokkr_dev/address")
-				if [ "$_brokkr_dev_mac" = "$_brokkr_device_mac" ]; then
-					_brokkr_cur_name="${_brokkr_dev##*/}"
-					if [ "$_brokkr_cur_name" != "${DEVICE}" ]; then
-						log_begin_msg "BROKKR: Renaming ${_brokkr_cur_name} (${_brokkr_device_mac}) to ${DEVICE}"
-						log_end_msg
-						ip link set "$_brokkr_cur_name" down 2>/dev/null || true
-						if ip link set "$_brokkr_cur_name" name "${DEVICE}" 2>/dev/null; then
-							ip link set "${DEVICE}" up 2>/dev/null || true
-						else
-							log_begin_msg "BROKKR: WARN rename ${_brokkr_cur_name} to ${DEVICE} failed, retrying"
-							log_end_msg
-							ip link set "$_brokkr_cur_name" up 2>/dev/null || true
-							continue
-						fi
-					fi
-					_brokkr_found=1
-					break 2
-				fi
-			done
-
 			sleep 1
 			_brokkr_nd_elapsed=$((_brokkr_nd_elapsed + 1))
 		done
+		DEVICE6="$DEVICE"
 
 		if [ $_brokkr_found -eq 0 ]; then
-			log_failure_msg "BROKKR: Interface ${DEVICE} (MAC ${_brokkr_device_mac}) did not appear in ${netdevwait}s"
+			log_failure_msg "BROKKR: Interface ${_brokkr_device_name} (MAC ${_brokkr_device_mac}) did not appear in ${netdevwait}s"
 		else
-			log_begin_msg "BROKKR: Interface ${DEVICE} ready (MAC ${_brokkr_device_mac})"
+			log_begin_msg "BROKKR: Interface ${_brokkr_device_name} is ${DEVICE}, ready (MAC ${_brokkr_device_mac})"
 			log_end_msg
 		fi
 	else
@@ -570,6 +579,7 @@ if [ "$_brokkr_net_race" -eq 1 ] && [ "$IP" != done ]; then
 		case "$_brokkr_iv" in
 		dhcp|on|any|bootp|both|"") continue ;;
 		esac
+		_brokkr_iv=$(_brokkr_ip_spec "$_brokkr_iv")
 		( ipconfig -t 90 -d "$_brokkr_iv" ) & _brokkr_race_pids="$_brokkr_race_pids $!"
 	done
 	for _brokkr_nd in /sys/class/net/*; do
@@ -656,7 +666,7 @@ for ROUNDTTT in 2 3 4 6 9 16 25 36 64 100; do
 		# BROKKR: Handle multiple ip= parameters from kernel cmdline
 		_brokkr_ip_count=0
 		for _brokkr_ip_param in $(cat /proc/cmdline | tr ' ' '\n' | grep '^ip='); do
-			_brokkr_ip_value="${_brokkr_ip_param#ip=}"
+			_brokkr_ip_value=$(_brokkr_ip_spec "${_brokkr_ip_param#ip=}")
 			_brokkr_ip_count=$((_brokkr_ip_count + 1))
 			log_begin_msg "BROKKR: Configuring interface ${_brokkr_ip_count}: ${_brokkr_ip_value}"
 			log_end_msg

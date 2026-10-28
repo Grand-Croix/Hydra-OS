@@ -93,7 +93,7 @@ lib.mkIf (!config.remoteInfra.enable) {
       # virtqemud process; Linux on the `libvirt:up` task (system libvirtd). OS-exclusive — Linux
       # never references the macOS-`disabled` virtqemud process (an unsatisfiable dep would stall).
       # The spoke entry is ordering intent only: devenv launches every process with
-      # --ignore-process-deps, which strips process-type tasks, so cmd_init polls the spoke itself.
+      # --supervisor=external, which strips process-type tasks, so cmd_init polls the spoke itself.
       after = [
         "sim:seed"
         "devenv:processes:spoke"

@@ -1,4 +1,4 @@
-import { ForbiddenException, HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma, WebhookDelivery } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
 import { ContextService, type PermissionIntentHandle } from 'src/common/context/context.service';
@@ -104,12 +104,7 @@ export class OrganizationWebhooksService {
 
   async getWebhook(webhookId: string) {
     this.contextService.requirePermission('webhook', 'read');
-    const organizationId = this.contextService.organizationId;
-    const webhook = await this.webhookService.findOne(webhookId);
-
-    if (webhook.organizationId !== organizationId) {
-      throw new ForbiddenException('Webhook not found');
-    }
+    const webhook = await this.webhookService.findOne(webhookId, this.contextService.organizationId);
 
     return {
       id: webhook.id,
@@ -132,12 +127,7 @@ export class OrganizationWebhooksService {
       );
     }
 
-    const organizationId = this.contextService.organizationId;
-    const existingWebhook = await this.webhookService.findOne(webhookId);
-
-    if (existingWebhook.organizationId !== organizationId) {
-      throw new ForbiddenException('Webhook not found');
-    }
+    const existingWebhook = await this.webhookService.findOne(webhookId, this.contextService.organizationId);
 
     const isBeingReactivated = !existingWebhook.isActive && updateWebhookDto.isActive;
     const webhook = await this.prisma.$transaction(async (tx) => {
@@ -164,12 +154,7 @@ export class OrganizationWebhooksService {
   async deleteWebhook(webhookId: string) {
     const handle = this.contextService.requirePermission('webhook', 'delete');
 
-    const organizationId = this.contextService.organizationId;
-    const webhook = await this.webhookService.findOne(webhookId);
-
-    if (webhook.organizationId !== organizationId) {
-      throw new ForbiddenException('Webhook not found');
-    }
+    const webhook = await this.webhookService.findOne(webhookId, this.contextService.organizationId);
 
     await this.prisma.$transaction(async (tx) => {
       await this.webhookService.remove(webhookId, tx);
@@ -185,12 +170,8 @@ export class OrganizationWebhooksService {
     this.contextService.requirePermission('webhook', 'update');
 
     const organizationId = this.contextService.organizationId;
-    const delivery = await this.webhookDeliveryService.getDeliveryDetails(deliveryId);
-    const webhook = await this.webhookService.findOne(delivery.webhookId);
-
-    if (webhook.organizationId !== organizationId) {
-      throw new ForbiddenException('Delivery not found');
-    }
+    const delivery = await this.webhookDeliveryService.getDeliveryDetails(deliveryId, organizationId);
+    const webhook = await this.webhookService.findOne(delivery.webhookId, organizationId);
 
     const retried = await this.webhookDeliveryService.retryDelivery(deliveryId);
     return this.toDeliveryResponse(retried, webhook.endpoint);

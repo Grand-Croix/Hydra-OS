@@ -4,13 +4,19 @@ import {
   CreateIpAddressRequestSchema,
   CreatePrefixRequestSchema,
   DhcpReservationSchema,
+  IpAddressListQuerySchema,
   IpAddressSchema,
   MAX_DHCP_DNS_SERVERS,
   PrefixBootReadinessFindingSchema,
   PrefixBootReadinessQuerySchema,
   PrefixBootReadinessSchema,
+  PrefixDetailSchema,
   PrefixDhcpServingSchema,
+  PrefixListQuerySchema,
+  PrefixListResponseSchema,
   PrefixSchema,
+  PrefixTreeQuerySchema,
+  PrefixVrrpBindingSchema,
   UpdateIpAddressRequestSchema,
   UpdatePrefixRequestSchema,
   VrrpBindingSchema,
@@ -57,6 +63,25 @@ describe('VrrpBindingsSchema', () => {
 
   it('accepts an empty binding list', () => {
     expect(VrrpBindingsSchema.safeParse([]).success).toBe(true);
+  });
+});
+
+describe('PrefixVrrpBindingSchema', () => {
+  const binding = { bridgeId: BRIDGE_A, iface: 'eth0', bridge: { id: BRIDGE_A, name: 'bridge-a' } };
+
+  it('accepts a binding with its bridge summary', () => {
+    expect(PrefixVrrpBindingSchema.safeParse(binding).success).toBe(true);
+  });
+
+  it('rejects a binding without its bridge', () => {
+    const { bridge: _bridge, ...withoutBridge } = binding;
+    expect(PrefixVrrpBindingSchema.safeParse(withoutBridge).success).toBe(false);
+  });
+
+  it('rejects a malformed bridge summary', () => {
+    expect(
+      PrefixVrrpBindingSchema.safeParse({ ...binding, bridge: { id: 'not-a-uuid', name: 'bridge-a' } }).success,
+    ).toBe(false);
   });
 });
 
@@ -324,8 +349,8 @@ describe('Prefix schemas — netplan fields (prefixRoleId, enableVlanTag, bondPa
     id: '11111111-1111-1111-1111-111111111111',
     prefix: '10.0.0.0/24',
     status: 'ACTIVE',
-    isPool: false,
     role: null,
+    description: null,
     zoneId: null,
     organizationId: '22222222-2222-2222-2222-222222222222',
     vrfId: null,
@@ -333,6 +358,7 @@ describe('Prefix schemas — netplan fields (prefixRoleId, enableVlanTag, bondPa
     vlanId: null,
     gatewayIpId: null,
     vrrpVipId: null,
+    associatedPrefixId: null,
     prefixRoleId: null,
     enableVlanTag: false,
     bondParameters: null,
@@ -378,5 +404,133 @@ describe('Prefix schemas — netplan fields (prefixRoleId, enableVlanTag, bondPa
   it('UpdatePrefixRequestSchema: prefixRoleId null (clear) and omitted (no-op) both parse', () => {
     expect(UpdatePrefixRequestSchema.safeParse({ prefixRoleId: null }).success).toBe(true);
     expect(UpdatePrefixRequestSchema.safeParse({}).success).toBe(true);
+  });
+});
+
+describe('PrefixListQuerySchema', () => {
+  const ZONE = '11111111-1111-4111-8111-111111111111';
+
+  it('defaults to the first page', () => {
+    expect(PrefixListQuerySchema.parse({})).toEqual({ page: 1 });
+  });
+
+  it('accepts a zone id or the literal null for zone-less prefixes', () => {
+    expect(PrefixListQuerySchema.parse({ zoneId: ZONE }).zoneId).toBe(ZONE);
+    expect(PrefixListQuerySchema.parse({ zoneId: 'null' }).zoneId).toBe('null');
+    expect(PrefixListQuerySchema.safeParse({ zoneId: 'zone-a' }).success).toBe(false);
+  });
+
+  it('accepts only an ip address for contains', () => {
+    expect(PrefixListQuerySchema.parse({ contains: '10.0.0.5' }).contains).toBe('10.0.0.5');
+    expect(PrefixListQuerySchema.safeParse({ contains: '10.0.0.0/24' }).success).toBe(false);
+  });
+
+  it('accepts an optional uuid prefix role filter', () => {
+    expect(PrefixListQuerySchema.parse({ prefixRoleId: ZONE }).prefixRoleId).toBe(ZONE);
+    expect(PrefixListQuerySchema.parse({}).prefixRoleId).toBeUndefined();
+    expect(PrefixListQuerySchema.safeParse({ prefixRoleId: 'role-a' }).success).toBe(false);
+  });
+
+  it('accepts a uuid child-of filter and a tag filter', () => {
+    expect(PrefixListQuerySchema.parse({ withinPrefixId: ZONE, tagId: ZONE })).toMatchObject({
+      withinPrefixId: ZONE,
+      tagId: [ZONE],
+    });
+    expect(PrefixListQuerySchema.safeParse({ withinPrefixId: 'prefix-a' }).success).toBe(false);
+  });
+
+  it('coerces page and pageSize from query strings and caps the page size', () => {
+    expect(PrefixListQuerySchema.parse({ page: '2', pageSize: '25' })).toMatchObject({ page: 2, pageSize: 25 });
+    expect(PrefixListQuerySchema.safeParse({ pageSize: '101' }).success).toBe(false);
+  });
+});
+
+describe('PrefixListResponseSchema', () => {
+  it('requires the data and meta envelope', () => {
+    expect(PrefixListResponseSchema.safeParse([]).success).toBe(false);
+    expect(
+      PrefixListResponseSchema.safeParse({
+        data: [],
+        meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 },
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe('PrefixDetailSchema', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const detail = {
+    id: ID,
+    prefix: '10.0.1.0/24',
+    status: 'ACTIVE',
+    role: null,
+    description: null,
+    zoneId: ID,
+    organizationId: ID,
+    vrfId: null,
+    parentId: null,
+    vlanId: null,
+    gatewayIpId: null,
+    vrrpVipId: null,
+    associatedPrefixId: null,
+    prefixRoleId: null,
+    enableVlanTag: false,
+    bondParameters: null,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+    deletedAt: null,
+    vrf: null,
+    zone: { id: ID, name: 'phx-1' },
+    vlan: null,
+    prefixRole: null,
+    parent: { id: ID, prefix: '10.0.0.0/16' },
+    associatedPrefix: null,
+    gatewayIp: null,
+    vrrpVip: null,
+    utilization: { used: 3, size: '254', percent: 1.18 },
+    childCount: 2,
+    ipRangeCount: 1,
+    tags: [],
+  };
+
+  it('parses nested summaries and utilization', () => {
+    expect(PrefixDetailSchema.parse(detail).parent).toEqual({ id: ID, prefix: '10.0.0.0/16' });
+  });
+
+  it('rejects a read without utilization', () => {
+    const { utilization: _omit, ...withoutUtilization } = detail;
+    expect(PrefixDetailSchema.safeParse(withoutUtilization).success).toBe(false);
+  });
+});
+
+describe('IpAddressListQuerySchema.prefixId', () => {
+  it('accepts only a uuid', () => {
+    const ID = '11111111-1111-4111-8111-111111111111';
+    expect(IpAddressListQuerySchema.parse({ prefixId: ID }).prefixId).toBe(ID);
+    expect(IpAddressListQuerySchema.safeParse({ prefixId: 'prefix-a' }).success).toBe(false);
+  });
+});
+
+describe('PrefixTreeQuerySchema', () => {
+  const VRF = '11111111-1111-1111-1111-111111111111';
+
+  it.each([{ vrfId: VRF }, { zoneId: VRF }, { rootId: VRF }])('accepts a single scope %o', (query) => {
+    expect(PrefixTreeQuerySchema.safeParse(query).success).toBe(true);
+  });
+
+  it('rejects a query without a scope', () => {
+    const result = PrefixTreeQuerySchema.safeParse({});
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0].message).toBe('Pass vrfId, zoneId or rootId');
+  });
+
+  it('defaults the depth to 3 and coerces a string depth', () => {
+    expect(PrefixTreeQuerySchema.parse({ vrfId: VRF }).depth).toBe(3);
+    expect(PrefixTreeQuerySchema.parse({ vrfId: VRF, depth: '5' }).depth).toBe(5);
+  });
+
+  it.each([0, 7])('rejects depth %i', (depth) => {
+    expect(PrefixTreeQuerySchema.safeParse({ vrfId: VRF, depth }).success).toBe(false);
   });
 });

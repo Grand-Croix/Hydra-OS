@@ -1,4 +1,4 @@
-import type { BaseLayer, CustomizationLayer } from '@repo/api-client';
+import type { AppliedLayer, BaseLayer, CustomizationLayer } from '@repo/api-client';
 import type { PaginationMeta } from '../../ui/table.js';
 import type { CliApiClient } from '../client.js';
 import { coerceDefaultDiskLayouts, type DiskFormat } from './schemas.js';
@@ -72,6 +72,7 @@ export interface DeploymentDetail {
     performedAt: string;
     source: string;
   }[];
+  appliedLayers: AppliedLayer[];
   availableBaseLayers: BaseLayer[];
   availableComponentLayersByBase: Record<string, CustomizationLayer[]>;
   defaultDiskLayouts: DiskLayout[];
@@ -232,6 +233,7 @@ export async function getDeployment(client: CliApiClient, id: string): Promise<D
       performedAt: a.performedAt,
       source: a.source,
     })),
+    appliedLayers: d.appliedLayers ?? [],
     availableBaseLayers: d.availableBaseLayers ?? [],
     availableComponentLayersByBase: d.availableComponentLayersByBase ?? {},
     defaultDiskLayouts: coerceDefaultDiskLayouts(d.defaultDiskLayouts),

@@ -3,14 +3,19 @@ import {
   type BootTrail,
   ChainHitValueSchema,
   type DeviceBootTrail,
+  DiscoveryFetchValueSchema,
+  EMPTY_BOOT_HANDOFF,
+  IpxeGiveUpValueSchema,
+  MarkerAtValueSchema,
   PxeDecisionHashSchema,
 } from '@repo/api-client';
 import { JobType, type LifecycleJobPhase, ServerLifecycleStatus } from '@repo/database';
 import { TERMINAL_PHASES } from '@repo/lifecycle';
-import { canonicalMac, type DataMacTier, getErrorMessage, pickDataInterface } from '@repo/utils';
+import { canonicalMac, type DataMacTier, getErrorMessage, isRecord, pickDataInterface } from '@repo/utils';
+import type { z } from 'zod';
 import { deviceRedisKeys } from './redis-keys';
 
-const NETWORK_BOOT_JOB_TYPES = [JobType.Provision, JobType.Reprovision, JobType.Deprovision];
+const NETWORK_BOOT_JOB_TYPES = [JobType.Provision, JobType.Reprovision, JobType.Deprovision, JobType.Enrichment];
 
 export const UNREADABLE = (readError: string): BootTrail => ({
   pxe: null,
@@ -18,6 +23,7 @@ export const UNREADABLE = (readError: string): BootTrail => ({
   chainAtMs: null,
   chainDeviceMismatch: false,
   readError,
+  handoff: EMPTY_BOOT_HANDOFF,
 });
 
 // Pick<Redis, 'pipeline'> still demands the full ChainableCommander; this names only the three commands the reader issues
@@ -69,14 +75,44 @@ export interface BootTrailInput {
   statusChangedAt: Date | null;
 }
 
+/** A MAC the machine may have PXE-booted from when no Device row names its interfaces. */
+export interface BootTrailCandidate {
+  mac: string;
+  // 'address' when the discovery record shows the MAC leased an address, 'name-order' for a MAC the caller supplied
+  source: DataMacTier;
+}
+
+export interface CandidateBootTrail {
+  pxeMac: string | null;
+  pxeMacSource: DeviceBootTrail['pxeMacSource'];
+  candidateMacs: string[];
+  trail: BootTrail;
+  bootExpected: BootExpected;
+  readAt: string;
+}
+
 // a chain value that does not parse still proves the hit; only its time and device are unknown
-export function parseChainHit(raw: string): { atMs: number; deviceId: string | null } | null {
+export function parseChainHit(raw: string) {
+  return parseMarker(ChainHitValueSchema, raw);
+}
+
+function parseMarker<T extends z.ZodTypeAny>(schema: T, raw: unknown): z.infer<T> | null {
+  if (typeof raw !== 'string') return null;
   try {
-    const parsed = ChainHitValueSchema.safeParse(JSON.parse(raw));
+    const parsed = schema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
+}
+
+async function execAll(pipeline: MarkerPipeline): Promise<unknown[]> {
+  const results = await pipeline.exec();
+  if (results === null) throw new Error('pipeline returned no results');
+  return results.map(([error, value]) => {
+    if (error) throw error;
+    return value;
+  });
 }
 
 export async function bootExpected(
@@ -123,6 +159,17 @@ function chosen(pick: Candidate, candidates: Candidate[], source: PxeMacSource =
     pxeMacSource: source,
     candidateMacs: candidates.filter((c) => c !== pick).map((c) => c.mac),
   };
+}
+
+// an addressed candidate leads, the caller's order breaks ties, and a MAC named twice keeps its first source
+function orderBareCandidates(candidates: BootTrailCandidate[]): BootTrailCandidate[] {
+  const byMac = new Map<string, BootTrailCandidate>();
+  for (const candidate of candidates) {
+    const mac = canonicalMac(candidate.mac);
+    if (mac !== null && !byMac.has(mac)) byMac.set(mac, { mac, source: candidate.source });
+  }
+  const ordered = [...byMac.values()];
+  return [...ordered.filter((c) => c.source === 'address'), ...ordered.filter((c) => c.source !== 'address')];
 }
 
 export class BootTrailReader {
@@ -175,12 +222,43 @@ export class BootTrailReader {
 
     const marked = await this.firstWithMarker(zoneId, candidates);
     const pick = marked === null ? chosen(first, candidates) : chosen(marked, candidates, 'marker');
-    const trail = await this.readMarkers(zoneId, pick.pxeMac, deviceId);
+    const trail = await this.readMarkersFor(zoneId, pick.pxeMac, deviceId);
     return { deviceId, ...pick, zoneId, trail, bootExpected: expected, readAt };
   }
 
+  /** The trail for a machine with no Device row: the candidates come from the caller and the boot expectation is theirs to state. */
+  async readForCandidates(
+    zoneId: string,
+    candidates: BootTrailCandidate[],
+    expected: BootExpected,
+  ): Promise<CandidateBootTrail> {
+    const readAt = new Date().toISOString();
+    const ordered = orderBareCandidates(candidates);
+    const first = ordered[0];
+    if (first === undefined) {
+      return {
+        pxeMac: null,
+        pxeMacSource: null,
+        candidateMacs: [],
+        trail: UNREADABLE('no candidate MAC'),
+        bootExpected: expected,
+        readAt,
+      };
+    }
+    const marked = await this.firstWithMarker(zoneId, ordered);
+    const pick = marked ?? first;
+    return {
+      pxeMac: pick.mac,
+      pxeMacSource: marked === null ? pick.source : 'marker',
+      candidateMacs: ordered.filter((c) => c !== pick).map((c) => c.mac),
+      trail: await this.readMarkersFor(zoneId, pick.mac, null),
+      bootExpected: expected,
+      readAt,
+    };
+  }
+
   // one round trip for every candidate; a recorded boot outranks an address, which outranks name order
-  private async firstWithMarker(zoneId: string, candidates: Candidate[]): Promise<Candidate | null> {
+  private async firstWithMarker<T extends { mac: string }>(zoneId: string, candidates: T[]): Promise<T | null> {
     try {
       const pipeline = this.redis.pipeline();
       for (const c of candidates) {
@@ -196,38 +274,72 @@ export class BootTrailReader {
       }
       return null;
     } catch {
-      // the tier decides and readMarkers reports the same outage as readError; a probe failure never fails the read
+      // the tier decides and readMarkersFor reports the same outage as readError; a probe failure never fails the read
       return null;
     }
   }
 
-  private async readMarkers(zoneId: string, mac: string, deviceId: string): Promise<BootTrail> {
+  /** Every marker the bridge writes for one MAC; a null device id skips the device-identity check and reads the ISO marker under the device the chain marker names. */
+  async readMarkersFor(zoneId: string, mac: string, deviceId: string | null): Promise<BootTrail> {
     try {
-      const results = await this.redis
+      const first = this.redis
         .pipeline()
         .hgetall(deviceRedisKeys.dhcpPxeDecision(zoneId, mac))
         .get(deviceRedisKeys.ipxeChainHit(zoneId, mac))
         .exists(deviceRedisKeys.discoveryPendingFor(zoneId, mac))
-        .exec();
-      if (results === null) throw new Error('pipeline returned no results');
-      const [pxeRaw, chainRaw, pendingRaw] = results.map(([error, value]) => {
-        if (error) throw error;
-        return value;
-      });
+        .get(deviceRedisKeys.ipxeGiveUp(zoneId, mac))
+        .get(deviceRedisKeys.discoveryFetch(zoneId, mac))
+        .get(deviceRedisKeys.liveSession(zoneId, mac));
+      if (deviceId !== null) first.get(deviceRedisKeys.discoveryIso(zoneId, deviceId));
+      const [pxeRaw, chainRaw, pendingRaw, giveUpRaw, fetchRaw, sessionRaw, isoRaw] = await execAll(first);
 
       const pxeParsed = PxeDecisionHashSchema.safeParse(pxeRaw);
+      // hgetall answers {} for a missing key; a hash with fields this hub cannot parse is a bridge it cannot read, not silence
+      if (!pxeParsed.success && isRecord(pxeRaw) && Object.keys(pxeRaw).length > 0) {
+        const issues = pxeParsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
+        return UNREADABLE(`pxe decision hash did not parse: ${issues}`);
+      }
       const pxe = pxeParsed.success ? { outcome: pxeParsed.data.outcome, atMs: Number(pxeParsed.data.at) } : null;
 
       const chainExists = typeof chainRaw === 'string';
       const chainHit = chainExists ? parseChainHit(chainRaw) : null;
       const pending = pendingRaw === 1;
 
+      // the ISO marker keys on the device the bridge matched and the contact marker on the address it rendered, so both wait for the chain marker
+      const isoDeviceId = deviceId === null ? (chainHit?.deviceId ?? null) : null;
+      const kernelIp = chainHit?.kernelIp ?? null;
+      let secondIso: unknown = isoRaw;
+      let contactRaw: unknown = null;
+      if (isoDeviceId !== null || kernelIp !== null) {
+        const second = this.redis.pipeline();
+        if (isoDeviceId !== null) second.get(deviceRedisKeys.discoveryIso(zoneId, isoDeviceId));
+        if (kernelIp !== null) second.get(deviceRedisKeys.liveContact(zoneId, kernelIp));
+        const values = await execAll(second);
+        if (isoDeviceId !== null) secondIso = values.shift();
+        if (kernelIp !== null) contactRaw = values.shift();
+      }
+
       return {
         pxe,
         chainReached: chainExists || pending,
         chainAtMs: chainHit?.atMs ?? null,
-        chainDeviceMismatch: chainHit !== null && chainHit.deviceId !== null && chainHit.deviceId !== deviceId,
+        chainDeviceMismatch:
+          deviceId !== null && chainHit !== null && chainHit.deviceId !== null && chainHit.deviceId !== deviceId,
         readError: null,
+        handoff: {
+          flavor: chainHit?.flavor ?? null,
+          flavorReason: chainHit?.flavorReason ?? null,
+          kernelNetwork: chainHit?.kernelNetwork ?? null,
+          kernelIp,
+          imagesFetchedAt: parseMarker(DiscoveryFetchValueSchema, fetchRaw)?.atMs ?? null,
+          isoFetchedAt: parseMarker(MarkerAtValueSchema, secondIso)?.atMs ?? null,
+          // kernel address contact wins; the agent session covers a live os that never reached the bridge from it
+          liveContactAt:
+            parseMarker(MarkerAtValueSchema, contactRaw)?.atMs ??
+            parseMarker(MarkerAtValueSchema, sessionRaw)?.atMs ??
+            null,
+          chainGaveUpAt: parseMarker(IpxeGiveUpValueSchema, giveUpRaw)?.atMs ?? null,
+        },
       };
     } catch (error) {
       return UNREADABLE(getErrorMessage(error));

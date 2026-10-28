@@ -10,7 +10,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
-import { filterPrefixesByZone, PrefixCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
+import { PrefixCombobox, PrefixRoleCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const statusOptions = [
@@ -19,12 +19,8 @@ const statusOptions = [
   { label: 'Deprecated', value: 'DEPRECATED' },
 ] as const;
 
-export const UNASSIGNED_ZONE_VALUE = 'unassigned';
-
-export function zoneFilterFromSelection(zoneValue: string): string | null | undefined {
-  if (!zoneValue) return undefined;
-  return zoneValue === UNASSIGNED_ZONE_VALUE ? null : zoneValue;
-}
+// The API's zone-less prefix filter value, so the selection passes straight through.
+const UNASSIGNED_ZONE_VALUE = 'null';
 
 const createIpRangeSchema = z.object({
   start: z.string().min(1, 'Start address is required'),
@@ -33,6 +29,7 @@ const createIpRangeSchema = z.object({
   purpose: z.string(),
   zoneId: z.string().min(1, 'Zone is required'),
   prefixId: z.string().min(1, 'Prefix is required'),
+  roleId: z.string(),
 });
 
 type CreateIpRangeFormData = z.infer<typeof createIpRangeSchema>;
@@ -42,7 +39,7 @@ export const Route = createFileRoute('/_app/ipam/ip-ranges/create')({
   component: CreateIpRangePage,
 });
 
-function CreateIpRangePage() {
+export function CreateIpRangePage() {
   useDocumentTitle('Create IP Range');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -59,21 +56,15 @@ function CreateIpRangePage() {
       purpose: '',
       zoneId: '',
       prefixId: '',
+      roleId: '',
     },
   });
 
   const selectedZoneId = useWatch({ control, name: 'zoneId' });
-  const selectedPrefixId = useWatch({ control, name: 'prefixId' });
-  const zoneFilter = zoneFilterFromSelection(selectedZoneId);
-
-  const { data: prefixesData } = tsr.listPrefixes.useQuery({ queryKey: ['prefixes', 'fk'], queryData: { query: {} } });
 
   useEffect(() => {
-    if (!selectedPrefixId || prefixesData?.status !== 200) return;
-    if (!filterPrefixesByZone(prefixesData.body, zoneFilter).some((p) => p.id === selectedPrefixId)) {
-      setValue('prefixId', '');
-    }
-  }, [selectedPrefixId, zoneFilter, prefixesData, setValue]);
+    setValue('prefixId', '');
+  }, [selectedZoneId, setValue]);
 
   const onSubmit = async (data: CreateIpRangeFormData) => {
     await createIpRange({
@@ -83,6 +74,8 @@ function CreateIpRangePage() {
         status: data.status as 'ACTIVE' | 'RESERVED' | 'DEPRECATED',
         purpose: data.purpose || undefined,
         prefixId: data.prefixId,
+        zoneId: data.zoneId === UNASSIGNED_ZONE_VALUE ? null : data.zoneId,
+        roleId: data.roleId || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['ip-ranges'] });
@@ -120,15 +113,16 @@ function CreateIpRangePage() {
               control={control}
               name="zoneId"
               seedOption={{ value: UNASSIGNED_ZONE_VALUE, label: 'Unassigned' }}
-              description="Zone whose prefixes to pick from. Choose Unassigned for prefixes without a zone."
+              description="Zone the range serves; it also narrows the prefix list. Choose Unassigned for none."
             />
             <PrefixCombobox
               control={control}
               name="prefixId"
-              zoneId={zoneFilter}
+              zoneId={selectedZoneId || undefined}
               disabled={!selectedZoneId}
               placeholder={selectedZoneId ? 'Select a prefix' : 'Select a zone first'}
             />
+            <PrefixRoleCombobox control={control} name="roleId" label="Role" noneLabel="No role" />
             <FormTextarea control={control} name="purpose" label="Purpose" />
           </CardContent>
         </Card>

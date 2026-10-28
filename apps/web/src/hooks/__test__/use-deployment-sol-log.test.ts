@@ -17,7 +17,7 @@ const { getLogs } = vi.hoisted(() => ({
 
 vi.mock('~/lib/api', () => ({ tsr: { getLogs: { mutate: getLogs } } }));
 
-import { OPEN_JOB_POLL_MS } from '@repo/domain-ui/hooks/poll-intervals';
+import { LOG_TAIL_POLL_MS } from '@repo/domain-ui/hooks/poll-intervals';
 import { SOL_TAIL_GRACE_MS } from '@repo/domain-ui/hooks/use-sol-log-tail';
 import { useDeploymentSolLog } from '../use-deployment-sol-log';
 
@@ -81,7 +81,7 @@ describe('useDeploymentSolLog', () => {
     expect(result.current.isTailing).toBe(true);
     expect(result.current.hasMore).toBe(false);
 
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0', '1']));
     expect(result.current.isTailing).toBe(true);
     expect(result.current.complete).toBe(false);
@@ -92,7 +92,7 @@ describe('useDeploymentSolLog', () => {
     const { result } = renderLog();
     await waitFor(() => expect(result.current.complete).toBe(true));
     expect(result.current.isTailing).toBe(false);
-    await elapse(OPEN_JOB_POLL_MS * 2);
+    await elapse(LOG_TAIL_POLL_MS * 2);
     expect(getLogs).toHaveBeenCalledTimes(1);
   });
 
@@ -102,13 +102,13 @@ describe('useDeploymentSolLog', () => {
     await waitFor(() => expect(ids(result.current.entries)).toEqual(['0']));
     expect(result.current.isTailing).toBe(true);
 
-    await elapse(OPEN_JOB_POLL_MS);
+    await elapse(LOG_TAIL_POLL_MS);
     await waitFor(() => expect(getLogs).toHaveBeenCalledTimes(2));
 
-    await elapse(SOL_TAIL_GRACE_MS + OPEN_JOB_POLL_MS);
+    await elapse(SOL_TAIL_GRACE_MS + LOG_TAIL_POLL_MS);
     expect(result.current.isTailing).toBe(false);
     const callsAfterGrace = getLogs.mock.calls.length;
-    await elapse(OPEN_JOB_POLL_MS * 2);
+    await elapse(LOG_TAIL_POLL_MS * 2);
     expect(getLogs).toHaveBeenCalledTimes(callsAfterGrace);
     expect(result.current.complete).toBe(false);
   });

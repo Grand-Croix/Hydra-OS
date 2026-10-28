@@ -11,9 +11,9 @@ export class AsnController {
 
   @TsRestHandler(contract.listAsns)
   async list() {
-    return tsRestHandler(contract.listAsns, async () => ({
+    return tsRestHandler(contract.listAsns, async ({ query }) => ({
       status: 200,
-      body: await this.service.list(),
+      body: await this.service.list(query),
     }));
   }
 

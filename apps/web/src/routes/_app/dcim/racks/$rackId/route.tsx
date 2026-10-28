@@ -1,13 +1,23 @@
-import type { DcimRack } from '@repo/api-client';
-import { Badge } from '@repo/ui/components/badge';
+import type { DcimRackDetail, RackSummary } from '@repo/api-client';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { FacilityIdBadge, RackStatusBadge } from '@repo/domain-ui/components/rack-views';
+import { RACK_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Button } from '@repo/ui/components/button';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { ChevronLeft, ChevronRight, Pencil, Trash2 } from 'lucide-react';
+import { useRack } from '~/components/racks/use-rack';
+import { SummaryChip } from '~/components/summary-chips';
+import { TagsEditor } from '~/components/tags-editor';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/racks/$rackId')({
-  staticData: { breadcrumb: (data) => (data as DcimRack)?.name ?? 'Rack' },
+  staticData: { breadcrumb: (data) => (data as DcimRackDetail)?.name ?? 'Rack' },
   loader: async ({ context: { queryClient }, params }) => {
     const response = await queryClient.fetchQuery({
       queryKey: ['dcim-rack', params.rackId],
@@ -21,50 +31,85 @@ export const Route = createFileRoute('/_app/dcim/racks/$rackId')({
 
 function RackLayout() {
   const { rackId } = Route.useParams();
+  const { item: rack, isPending } = useRack(rackId);
 
-  const { data, isPending } = tsr.getDcimRack.useQuery({
-    queryKey: ['dcim-rack', rackId],
-    queryData: { params: { id: rackId } },
-  });
-
-  useDocumentTitle(data?.status === 200 ? data.body.name : 'Rack Detail');
+  useDocumentTitle(rack?.name ?? 'Rack Detail');
 
   if (isPending) {
     return (
       <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
+        <div className="space-y-3">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-4 w-96" />
+        </div>
         <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
-  if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">Rack not found.</p>;
+  if (!rack) {
+    return <p className="text-text-muted py-8 text-center">Rack not found.</p>;
   }
-
-  const rack = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-lg font-medium">{rack.name}</span>
-          <Badge variant="outline">{rack.status}</Badge>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/dcim/racks/$rackId/edit" params={{ rackId }}>
+      <PageHeader
+        title={<TypewriterText text={rack.name} />}
+        meta={
+          <>
+            <ClickToCopyString value={rack.id} />
+            <FacilityIdBadge facilityId={rack.facilityId} />
+            <RackStatusBadge status={rack.status} />
+            <SummaryChip kind="rackRole" summary={rack.role} empty={null} />
+            <span className="flex items-center gap-1">
+              <SummaryChip kind="region" summary={rack.zone.region} empty={null} />
+              {rack.zone.region && <ChevronRight className="text-text-muted h-3.5 w-3.5" />}
+              <SummaryChip kind="zone" summary={rack.zone} />
+            </span>
+          </>
+        }
+        tags={<TagsEditor key={rack.id} objectType="RACK" objectId={rack.id} />}
+        actions={
+          <>
+            <ButtonLink variant="outline" size="sm" to="/dcim/racks/$rackId/edit" params={{ rackId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/dcim/racks/$rackId/delete" params={{ rackId }}>
+            </ButtonLink>
+            <ButtonLink variant="destructive" size="sm" to="/dcim/racks/$rackId/delete" params={{ rackId }}>
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+            <SiblingLink sibling={rack.siblings.prev} direction="prev" />
+            <SiblingLink sibling={rack.siblings.next} direction="next" />
+          </>
+        }
+      >
+        <DetailTabs basePath={`/dcim/racks/${rackId}`} tabs={RACK_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
+  );
+}
+
+function SiblingLink({ sibling, direction }: { sibling: RackSummary | null; direction: 'prev' | 'next' }) {
+  const Icon = direction === 'prev' ? ChevronLeft : ChevronRight;
+  const label = direction === 'prev' ? 'Previous rack in zone' : 'Next rack in zone';
+  if (!sibling) {
+    return (
+      <Button variant="outline" size="sm" disabled aria-label={label}>
+        <Icon className="h-4 w-4" />
+      </Button>
+    );
+  }
+  return (
+    <ButtonLink
+      variant="outline"
+      size="sm"
+      to="/dcim/racks/$rackId"
+      params={{ rackId: sibling.id }}
+      aria-label={`${label}: ${sibling.name}`}
+    >
+      <Icon className="h-4 w-4" />
+    </ButtonLink>
   );
 }

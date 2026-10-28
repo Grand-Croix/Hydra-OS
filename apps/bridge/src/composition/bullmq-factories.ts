@@ -10,7 +10,7 @@ import {
 } from 'bullmq';
 
 import { awaitBullmqProcessor } from '../bullmq/bullmq-processor-singleton.js';
-import { BullmqSupervisorService, type SupervisedWorker } from '../bullmq/bullmq-supervisor.service.js';
+import type { SupervisedWorker } from '../bullmq/bullmq-supervisor.service.js';
 import { getBullmqConfig, type BullmqConfig } from '../bullmq/bullmq.config.js';
 import { CrossBridgeHandoff, type ProcessableJob } from '../bullmq/handlers.service.js';
 import type { BullmqQueue, BullmqQueueFactory, QueueCreateOptions, SharedOpsClient } from '../bullmq/queue.service.js';
@@ -30,10 +30,6 @@ import { loadRedisConfig } from '../common/redis/redis-client/redis.config.js';
 import type { EnqueueRenderRequest } from '../device-record/atom/atom-fetcher.js';
 import { logDebug } from '../logger/logger.service.js';
 import { ZoneCryptoService } from '../zone-crypto/zone-crypto.service.js';
-
-export function createBullmqSupervisor(): BullmqSupervisorService {
-  return new BullmqSupervisorService();
-}
 
 const QUEUE_JOB_STATES = ['waiting', 'active', 'failed', 'delayed'] as const;
 
@@ -138,6 +134,7 @@ function adaptBullmqJob(job: Job): ProcessableJob<unknown> {
     id: job.id ?? null,
     name: job.name,
     data: job.data,
+    timestamp: job.timestamp,
     queue: {
       name: job.queueName,
       opts: (job as unknown as { queue?: { opts?: unknown } }).queue?.opts,

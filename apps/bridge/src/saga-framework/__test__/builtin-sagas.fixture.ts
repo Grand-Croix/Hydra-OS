@@ -1,11 +1,11 @@
-
 import { buildBenchmarksSaga } from '../../benchmarks/benchmarks.workflow';
 import { buildInventoryCollectionSaga } from '../../collection/collection.workflow';
+import { buildCommissionSaga } from '../../commission/commission.workflow';
 import { buildDeprovisionSaga } from '../../deprovision/deprovision.workflow';
 import { buildDeviceHealthCheckSaga } from '../../device-health-check/device-health-check.workflow';
 import { buildEnrichViaPxeSaga } from '../../enrich-via-pxe/enrich-via-pxe.workflow';
+import { buildInferenceBenchmarksSaga } from '../../inference-benchmarks/inference-benchmarks.workflow';
 import { buildNetworkScanSaga } from '../../network-scan/network-scan.workflow';
-import { buildCommissionSaga } from '../../commission/commission.workflow';
 import { buildBmcResetSaga } from '../../power-ops/bmc-reset.workflow';
 import { buildPowerOffSaga } from '../../power-ops/power-off.workflow';
 import { buildPowerOnSaga } from '../../power-ops/power-on.workflow';
@@ -17,12 +17,19 @@ import { buildSolSaga } from '../../sol-workflow/sol.workflow';
 import { buildSyncSaga } from '../../sync/sync.workflow';
 import type { SagaDef } from '../saga.types';
 
-import { stubSagaStep } from './stub-saga-steps';
+import { stubBootWait, stubSagaStep } from './stub-saga-steps';
 
 export const BENCHMARKS_SAGA = buildBenchmarksSaga({
+  checkGpus: stubSagaStep,
   checkCcMode: stubSagaStep,
   runBenchmarks: stubSagaStep,
   reportResults: stubSagaStep,
+});
+
+export const INFERENCE_BENCHMARKS_SAGA = buildInferenceBenchmarksSaga({
+  checkGpus: stubSagaStep,
+  runInferenceBenchmarks: stubSagaStep,
+  reportInferenceResults: stubSagaStep,
 });
 
 export const BMC_RESET_SAGA = buildBmcResetSaga({
@@ -56,6 +63,8 @@ export const PROVISION_SAGA = buildProvisionSaga({
   pcVerifyBootDevice: stubSagaStep,
   pcPowerOn: stubSagaStep,
   pcVerifyPowerOn: stubSagaStep,
+  waitForDhcpOffer: stubBootWait,
+  waitForIpxeChain: stubBootWait,
   waitForBrokkrLive: stubSagaStep,
   disableOsBoot: stubSagaStep,
   teeConfig: stubSagaStep,
@@ -81,10 +90,13 @@ export const COMMISSION_SAGA = buildCommissionSaga({
   pcVerifyBootDevice: stubSagaStep,
   pcPowerOn: stubSagaStep,
   pcVerifyPowerOn: stubSagaStep,
+  waitForDhcpOffer: stubBootWait,
+  waitForIpxeChain: stubBootWait,
   waitForBrokkrLive: stubSagaStep,
   waitForAgentSession: stubSagaStep,
   wipeDisks: stubSagaStep,
   collectHardware: stubSagaStep,
+  probeSerialPort: stubSagaStep,
 });
 
 export const REDFISH_SAGA = buildRedfishSaga({ redfishCommand: stubSagaStep });
@@ -137,6 +149,7 @@ export const DEVICE_HEALTH_CHECK_SAGA = buildDeviceHealthCheckSaga({ checkDevice
 
 export const ENRICH_VIA_PXE_SAGA = buildEnrichViaPxeSaga({
   redfishCommand: stubSagaStep,
+  resolvePxeMacs: stubSagaStep,
   ensureLanplusAccess: stubSagaStep,
   pcValidateIpmi: stubSagaStep,
   pcPowerOff: stubSagaStep,
@@ -145,10 +158,14 @@ export const ENRICH_VIA_PXE_SAGA = buildEnrichViaPxeSaga({
   pcVerifyBootDevice: stubSagaStep,
   pcPowerOn: stubSagaStep,
   pcVerifyPowerOn: stubSagaStep,
+  waitForDhcpOffer: stubSagaStep,
+  waitForIpxeChain: stubSagaStep,
+  waitForLiveContact: stubSagaStep,
 });
 
 export const BUILTIN_SAGAS: ReadonlyArray<SagaDef> = [
   BENCHMARKS_SAGA,
+  INFERENCE_BENCHMARKS_SAGA,
   BMC_RESET_SAGA,
   DEPROVISION_SAGA,
   PROVISION_SAGA,

@@ -82,7 +82,7 @@ def flip_diff(overlay_a: str | None, overlay_b: str | None) -> set[str]:
     return diff
 
 
-_TASK_FILE_RE = re.compile(r"--task-file (\S+)")
+_TASK_FILE_RE = re.compile(r"--task-file[= ]'?([^\s']+)")
 
 
 def _assert_task_file_shared(cfg_a: dict, cfg_b: dict) -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from local.logger import log
+from local.seed.live_os import LIVE_OS_FLAVORS, LIVE_OS_GROUP_SLUG, OFFLINE_LIVE_OS_NAMES
 from local.seed.os_catalog import normalize_kind, normalize_selection_type, try_fetch_manifest
 from local.sqlemit import header, logs_to_stderr, q
 
@@ -82,7 +83,7 @@ ON CONFLICT (slug) DO UPDATE SET
             log.warn(f"layer {slug!r} references unknown group {group_slug!r} — skipping")
             out.append(f"-- skipped layer {slug}: unknown group {group_slug}\n")
             continue
-        kind = normalize_kind(entry["kind"])
+        kind = normalize_kind(entry["kind"], group_slug)
         out.append(
             f"""INSERT INTO "Layer" (id, slug, name, family, kind, "layerGroupId", "createdAt", "updatedAt")
 VALUES (gen_random_uuid(), {q(slug)}, {q(entry["display_name"])},
@@ -99,9 +100,9 @@ ON CONFLICT (slug) DO UPDATE SET
     # kind=LIVE; ipxe-custom is BASE with no LayerArtifact (the bridge chainloads a user-supplied URL).
     out.append("\n-- System layers (live + custom-iPXE)\n")
     out.append(
-        """INSERT INTO "LayerGroup" (id, slug, name, "selectionType", "createdAt", "updatedAt")
-VALUES (gen_random_uuid(), 'liveOS', 'Live & System Images', 'SINGLE_SELECT'::"LayerSelectionType", NOW(), NOW())
-ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, "selectionType" = EXCLUDED."selectionType", "updatedAt" = NOW();
+        f"""INSERT INTO "LayerGroup" (id, slug, name, "selectionType", "createdAt", "updatedAt")
+VALUES (gen_random_uuid(), {q(LIVE_OS_GROUP_SLUG)}, 'Live OS Image', 'MULTI_SELECT'::"LayerSelectionType", NOW(), NOW())
+ON CONFLICT (slug) DO NOTHING;
 """
     )
     out.append(
@@ -111,7 +112,6 @@ ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, "selectionType" = EXCLUDE
 """
     )
     _system_layers = [
-        ("ubuntu-rescue-os", "Ubuntu Rescue OS", "LIVE", "live", "liveOS"),
         ("brokkr-discovery", "Brokkr Live (discovery)", "LIVE", "live", "liveOS"),
         ("ipxe-custom", "iPXE Custom", "BASE", "base", "baseOS"),
     ]
@@ -124,6 +124,16 @@ VALUES (gen_random_uuid(), {q(slug)}, {q(name)}, {q(family)}, {q(kind)}::"LayerK
 ON CONFLICT (slug) DO UPDATE SET
     name = EXCLUDED.name, family = EXCLUDED.family, kind = EXCLUDED.kind,
     "layerGroupId" = EXCLUDED."layerGroupId", "updatedAt" = NOW();
+"""
+        )
+    for slug in LIVE_OS_FLAVORS:
+        if slug in emitted_layers:
+            continue
+        out.append(
+            f"""INSERT INTO "Layer" (id, slug, name, family, kind, "layerGroupId", "createdAt", "updatedAt")
+VALUES (gen_random_uuid(), {q(slug)}, {q(OFFLINE_LIVE_OS_NAMES[slug])}, 'image', 'LIVE'::"LayerKind",
+    (SELECT id FROM "LayerGroup" WHERE slug = {q(LIVE_OS_GROUP_SLUG)}), NOW(), NOW())
+ON CONFLICT (slug) DO UPDATE SET kind = EXCLUDED.kind, "updatedAt" = NOW();
 """
         )
 

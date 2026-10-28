@@ -5,11 +5,11 @@ import type { Client } from '@connectrpc/connect';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { sleepWithAbort } from '@repo/agent-channel-client';
+import type { AgentService } from '@repo/agent-channel-client/gen/brokkr/agent/v1/agent_pb';
+import { PhoneHomeRequestSchema } from '@repo/agent-channel-client/gen/brokkr/agent/v1/agent_pb';
 import type { AgentConfig } from './config';
-import { sleepWithAbort } from './connection/sleep';
 import { getErrorMessage } from './errors';
-import type { AgentService } from './gen/brokkr/agent/v1/agent_pb';
-import { PhoneHomeRequestSchema } from './gen/brokkr/agent/v1/agent_pb';
 import { makeLogger } from './logger';
 
 type AgentServiceClient = Client<typeof AgentService>;

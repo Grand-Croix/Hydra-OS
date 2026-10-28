@@ -45,36 +45,20 @@ describe('IpAHandler', () => {
     expect(mutation.upserts?.interfaces?.map((i) => i.name)).toEqual(['eno1']);
   });
 
-  it('stores the udev name from altnames when we renamed the NIC to ethN', async () => {
-    const parsed = handler.schema.parse([{ ifname: 'eth0', operstate: 'UP', altnames: ['enp34s0f0'] }]);
+  // udev keeps the names it did not choose as altnames, and the live initramfs cannot rename a NIC onto one
+  it('stores the kernel name, never an altname', async () => {
+    const parsed = handler.schema.parse([{ ifname: 'ens2', operstate: 'UP', altnames: ['enp5s0'] }]);
     const mutation = await handler.handle(parsed);
-    expect(mutation.upserts?.interfaces?.[0]).toMatchObject({ name: 'enp34s0f0', linkOperUp: true });
+    expect(mutation.upserts?.interfaces?.[0]).toMatchObject({ name: 'ens2', linkOperUp: true });
   });
 
-  it('keeps a name udev already chose, even when altnames offers another alias', async () => {
-    const parsed = handler.schema.parse([{ ifname: 'enp34s0f1', operstate: 'DOWN', altnames: ['ens1f1'] }]);
-    const mutation = await handler.handle(parsed);
-    expect(mutation.upserts?.interfaces?.[0]?.name).toBe('enp34s0f1');
-  });
-
-  it('keeps ethN when the only altname is a USB-IPMI name', async () => {
-    const parsed = handler.schema.parse([{ ifname: 'eth2', operstate: 'UP', altnames: ['enx0ac97ac3f1d2'] }]);
-    const mutation = await handler.handle(parsed);
-    expect(mutation.upserts?.interfaces?.[0]?.name).toBe('eth2');
-  });
-
-  it('skips a USB-IPMI altname and takes the udev name behind it', async () => {
+  // an older bridge renamed the boot NIC to the eth0 placeholder, so udev's name is already gone
+  it('keeps the eth0 rename an older bridge applied', async () => {
     const parsed = handler.schema.parse([
       { ifname: 'eth0', operstate: 'UP', altnames: ['enx0ac97ac3f1d2', 'enp34s0f0'] },
     ]);
     const mutation = await handler.handle(parsed);
-    expect(mutation.upserts?.interfaces?.[0]?.name).toBe('enp34s0f0');
-  });
-
-  it('skips an empty altname and takes the udev name behind it', async () => {
-    const parsed = handler.schema.parse([{ ifname: 'eth0', operstate: 'UP', altnames: ['', 'enp34s0f0'] }]);
-    const mutation = await handler.handle(parsed);
-    expect(mutation.upserts?.interfaces?.[0]?.name).toBe('enp34s0f0');
+    expect(mutation.upserts?.interfaces?.[0]?.name).toBe('eth0');
   });
 
   it('keeps ethN when the NIC reports no altnames', async () => {

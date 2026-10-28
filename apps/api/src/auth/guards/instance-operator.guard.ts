@@ -1,7 +1,7 @@
+import { IS_PUBLIC_KEY } from '@hydrahost/plugin-sdk';
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ContextService } from 'src/common/context/context.service';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
 @Injectable()
 export class InstanceOperatorGuard implements CanActivate {

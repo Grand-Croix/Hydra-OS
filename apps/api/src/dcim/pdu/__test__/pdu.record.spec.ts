@@ -30,6 +30,7 @@ describe('PduRecord', () => {
     systemUuid: null,
     productSku: null,
     assetTag: null,
+    description: null,
     role: DeviceRole.PDU,
     status: DeviceStatus.ACTIVE,
     networkType: null,
@@ -47,7 +48,18 @@ describe('PduRecord', () => {
     updatedAt: new Date(),
     pdu: { id: 'pdu-1', outletCount: 24, ratedAmperage: 30, voltageType: '208V', powerStatus: PduPowerStatus.On },
     supplier: { id: orgId, name: 'Acme Supply' },
-    zone: { name: 'PHX1', region: null },
+    zone: { id: 'zone-1', name: 'PHX1', region: null },
+    deviceModel: null,
+    rackAssignment: null,
+    _count: {
+      interfaces: 0,
+      consolePorts: 0,
+      consoleServerPorts: 0,
+      powerPorts: 0,
+      powerOutlets: 0,
+      frontPorts: 0,
+      rearPorts: 0,
+    },
   };
 
   const configure = (permissions: Set<string>) =>
@@ -110,14 +122,37 @@ describe('PduRecord', () => {
   });
 
   describe('listPaginated', () => {
-    it('restricts the live listing to ACTIVE-status devices', async () => {
+    it('lists live devices of every status by default', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
       mockDelegate.count.mockResolvedValue(0);
 
       await PduRecord.listPaginated({ page: 1 });
 
       const call = mockDelegate.findMany.mock.calls[0][0];
-      expect(call.where).toMatchObject({ status: DeviceStatus.ACTIVE, deletedAt: null });
+      expect(call.where).toMatchObject({ role: DeviceRole.PDU, deletedAt: null });
+      expect(call.where).not.toHaveProperty('status');
+    });
+
+    it('applies the shared device filters', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+
+      await PduRecord.listPaginated({
+        page: 1,
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        status: DeviceStatus.PLANNED,
+        unracked: true,
+      });
+
+      const call = mockDelegate.findMany.mock.calls[0][0];
+      expect(call.where).toMatchObject({
+        role: DeviceRole.PDU,
+        zoneId: 'zone-1',
+        deviceModelId: 'model-1',
+        status: DeviceStatus.PLANNED,
+        rackAssignment: { is: null },
+      });
     });
 
     it('decommissioned listing shows tombstoned rows regardless of status', async () => {

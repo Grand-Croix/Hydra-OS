@@ -44,6 +44,8 @@ function mkZone(overrides: Partial<ZoneListItem> = {}): ZoneListItem {
     organizationId: 'org-1',
     primaryAddress: null,
     contactCount: 0,
+    deviceCount: 0,
+    rackCount: 0,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     ...overrides,
   };

@@ -16,8 +16,7 @@ import { Button } from '@repo/ui/components/button';
 import { Input } from '@repo/ui/components/input';
 import { Label } from '@repo/ui/components/label';
 import { tsr } from '~/lib/api';
-
-const SSH_KEYS_KEY = ['ssh-keys'] as const;
+import { isSshKeyQuery } from '~/lib/query-keys';
 
 export const Route = createFileRoute('/_app/account/ssh-keys/$sshKeyId/delete')({
   staticData: { breadcrumb: 'Delete' },
@@ -58,8 +57,7 @@ function DeleteSshKeyDialog() {
 
     await deleteSshKey({ params: { id: sshKey.id } });
 
-    queryClient.removeQueries({ queryKey: SSH_KEYS_KEY });
-    queryClient.removeQueries({ queryKey: ['ssh-key', sshKey.id] });
+    queryClient.removeQueries({ predicate: isSshKeyQuery });
     await router.invalidate();
     navigate({ to: '/account/ssh-keys' });
   };

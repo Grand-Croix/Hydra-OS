@@ -1,0 +1,53 @@
+{
+  "name": "@repo/agent-channel-client",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "description": "Agent side of the bridge<->agent gRPC channel: config schema (per-device bearer token model), transport pool, auth interceptor, token renewal, envelope adaptation, and the generated proto code. Session orchestration and operations stay in the consuming app.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts",
+      "require": "./src/index.ts"
+    },
+    "./gen/*": {
+      "types": "./src/gen/*.ts",
+      "import": "./src/gen/*.ts",
+      "require": "./src/gen/*.ts"
+    }
+  },
+  "files": [
+    "src/"
+  ],
+  "scripts": {
+    "gen": "cd ../.. && buf generate",
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "pnpm gen && vitest",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf src/gen *.tsbuildinfo",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.11.0",
+    "@connectrpc/connect": "^2.1.1",
+    "@connectrpc/connect-node": "^2.1.1",
+    "@opentelemetry/api": "1.9.1",
+    "@repo/bridge-agent-protocol": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "js-yaml": "^4.3.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@opentelemetry/context-async-hooks": "2.9.0",
+    "@repo/eslint-config": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.9.0",
+    "eslint": "^9.31.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

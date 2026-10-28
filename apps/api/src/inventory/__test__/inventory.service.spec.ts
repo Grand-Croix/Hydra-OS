@@ -231,7 +231,7 @@ describe('InventoryService.triggerListingEvent webhook payload', () => {
   const aggregateWithInvite = {
     id: 'device-1',
     name: 'host-1',
-    role: 'Baremetal',
+    role: 'Server',
     server: {
       lifecycleStatus: 'INVENTORY',
       isListed: true,
@@ -292,6 +292,14 @@ describe('InventoryService.triggerListingEvent webhook payload', () => {
     expect(scheduleDelivery).toHaveBeenCalledTimes(1);
     const [, eventDto] = scheduleDelivery.mock.calls[0];
     expect(eventDto.data.activeReservationInvite).toBeNull();
+  });
+
+  it('never delivers to a soft-deleted webhook', async () => {
+    await service.triggerListingEvent(WebhookEventType.DEVICE_LISTING_CREATED, 'device-1');
+
+    expect(webhookRepo.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ deletedAt: null, isActive: true }),
+    );
   });
 
   it('never serializes internal invitee-org fields or counterparty emails into the payload', async () => {

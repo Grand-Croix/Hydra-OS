@@ -1,8 +1,16 @@
 import type { PrefixList } from '@repo/api-client';
-import { Button } from '@repo/ui/components/button';
+import { PrefixListFamilyBadge } from '@repo/domain-ui/components/bgp-badges';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { PREFIX_LIST_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
+import { Badge } from '@repo/ui/components/badge';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/bgp/prefix-lists/$prefixListId')({
@@ -31,37 +39,52 @@ function PrefixListLayout() {
   if (isPending) {
     return (
       <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-4 w-96" />
         <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
   if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">Prefix list not found.</p>;
+    return <p className="text-text-muted py-8 text-center">Prefix list not found.</p>;
   }
 
-  const prefixList = data.body;
+  const list = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-lg font-medium">{prefixList.name}</span>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/bgp/prefix-lists/$prefixListId/edit" params={{ prefixListId }}>
+      <PageHeader
+        title={<TypewriterText text={list.name} />}
+        description={list.description ?? undefined}
+        meta={
+          <>
+            <ClickToCopyString value={list.id} />
+            {list.family && <PrefixListFamilyBadge family={list.family} />}
+            <Badge variant="secondary">Rules {list.rules.length}</Badge>
+            <Badge variant="secondary">Sessions {list.sessionCount}</Badge>
+          </>
+        }
+        actions={
+          <>
+            <ButtonLink variant="outline" size="sm" to="/bgp/prefix-lists/$prefixListId/edit" params={{ prefixListId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/bgp/prefix-lists/$prefixListId/delete" params={{ prefixListId }}>
+            </ButtonLink>
+            <ButtonLink
+              variant="destructive"
+              size="sm"
+              to="/bgp/prefix-lists/$prefixListId/delete"
+              params={{ prefixListId }}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs basePath={`/bgp/prefix-lists/${prefixListId}`} tabs={PREFIX_LIST_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

@@ -1,7 +1,7 @@
 import { InterfaceType, ServerLifecycleStatus } from '@repo/database';
 import type { DeviceContext, PrefixWithRelations } from '../../device-context/device-context.types';
 import { compareByName, dedupeByMac, formatScalar, preferConfigured } from '../netplan-builders';
-import { extractMask, isIpv4, stripMask, type AdditionalRoute } from '../netplan-planner';
+import { extractMask, isIpv4, NEVER_TAG_ROLES, stripMask, type AdditionalRoute } from '../netplan-planner';
 import type { NetplanPhase } from '../netplan.service';
 import { mapRoleToNetplanSlug } from './role-slug';
 import { deriveVpcLifecycle, type VpcLifecycle } from './vpc-lifecycle';
@@ -78,7 +78,6 @@ const ETHERNET_DNS = ['1.1.1.1', '8.8.8.8'];
 const VLAN_DNS_FALLBACK = ['1.1.1.1', '1.0.0.1'];
 const BASE_METRIC = 100;
 const EXCLUDED = new Set(['wt0', 'ipmi']);
-const NEVER_TAG_ROLES = new Set(['marketplace-hosts', 'decommissioned-hosts', 'discovered-hosts']);
 
 interface VpcIp {
   staticIp: string;
@@ -227,7 +226,7 @@ function plan(ctx: DeviceContext, lifecycle: VpcLifecycle, opts: VpcRenderOption
         };
       }
 
-      if (shouldTagVlan(prefix, roleSlug)) {
+      if (shouldTagVlan(prefix, iface, roleSlug)) {
         // Parent follows the BOND when one applies (trinity 267).
         const parentInterface = regularBond !== null || (nsBonds && tags.isNorthSouth) ? 'bond0' : iface.name;
         const key = `${parentInterface}.${prefix.vlan?.vid}`;
@@ -281,8 +280,9 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /** Same role gate as flat-default (trinity 258-263). */
-function shouldTagVlan(prefix: PrefixWithRelations, roleSlug: string | null): boolean {
+function shouldTagVlan(prefix: PrefixWithRelations, iface: { untagged: boolean }, roleSlug: string | null): boolean {
   if (!prefix.vlan) return false;
+  if (iface.untagged) return false;
   if (prefix.enableVlanTag) return true;
   if (roleSlug === 'brokkr-bridge') return true;
   return roleSlug !== null && !NEVER_TAG_ROLES.has(roleSlug);

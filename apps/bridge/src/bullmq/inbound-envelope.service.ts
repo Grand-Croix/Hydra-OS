@@ -73,7 +73,8 @@ export class InboundEnvelopeOpenerService implements InboundEnvelopeOpener {
     }
 
     const zone = this.zoneCrypto.get();
-    let createdAtMs = Date.now();
+    // the queue job carries the hub's add time; the bridge's own clock would make every redelivery look newer than the plan it settled
+    let createdAtMs = typeof job.timestamp === 'number' ? job.timestamp : Date.now();
     if (isBridgeLocal && zone !== null && isRecord(job.data)) {
       try {
         const payload = openBridgeLocalJob(zone.zonePriv, job.data, {

@@ -8,7 +8,7 @@ import { renderFlat } from '../flat';
 
 interface IfaceFixture {
   name: string;
-  mac?: string;
+  mac?: string | null;
   enabled?: boolean;
   type?: InterfaceType;
   mtu?: number | null;
@@ -60,11 +60,10 @@ function buildContext(fix: {
     id: `iface-${idx}`,
     name: iface.name,
     type: iface.type ?? InterfaceType.ETHERNET_1G,
-    macAddress: iface.mac ?? `aa:bb:cc:00:00:0${idx}`,
+    macAddress: iface.mac === undefined ? `aa:bb:cc:00:00:0${idx}` : iface.mac,
     enabled: iface.enabled ?? true,
     markConnected: false,
     mtu: iface.mtu ?? null,
-    untaggedVlan: null,
     lag: null,
     parent: null,
     ipAddresses: (iface.ips ?? []).map((address, ipIdx) => ({
@@ -80,7 +79,7 @@ function buildContext(fix: {
     device: {
       id: 'device-1',
       name: 'host-1',
-      role: fix.role ?? DeviceRole.Baremetal,
+      role: fix.role ?? DeviceRole.Server,
       supplierId: 'org-1',
       netplanOverride: null,
       netplanPopulation: null,
@@ -162,6 +161,74 @@ describe('flat generator', () => {
     });
 
     expect(yaml).toContain('all-interfaces:');
+  });
+
+  it('falls back to DHCP and names the interfaces when the addresses sit only on rows without a MAC', () => {
+    const onFallback = vi.fn();
+    const yaml = renderFlat(
+      buildContext({
+        interfaces: [
+          { name: 'eth0', mac: '52:54:00:da:00:05' },
+          { name: 'enp0s2', mac: null, ips: ['192.168.200.100/24'] },
+        ],
+        prefixes: [{ id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', roleSlug: 'primary' }],
+      }),
+      'deploy',
+      onFallback,
+    );
+
+    expect(yaml).toContain('all-interfaces:');
+    expect(yaml).not.toContain('dhcp4: false');
+    expect(onFallback).toHaveBeenCalledTimes(1);
+    expect(onFallback).toHaveBeenCalledWith(expect.stringContaining('enp0s2'));
+    expect(onFallback).toHaveBeenCalledWith(expect.stringContaining('device-1'));
+    expect(onFallback).toHaveBeenCalledWith(expect.stringContaining('phase: deploy'));
+  });
+
+  it('renders the MAC-bearing NIC as before when it holds the address beside a row without a MAC', () => {
+    const onFallback = vi.fn();
+    const yaml = renderFlat(
+      buildContext({
+        interfaces: [
+          { name: 'eth0', mac: '52:54:00:da:00:05', ips: ['192.168.200.100/24'] },
+          { name: 'enp0s2', mac: null },
+        ],
+        prefixes: [{ id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', roleSlug: 'primary' }],
+      }),
+      'deploy',
+      onFallback,
+    );
+
+    expect(yaml).toContain('        macaddress: 52:54:00:da:00:05');
+    expect(yaml).toContain('        - 192.168.200.100/24');
+    expect(yaml).not.toContain('all-interfaces:');
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  it('keeps the static render and reports the dropped address when a row without a MAC holds one beside a MAC-bearing NIC', () => {
+    const onFallback = vi.fn();
+    const onDrop = vi.fn();
+    const yaml = renderFlat(
+      buildContext({
+        interfaces: [
+          { name: 'eth0', mac: '52:54:00:da:00:05', ips: ['192.168.200.100/24'] },
+          { name: 'enp0s2', mac: null, ips: ['192.168.200.101/24'] },
+        ],
+        prefixes: [{ id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', roleSlug: 'primary' }],
+      }),
+      'deploy',
+      onFallback,
+      onDrop,
+    );
+
+    expect(yaml).toContain('        - 192.168.200.100/24');
+    expect(yaml).not.toContain('192.168.200.101/24');
+    expect(yaml).not.toContain('all-interfaces:');
+    expect(onFallback).not.toHaveBeenCalled();
+    expect(onDrop).toHaveBeenCalledTimes(1);
+    expect(onDrop).toHaveBeenCalledWith(expect.stringContaining('enp0s2'));
+    expect(onDrop).toHaveBeenCalledWith(expect.stringContaining('device-1'));
+    expect(onDrop).toHaveBeenCalledWith(expect.stringContaining('phase: deploy'));
   });
 
   it('renders a single addressed NIC: match/macaddress, static address, default route, DNS fallback', () => {
@@ -250,7 +317,7 @@ describe('flat generator', () => {
 
   it('keeps a duplicate-mac vlan parent so every vlan link resolves', () => {
     const yaml = render({
-      role: DeviceRole.Hypervisor,
+      role: DeviceRole.Bridge,
       interfaces: [
         { name: 'eno1', mac: 'e0:07:1b:f4:9c:18', ips: ['10.0.0.5/24'] },
         { name: 'eno2', mac: 'E0:07:1B:F4:9C:18', ips: ['10.0.100.5/24'] },
@@ -294,17 +361,13 @@ describe('flat generator', () => {
       prefixes: [{ id: 'p1', cidr: '10.0.0.0/24', gatewayIp: '10.0.0.1', vlanVid: 100 }],
     });
 
-    it('tags for a role outside NEVER_TAG_ROLES (Hypervisor → hypervisor)', () => {
-      const yaml = render(vlanFixture(DeviceRole.Hypervisor));
+    it('tags for a role outside NEVER_TAG_ROLES (Bridge → brokkr-bridge)', () => {
+      const yaml = render(vlanFixture(DeviceRole.Bridge));
 
       expect(yaml).toContain('  vlans:');
       expect(yaml).toContain('    eno1.100:');
       expect(yaml).toContain('      id: 100');
       expect(yaml).toContain('      link: eno1');
-    });
-
-    it('does not tag for Baremetal (marketplace-hosts is in NEVER_TAG_ROLES)', () => {
-      expect(render(vlanFixture(DeviceRole.Baremetal))).not.toContain('vlans:');
     });
 
     it('does not tag for Server — it shares the marketplace-hosts slug', () => {
@@ -314,7 +377,7 @@ describe('flat generator', () => {
     });
 
     it('does not tag when the device has no role at all', () => {
-      expect(render({ ...vlanFixture(DeviceRole.Baremetal), role: null })).not.toContain('vlans:');
+      expect(render({ ...vlanFixture(DeviceRole.Server), role: null })).not.toContain('vlans:');
     });
   });
 

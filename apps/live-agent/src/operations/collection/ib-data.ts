@@ -28,6 +28,18 @@ async function readOrNull(path: string): Promise<string | null> {
   }
 }
 
+const GID_GROUP = /^[0-9a-f]{4}$/;
+
+// GID index 0 is the port's default GID: the subnet prefix followed by the port GUID, so its low 64 bits are the
+// port GUID exactly as UFM lists it. On mlx5 in InfiniBand mode that equals node_guid, but only by firmware policy.
+export function portGuidFromGid(gid: string | null): string | null {
+  if (gid === null) return null;
+  const groups = gid.trim().toLowerCase().split(':');
+  if (groups.length !== 8 || !groups.every((group) => GID_GROUP.test(group))) return null;
+  const guid = groups.slice(4).join(':');
+  return /^[0:]+$/.test(guid) ? null : guid;
+}
+
 function rateToKbps(rate: string): number {
   const m = rate.match(/(\d+)\s*Gb\/sec/);
   return m && m[1] ? Number.parseInt(m[1], 10) * 1_000_000 : 0;
@@ -57,7 +69,9 @@ export function registerIbDataCollector(): void {
     for (const dev of devices) {
       const base = `/sys/class/infiniband/${dev}`;
 
-      const guid = await readOrNull(`${base}/node_guid`);
+      const node_guid = await readOrNull(`${base}/node_guid`);
+      const port_guid = portGuidFromGid(await readOrNull(`${base}/ports/1/gids/0`));
+      const guid = port_guid ?? node_guid;
       const rate = await readOrNull(`${base}/ports/1/rate`);
       const link_type = await readOrNull(`${base}/ports/1/link_layer`);
       const port_state = await readOrNull(`${base}/ports/1/state`);
@@ -75,6 +89,7 @@ export function registerIbDataCollector(): void {
       results.push({
         mlx5_name: dev,
         guid,
+        node_guid,
         speed: rate,
         speed_kbps,
         link_type,

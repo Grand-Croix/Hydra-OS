@@ -2,11 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import { DeploymentLifecycleActionType, DeploymentType, Prisma, RequestSource } from '@repo/database';
 import { z } from 'zod';
-import {
-  DeploymentAggregate,
-  deploymentAggregateInclude,
-  deploymentListAggregateInclude,
-} from './types/deployments.types';
+import { DeploymentAggregate, deploymentAggregateInclude } from './types/deployments.types';
 
 const DeploymentPersistenceSchema = z.object({
   id: z.string(),
@@ -67,7 +63,7 @@ export class DeploymentRecord extends createActiveRecord(DeploymentPersistenceSc
     const delegate = this._delegate();
     return delegate.findMany({
       where: { endDate: null },
-      include: deploymentListAggregateInclude(),
+      include: deploymentAggregateInclude(),
     }) as Promise<DeploymentAggregate[]>;
   }
 

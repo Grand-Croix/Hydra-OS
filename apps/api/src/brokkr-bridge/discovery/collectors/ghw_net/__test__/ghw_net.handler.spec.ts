@@ -1,21 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { CollectorContext } from '../../collector.types';
+import { makeCollectorContext } from '../../__test__/collector-test-helpers';
 import { GhwNetHandler } from '../ghw_net.handler';
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(resolve(__dirname, '../../../__fixtures__/ghw_net', `${name}.json`), 'utf8'));
-
-function fakeCtx(rawBundle: CollectorContext['rawBundle']): CollectorContext {
-  return {
-    runId: 'run-1',
-    deviceId: 'device-1',
-    device: {} as CollectorContext['device'],
-    rawBundle,
-    logger: {} as CollectorContext['logger'],
-  };
-}
 
 describe('GhwNetHandler', () => {
   const handler = new GhwNetHandler();
@@ -48,13 +38,16 @@ describe('GhwNetHandler', () => {
     expect(mutation.upserts).toBeUndefined();
   });
 
-  it('adopts the udev name ip_a resolved, so one NIC does not land two rows', async () => {
+  it('names a NIC that still carries the eth0 rename as ip_a does, so it does not land two rows', async () => {
     const parsed = handler.schema.parse({
       network: { nics: [{ name: 'eth0', mac_address: 'aa:bb:cc:dd:ee:01', speed: '10000' }] },
     });
-    const mutation = await handler.handle(parsed, fakeCtx({ ip_a: [{ ifname: 'eth0', altnames: ['enp34s0f0'] }] }));
+    const mutation = await handler.handle(
+      parsed,
+      makeCollectorContext({ ip_a: [{ ifname: 'eth0', altnames: ['enp34s0f0'] }] }),
+    );
     expect(mutation.upserts?.interfaces?.[0]).toMatchObject({
-      name: 'enp34s0f0',
+      name: 'eth0',
       speed: 10000,
       macAddress: 'aa:bb:cc:dd:ee:01',
     });
@@ -84,7 +77,7 @@ describe('GhwNetHandler', () => {
       },
     });
 
-    const ctx = fakeCtx({ ip_a: [{ ifname: 'eno2', permaddr: 'AA:BB:CC:DD:EE:02' }] });
+    const ctx = makeCollectorContext({ ip_a: [{ ifname: 'eno2', permaddr: 'AA:BB:CC:DD:EE:02' }] });
     const mutation = await handler.handle(parsed, ctx);
 
     expect(mutation.upserts?.interfaces?.map((i) => [i.name, i.macAddress])).toEqual([

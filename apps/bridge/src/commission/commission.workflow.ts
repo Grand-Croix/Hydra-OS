@@ -1,3 +1,6 @@
+import type { AdvisoryBootWait } from '../boot-watch/boot-wait';
+import { WAIT_FOR_DHCP_OFFER_OPERATION } from '../boot-watch/steps/wait-for-dhcp-offer.step';
+import { WAIT_FOR_IPXE_CHAIN_OPERATION } from '../boot-watch/steps/wait-for-ipxe-chain.step';
 import type { SagaContext, SagaDef, SagaStepExecutor } from '../saga-framework/saga.types';
 
 export interface CommissionSagaStepServices {
@@ -11,10 +14,13 @@ export interface CommissionSagaStepServices {
   pcVerifyBootDevice: SagaStepExecutor;
   pcPowerOn: SagaStepExecutor;
   pcVerifyPowerOn: SagaStepExecutor;
+  waitForDhcpOffer: AdvisoryBootWait;
+  waitForIpxeChain: AdvisoryBootWait;
   waitForBrokkrLive: SagaStepExecutor;
   waitForAgentSession: SagaStepExecutor;
   wipeDisks: SagaStepExecutor;
   collectHardware: SagaStepExecutor;
+  probeSerialPort: SagaStepExecutor;
 }
 
 export function buildCommissionSaga(steps: CommissionSagaStepServices): SagaDef {
@@ -72,6 +78,18 @@ export function buildCommissionSaga(steps: CommissionSagaStepServices): SagaDef 
         execute: (ctx: SagaContext) => steps.pcVerifyPowerOn.execute(ctx),
       },
       {
+        name: 'wait_for_dhcp_offer',
+        operation: WAIT_FOR_DHCP_OFFER_OPERATION,
+        execute: (ctx: SagaContext) => steps.waitForDhcpOffer.advise(ctx),
+        maxAttempts: 1,
+      },
+      {
+        name: 'wait_for_ipxe_chain',
+        operation: WAIT_FOR_IPXE_CHAIN_OPERATION,
+        execute: (ctx: SagaContext) => steps.waitForIpxeChain.advise(ctx),
+        maxAttempts: 1,
+      },
+      {
         name: 'wait_for_brokkr_live',
         operation: 'Wait for Brokkr Live OS',
         execute: (ctx: SagaContext) => steps.waitForBrokkrLive.execute(ctx),
@@ -92,6 +110,12 @@ export function buildCommissionSaga(steps: CommissionSagaStepServices): SagaDef 
         name: 'collect_hardware',
         operation: 'Collect hardware facts',
         execute: (ctx: SagaContext) => steps.collectHardware.execute(ctx),
+      },
+      // the probe step also sends discovery.complete, which is what hands the device to qualify
+      {
+        name: 'probe_serial_port',
+        operation: 'Probe BMC serial console via SOL',
+        execute: (ctx: SagaContext) => steps.probeSerialPort.execute(ctx),
       },
     ],
   };

@@ -1,9 +1,25 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { CircuitStatus } from '@repo/database';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { ActiveRecordRegistry, createActiveRecord, type SaveOptions } from '@repo/active-record';
+import type { CircuitListQuery } from '@repo/api-client';
+import { CableTerminationType, CircuitStatus, circuitTerminationFilters, TagObjectType } from '@repo/database';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { paginateQuery } from '@repo/database/pagination';
+import { hasCableEnd } from '@repo/device-domain';
+import { deleteObjectTagAssignments, taggedWhereClause } from '@repo/tags';
+import { NameSummaryRowSchema, nameSummarySelect } from 'src/common/summary-select';
 import { z } from 'zod';
-import { CircuitTypeRecord } from '../circuit-type/circuit-type.record';
-import { ProviderRecord } from '../provider/provider.record';
+import {
+  circuitTerminationInclude,
+  CircuitTerminationPersistenceSchema,
+} from '../circuit-termination/circuit-termination.record';
+import { circuitPaginationConfig } from './circuit.pagination';
+
+const circuitInclude = {
+  provider: { select: nameSummarySelect },
+  circuitType: { select: { ...nameSummarySelect, color: true } },
+  organization: { select: nameSummarySelect },
+  terminations: { include: circuitTerminationInclude, orderBy: { termSide: 'asc' } },
+} as const;
 
 export const CircuitPersistenceSchema = z.object({
   id: z.string(),
@@ -17,6 +33,10 @@ export const CircuitPersistenceSchema = z.object({
   providerId: z.string(),
   circuitTypeId: z.string(),
   organizationId: z.string().nullable(),
+  provider: NameSummaryRowSchema,
+  circuitType: NameSummaryRowSchema.extend({ color: z.string().nullable() }),
+  organization: NameSummaryRowSchema.nullable(),
+  terminations: z.array(CircuitTerminationPersistenceSchema),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -45,33 +65,40 @@ export interface UpdateCircuitInput {
   circuitTypeId?: string;
 }
 
-export interface CircuitListQuery {
-  providerId?: string;
-  circuitTypeId?: string;
-  status?: CircuitStatus;
-  search?: string;
-}
-
 export class CircuitRecord extends createActiveRecord(CircuitPersistenceSchema, 'circuit', {
   tenantField: 'organizationId',
   actions: { read: 'network:read', create: 'network:create', update: 'network:update', delete: 'network:delete' },
 }) {
-  static async list(query: CircuitListQuery): Promise<CircuitRecord[]> {
+  static async listPaginated(query: CircuitListQuery): Promise<PaginatedResult<CircuitRecord>> {
     this.requireAction('read');
-    return this.findMany({
-      where: {
-        ...(query.providerId ? { providerId: query.providerId } : {}),
-        ...(query.circuitTypeId ? { circuitTypeId: query.circuitTypeId } : {}),
-        ...(query.status ? { status: query.status } : {}),
-        ...(query.search ? { cid: { contains: query.search, mode: 'insensitive' } } : {}),
+    const result = await paginateQuery<z.infer<typeof CircuitPersistenceSchema>>(
+      this._delegate(),
+      query,
+      circuitPaginationConfig,
+      {
+        where: {
+          ...(await taggedWhereClause(ActiveRecordRegistry.client, TagObjectType.CIRCUIT, query.tagId)),
+          AND: circuitTerminationFilters(query),
+        },
+        include: circuitInclude,
       },
-      orderBy: { cid: 'asc' },
-    });
+    );
+    return {
+      ...result,
+      data: result.data.map((row) => this.fromRow(row)),
+    };
+  }
+
+  static async findById(
+    id: string,
+    opts?: Pick<SaveOptions, 'tx'> & { includeDeleted?: boolean },
+  ): Promise<CircuitRecord | null> {
+    this.requireAction('read');
+    return this.findOne({ where: { id }, include: circuitInclude }, opts);
   }
 
   static async findByIdOrThrow(id: string): Promise<CircuitRecord> {
-    this.requireAction('read');
-    const record = await this.findOne({ where: { id } });
+    const record = await this.findById(id);
     if (!record) {
       throw new NotFoundException('Circuit not found');
     }
@@ -84,11 +111,10 @@ export class CircuitRecord extends createActiveRecord(CircuitPersistenceSchema, 
     if (!ctx) {
       throw new BadRequestException('No active organization in request context');
     }
-    await assertCircuitFkRefsExist(input.providerId, input.circuitTypeId);
-
     const delegate = this._unscopedDelegate();
     const created = await delegate.create({
       data: { ...buildCircuitCreateData(input), organizationId: ctx.organizationId },
+      include: circuitInclude,
     });
     return new this(created, 'persisted');
   }
@@ -112,6 +138,7 @@ export class CircuitRecord extends createActiveRecord(CircuitPersistenceSchema, 
         ...(providerId !== undefined ? { providerId } : {}),
         ...(circuitTypeId !== undefined ? { circuitTypeId } : {}),
       },
+      include: circuitInclude,
     });
     return new this(updated, 'persisted');
   }
@@ -119,8 +146,14 @@ export class CircuitRecord extends createActiveRecord(CircuitPersistenceSchema, 
   static async deleteById(id: string): Promise<void> {
     this.requireAction('delete');
     const existing = await this.findByIdOrThrow(id);
-    const delegate = this._unscopedDelegate();
-    await delegate.delete({ where: { id, organizationId: existing.data.organizationId } });
+    const sideIds = existing.data.terminations.map((termination) => termination.id);
+    if (await hasCableEnd(ActiveRecordRegistry.client, CableTerminationType.CIRCUIT_TERMINATION, sideIds)) {
+      throw new ConflictException('Cannot delete a circuit with a cable attached to one of its terminations');
+    }
+    await ActiveRecordRegistry.client.$transaction(async (tx) => {
+      await deleteObjectTagAssignments(tx, TagObjectType.CIRCUIT, id);
+      await existing.delete({ tx });
+    });
   }
 }
 
@@ -136,15 +169,4 @@ export function buildCircuitCreateData(input: CreateCircuitInput) {
     providerId: input.providerId,
     circuitTypeId: input.circuitTypeId,
   };
-}
-
-export async function assertCircuitFkRefsExist(providerId: string, circuitTypeId: string): Promise<void> {
-  const provider = await ProviderRecord.findById(providerId);
-  if (!provider) {
-    throw new NotFoundException('Provider not found');
-  }
-  const circuitType = await CircuitTypeRecord.findById(circuitTypeId);
-  if (!circuitType) {
-    throw new NotFoundException('Circuit type not found');
-  }
 }

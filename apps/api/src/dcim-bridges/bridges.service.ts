@@ -2,7 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { BridgeResponse } from '@repo/api-client';
 import { DeviceRole, Prisma } from '@repo/database';
 import { buildPaginatedResponse, paginateArray, type PaginationQuery } from '@repo/database/pagination';
-import { deviceStatusToSlug } from '@repo/device-domain';
+import { devicePrimaryIps, devicePrimaryIpsInclude, deviceStatusToSlug } from '@repo/device-domain';
 import Redis from 'ioredis';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -17,6 +17,7 @@ import { bridgesPaginationConfig } from './bridges.pagination';
 const bridgeInclude = {
   zone: { select: { name: true } },
   interfaces: { where: { deletedAt: null }, include: { ipAddresses: { where: { deletedAt: null } } } },
+  ...devicePrimaryIpsInclude,
 } satisfies Prisma.DeviceInclude;
 
 type BridgeDevice = Prisma.DeviceGetPayload<{ include: typeof bridgeInclude }>;
@@ -67,8 +68,11 @@ export class BridgesService {
       zone: device.zone ? { id: device.zoneId ?? '', name: device.zone.name } : { id: '', name: '' },
       // NICs come from the durable DB inventory (BridgePresenceReconcilerService syncs it from spoke presence); presence supplies only liveness (online/leader) below.
       interfaces: device.interfaces.map(toInterfaceResponse),
+      ...devicePrimaryIps(device),
       online: presence.online,
       is_leader: presence.isLeader,
+      created_at: device.createdAt.toISOString(),
+      updated_at: device.updatedAt.toISOString(),
       active_plugins: presence.activePlugins,
     };
   }

@@ -5,9 +5,17 @@ import { JobIdService } from '../../common/job-id.service.js';
 import { extractJobIdFromRequest } from '../../common/middleware/job-id.middleware.js';
 import { createRedfishProxyService, RedfishError } from '../../oob/redfish-proxy.service.js';
 import { getDeviceCredentialResolver, resolveMetricsTarget } from '../common/device-credential-resolver.service.js';
+import { type MonitoringOutcome, getMonitoringTierTracker } from '../common/monitoring-tier.js';
 import { redfishMetricsRequestSchema } from '../monitoring.schema.js';
 
 const AUTH_REJECTED_STATUSES = new Set<number>([401, 403]);
+
+function classifyStatus(status: number): MonitoringOutcome {
+  if (status >= 200 && status < 300) return 'success';
+  if (status === 401 || status === 403) return 'auth_reject';
+  if (status === 404) return 'not_found';
+  return 'unreachable';
+}
 
 @Controller()
 export class MonitoringRedfishController {
@@ -20,6 +28,7 @@ export class MonitoringRedfishController {
   }
 
   private async handle(body: unknown, jobId: string, reply: FastifyReply): Promise<void> {
+    let deviceId: string | null = null;
     try {
       const parsed = redfishMetricsRequestSchema.safeParse(body ?? {});
       if (!parsed.success) {
@@ -27,6 +36,7 @@ export class MonitoringRedfishController {
         return;
       }
       const req = parsed.data;
+      deviceId = req.device_id ?? null;
 
       const resolved = await resolveMetricsTarget({
         deviceId: req.device_id ?? null,
@@ -85,8 +95,10 @@ export class MonitoringRedfishController {
         data = { raw: result.content.toString('utf8') };
       }
 
+      if (deviceId !== null) getMonitoringTierTracker().record(deviceId, classifyStatus(result.status), Date.now());
       await reply.status(result.status).send(data);
     } catch (e) {
+      if (deviceId !== null) getMonitoringTierTracker().record(deviceId, 'unreachable', Date.now());
       if (e instanceof RedfishError) {
         await reply.status(400).send({ error: e.message });
         return;

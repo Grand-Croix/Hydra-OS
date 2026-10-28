@@ -85,7 +85,7 @@ export const webhooksRoutes = c.router({
     },
     summary: 'Get a specific webhook',
     description:
-      'Returns the full configuration of a webhook endpoint by ID. Returns 403 if the webhook belongs to a different organization.',
+      'Returns the full configuration of a webhook endpoint by ID. Returns 404 if the webhook belongs to a different organization.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

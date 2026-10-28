@@ -228,6 +228,53 @@ describe('InfrastructureAlertNotificationObserver', () => {
     expect(notifications.publish).not.toHaveBeenCalled();
   });
 
+  it('publishes deployment.fabric_failed to the zone supplier recipients', async () => {
+    prisma.device.findMany.mockResolvedValue([{ supplierId: 'sup-a' }]);
+    prisma.member.findMany.mockResolvedValue([{ organizationId: 'sup-a', user: { id: 'u-a' } }]);
+
+    await handlers.get('deployment.fabric_failed')!({
+      deploymentId: 'dep-1',
+      deviceId: 'gpu-0001',
+      zoneId: 'zone-1',
+      organizationId: 'org-1',
+      operation: 'release',
+      pkey: '0x100',
+      planId: 'plan-9',
+      errorCode: 'remove_unsupported',
+      message: 'this UFM cannot remove host gpu-0001 from partition 0x100',
+    });
+
+    expect(notifications.publish).toHaveBeenCalledWith({
+      type: 'deployment.fabric_failed',
+      idempotencyKey: 'fabric-failed:dep-1:plan-9',
+      userIds: ['u-a'],
+      organizationId: 'sup-a',
+      title: 'InfiniBand partition update failed',
+      body: 'Host gpu-0001 could not leave InfiniBand partition 0x100 for deployment dep-1 (remove_unsupported): this UFM cannot remove host gpu-0001 from partition 0x100',
+      href: '/dcim/zones/zone-1',
+      channels: { inApp: true, email: true },
+    });
+  });
+
+  it('skips deployment.fabric_failed when there are no supplier recipients', async () => {
+    prisma.device.findMany.mockResolvedValue([]);
+    prisma.member.findMany.mockResolvedValue([]);
+
+    await handlers.get('deployment.fabric_failed')!({
+      deploymentId: 'dep-1',
+      deviceId: null,
+      zoneId: 'zone-1',
+      organizationId: null,
+      operation: 'apply',
+      pkey: null,
+      planId: 'plan-9',
+      errorCode: 'ufm_unreachable',
+      message: 'no answer',
+    });
+
+    expect(notifications.publish).not.toHaveBeenCalled();
+  });
+
   it('skips zone.alert when there are no supplier recipients', async () => {
     prisma.device.findMany.mockResolvedValue([{ supplierId: 'sup-a' }]);
     prisma.member.findMany.mockResolvedValue([]);

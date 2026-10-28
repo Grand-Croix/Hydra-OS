@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { DcimPowerPortTypeSchema } from '@repo/api-client';
+import { POWER_PORT_TYPE_OPTIONS } from '@repo/domain-ui/components/power';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { FormInput } from '@repo/ui/form/form-input';
@@ -12,7 +13,6 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { DeviceCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 const createSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -79,7 +79,7 @@ function CreatePowerPortPage() {
               control={control}
               name="type"
               label="Type"
-              options={enumOptions(DcimPowerPortTypeSchema)}
+              options={POWER_PORT_TYPE_OPTIONS}
               placeholder="Select type"
             />
             <FormInput control={control} name="maximumDraw" label="Maximum Draw" />

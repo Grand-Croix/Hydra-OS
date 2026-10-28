@@ -171,6 +171,13 @@ export function validateDiskLayoutSizeInputs(
   });
 }
 
+export const NO_DISK_LAYOUT_MESSAGE = 'No disk layout was discovered for this server, so it cannot be provisioned yet.';
+
+export function validateDiskLayoutPresence(diskLayouts: readonly unknown[], ctx: z.RefinementCtx): void {
+  if (diskLayouts.length > 0) return;
+  ctx.addIssue({ code: 'custom', message: NO_DISK_LAYOUT_MESSAGE, path: ['diskLayouts'] });
+}
+
 export function applyDirectModeToSubmission<T extends { config: string; mountpoint: string }>(layouts: T[]): T[] {
   const directRow = layouts.find((l) => l.config === 'direct');
   if (!directRow) return layouts;
@@ -226,7 +233,16 @@ export function DiskLayoutSelector<T extends FieldValues = FieldValues>({
     });
   }, [setValue, directIndex, directMountpoint]);
 
-  if (!storageLayouts?.configs?.length) return null;
+  if (!storageLayouts?.configs?.length) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Disk Layouts</CardTitle>
+          <CardDescription>{NO_DISK_LAYOUT_MESSAGE}</CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
 
   return (
     <Card>

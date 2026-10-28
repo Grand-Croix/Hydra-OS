@@ -13,15 +13,15 @@ import {
   RequestMethod,
 } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
+import { AtRestEncryptor } from '@repo/crypto';
 import type { ZodType, ZodTypeDef } from 'zod';
 
 import bridgePluginsConfig from './plugins.config.js';
 
+import { ConnectionRegistry, Dispatcher } from '@repo/agent-channel-server';
 import { AdminModule } from './admin/admin.module.js';
 import { ConnectionRegistryModule } from './agent/connection-registry/connection-registry.module.js';
-import { ConnectionRegistry } from './agent/connection-registry/connection-registry.service.js';
 import { DispatchModule } from './agent/dispatch/dispatch.module.js';
-import { Dispatcher } from './agent/dispatch/dispatcher.service.js';
 import { GatewayModule } from './agent/gateway/gateway.module.js';
 import { ResultPublisherModule } from './agent/result-publisher/result-publisher.module.js';
 import { ResultPublisherService } from './agent/result-publisher/result-publisher.service.js';
@@ -57,7 +57,7 @@ import { JobIdMiddleware } from './common/middleware/job-id.middleware.js';
 import { ResponseTimingMiddleware } from './common/middleware/response-timing.middleware.js';
 import { BufferRedisModule } from './common/redis/buffer-redis.module.js';
 import { BUFFER_REDIS } from './common/redis/redis-buffer-adapter.js';
-import { loadRedisConfig, RedisEncryptor } from './common/redis/redis-client/index.js';
+import { loadRedisConfig } from './common/redis/redis-client/index.js';
 import { RedisModule } from './common/redis/redis.module.js';
 import { RedisService } from './common/redis/redis.service.js';
 import { buildRedisModuleOptions } from './composition/app-root-providers.js';
@@ -115,10 +115,12 @@ import { createDeviceService } from './devices/device.service.js';
 import { DevicesModule } from './devices/devices.module.js';
 import { DiagnosticsModule } from './diagnostics/diagnostics.module.js';
 import { DocsModule } from './docs/docs.module.js';
+import { AgentArtifactModule } from './download/agent-artifact.module.js';
 import { DiscoveryModule } from './download/discovery.module.js';
 import { GrubModule } from './download/grub.module.js';
 import { OsImageModule } from './download/os-image.module.js';
 import { EnrichViaPxeModule } from './enrich-via-pxe/enrich-via-pxe.module.js';
+import { InferenceBenchmarksModule } from './inference-benchmarks/inference-benchmarks.module.js';
 import { InitrdModule } from './initrd/initrd.module.js';
 import { IpxeModule } from './ipxe/ipxe.module.js';
 import { JobLogSinkModule } from './job-logs/job-log-sink.module.js';
@@ -409,7 +411,7 @@ const sagaFrameworkModule = SagaFrameworkModule.forRoot({
   },
   redisToken: PLAN_MANAGER_REDIS,
   resultsQueueProducerToken: BULLMQ_RESULTS_SERVICE,
-  encryptor: new RedisEncryptor(loadRedisConfig().encryptionKey),
+  encryptor: new AtRestEncryptor(loadRedisConfig().encryptionKey),
 });
 
 const authModule = AuthModule.forRoot({ cacheToken: RedisService });
@@ -431,10 +433,11 @@ const dispatchModule = DispatchModule.forRoot({
 });
 
 const bullmqModule = BullmqModule.forRoot({
-  imports: [autoCollectionModule, sagaFrameworkModule, dispatchModule, connectionRegistryModule],
+  imports: [autoCollectionModule, sagaFrameworkModule, dispatchModule, connectionRegistryModule, resultPublisherModule],
   sagaHandlerCacheToken: RedisService,
   sagaHandlerPlanManagerToken: PlanManagerService,
   sagaHandlerRunnerToken: SagaRunnerService,
+  sagaHandlerWorkResultsToken: ResultPublisherService,
   sagaHandlerSagaProvider: { getSagaDef },
   sagaHandlerConfig: bullmqHandlerConfig,
   processorConfig: getBullmqConfig(),
@@ -557,6 +560,7 @@ class AgentUpgradeServiceModule {}
     initrdModule,
     TelegrafModule.forRoot(getTelegrafFactoryHandle().moduleOptions),
     DocsModule,
+    AgentArtifactModule,
     DiscoveryModule,
     GrubModule,
     OsImageModule,
@@ -608,6 +612,7 @@ class AgentUpgradeServiceModule {}
     BrokkrLiveModule,
     LifecycleDeployModule,
     BenchmarksModule,
+    InferenceBenchmarksModule,
     DeprovisionModule,
     DeviceHealthCheckModule,
     EnrichViaPxeModule,

@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { JobType } from '@repo/database';
 import { LifecycleService } from 'src/lifecycle/lifecycle.service';
@@ -16,11 +17,11 @@ describe('BenchmarkService', () => {
   let mockCreateRun: Mock;
   let mockEnqueueSagaJob: Mock;
   let mockRunSystem: Mock;
+  let mockConfigGet: Mock;
 
   beforeEach(async () => {
     mockGetLatest = vi.fn().mockResolvedValue({
       id: null,
-      deviceMetadataId: null,
       deviceId: DEVICE_UUID,
       type: null,
       status: null,
@@ -37,6 +38,7 @@ describe('BenchmarkService', () => {
     });
     mockCreateRun = vi.fn().mockResolvedValueOnce({ id: 'gpu-burn-run-1' }).mockResolvedValueOnce({ id: 'nccl-run-1' });
     mockEnqueueSagaJob = vi.fn().mockResolvedValue({ id: 'bullmq-job-1' });
+    mockConfigGet = vi.fn().mockReturnValue(undefined);
     mockRunSystem = vi.fn(async (params: { dispatch: (jobId: string) => Promise<void> }) => {
       await params.dispatch(LIFECYCLE_JOB_ID);
       return { data: { id: LIFECYCLE_JOB_ID } };
@@ -54,6 +56,7 @@ describe('BenchmarkService', () => {
         },
         { provide: BridgeQueueService, useValue: { enqueueSagaJob: mockEnqueueSagaJob } },
         { provide: LifecycleService, useValue: { runSystem: mockRunSystem } },
+        { provide: ConfigService, useValue: { get: mockConfigGet } },
         {
           provide: `LoggerService${BenchmarkService.name}`,
           useValue: {
@@ -124,7 +127,6 @@ describe('BenchmarkService', () => {
   it('skips a device with no role without creating test runs that nothing would report back on', async () => {
     mockGetLatest.mockResolvedValue({
       id: null,
-      deviceMetadataId: null,
       deviceId: DEVICE_UUID,
       type: null,
       status: null,
@@ -145,5 +147,88 @@ describe('BenchmarkService', () => {
     expect(mockCreateRun).not.toHaveBeenCalled();
     expect(mockRunSystem).not.toHaveBeenCalled();
     expect(mockEnqueueSagaJob).not.toHaveBeenCalled();
+  });
+
+  describe('runInferenceBenchmarks', () => {
+    it('creates one Inference test run per suite and enqueues the inference_benchmarks saga', async () => {
+      mockCreateRun.mockReset();
+      mockCreateRun.mockResolvedValueOnce({ id: 'run-llm' }).mockResolvedValueOnce({ id: 'run-image' });
+
+      const result = await service.runInferenceBenchmarks(DEVICE_UUID, ['llm', 'image']);
+
+      expect(mockCreateRun).toHaveBeenCalledTimes(2);
+      expect(mockCreateRun).toHaveBeenCalledWith(DEVICE_UUID, 'Inference');
+      expect(mockRunSystem).toHaveBeenCalledWith(
+        expect.objectContaining({ jobType: JobType.InferenceBenchmarks, deviceId: DEVICE_UUID, zoneId: ZONE_ID }),
+      );
+      const [zoneId, sagaName, planId, payload, jobKey] = mockEnqueueSagaJob.mock.calls[0];
+      expect(zoneId).toBe(ZONE_ID);
+      expect(sagaName).toBe('inference_benchmarks');
+      expect(planId).toBe(LIFECYCLE_JOB_ID);
+      expect(jobKey).toBe(DEVICE_UUID);
+      expect(payload).toEqual({
+        device_id: DEVICE_UUID,
+        suites: ['llm', 'image'],
+        test_run_ids: { llm: 'run-llm', image: 'run-image' },
+        image_prefix: 'brokkr.lan:5000/inference-benchmarks/',
+        runner_tag: 'latest',
+      });
+      expect(result).toEqual({
+        enqueued: true,
+        plan_id: LIFECYCLE_JOB_ID,
+        test_run_ids: { llm: 'run-llm', image: 'run-image' },
+      });
+    });
+
+    it('falls back to the configured suite list and image settings', async () => {
+      mockConfigGet.mockImplementation(
+        (key: string) =>
+          ({
+            INFERENCE_BENCHMARKS_SUITES: 'per_gpu, llm',
+            INFERENCE_BENCHMARKS_IMAGE_PREFIX: 'registry.example/bench/',
+            INFERENCE_BENCHMARKS_RUNNER_TAG: 'v2',
+          })[key],
+      );
+      mockCreateRun.mockReset();
+      mockCreateRun.mockResolvedValueOnce({ id: 'run-a' }).mockResolvedValueOnce({ id: 'run-b' });
+
+      await service.runInferenceBenchmarks(DEVICE_UUID);
+
+      const [, , , payload] = mockEnqueueSagaJob.mock.calls[0];
+      expect(payload.suites).toEqual(['per_gpu', 'llm']);
+      expect(payload.image_prefix).toBe('registry.example/bench/');
+      expect(payload.runner_tag).toBe('v2');
+    });
+
+    it('creates one test run per distinct suite when the list repeats a suite', async () => {
+      mockCreateRun.mockReset();
+      mockCreateRun.mockResolvedValueOnce({ id: 'run-llm' });
+
+      const result = await service.runInferenceBenchmarks(DEVICE_UUID, ['llm', 'llm']);
+
+      expect(mockCreateRun).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({ enqueued: true, plan_id: LIFECYCLE_JOB_ID, test_run_ids: { llm: 'run-llm' } });
+      const [, , , payload] = mockEnqueueSagaJob.mock.calls[0];
+      expect(payload.suites).toEqual(['llm']);
+    });
+
+    it('skips a device with no role without creating test runs', async () => {
+      mockGetLatest.mockResolvedValue({ deviceId: DEVICE_UUID, deviceStatus: 'active', role: null, zoneId: ZONE_ID });
+
+      await expect(service.runInferenceBenchmarks(DEVICE_UUID, ['llm'])).resolves.toEqual({ skipped: true });
+      expect(mockCreateRun).not.toHaveBeenCalled();
+      expect(mockEnqueueSagaJob).not.toHaveBeenCalled();
+    });
+
+    it('rejects a provisioning device', async () => {
+      mockGetLatest.mockResolvedValue({
+        deviceId: DEVICE_UUID,
+        deviceStatus: 'provisioning',
+        role: 'Server',
+        zoneId: ZONE_ID,
+      });
+
+      await expect(service.runInferenceBenchmarks(DEVICE_UUID, ['llm'])).rejects.toThrow('currently provisioning');
+    });
   });
 });

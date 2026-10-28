@@ -72,15 +72,7 @@ function DnsDomainsPage() {
   const domains = data?.status === 200 ? data.body : [];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2 text-sm">
-        <Link to="/dcim/zones/$zoneId" params={{ zoneId }} className="text-muted-foreground hover:text-foreground">
-          Zone
-        </Link>
-        <span className="text-muted-foreground">/</span>
-        <span>DNS Domains</span>
-      </div>
-
+    <div className="space-y-4">
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">

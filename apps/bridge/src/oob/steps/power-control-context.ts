@@ -25,3 +25,8 @@ export function credsFromContext(ctx: SagaContext): BmcCredentials {
   const { username, password } = openBmcSecret(parsed.data.secrets.bmc);
   return bmcCredentials(parsed.data.bmc_ip, username, password);
 }
+
+// the power steps and the boot waits share the default, so a saga with no boot_device is a pxe boot to both
+export function requestedBootDevice(ctx: SagaContext): unknown {
+  return ctx.payload['boot_device'] ?? 'pxe';
+}

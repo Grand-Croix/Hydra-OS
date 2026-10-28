@@ -1,6 +1,15 @@
+export type AdvancedFilterFieldType = 'string' | 'number' | 'enum' | 'date' | 'absent';
+
+/** `absent` reads a `Yes`/`No` pill as "the to-one relation at `prismaField` is missing". */
+export function absentRelationWanted(operator: string, rawValue: string): boolean | null {
+  if (operator !== 'eq' && operator !== 'neq') return null;
+  const yes = rawValue.toLowerCase() === 'yes';
+  return operator === 'eq' ? yes : !yes;
+}
+
 export interface AdvancedFilterFieldConfig {
   prismaField: string;
-  type: 'string' | 'number' | 'enum' | 'date';
+  type: AdvancedFilterFieldType;
   allowedValues?: string[];
   valueMultiplier?: number;
   // To-one relation whose absence counts as null for `neq`: compiles `neq` as
@@ -11,7 +20,8 @@ export interface AdvancedFilterFieldConfig {
 export interface PaginationConfig {
   searchableFields: string[];
   numericSearchFields?: string[];
-  filterFields?: Record<string, string>;
+  /** A single path matches exactly; a list of paths matches when any of them does (either-side foreign keys). */
+  filterFields?: Record<string, string | string[]>;
   sortableFields?: Record<string, string | { field: string; nullsLast: boolean }>;
   defaultSort?: Array<{ field: string; direction: 'asc' | 'desc' }>;
   defaultPageSize?: number;
@@ -30,7 +40,7 @@ export type ModelFieldPaths<TModel, TRelations extends Record<string, unknown> =
 export function createPaginationConfig<TField extends string>(config: {
   searchableFields: NoInfer<TField>[];
   numericSearchFields?: NoInfer<TField>[];
-  filterFields?: Record<string, NoInfer<TField>>;
+  filterFields?: Record<string, NoInfer<TField> | NoInfer<TField>[]>;
   sortableFields: Record<string, NoInfer<TField> | { field: NoInfer<TField>; nullsLast: boolean }>;
   defaultSort: Array<{ field: string; direction: 'asc' | 'desc' }>;
   defaultPageSize?: number;
@@ -123,14 +133,22 @@ function parseSortString(
   return { orderBy, usedFields };
 }
 
-export const VALID_OPERATORS = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains']);
+const FILTER_OPERATORS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'contains'] as const;
+export type FilterOperator = (typeof FILTER_OPERATORS)[number];
+export const VALID_OPERATORS = new Set<string>(FILTER_OPERATORS);
+
+function isFilterOperator(operator: string): operator is FilterOperator {
+  return VALID_OPERATORS.has(operator);
+}
 
 export function resolvePageSize(requested: number | undefined, fallback?: number): number {
   const candidate = requested ?? fallback ?? 20;
   return candidate > 0 ? candidate : (fallback ?? 20);
 }
 
-export function parseFiltersString(filtersStr: string): Array<{ field: string; operator: string; value: string }> {
+export function parseFiltersString(
+  filtersStr: string,
+): Array<{ field: string; operator: FilterOperator; value: string }> {
   return filtersStr
     .split('|')
     .map((tuple) => {
@@ -138,19 +156,23 @@ export function parseFiltersString(filtersStr: string): Array<{ field: string; o
       if (parts.length < 3) return null;
       const [field, operator, ...rest] = parts;
       const value = rest.join(':');
-      if (!field || !operator || !value || !VALID_OPERATORS.has(operator)) return null;
+      if (!field || !operator || !value || !isFilterOperator(operator)) return null;
       return { field, operator, value };
     })
-    .filter((t): t is { field: string; operator: string; value: string } => t !== null);
+    .filter((t) => t !== null);
 }
 
 function buildOperatorCondition(
   operator: string,
   rawValue: string,
-  fieldType: 'string' | 'number' | 'enum' | 'date',
+  fieldType: AdvancedFilterFieldType,
   fieldPath: string,
   valueMultiplier?: number,
 ): Record<string, unknown> | null {
+  if (fieldType === 'absent') {
+    const absent = absentRelationWanted(operator, rawValue);
+    return absent === null ? null : buildNestedWhere(fieldPath, absent ? { is: null } : { isNot: null });
+  }
   let value: unknown = rawValue;
   let numericValue: number | undefined;
   if (fieldType === 'number') {
@@ -253,7 +275,11 @@ function buildPaginationArgs(
   for (const [paramName, prismaField] of Object.entries(config.filterFields ?? {})) {
     const value = query[paramName];
     if (value !== undefined && value !== null && value !== '') {
-      whereConditions.push(buildNestedWhere(prismaField, value));
+      whereConditions.push(
+        Array.isArray(prismaField)
+          ? { OR: prismaField.map((path) => buildNestedWhere(path, value)) }
+          : buildNestedWhere(prismaField, value),
+      );
     }
   }
 

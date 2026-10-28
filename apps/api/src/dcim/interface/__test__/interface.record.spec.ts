@@ -1,8 +1,15 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { InterfaceType } from '@repo/database';
+import { InterfaceType, TagObjectType } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listPortRecords } from '../../connected-endpoint/port-page.query';
+import { INTERFACE_TABLE } from '../interface-list.query';
 import { assertValidInterfaceName, assertValidMacAddress, InterfaceRecord } from '../interface.record';
+
+vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../connected-endpoint/port-page.query')>()),
+  listPortRecords: vi.fn(),
+}));
 
 describe('InterfaceRecord', () => {
   const mockDelegate = {
@@ -14,11 +21,13 @@ describe('InterfaceRecord', () => {
     delete: vi.fn(),
     deleteMany: vi.fn(),
   };
-  const mockIpAddress = { updateMany: vi.fn() };
+  const mockIpAddress = { findMany: vi.fn(), updateMany: vi.fn() };
+  const mockTagAssignment = { deleteMany: vi.fn() };
+  const mockQueryRaw = vi.fn();
   const mockDevice = { findUnique: vi.fn() };
-  const mockVlan = { findUnique: vi.fn() };
 
   const supplierOrgId = 'supplier-org-1';
+  const detailInclude = expect.objectContaining({ children: expect.anything(), lagMembers: expect.anything() });
   const deviceId = 'device-1';
 
   const fullIface = {
@@ -32,6 +41,7 @@ describe('InterfaceRecord', () => {
     speed: null,
     mgmtOnly: false,
     markConnected: false,
+    untagged: false,
     mode: null,
     description: null,
     linkType: null,
@@ -45,20 +55,29 @@ describe('InterfaceRecord', () => {
     lldpNeighborMgmtIp: null,
     lagId: null,
     parentId: null,
-    untaggedVlanId: null,
+    driver: null,
+    operstate: null,
+    linkOperUp: null,
+    linkPhysicalUp: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
 
   beforeEach(() => {
     vi.resetAllMocks();
+    mockQueryRaw.mockResolvedValue([]);
+    mockIpAddress.findMany.mockResolvedValue([{ id: 'ip-1' }]);
     ActiveRecordRegistry.configureForTest(
       {
         interface: mockDelegate,
         device: mockDevice,
-        vlan: mockVlan,
         $transaction: vi.fn(async (cb: (tx: unknown) => unknown) =>
-          cb({ interface: mockDelegate, ipAddress: mockIpAddress }),
+          cb({
+            interface: mockDelegate,
+            ipAddress: mockIpAddress,
+            tagAssignment: mockTagAssignment,
+            $queryRaw: mockQueryRaw,
+          }),
         ),
       },
       () => ({
@@ -71,107 +90,36 @@ describe('InterfaceRecord', () => {
   afterEach(() => vi.resetAllMocks());
 
   describe('listPaginated', () => {
-    beforeEach(() => {
-      (mockDelegate as { count?: ReturnType<typeof vi.fn> }).count = vi.fn().mockResolvedValue(0);
-    });
+    const list = vi.mocked(listPortRecords);
+    const page = { data: [], meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 } };
 
-    it('applies default sort + page size + scoped where to both findMany and count', async () => {
-      mockDelegate.findMany.mockResolvedValue([fullIface]);
-      const countSpy = mockDelegate as unknown as { count: ReturnType<typeof vi.fn> };
-      countSpy.count.mockResolvedValue(1);
-
-      const result = await InterfaceRecord.listPaginated({});
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { device: { supplierId: supplierOrgId } },
-          orderBy: [{ name: 'asc' }],
-          skip: 0,
-          take: 50,
-        }),
-      );
-      expect(countSpy.count).toHaveBeenCalledWith({
-        where: { device: { supplierId: supplierOrgId } },
-      });
-
-      expect(result.data).toHaveLength(1);
-      expect(result.data[0].data.id).toBe('if-1');
-      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
-    });
-
-    it('merges discrete filter params (deviceId, type, enabled, linkType) into the scoped where', async () => {
+    it('pages the interface table through the shared port list, virtual first by default, with the read include', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
-
-      await InterfaceRecord.listPaginated({
-        deviceId,
-        type: InterfaceType.ETHERNET_25G,
-        enabled: true,
-        linkType: 'ETHERNET',
+      list.mockImplementation(async (_table, _query, _config, hydrate) => {
+        await hydrate(['if-1']);
+        return page;
       });
+      const query = { search: 'swp', kind: 'virtual' as const, hasIp: true };
 
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            device: { supplierId: supplierOrgId },
-            AND: [{ deviceId }, { type: InterfaceType.ETHERNET_25G }, { enabled: true }, { linkType: 'ETHERNET' }],
-          },
-        }),
+      await expect(InterfaceRecord.listPaginated(query)).resolves.toBe(page);
+
+      expect(list).toHaveBeenCalledWith(
+        INTERFACE_TABLE,
+        query,
+        expect.objectContaining({ searchableFields: expect.arrayContaining(['macAddress', 'guid', 'device.name']) }),
+        expect.any(Function),
+        [expect.anything(), expect.anything()],
       );
-    });
-
-    it('translates `search` into OR across searchable fields with case-insensitive contains', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-
-      await InterfaceRecord.listPaginated({ search: 'eth0' });
-
       expect(mockDelegate.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({
-            device: { supplierId: supplierOrgId },
-            AND: [
-              {
-                OR: [
-                  { name: { contains: 'eth0', mode: 'insensitive' } },
-                  { macAddress: { contains: 'eth0', mode: 'insensitive' } },
-                  { description: { contains: 'eth0', mode: 'insensitive' } },
-                  { guid: { contains: 'eth0', mode: 'insensitive' } },
-                  { lldpNeighborName: { contains: 'eth0', mode: 'insensitive' } },
-                  { lldpNeighborMgmtIp: { contains: 'eth0', mode: 'insensitive' } },
-                ],
-              },
-            ],
+          where: { id: { in: ['if-1'] }, device: { supplierId: supplierOrgId } },
+          include: expect.objectContaining({
+            device: { select: { id: true, name: true, role: true } },
+            lag: { select: { id: true, name: true } },
+            ipAddresses: expect.objectContaining({ where: { deletedAt: null } }),
           }),
         }),
       );
-    });
-
-    it('honors page + pageSize and reports the right meta', async () => {
-      const countSpy = mockDelegate as unknown as { count: ReturnType<typeof vi.fn> };
-      mockDelegate.findMany.mockResolvedValue([]);
-      countSpy.count.mockResolvedValue(127);
-
-      const result = await InterfaceRecord.listPaginated({ page: 3, pageSize: 25 });
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 50, take: 25 }));
-      expect(result.meta).toEqual({ page: 3, pageSize: 25, totalItems: 127, totalPages: 6 });
-    });
-
-    it('parses sort and applies the requested direction, appending the default tie-breaker', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-
-      await InterfaceRecord.listPaginated({ sort: 'createdAt:desc' });
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ orderBy: [{ createdAt: 'desc' }, { name: 'asc' }] }),
-      );
-    });
-
-    it('falls back to default sort when the sort param references an unknown field', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-
-      await InterfaceRecord.listPaginated({ sort: 'macAddress:asc' });
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ name: 'asc' }] }));
     });
   });
 
@@ -182,6 +130,7 @@ describe('InterfaceRecord', () => {
       expect(found.data.id).toBe('if-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'if-1', device: { supplierId: supplierOrgId } },
+        include: detailInclude,
       });
     });
 
@@ -198,6 +147,7 @@ describe('InterfaceRecord', () => {
       await expect(InterfaceRecord.findByIdOrThrow('if-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'if-1', device: { supplierId: supplierOrgId } },
+        include: detailInclude,
       });
     });
   });
@@ -389,6 +339,7 @@ describe('InterfaceRecord', () => {
 
       expect(mockDelegate.findFirst).toHaveBeenNthCalledWith(1, {
         where: { id: 'if-1', device: { supplierId: supplierOrgId } },
+        include: detailInclude,
       });
       expect(mockDelegate.update).toHaveBeenCalledWith({
         where: { id: 'if-1', device: { supplierId: supplierOrgId } },
@@ -491,90 +442,11 @@ describe('InterfaceRecord', () => {
     });
   });
 
-  describe('untaggedVlan FK validation (tenant, org-scoped)', () => {
-    it('createForDevice accepts a reachable untagged VLAN (org + deletedAt scoped) and creates', async () => {
-      mockDevice.findUnique.mockResolvedValue({ id: deviceId });
-      mockDelegate.findFirst.mockResolvedValue(null);
-      mockVlan.findUnique.mockResolvedValue({ id: 'vlan-1' });
-      mockDelegate.create.mockResolvedValue(fullIface);
-
-      await InterfaceRecord.createForDevice(deviceId, { name: 'eth0', untaggedVlanId: 'vlan-1' });
-
-      expect(mockVlan.findUnique).toHaveBeenCalledWith({
-        where: { id: 'vlan-1', organizationId: supplierOrgId, deletedAt: null },
-        select: { id: true },
-      });
-      expect(mockDelegate.create).toHaveBeenCalled();
-    });
-
-    it('createForDevice rejects a missing/foreign untagged VLAN with 404 and does not create', async () => {
-      mockDevice.findUnique.mockResolvedValue({ id: deviceId });
-      mockDelegate.findFirst.mockResolvedValue(null);
-      mockVlan.findUnique.mockResolvedValue(null);
-
-      await expect(
-        InterfaceRecord.createForDevice(deviceId, { name: 'eth0', untaggedVlanId: 'missing' }),
-      ).rejects.toThrow(NotFoundException);
-      expect(mockDelegate.create).not.toHaveBeenCalled();
-    });
-
-    it('createForDevice treats a soft-deleted VLAN as 404 (deletedAt:null filter excludes it)', async () => {
-      mockDevice.findUnique.mockResolvedValue({ id: deviceId });
-      mockDelegate.findFirst.mockResolvedValue(null);
-      mockVlan.findUnique.mockResolvedValue(null);
-
-      await expect(
-        InterfaceRecord.createForDevice(deviceId, { name: 'eth0', untaggedVlanId: 'soft-deleted' }),
-      ).rejects.toThrow(NotFoundException);
-    });
-
-    it('createForDevice does not query the VLAN when untaggedVlanId is omitted', async () => {
-      mockDevice.findUnique.mockResolvedValue({ id: deviceId });
-      mockDelegate.findFirst.mockResolvedValue(null);
-      mockDelegate.create.mockResolvedValue(fullIface);
-
-      await InterfaceRecord.createForDevice(deviceId, { name: 'eth0' });
-      expect(mockVlan.findUnique).not.toHaveBeenCalled();
-    });
-
-    it('updateById validates a changed untagged VLAN and rejects a bad id with 404 (no update)', async () => {
-      mockDelegate.findFirst.mockResolvedValueOnce(fullIface);
-      mockVlan.findUnique.mockResolvedValue(null);
-
-      await expect(InterfaceRecord.updateById('if-1', { untaggedVlanId: 'missing' })).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(mockDelegate.update).not.toHaveBeenCalled();
-    });
-
-    it('updateById accepts a changed untagged VLAN that is reachable', async () => {
-      mockDelegate.findFirst.mockResolvedValueOnce(fullIface);
-      mockVlan.findUnique.mockResolvedValue({ id: 'vlan-9' });
-      mockDelegate.update.mockResolvedValue({ ...fullIface, untaggedVlanId: 'vlan-9' });
-
-      await InterfaceRecord.updateById('if-1', { untaggedVlanId: 'vlan-9' });
-
-      expect(mockVlan.findUnique).toHaveBeenCalledWith({
-        where: { id: 'vlan-9', organizationId: supplierOrgId, deletedAt: null },
-        select: { id: true },
-      });
-      expect(mockDelegate.update).toHaveBeenCalled();
-    });
-
-    it('updateById does not query the VLAN for an unrelated (mtu-only) patch', async () => {
-      mockDelegate.findFirst.mockResolvedValueOnce(fullIface);
-      mockDelegate.update.mockResolvedValue({ ...fullIface, mtu: 9000 });
-
-      await InterfaceRecord.updateById('if-1', { mtu: 9000 });
-      expect(mockVlan.findUnique).not.toHaveBeenCalled();
-    });
-  });
-
   describe('deleteById', () => {
     it('deletes when the interface is visible to the caller (relation filter lands in delete WHERE)', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullIface);
       const result = await InterfaceRecord.deleteById('if-1');
-      expect(result).toEqual({ deviceId });
+      expect(result).toEqual({ deviceId, releasedDeviceIds: [] });
       expect(mockDelegate.delete).toHaveBeenCalledWith({
         where: { id: 'if-1', device: { supplierId: supplierOrgId } },
       });
@@ -584,10 +456,33 @@ describe('InterfaceRecord', () => {
       mockDelegate.findFirst.mockResolvedValue(fullIface);
       await InterfaceRecord.deleteById('if-1');
       expect(mockIpAddress.updateMany).toHaveBeenCalledWith({
-        where: { interfaceId: 'if-1', deletedAt: null },
+        where: { interfaceId: { in: ['if-1'] }, deletedAt: null },
         data: { deletedAt: expect.any(Date) },
       });
       expect(mockIpAddress.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        mockDelegate.delete.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('clears the device primary IP slots held by its live addresses', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullIface);
+      mockQueryRaw.mockResolvedValue([{ id: 'dev-9' }]);
+
+      await expect(InterfaceRecord.deleteById('if-1')).resolves.toEqual({ deviceId, releasedDeviceIds: ['dev-9'] });
+
+      const [strings, ...values] = mockQueryRaw.mock.calls[0];
+      expect(strings.join('')).toContain('UPDATE "Device"');
+      expect(values).toContainEqual(['ip-1']);
+      expect(mockIpAddress.findMany.mock.invocationCallOrder[0]).toBeLessThan(mockQueryRaw.mock.invocationCallOrder[0]);
+    });
+
+    it('drops the tag assignments of the deleted interface inside the same transaction', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullIface);
+      await InterfaceRecord.deleteById('if-1');
+      expect(mockTagAssignment.deleteMany).toHaveBeenCalledWith({
+        where: { objectType: TagObjectType.INTERFACE, objectId: 'if-1' },
+      });
+      expect(mockTagAssignment.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
         mockDelegate.delete.mock.invocationCallOrder[0],
       );
     });
@@ -598,23 +493,30 @@ describe('InterfaceRecord', () => {
     });
   });
 
-  describe('listForDeviceWithIps', () => {
-    it('returns the device interfaces with their assigned IPs (by-device, non-deleted, name-ordered)', async () => {
+  describe('listForDevice', () => {
+    it('returns the live device interfaces with the read include, virtual first then name order', async () => {
       mockDevice.findUnique.mockResolvedValue({ id: deviceId });
-      const rows = [{ ...fullIface, id: 'if-1', ipAddresses: [{ id: 'ip-1', address: '10.0.0.5', status: 'ACTIVE' }] }];
-      mockDelegate.findMany.mockResolvedValue(rows);
+      mockDelegate.findMany.mockResolvedValue([
+        { ...fullIface, id: 'if-1', name: 'eth0', type: InterfaceType.ETHERNET_25G },
+        { ...fullIface, id: 'if-2', name: 'eth1', type: null },
+        { ...fullIface, id: 'if-3', name: 'bond0', type: InterfaceType.BOND },
+      ]);
 
-      const result = await InterfaceRecord.listForDeviceWithIps(deviceId);
+      const result = await InterfaceRecord.listForDevice(deviceId);
 
-      expect(result).toEqual(rows);
+      expect(result.map((record) => record.data.id)).toEqual(['if-3', 'if-1', 'if-2']);
       expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { deviceId, deletedAt: null }, orderBy: { name: 'asc' } }),
+        expect.objectContaining({
+          where: { deviceId, deletedAt: null },
+          orderBy: { name: 'asc' },
+          include: expect.objectContaining({ lag: { select: { id: true, name: true } } }),
+        }),
       );
     });
 
     it('throws when the device is not owned or supplied by the caller', async () => {
       mockDevice.findUnique.mockResolvedValue(null);
-      await expect(InterfaceRecord.listForDeviceWithIps(deviceId)).rejects.toThrow();
+      await expect(InterfaceRecord.listForDevice(deviceId)).rejects.toThrow();
       expect(mockDelegate.findMany).not.toHaveBeenCalled();
     });
   });
@@ -687,6 +589,9 @@ describe('InterfaceRecord', () => {
         }),
       );
       expect(mockDelegate.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['if-gone'] }, deviceId } });
+      expect(mockTagAssignment.deleteMany).toHaveBeenCalledWith({
+        where: { objectType: TagObjectType.INTERFACE, objectId: { in: ['if-gone'] } },
+      });
       expect(mockIpAddress.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
         mockDelegate.deleteMany.mock.invocationCallOrder[0],
       );
@@ -756,7 +661,28 @@ describe('InterfaceRecord', () => {
           updates: [{ id: 'eth-1', data: { lagId: null } }],
           deletes: ['lag-1'],
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toEqual({ releasedDeviceIds: [] });
+    });
+
+    it('clears the device primary IP slots held by the live addresses of deleted interfaces', async () => {
+      mockDevice.findUnique.mockResolvedValue({ id: deviceId });
+      mockDelegate.findMany.mockResolvedValue([{ ...fullIface, id: 'if-1' }]);
+      mockQueryRaw.mockResolvedValue([{ id: 'dev-9' }]);
+
+      await expect(
+        InterfaceRecord.bulkApplyForDevice(deviceId, { creates: [], updates: [], deletes: ['if-1'] }),
+      ).resolves.toEqual({ releasedDeviceIds: ['dev-9'] });
+
+      expect(mockIpAddress.findMany).toHaveBeenCalledWith({
+        where: { interfaceId: { in: ['if-1'] }, deletedAt: null },
+        select: { id: true },
+      });
+      const [strings, ...values] = mockQueryRaw.mock.calls[0];
+      expect(strings.join('')).toContain('UPDATE "Device"');
+      expect(values).toContainEqual(['ip-1']);
+      expect(mockQueryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockDelegate.deleteMany.mock.invocationCallOrder[0],
+      );
     });
 
     it('stores a create MAC trimmed, matching the value assertValidMacAddress validated', async () => {

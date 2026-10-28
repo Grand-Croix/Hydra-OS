@@ -17,6 +17,7 @@ import {
   normalizeGpuModel,
   parseSize,
   perDriveSizeGb,
+  sentenceCase,
 } from '../format';
 
 describe('capitalizeFirstLetter', () => {
@@ -27,6 +28,13 @@ describe('capitalizeFirstLetter', () => {
   it('returns empty string for null or undefined', () => {
     expect(capitalizeFirstLetter(null)).toBe('');
     expect(capitalizeFirstLetter(undefined)).toBe('');
+  });
+});
+
+describe('sentenceCase', () => {
+  it('lowercases an enum value after its first letter and spaces its words', () => {
+    expect(sentenceCase('CONSOLE_SERVER_PORT')).toBe('Console server port');
+    expect(sentenceCase('CONNECTED')).toBe('Connected');
   });
 });
 

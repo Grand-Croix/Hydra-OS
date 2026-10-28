@@ -1,89 +1,49 @@
-import type { LifecycleJobEvent } from '@repo/api-client';
+import { Alert, AlertDescription } from '@repo/ui/components/alert';
 import { Skeleton } from '@repo/ui/components/skeleton';
-import { useQuery } from '@tanstack/react-query';
-import { isForbiddenError } from '../hooks/api-errors';
-import { OPEN_JOB_POLL_MS } from '../hooks/poll-intervals';
-import { diagnosticsKeys, useDiagnosticsApi } from '../hooks/use-diagnostics-api';
-import { useCanViewJobHistory } from './job-history-columns';
+import type { JobTimelineState } from '../hooks/saga-timeline';
 import { SagaStepTimeline } from './saga-step-timeline';
 
 export const RECORDED_SAGAS_NOTE =
-  'Step events are recorded for provision, reprovision, power, deprovision, inventory and benchmark jobs. Commissioning steps are on the zone commissioning page.';
+  'Step events are recorded for provision, reprovision, power, deprovision, inventory, benchmark and enrichment jobs. Commissioning steps are on the zone commissioning page.';
 
-const NO_ACCESS_MESSAGE = 'You do not have access to job events.';
+// a scroller around the pane: a containing block, so the rows' screen reader words cannot stretch the page below it,
+// with each run header pinned while its steps scroll under it
+export const STEPS_SCROLLER_CLASS =
+  'relative h-full overflow-y-auto [&_[data-run-header]]:sticky [&_[data-run-header]]:top-0 [&_[data-run-header]]:z-10 [&_[data-run-header]]:bg-bg-primary';
 
-export function recoveryNotes(events: LifecycleJobEvent[]): string[] {
-  const notes: string[] = [];
-  const retries = new Map<string, { label: string; attempt: number }>();
-  for (const event of events) {
-    if (event.attempt === 0) continue;
-    const previous = retries.get(event.stepName);
-    retries.set(event.stepName, {
-      label: event.operation ?? event.stepName,
-      attempt: Math.max(previous?.attempt ?? 0, event.attempt),
-    });
-  }
-  for (const { label, attempt } of retries.values()) {
-    notes.push(`The bridge retried ${label} ${attempt} ${attempt === 1 ? 'time' : 'times'}.`);
-  }
-  for (const event of events) {
-    if (event.origin === 'hub' && event.status === 'failed') {
-      notes.push(
-        `The hub ${event.eventType.replace(/_/g, ' ')} failed the job: ${event.error ?? 'no detail recorded'}.`,
-      );
-    }
-    if (event.stepName === 'ipxe_chainload' && event.status === 'failed') {
-      notes.push(`iPXE gave up chainloading: ${event.error ?? 'no detail recorded'}.`);
-    }
-  }
-  return notes;
+export const NO_JOB_EVENTS_ACCESS_MESSAGE = 'You do not have access to job events.';
+export const JOB_EVENTS_UNAVAILABLE_MESSAGE = 'Job events could not be loaded.';
+
+export interface JobStepsPaneProps {
+  state: JobTimelineState;
+  /** Follows the no-events sentence; the default names the sagas that record steps. */
+  emptyNote?: string;
+  redact?: boolean;
+  focusShown?: boolean;
+  selectedStepKey?: string | null;
+  onSelectStep?: (stepKey: string) => void;
 }
 
-export function JobStepsPane({ jobId, inFlight }: { jobId: string; inFlight: boolean }) {
-  const api = useDiagnosticsApi();
-  const { canView, isPending: gatePending } = useCanViewJobHistory();
-  const query = useQuery({
-    queryKey: diagnosticsKeys.jobEvents(jobId),
-    queryFn: () => api.jobEvents(jobId),
-    enabled: canView,
-    refetchInterval: inFlight ? OPEN_JOB_POLL_MS : false,
-  });
-  const body = query.data ?? null;
-
-  if (!gatePending && !canView) {
-    return <p className="text-muted-foreground text-sm">{NO_ACCESS_MESSAGE}</p>;
+export function JobStepsPane({ state, emptyNote = RECORDED_SAGAS_NOTE, ...timeline }: JobStepsPaneProps) {
+  switch (state.kind) {
+    case 'loading':
+      return <Skeleton className="h-40 w-full" />;
+    case 'forbidden':
+      return <p className="text-muted-foreground text-sm">{NO_JOB_EVENTS_ACCESS_MESSAGE}</p>;
+    case 'error':
+      return (
+        <Alert variant="destructive">
+          <AlertDescription>{JOB_EVENTS_UNAVAILABLE_MESSAGE}</AlertDescription>
+        </Alert>
+      );
+    case 'ready':
+      if (state.eventCount === 0) {
+        return <p className="text-muted-foreground text-sm">No step events were recorded for this job. {emptyNote}</p>;
+      }
+      return <SagaStepTimeline timeline={state.timeline} truncated={state.truncated} cap={state.cap} {...timeline} />;
+    default: {
+      const _exhaustive: never = state;
+      return _exhaustive;
+    }
   }
-  if (gatePending || query.isPending) {
-    return <Skeleton className="h-40 w-full" />;
-  }
-  if (query.isError) {
-    return (
-      <p className="text-muted-foreground text-sm">
-        {isForbiddenError(query.error) ? NO_ACCESS_MESSAGE : 'Job events could not be loaded.'}
-      </p>
-    );
-  }
-  if (body === null || body.data.length === 0) {
-    return (
-      <p className="text-muted-foreground text-sm">No step events were recorded for this job. {RECORDED_SAGAS_NOTE}</p>
-    );
-  }
-
-  const notes = recoveryNotes(body.data);
-
-  return (
-    <div className="space-y-4">
-      {notes.length > 0 && (
-        <section>
-          <h4 className="mb-1 text-sm font-medium">Recovery</h4>
-          <ul className="text-muted-foreground list-disc pl-5 text-sm">
-            {notes.map((note, index) => (
-              <li key={index}>{note}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <SagaStepTimeline events={body.data} truncated={body.meta.truncated} cap={body.meta.cap} />
-    </div>
-  );
 }

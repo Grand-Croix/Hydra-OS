@@ -1,4 +1,4 @@
-import type { DeviceBootReadiness, DeviceBootTrail } from '@repo/api-client';
+import { type DeviceBootReadiness, type DeviceBootTrail, EMPTY_BOOT_HANDOFF } from '@repo/api-client';
 import { BOOT_CODES } from '@repo/utils';
 import { cleanup, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -40,6 +40,7 @@ const trail = (over: Partial<DeviceBootTrail> = {}): DeviceBootTrail => ({
     chainAtMs: 1789560139000,
     chainDeviceMismatch: false,
     readError: null,
+    handoff: EMPTY_BOOT_HANDOFF,
   },
   bootExpected: { expected: true, since: '2026-09-16T11:00:00.000Z', reason: 'active-job' },
   readAt: '2026-09-16T12:00:00.000Z',
@@ -55,7 +56,7 @@ const readiness = (over: Partial<DeviceBootReadiness> = {}): DeviceBootReadiness
   pxeMacSource: 'address',
   bmcAddress: null,
   findings: [{ code: 'PXE-104', severity: 'error', message: 'excluded', source: 'hub-prefix', prefixId: PREFIX }],
-  evaluated: { hubPrefix: true, bootTrail: true, bootedWithoutDhcp: false },
+  evaluated: { hubPrefix: true, bootTrail: true, bootedWithoutDhcp: false, gateway: false },
   trail: trail().trail,
   ...over,
 });
@@ -155,7 +156,7 @@ describe('BootDiagnostics', () => {
             prefixId: null,
             prefixSelection: 'none',
             findings: [],
-            evaluated: { hubPrefix: false, bootTrail: false, bootedWithoutDhcp: false },
+            evaluated: { hubPrefix: false, bootTrail: false, bootedWithoutDhcp: false, gateway: false },
           }),
       }),
     );

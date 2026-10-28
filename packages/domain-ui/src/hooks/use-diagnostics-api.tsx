@@ -1,6 +1,8 @@
 import { createContext, useContext, type ReactNode } from 'react';
 
 import type {
+  CommissioningBootTrailQuery,
+  CommissioningBootTrailResponse,
   DeviceBootReadiness,
   DeviceBootTrail,
   DeviceHealthChecksListResponse,
@@ -14,6 +16,7 @@ import type {
   PaginatedResponse,
   PaginationQuery,
   RequestDeviceHealthCheckResponse,
+  ZoneBootReadiness,
 } from '@repo/api-client';
 
 export type DiagnosticsGate = 'jobs.view' | 'job-logs.access' | 'health.request' | 'device-tokens.read' | 'prefix.open';
@@ -21,11 +24,15 @@ export type DiagnosticsGate = 'jobs.view' | 'job-logs.access' | 'health.request'
 export interface LifecycleJobsScope {
   deviceId?: string;
   deploymentId?: string;
+  zoneId?: string;
 }
 
 export interface DiagnosticsApi {
   bootTrail(deviceId: string): Promise<DeviceBootTrail>;
   bootReadiness(deviceId: string): Promise<DeviceBootReadiness>;
+  // zone reads exist only on a zone-scoped adapter; the zone components render nothing without them
+  zoneReadiness?(zoneId: string): Promise<ZoneBootReadiness>;
+  zoneBootTrail?(zoneId: string, query: CommissioningBootTrailQuery): Promise<CommissioningBootTrailResponse>;
   healthSummary(deviceId: string): Promise<DeviceHealthSummary>;
   listHealthChecks(deviceId: string, query: PaginationQuery): Promise<DeviceHealthChecksListResponse>;
   requestHealthCheck(deviceId: string): Promise<RequestDeviceHealthCheckResponse>;
@@ -68,13 +75,19 @@ export function okBody<R extends { status: number; body: unknown }>(response: R)
   return response.body;
 }
 
+const LIFECYCLE_JOBS = 'lifecycle-jobs';
+
 export const diagnosticsKeys = {
   bootTrail: (deviceId: string) => ['device-boot-trail', deviceId] as const,
   bootReadiness: (deviceId: string) => ['device-boot-readiness', deviceId] as const,
+  zoneReadiness: (zoneId: string) => ['zone-boot-readiness', zoneId] as const,
+  zoneBootTrail: (zoneId: string, query: unknown) => ['zone-boot-trail', zoneId, query] as const,
   health: (deviceId: string) => ['device-health', deviceId] as const,
   healthChecks: (deviceId: string, query: unknown) => ['device-health-checks', deviceId, query] as const,
   deviceTokens: (deviceId: string) => ['device-tokens', deviceId] as const,
-  jobs: (scope: LifecycleJobsScope, query: unknown) => ['lifecycle-jobs', scope, query] as const,
+  jobs: (scope: LifecycleJobsScope, query: unknown) => [LIFECYCLE_JOBS, scope, query] as const,
+  // the prefix of every jobs page listed for a zone, for invalidating its attempts after an enrich request
+  zoneAttempts: (zoneId: string) => [LIFECYCLE_JOBS, { zoneId }] as const,
   deviceJobs: (deviceId: string) => ['device-jobs', deviceId] as const,
   jobEvents: (jobId: string) => ['job-events', jobId] as const,
   jobLogs: (jobId: string) => ['job-logs', jobId] as const,

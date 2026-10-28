@@ -118,6 +118,10 @@ function makeService() {
     ),
     invalidatePending: vi.fn(),
     planesChangePending: vi.fn((): boolean => true),
+    addSeededNodesConfig: vi.fn(
+      (_seed: 'commissioning' | 'none', _count: number): Promise<{ added: string[]; existing: number }> =>
+        Promise.resolve({ added: [], existing: 2 }),
+    ),
     isIpxeBakedFor: vi.fn((_chainBase: string): boolean => false),
   };
   const fleetReset = {
@@ -2022,5 +2026,45 @@ describe('StackService applyBmRebake short-circuit', () => {
     const log = runner.emit.mock.calls.map((c) => String(c[1])).join('');
     expect(log).not.toContain('needs Docker Hub');
     expect(log).toContain('iPXE rebake failed (exit 2)');
+  });
+});
+
+describe('StackService fleet-add ops — one handler over the seed mode', () => {
+  it('exposes the discoverable op beside the commissioning one as non-destructive fleet ops', () => {
+    const { svc } = makeService();
+    for (const id of ['fleet-add-commissioning', 'fleet-add-discoverable']) {
+      const op = svc.ops().find((o) => o.id === id);
+      expect(op?.section).toBe('fleet');
+      expect(op?.destructive).toBe(false);
+    }
+    expect(svc.ops().find((o) => o.id === 'fleet-add-discoverable')?.label).toBe('Add discoverable nodes (+2)');
+  });
+
+  it('blocks while a fleet plane change is pending and names the kind it was adding', async () => {
+    const { svc, runner, fleet } = makeService();
+    fleet.planesChangePending.mockReturnValue(true);
+
+    svc.start('fleet-add-discoverable');
+    await vi.waitFor(() => expect(runner.finalize).toHaveBeenCalled());
+
+    expect(runner.finalize.mock.calls[0][1]).toBe(1);
+    expect(fleet.addSeededNodesConfig).not.toHaveBeenCalled();
+    expect(runner.emit.mock.calls.map((c) => c[1]).join('')).toMatch(/\[discoverable\] blocked/);
+  });
+
+  it('appends discoverable nodes with seed none and commissioning nodes with seed commissioning', async () => {
+    for (const [id, seed] of [
+      ['fleet-add-discoverable', 'none'],
+      ['fleet-add-commissioning', 'commissioning'],
+    ]) {
+      const { svc, fleet, runner } = makeService();
+      fleet.planesChangePending.mockReturnValue(false);
+
+      svc.start(id);
+      await vi.waitFor(() => expect(fleet.addSeededNodesConfig).toHaveBeenCalledWith(seed, 2));
+      await vi.waitFor(() => expect(runner.finalize).toHaveBeenCalled());
+
+      expect(runner.emit.mock.calls.map((c) => c[1]).join('')).toMatch(/already has 2 \w+ node\(s\)/);
+    }
   });
 });

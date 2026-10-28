@@ -14,6 +14,11 @@ import { LIFECYCLE_WATCHDOG_QUEUE, LifecycleJobRecord, PHONE_HOME_OPERATION } fr
 import type { JobCompletedData, JobResultData } from 'src/brokkr-bridge/types/queue.types';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import {
+  currentTransitionCause,
+  type TransitionCause,
+  withTransitionCause,
+} from 'src/devices/device-status-effects/transition-cause';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { ReservationRecord } from 'src/reservations/reservation.record';
@@ -127,6 +132,27 @@ describe('LifecycleInboundService', () => {
     expect(appendEvent).toHaveBeenCalledWith(expect.objectContaining({ operation: null }));
   });
 
+  it('records the step deadline as a date and the warning as sent', async () => {
+    const job = jobAt(LifecycleJobPhase.DISPATCHED, JobType.Enrichment);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+    const warning = { code: 'PXE-117', message: 'The kernel fell back to DHCP' };
+
+    await service.applyStepResult(stepResult({ deadline_at_ms: 1_790_000_180_000, warning }));
+
+    expect(appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ deadlineAt: new Date(1_790_000_180_000), warning }),
+    );
+  });
+
+  it('records a null deadline and warning for a bridge that sends neither', async () => {
+    const job = jobAt(LifecycleJobPhase.DISPATCHED);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+
+    await service.applyStepResult(stepResult());
+
+    expect(appendEvent).toHaveBeenCalledWith(expect.objectContaining({ deadlineAt: null, warning: null }));
+  });
+
   it('reads the bridge stamp as the seconds it sends, not as milliseconds', async () => {
     const job = jobAt(LifecycleJobPhase.DISPATCHED);
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
@@ -203,6 +229,57 @@ describe('LifecycleInboundService', () => {
     );
   });
 
+  it('stamps the failing job as the cause of the server status writes it makes', async () => {
+    const job = jobAt(LifecycleJobPhase.DISPATCHED);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+    const causes: (TransitionCause | null)[] = [];
+    prisma.server.updateMany.mockImplementation(async () => {
+      causes.push(currentTransitionCause());
+      return { count: 1 };
+    });
+    prisma.device.update.mockImplementation(async () => {
+      causes.push(currentTransitionCause());
+      return {};
+    });
+
+    await service.applyStepResult(
+      stepResult({ event_type: 'job_failed', status: 'failed', error: { message: 'boom' } }),
+    );
+
+    expect(causes).toEqual([{ jobId: 'job-1' }, { jobId: 'job-1' }]);
+    expect(currentTransitionCause()).toBeNull();
+  });
+
+  it.each([
+    ['a failed reboot (power-only write)', JobType.Reboot, 'job_failed'],
+    ['a completed deprovision (INVENTORY write)', JobType.Deprovision, 'completed'],
+    ['a completed power_off (power-only write)', JobType.PowerOff, 'completed'],
+  ])('stamps no cause on the server writes for %s', async (_label, jobType, outcome) => {
+    const job = jobAt(outcome === 'completed' ? LifecycleJobPhase.RUNNING : LifecycleJobPhase.DISPATCHED, jobType);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+    const causes: (TransitionCause | null)[] = [];
+    const record = async () => {
+      causes.push(currentTransitionCause());
+      return { count: 1 };
+    };
+    prisma.server.updateMany.mockImplementation(record);
+    prisma.device.update.mockImplementation(record);
+
+    await withTransitionCause({ jobId: 'outer-scope' }, async () => {
+      if (outcome === 'completed') {
+        const saga = jobType === JobType.Deprovision ? 'deprovision' : 'power_off';
+        await service.applyJobCompleted(jobCompleted({ saga_name: saga }));
+      } else {
+        await service.applyStepResult(
+          stepResult({ action_type: 'reboot', event_type: 'job_failed', status: 'failed', error: { message: 'x' } }),
+        );
+      }
+    });
+
+    expect(causes.length).toBeGreaterThan(0);
+    expect(causes.every((cause) => cause === null)).toBe(true);
+  });
+
   it('provision job.completed advances RUNNING → AWAITING_PHONE_HOME (no device write, no completion emit)', async () => {
     const job = jobAt(LifecycleJobPhase.RUNNING);
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
@@ -213,6 +290,33 @@ describe('LifecycleInboundService', () => {
     expect(job.data.phoneHomeDeadline).toBeInstanceOf(Date);
     expect(prisma.device.update).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(watchdogQueue.add).toHaveBeenCalledWith(
+      'phone-home-watchdog',
+      { jobId: 'job-1' },
+      expect.objectContaining({ jobId: 'job-1' }),
+    );
+    expect(appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobId: 'job-1',
+        sagaName: 'phone_home',
+        stepName: 'phone_home',
+        operation: PHONE_HOME_OPERATION,
+        eventType: 'phone_home',
+        status: 'running',
+        deadlineAt: job.data.phoneHomeDeadline,
+      }),
+    );
+  });
+
+  it('schedules the phone-home watchdog even when the running row fails to append', async () => {
+    const job = jobAt(LifecycleJobPhase.RUNNING);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+    appendEvent.mockImplementation(async (event: { eventType?: string; status?: string }) => {
+      if (event.eventType === 'phone_home' && event.status === 'running') throw new Error('append failed');
+    });
+
+    await service.applyJobCompleted(jobCompleted()).catch(() => undefined);
+
     expect(watchdogQueue.add).toHaveBeenCalledWith(
       'phone-home-watchdog',
       { jobId: 'job-1' },
@@ -267,6 +371,9 @@ describe('LifecycleInboundService', () => {
     expect(eventBus.emit).toHaveBeenCalledWith('provision.completed', expect.objectContaining({ jobId: 'job-1' }));
     expect(appendEvent).toHaveBeenCalledWith(
       expect.objectContaining({ jobId: 'job-1', eventType: 'phone_home', status: 'complete' }),
+    );
+    expect(appendEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: 'phone_home', status: 'running' }),
     );
   });
 

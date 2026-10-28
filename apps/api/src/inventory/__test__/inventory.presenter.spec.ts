@@ -23,7 +23,7 @@ const mockDevice: DeviceAggregate = {
     serversInReservationInvite: [],
   },
   powerStatus: 'Running',
-  role: DeviceRole.Baremetal,
+  role: DeviceRole.Server,
   cpuModel: 'Intel Xeon',
   cpuThreadCount: 64,
   cpuCoreCount: 32,

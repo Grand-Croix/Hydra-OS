@@ -1,21 +1,26 @@
 import { NotFoundException } from '@nestjs/common';
-import { createActiveRecord } from '@repo/active-record';
+import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import type { PdusQuery, UpdatePduRequest } from '@repo/api-client';
-import { DeviceRole, DeviceStatus, PduPowerStatus, Prisma } from '@repo/database';
+import { DeviceRole, DeviceStatus, PduPowerStatus, Prisma, TagObjectType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
-import { DeviceSpecColumnsSchema } from '@repo/device-domain';
-import { sanitizeNickname } from 'src/common/sanitize-nickname.util';
+import {
+  deviceCoreInclude,
+  DeviceCoreRowSchema,
+  deviceListPaginationConfig,
+  deviceListWhere,
+  DeviceSpecColumnsSchema,
+} from '@repo/device-domain';
+import { taggedWhereClause } from '@repo/tags';
+import { buildDeviceCorePatch } from 'src/common/device-core-patch.util';
 import { z } from 'zod';
-import { pduPaginationConfig } from './pdu.pagination';
 
 const pduAggregateInclude = {
   pdu: true,
-  supplier: { select: { id: true, name: true } },
-  zone: { select: { name: true, region: { select: { name: true } } } },
+  ...deviceCoreInclude,
 } satisfies Prisma.DeviceInclude;
 
-export const PduPersistenceSchema = DeviceSpecColumnsSchema.extend({
+export const PduPersistenceSchema = DeviceSpecColumnsSchema.merge(DeviceCoreRowSchema).extend({
   pdu: z.object({
     id: z.string(),
     outletCount: z.number().int().nullable(),
@@ -23,7 +28,6 @@ export const PduPersistenceSchema = DeviceSpecColumnsSchema.extend({
     voltageType: z.string().nullable(),
     powerStatus: z.nativeEnum(PduPowerStatus).nullable(),
   }),
-  supplier: z.object({ id: z.string(), name: z.string() }).nullable(),
 });
 
 type _RawPduAggregate = Prisma.DeviceGetPayload<{ include: typeof pduAggregateInclude }>;
@@ -60,15 +64,16 @@ export class PduRecord extends createActiveRecord(PduPersistenceSchema, 'device'
 
   static async listPaginated(query: PdusQuery): Promise<PaginatedResult<PduAggregate>> {
     this.requireAction('read');
-    const where: Prisma.DeviceWhereInput = {};
-    if (query.zoneId) where.zoneId = query.zoneId;
-    if (query.decommissioned) where.deletedAt = { not: null };
-    else where.status = DeviceStatus.ACTIVE;
+    const where: Prisma.DeviceWhereInput = {
+      ...deviceListWhere(query),
+      ...(await taggedWhereClause(ActiveRecordRegistry.client, TagObjectType.DEVICE, query.tagId)),
+      ...(query.decommissioned ? { deletedAt: { not: null } } : {}),
+    };
 
     return paginateQuery<PduAggregate>(
       this._paginationDelegate<PduAggregate>({ includeDeleted: query.decommissioned ?? false }),
       query,
-      pduPaginationConfig,
+      deviceListPaginationConfig,
       { where },
     );
   }
@@ -89,10 +94,7 @@ export class PduRecord extends createActiveRecord(PduPersistenceSchema, 'device'
   }
 
   private applyPatch(input: UpdatePduRequest): void {
-    const devicePatch: { nickname?: string | null } = {};
-    if (input.nickname !== undefined) {
-      devicePatch.nickname = input.nickname === null ? null : sanitizeNickname(input.nickname).trim() || null;
-    }
+    const devicePatch = buildDeviceCorePatch(input);
 
     const pduPatch: {
       outletCount?: number | null;

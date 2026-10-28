@@ -1,0 +1,108 @@
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { CHANGELOG } from '@repo/domain-ui/hooks/catalog-tabs';
+import { withTabCounts, type ServerTab } from '@repo/domain-ui/hooks/server-tabs';
+import { Badge } from '@repo/ui/components/badge';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { MetadataCard } from '@repo/ui/components/metadata-card';
+import { PageHeader } from '@repo/ui/components/page-header';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
+import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { Pencil, Trash2 } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { FactCard } from '~/components/fact-card';
+import { SummaryChip } from '~/components/summary-chips';
+import { IpamDetailLayoutSkeleton } from '~/routes/_app/ipam/-detail-layout-skeleton';
+import { useVlanGroup } from './use-vlan-group';
+import { vidRange } from './vlan-group-format';
+
+const VlanGroupIcon = entityIcon('vlanGroup');
+
+export const VLAN_GROUP_TABS: readonly ServerTab[] = [
+  { name: 'Overview', segment: '' },
+  { name: 'VLANs', segment: 'vlans' },
+  CHANGELOG,
+  { name: 'Metadata', segment: 'metadata' },
+];
+
+export function VlanGroupDetailLayout({ vlanGroupId, children }: { vlanGroupId: string; children: ReactNode }) {
+  const { item: group, isPending } = useVlanGroup(vlanGroupId);
+  useDocumentTitle(group?.name ?? 'VLAN group');
+
+  if (isPending) return <IpamDetailLayoutSkeleton />;
+
+  if (!group) {
+    return <p className="text-text-muted py-8 text-center">VLAN group not found.</p>;
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={<TypewriterText text={group.name} />}
+        description={group.description ?? undefined}
+        meta={
+          <>
+            <ClickToCopyString value={group.id} />
+            {group.zone ? (
+              <EntityChip kind="zone" id={group.zone.id} label={group.zone.name} />
+            ) : (
+              <Badge variant="secondary">Global</Badge>
+            )}
+            <span>VID range: {vidRange(group)}</span>
+          </>
+        }
+        actions={
+          group.zoneId && (
+            <>
+              <ButtonLink variant="outline" size="sm" to="/ipam/vlan-groups/$vlanGroupId/edit" params={{ vlanGroupId }}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </ButtonLink>
+              <ButtonLink
+                variant="destructive"
+                size="sm"
+                to="/ipam/vlan-groups/$vlanGroupId/delete"
+                params={{ vlanGroupId }}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </ButtonLink>
+            </>
+          )
+        }
+      >
+        <DetailTabs
+          basePath={`/ipam/vlan-groups/${vlanGroupId}`}
+          tabs={withTabCounts(VLAN_GROUP_TABS, { vlans: group.vlanCount })}
+        />
+      </PageHeader>
+      {children}
+    </div>
+  );
+}
+
+export function VlanGroupOverview({ vlanGroupId }: { vlanGroupId: string }) {
+  const { item: group } = useVlanGroup(vlanGroupId);
+  if (!group) return null;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FactCard icon={VlanGroupIcon} title="VLAN group">
+          <SummaryRow label="Name">{group.name}</SummaryRow>
+          <SummaryRow label="Zone">
+            <SummaryChip kind="zone" summary={group.zone} empty="Global" />
+          </SummaryRow>
+          <SummaryRow label="VID range">
+            <span className="font-mono">{vidRange(group)}</span>
+          </SummaryRow>
+          <SummaryRow label="VLANs">{group.vlanCount}</SummaryRow>
+          <SummaryRow label="Description">{group.description}</SummaryRow>
+        </FactCard>
+      </div>
+      <MetadataCard id={group.id} createdAt={group.createdAt} updatedAt={group.updatedAt} />
+    </div>
+  );
+}

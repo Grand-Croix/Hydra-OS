@@ -157,11 +157,11 @@ function DerivedServingCard({ prefixId }: { prefixId: string }) {
 function IpRangesCard({ prefixId }: { prefixId: string }) {
   const { data, isPending } = tsr.listIpRanges.useQuery({
     queryKey: ['ip-ranges', { prefixId }],
-    queryData: { query: { prefixId } },
+    queryData: { query: { prefixId, pageSize: 100 } },
   });
 
   const loadFailed = !isPending && (!data || data.status !== 200);
-  const ranges: IpRange[] = data?.status === 200 ? data.body : [];
+  const ranges: IpRange[] = data?.status === 200 ? data.body.data : [];
 
   return (
     <Card>

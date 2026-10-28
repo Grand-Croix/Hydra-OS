@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { DiscoveryFlavor } from '@repo/utils';
 import { createRunExclusive } from '../common/async/run-exclusive.js';
 import { getErrorMessage } from '../common/error-utils';
 import { loadRedisConfig, ttlOrNone } from '../common/redis/redis-client/redis.config.js';
 import { bridgeInstanceVersion } from '../common/redis/redis-keys.js';
 import { setDiscoverySyncRecord, type DiscoverySyncOutcome } from '../composition/discovery-sync-holder.js';
-import type { DiscoveryFlavor } from '../download/discovery.config.js';
 import { getLeaderConfig } from '../leader-election/leader-election.config.js';
 import { createBrokkrLiveHttpsSyncService } from './brokkr-live-https-sync.service.js';
 import { getStorageConfig, getSyncConfig } from './sync.config.js';
@@ -31,11 +31,12 @@ export interface SyncVersionCache {
 }
 
 export interface DiscoveryImageSyncer {
-  syncDiscoveryImages(flavor: DiscoveryFlavor): Promise<number>;
+  syncDiscoveryImages(flavor: DiscoveryFlavor, options?: { verifyOnDisk?: boolean }): Promise<number>;
 }
 
 export interface SyncDiscoveryImagesOptions {
   force?: boolean;
+  verifyOnDisk?: boolean;
   syncService?: DiscoveryImageSyncer;
 }
 
@@ -221,7 +222,9 @@ async function syncEachFlavor(
     });
 
     syncService ??= createBrokkrLiveHttpsSyncService(jobId);
-    const syncedCount = await syncService.syncDiscoveryImages(flavor);
+    const syncedCount = options.verifyOnDisk
+      ? await syncService.syncDiscoveryImages(flavor, { verifyOnDisk: true })
+      : await syncService.syncDiscoveryImages(flavor);
     ran.push(flavor);
 
     if (syncedCount > 0) {

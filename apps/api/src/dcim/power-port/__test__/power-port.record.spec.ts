@@ -2,7 +2,13 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { PowerPortType } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listPortRecords, POWER_PORT_TABLE } from '../../connected-endpoint/port-page.query';
 import { PowerPortRecord } from '../power-port.record';
+
+vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../connected-endpoint/port-page.query')>()),
+  listPortRecords: vi.fn(),
+}));
 
 describe('PowerPortRecord', () => {
   const mockDelegate = {
@@ -16,6 +22,7 @@ describe('PowerPortRecord', () => {
   const mockDevice = { findUnique: vi.fn() };
 
   const supplierOrgId = 'supplier-org-1';
+  const deviceInclude = { device: { select: { id: true, name: true, role: true } } };
   const deviceId = 'device-1';
 
   const fullPort = {
@@ -41,43 +48,40 @@ describe('PowerPortRecord', () => {
   afterEach(() => vi.resetAllMocks());
 
   describe('listPaginated', () => {
-    beforeEach(() => {
-      (mockDelegate as { count?: ReturnType<typeof vi.fn> }).count = vi.fn().mockResolvedValue(0);
-    });
+    const list = vi.mocked(listPortRecords);
+    const page = { data: [], meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 } };
 
-    it('applies default sort + page size + scoped where to both findMany and count', async () => {
-      mockDelegate.findMany.mockResolvedValue([fullPort]);
-      const countSpy = mockDelegate as unknown as { count: ReturnType<typeof vi.fn> };
-      countSpy.count.mockResolvedValue(1);
-
-      const result = await PowerPortRecord.listPaginated({});
-
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { device: { supplierId: supplierOrgId } },
-          orderBy: [{ name: 'asc' }],
-          skip: 0,
-          take: 50,
-        }),
-      );
-      expect(countSpy.count).toHaveBeenCalledWith({ where: { device: { supplierId: supplierOrgId } } });
-      expect(result.data).toHaveLength(1);
-      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
-    });
-
-    it('merges discrete filters into the scoped where', async () => {
+    it('pages its own table through the shared port list and hydrates the ids with the parent device', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
+      list.mockImplementation(async (_table, _query, _config, hydrate) => {
+        await hydrate(['pp-1']);
+        return page;
+      });
+      const query = { zoneId: 'zone-1', cabled: true };
 
-      await PowerPortRecord.listPaginated({ deviceId, type: PowerPortType.IEC_C14 });
+      await expect(PowerPortRecord.listPaginated(query)).resolves.toBe(page);
 
-      expect(mockDelegate.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            device: { supplierId: supplierOrgId },
-            AND: [{ deviceId }, { type: PowerPortType.IEC_C14 }],
-          },
-        }),
+      expect(list).toHaveBeenCalledWith(
+        POWER_PORT_TABLE,
+        query,
+        expect.objectContaining({ searchableFields: ['name', 'description', 'device.name'] }),
+        expect.any(Function),
+        [],
       );
+      expect(mockDelegate.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['pp-1'] }, device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
+      });
+    });
+
+    it('adds the feed side condition only when the query names a side', async () => {
+      list.mockResolvedValue(page);
+
+      await PowerPortRecord.listPaginated({ feedSide: 'B' });
+
+      const conditions = list.mock.calls[0][4];
+      expect(conditions).toHaveLength(1);
+      expect(conditions?.[0].values).toContain('B');
     });
   });
 
@@ -88,6 +92,7 @@ describe('PowerPortRecord', () => {
       expect(found.data.id).toBe('pp-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'pp-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
     });
 
@@ -105,6 +110,7 @@ describe('PowerPortRecord', () => {
       await expect(PowerPortRecord.findByIdOrThrow('pp-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'pp-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
     });
   });
@@ -126,7 +132,7 @@ describe('PowerPortRecord', () => {
         where: { id: deviceId, supplierId: supplierOrgId },
         select: { id: true },
       });
-      expect(mockDelegate.create).toHaveBeenCalled();
+      expect(mockDelegate.create).toHaveBeenCalledWith(expect.objectContaining({ include: deviceInclude }));
     });
 
     it('rejects create when device is not owned by the caller', async () => {
@@ -163,10 +169,12 @@ describe('PowerPortRecord', () => {
 
       expect(mockDelegate.findFirst).toHaveBeenNthCalledWith(1, {
         where: { id: 'pp-1', device: { supplierId: supplierOrgId } },
+        include: deviceInclude,
       });
       expect(mockDelegate.update).toHaveBeenCalledWith({
         where: { id: 'pp-1', device: { supplierId: supplierOrgId } },
         data: { name: 'PSU2' },
+        include: deviceInclude,
       });
       expect(result.data.name).toBe('PSU2');
     });

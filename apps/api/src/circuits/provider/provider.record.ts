@@ -1,6 +1,10 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { createActiveRecord } from '@repo/active-record';
+import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
+import { paginateQuery } from '@repo/database/pagination';
 import { z } from 'zod';
+import { CircuitRecord } from '../circuit/circuit.record';
+import { providerPaginationConfig } from './provider.pagination';
 
 const ProviderPersistenceSchema = z.object({
   id: z.string(),
@@ -8,9 +12,14 @@ const ProviderPersistenceSchema = z.object({
   slug: z.string(),
   description: z.string().nullable(),
   comments: z.string().nullable(),
+  _count: z.object({ circuits: z.number(), networks: z.number() }).optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
+
+function providerInclude() {
+  return { _count: { select: { circuits: { where: CircuitRecord.scopedWhere() }, networks: true } } };
+}
 
 export interface CreateProviderInput {
   name: string;
@@ -27,22 +36,21 @@ export interface UpdateProviderInput {
 }
 
 export class ProviderRecord extends createActiveRecord(ProviderPersistenceSchema, 'provider') {
-  static async list(search?: string): Promise<ProviderRecord[]> {
-    return this.findMany({
-      where: search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { slug: { contains: search, mode: 'insensitive' } },
-            ],
-          }
-        : undefined,
-      orderBy: { name: 'asc' },
-    });
+  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<ProviderRecord>> {
+    const result = await paginateQuery<z.infer<typeof ProviderPersistenceSchema>>(
+      this._delegate(),
+      query,
+      providerPaginationConfig,
+      { include: providerInclude() },
+    );
+    return {
+      ...result,
+      data: result.data.map((row) => this.fromRow(row)),
+    };
   }
 
   static async findByIdOrThrow(id: string): Promise<ProviderRecord> {
-    const record = await this.findById(id);
+    const record = await this.findOne({ where: { id }, include: providerInclude() });
     if (!record) {
       throw new NotFoundException('Provider not found');
     }
@@ -76,7 +84,7 @@ export class ProviderRecord extends createActiveRecord(ProviderPersistenceSchema
       await this.ensureSlugUnique(input.slug, id);
     }
 
-    const updated = await delegate.update({ where: { id }, data: input });
+    const updated = await delegate.update({ where: { id }, data: input, include: providerInclude() });
     return new this(updated, 'persisted');
   }
 

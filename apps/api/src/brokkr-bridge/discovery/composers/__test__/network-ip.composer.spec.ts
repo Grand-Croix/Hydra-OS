@@ -77,20 +77,20 @@ describe('NetworkIpComposer', () => {
     expect(mutation.upserts?.interfaces?.map((i) => i.name).sort()).toEqual(['eno1', 'eno2']);
   });
 
-  it('files address rows under the udev name when the NIC was renamed to ethN', async () => {
+  it('files address rows under the kernel name, never an altname', async () => {
     const ctx = makeCtx({
       public_ip: { ipv4: '198.51.100.42' },
       ip_a: [
         {
-          ifname: 'eth0',
+          ifname: 'ens2',
           altnames: ['enp2s0'],
           addr_info: [{ family: 'inet', local: '10.0.0.5', scope: 'global', prefixlen: 24 }],
         },
       ],
-      route: route('eth0'),
+      route: route('ens2'),
     });
     const mutation = await composer.compose(ctx);
-    expect(mutation.upserts?.interfaces).toEqual([{ name: 'enp2s0', ipAddresses: ['10.0.0.5/24'] }]);
+    expect(mutation.upserts?.interfaces).toEqual([{ name: 'ens2', ipAddresses: ['10.0.0.5/24'] }]);
     expect(mutation.upserts?.natMappings).toEqual([{ outsideAddress: '198.51.100.42', insideAddress: '10.0.0.5' }]);
   });
 

@@ -1,7 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { getErrorMessage } from '../../common/error-utils';
 
-import { dispatchMetaKey, partialKey, progressKey, resultChannel, resultKey } from './result-publisher.keys';
+import {
+  dispatchMetaKey,
+  partialKey,
+  progressKey,
+  resultChannel,
+  resultKey,
+  workKeyPatternsForPlan,
+} from './result-publisher.keys';
 
 const RESULT_TTL_S = 24 * 60 * 60;
 const PROGRESS_TTL_S = 60 * 60;
@@ -45,6 +52,7 @@ export interface ResultPublisherRedis {
   set(key: string, value: string | Buffer, exSeconds: number): Promise<unknown>;
   get(key: string): Promise<string | Buffer | null>;
   del(key: string): Promise<unknown>;
+  scan(pattern: string): Promise<string[]>;
   hgetall(key: string): Promise<ProgressSnapshot>;
   pipeline(): RedisPipeline;
   subscribePubSub(): ResultPubSub;
@@ -112,6 +120,17 @@ export class ResultPublisherService {
 
   async deleteTerminalResult(workId: string): Promise<void> {
     await this.redis.del(this.resultKey(workId));
+  }
+
+  async purgeWorkForPlan(planId: string): Promise<number> {
+    let purged = 0;
+    for (const pattern of workKeyPatternsForPlan(this.zonePrefix, planId)) {
+      for (const key of await this.redis.scan(pattern)) {
+        await this.redis.del(key);
+        purged += 1;
+      }
+    }
+    return purged;
   }
 
   async publishResult(workId: string, responseBytes: Buffer): Promise<void> {

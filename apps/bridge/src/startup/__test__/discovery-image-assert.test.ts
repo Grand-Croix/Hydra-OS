@@ -2,8 +2,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { REQUIRED_DISCOVERY_FILES } from '@repo/utils';
 import {
-  REQUIRED_DISCOVERY_FILES,
   assertDiscoveryImages,
   evaluateDiscoveryImages,
   type DiscoveryImageInput,

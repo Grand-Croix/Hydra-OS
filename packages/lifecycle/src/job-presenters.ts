@@ -1,6 +1,11 @@
-import type { LifecycleJobEvent as LifecycleJobEventDto, LifecycleJobSummary } from '@repo/api-client';
+import {
+  LifecycleJobEventWarningSchema,
+  parseSagaPlanManifest,
+  type LifecycleJobEvent as LifecycleJobEventDto,
+  type LifecycleJobSummary,
+} from '@repo/api-client';
 import type { LifecycleJob, LifecycleJobEvent } from '@repo/database';
-import { redactPayload } from '@repo/utils';
+import { isSagaPlanManifestRow, redactPayload } from '@repo/utils';
 import { HUB_STAMPED_EVENT_TYPES } from './lifecycle-hub-events';
 import { LifecycleJobRecord } from './lifecycle-job.record';
 import { TERMINAL_PHASES } from './lifecycle-state.machine';
@@ -31,10 +36,18 @@ export function toLifecycleJobEvent(row: LifecycleJobEvent): LifecycleJobEventDt
     result: redactPayload(row.result),
     error: row.error,
     attempt: row.attempt,
+    deadlineAtMs: row.deadlineAt?.getTime() ?? null,
+    warning: presentWarning(row.warning),
     occurredAt: row.occurredAt.toISOString(),
     recordedAt: row.recordedAt.toISOString(),
     origin: HUB_STAMPED_EVENT_TYPES.has(row.eventType) ? 'hub' : 'bridge',
   };
+}
+
+// the column is only written through the typed appendEvent, so a row the schema rejects is corrupt; present it as no warning rather than fail the whole page
+function presentWarning(value: LifecycleJobEvent['warning']): LifecycleJobEventDto['warning'] {
+  const parsed = LifecycleJobEventWarningSchema.nullable().safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 export async function readJobEvents(
@@ -62,7 +75,7 @@ export function toCustomerJobSummary(summary: LifecycleJobSummary): LifecycleJob
   };
 }
 
-/** The renter's view of a step: results and bridge errors carry hardware and network detail. */
+/** The renter's view of a step: results, bridge errors and bridge warnings carry hardware and network detail. */
 export function toCustomerJobEvent(event: LifecycleJobEventDto): LifecycleJobEventDto {
   return {
     id: event.id,
@@ -71,9 +84,11 @@ export function toCustomerJobEvent(event: LifecycleJobEventDto): LifecycleJobEve
     operation: event.operation,
     eventType: event.eventType,
     status: event.status,
-    result: null,
+    result: isSagaPlanManifestRow(event.stepName, event.status) ? parseSagaPlanManifest(event.result) : null,
     error: null,
     attempt: event.attempt,
+    deadlineAtMs: event.deadlineAtMs,
+    warning: null,
     occurredAt: event.occurredAt,
     recordedAt: event.recordedAt,
     origin: event.origin,

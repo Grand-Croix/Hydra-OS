@@ -2,18 +2,27 @@ import { stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { Controller, Get, Param, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, Inject, Optional, Param, Query, Req, Res } from '@nestjs/common';
+import type { DiscoveryFlavor } from '@repo/utils';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
+import { DISCOVERY_IMAGE_FILES, DISCOVERY_ISO_FILE } from '@repo/utils';
+import { getErrorMessage } from '../common/error-utils.js';
 import { JobIdService } from '../common/job-id.service.js';
 import { inventoryDiscoveryImages, type FileStat } from '../startup/discovery-image-assert.js';
+import {
+  DISCOVERY_FETCH_RECORDER,
+  DISCOVERY_ISO_RECORDER,
+  type DiscoveryFetchRecorder,
+  type DiscoveryIsoRecorder,
+} from './boot-fetch.recorders.js';
 import { DiscoveryFileError, DiscoveryFileService } from './discovery-file.service.js';
 import { discoveryInventoryResponseSchema } from './discovery-inventory.schema.js';
-import { ARCH_SEGMENT_RE, getDiscoveryFileConfig, type DiscoveryFlavor } from './discovery.config.js';
-import { logDebug, logError, logInfo } from './download-logger.js';
+import { ARCH_SEGMENT_RE, getDiscoveryFileConfig } from './discovery.config.js';
+import { logDebug, logError, logInfo, logWarning } from './download-logger.js';
 import { discoveryDownloadParamsSchema } from './download.schema.js';
 import { errorResponse } from './error-response.js';
-import { extractJobIdFromRequest } from './extract-job-id.js';
+import { extractJobIdFromRequest, extractMacFromRequest } from './extract-job-id.js';
 
 const APP_CLASS_NAME = 'routes-discovery';
 const OCTET_STREAM = 'application/octet-stream';
@@ -81,6 +90,12 @@ export class DiscoveryController {
   constructor(
     private readonly jobIdService: JobIdService,
     private readonly discoveryService: DiscoveryFileService,
+    @Optional()
+    @Inject(DISCOVERY_FETCH_RECORDER)
+    private readonly recordFetch?: DiscoveryFetchRecorder,
+    @Optional()
+    @Inject(DISCOVERY_ISO_RECORDER)
+    private readonly recordIso?: DiscoveryIsoRecorder,
   ) {}
 
   // TS-only (no Python parity equivalent). Returns RELATIVE flavor/arch/name only — never the absolute discoveryDir path (unauthenticated surface; see bridge-status.service.ts no-leak convention).
@@ -169,6 +184,15 @@ export class DiscoveryController {
     reply: FastifyReply,
   ): Promise<void> {
     try {
+      const startedAt = Date.now();
+      const safeFilename = basename(filename);
+      const relativePath = `${flavor}/${arch}/${safeFilename}`;
+      const rangeHeader = firstHeaderValue(req.headers['range']);
+      logInfo(
+        `Discovery image request: ${relativePath} range=${rangeHeader ?? 'none'} job_id=${jobId || 'none'} mac=${extractMacFromRequest(req) ?? 'none'}`,
+        { jobId, appClassName: APP_CLASS_NAME },
+      );
+
       // flavor and arch lists must come from the same env source as the sync side, else a freshly-synced tree would 400
       const fileConfig = getDiscoveryFileConfig();
       const supportedFlavors = fileConfig.flavors;
@@ -182,7 +206,6 @@ export class DiscoveryController {
         return;
       }
 
-      const safeFilename = basename(filename);
       const filePath = join(this.discoveryService.discoveryDir, flavor, arch, safeFilename);
 
       const exists = await stat(filePath).then(
@@ -200,7 +223,8 @@ export class DiscoveryController {
         return;
       }
 
-      const rangeHeader = firstHeaderValue(req.headers['range']);
+      await this.recordBootFetch(jobId, req, safeFilename);
+
       let range: ByteRange | null = null;
       if (rangeHeader !== null) {
         range = parseRangeHeader(rangeHeader, fileSize);
@@ -209,7 +233,7 @@ export class DiscoveryController {
         }
       }
 
-      logInfo(`Serving discovery file: ${flavor}/${arch}/${safeFilename} (${fileSize} bytes)`, {
+      logInfo(`Serving discovery file: ${relativePath} (${fileSize} bytes)`, {
         jobId,
         appClassName: APP_CLASS_NAME,
       });
@@ -225,6 +249,7 @@ export class DiscoveryController {
             )
           : Readable.from(this.discoveryService.streamFile(filePath, { fileSize }));
 
+      const stream = this.watchStream(reply, relativePath, jobId, startedAt);
       const timeoutSeconds = fileConfig.discoveryDownloadTimeout;
       if (timeoutSeconds > 0) {
         const budgetMs = timeoutSeconds * 1000;
@@ -240,6 +265,7 @@ export class DiscoveryController {
                 lastProgressAt = Date.now();
               } else if (Date.now() - lastProgressAt >= budgetMs) {
                 clearInterval(interval);
+                stream.abortedBy(`idle timeout: no send progress for ${timeoutSeconds}s`);
                 source.destroy(new Error(`Idle timeout: no send progress for ${timeoutSeconds}s`));
               }
             },
@@ -248,10 +274,10 @@ export class DiscoveryController {
           interval.unref?.();
           cancel = (): void => clearInterval(interval);
         } else {
-          const timer = setTimeout(
-            () => source.destroy(new Error(`Absolute timeout: download exceeded ${timeoutSeconds}s`)),
-            budgetMs,
-          );
+          const timer = setTimeout(() => {
+            stream.abortedBy(`absolute timeout: download exceeded ${timeoutSeconds}s`);
+            source.destroy(new Error(`Absolute timeout: download exceeded ${timeoutSeconds}s`));
+          }, budgetMs);
           timer.unref?.();
           cancel = (): void => clearTimeout(timer);
         }
@@ -288,6 +314,53 @@ export class DiscoveryController {
       const message = e instanceof Error ? e.message : String(e);
       logError(`Error in download request: ${message}`, { jobId, appClassName: APP_CLASS_NAME });
       await reply.status(500).send(errorResponse(message));
+    }
+  }
+
+  // the access log fires on response finish, so a transfer the client drops mid-stream leaves no line without this
+  // the close handler names the bridge when its own timeout ended the stream, so a stall is not blamed on the client
+  private watchStream(
+    reply: FastifyReply,
+    relativePath: string,
+    jobId: string,
+    startedAt: number,
+  ): { abortedBy: (reason: string) => void } {
+    let bridgeAbort: string | null = null;
+    const abortedBy = (reason: string): void => {
+      bridgeAbort = reason;
+    };
+    const raw = reply.raw ?? null;
+    if (raw === null) return { abortedBy };
+    const socket = raw.socket ?? null;
+    const writtenAtStart = socket?.bytesWritten ?? 0;
+    raw.once('close', () => {
+      if (raw.writableFinished) return;
+      const bytesWritten = (socket?.bytesWritten ?? 0) - writtenAtStart;
+      const elapsedSeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const ending = bridgeAbort === null ? 'abandoned by the client' : `aborted by the bridge (${bridgeAbort})`;
+      logWarning(`Discovery image stream ${ending}: ${relativePath} after ${bytesWritten} bytes (${elapsedSeconds}s)`, {
+        jobId,
+        appClassName: APP_CLASS_NAME,
+      });
+    });
+    return { abortedBy };
+  }
+
+  // a marker write must never keep an image from being served
+  private async recordBootFetch(jobId: string, req: FastifyRequest, filename: string): Promise<void> {
+    try {
+      if (filename === DISCOVERY_ISO_FILE) {
+        if (jobId !== '' && this.recordIso) await this.recordIso(jobId);
+        return;
+      }
+      if (!DISCOVERY_IMAGE_FILES.includes(filename)) return;
+      const mac = extractMacFromRequest(req);
+      if (mac !== null && this.recordFetch) await this.recordFetch(jobId, mac, filename);
+    } catch (error) {
+      logWarning(`boot fetch marker write failed for ${filename}: ${getErrorMessage(error)}`, {
+        jobId,
+        appClassName: APP_CLASS_NAME,
+      });
     }
   }
 }

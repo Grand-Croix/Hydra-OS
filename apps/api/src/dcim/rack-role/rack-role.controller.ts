@@ -14,7 +14,7 @@ export class RackRoleController {
   async list() {
     return tsRestHandler(contract.listDcimRackRoles, async ({ query }) => ({
       status: 200,
-      body: await this.service.list(query.search),
+      body: await this.service.list(query),
     }));
   }
 

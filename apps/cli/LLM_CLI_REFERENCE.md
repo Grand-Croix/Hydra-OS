@@ -313,7 +313,7 @@ brokkr deployments --project "prod" --json      # client-side filter
 
 ### `brokkr deployments <id> [--json]`
 
-Show detail for a single deployment (includes specs, networking, SSH keys, lifecycle actions, available OS).
+Show detail for a single deployment (includes specs, applied OS layers, networking, SSH keys, lifecycle actions, available OS).
 
 **JSON output shape** (`--json`):
 
@@ -365,6 +365,14 @@ Show detail for a single deployment (includes specs, networking, SSH keys, lifec
       "source": "string (UI, API, System)"
     }
   ],
+  "appliedLayers": [
+    {
+      "slug": "string",
+      "name": "string",
+      "kind": "BASE | LEGACY | COMPONENT",
+      "group": { "slug": "string", "name": "string" }
+    }
+  ],
   "availableBaseLayers": [
     {
       "id": "string",
@@ -387,7 +395,7 @@ Show detail for a single deployment (includes specs, networking, SSH keys, lifec
 }
 ```
 
-Note: `project` is `null` if the deployment has no project. `rescueOs` is `null` when not in rescue mode.
+Note: `project` is `null` if the deployment has no project. `rescueOs` is `null` when not in rescue mode. `appliedLayers` lists the base OS first, then customization components; it is empty for custom iPXE deployments and deployments provisioned before layer tracking.
 
 ---
 
@@ -587,16 +595,16 @@ List active baremetal servers, or show one by ID.
 
 **Filterable fields** (pass via `--filters "field:op:value|..."`):
 
-| Field       | Type   | Operators                             | Notes / Allowed values                                                |
-| ----------- | ------ | ------------------------------------- | --------------------------------------------------------------------- |
-| `role`      | enum   | `eq`, `neq`                           | `Baremetal`, `DiscoveredHost`, `OffMarketplaceHost`, `Decommissioned` |
-| `status`    | string | `eq`, `neq`, `contains`               | Device lifecycle status label                                         |
-| `gpuModel`  | string | `eq`, `neq`, `contains`               | e.g. `H100`, `RTX6000`                                                |
-| `gpuCount`  | number | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |                                                                       |
-| `memory`    | number | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | Bytes                                                                 |
-| `name`      | string | `eq`, `neq`, `contains`               |                                                                       |
-| `nickname`  | string | `eq`, `neq`, `contains`               |                                                                       |
-| `createdAt` | date   | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ISO 8601                                                              |
+| Field       | Type   | Operators                             | Notes / Allowed values        |
+| ----------- | ------ | ------------------------------------- | ----------------------------- |
+| `role`      | enum   | `eq`, `neq`                           | `Server`                      |
+| `status`    | string | `eq`, `neq`, `contains`               | Device lifecycle status label |
+| `gpuModel`  | string | `eq`, `neq`, `contains`               | e.g. `H100`, `RTX6000`        |
+| `gpuCount`  | number | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |                               |
+| `memory`    | number | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | Bytes                         |
+| `name`      | string | `eq`, `neq`, `contains`               |                               |
+| `nickname`  | string | `eq`, `neq`, `contains`               |                               |
+| `createdAt` | date   | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ISO 8601                      |
 
 **Sortable fields**: `name`, `nickname`, `status`, `gpuCount`, `memory`, `isListed`, `hourlyPrice` (nulls last), `ipv4` (nulls last), `createdAt`. **Default sort**: `name:asc`. (`gpuModel` is filterable/searchable but not sortable — it's a representative scalar of the GPU relation.)
 
@@ -605,7 +613,7 @@ List active baremetal servers, or show one by ID.
 Examples:
 
 ```bash
-brokkr dcim servers --filters "role:eq:Baremetal|gpuCount:gte:8" --sort "memory:desc" --json
+brokkr dcim servers --filters "role:eq:Server|gpuCount:gte:8" --sort "memory:desc" --json
 brokkr dcim servers --filters "gpuModel:contains:H100" --json
 brokkr dcim servers --filters "status:eq:Active|status:eq:Maintenance" --json   # OR on same field
 brokkr dcim servers --status Active --json                                      # legacy shortcut
@@ -864,7 +872,7 @@ brokkr dcim servers:provision <id> --name "srv" --os ubuntu-noble-vanilla --ssh-
 
 ### `brokkr dcim decommissioned-servers [--page N] [--page-size N] [--sort <expr>] [--search <query>] [--filters <expr>] [--status <status>] [--json]`
 
-List decommissioned servers, or show one by ID. Same pagination config as `dcim servers`, with the `role` filter pinned to `Decommissioned` server-side.
+List decommissioned servers, or show one by ID. Same pagination config as `dcim servers`, but sends `decommissioned=true`, which lifts the default `ACTIVE`-status filter server-side.
 
 **Filterable / sortable / searchable fields**: identical to `dcim servers` (role, status, gpuModel, gpuCount, memory, name, nickname, createdAt). See that section for the full table.
 

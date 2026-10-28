@@ -12,8 +12,7 @@ import { InitrdOrchestrationService } from './initrd-orchestration.service.js';
 const OCTET_STREAM = 'application/octet-stream';
 const INVALID_BUILD_TYPE_MESSAGE =
   'Invalid build type. Supported: brokkr-live.img, bridge-agent.img, ' +
-  'brokkr-discovery-{id}.img, brokkr-discovery-mac-{mac}.img, ' +
-  'ubuntu-rescue-os-{id}.img';
+  'brokkr-discovery-{id}.img, brokkr-discovery-mac-{mac}.img';
 
 interface InitrdReply {
   status(code: number): InitrdReply;

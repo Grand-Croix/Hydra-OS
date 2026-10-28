@@ -6,6 +6,7 @@ import {
   STATUS_TRANSITION_JOB,
   type StatusTransitionJob,
 } from 'src/devices/device-status-effects/device-status-effects.types';
+import { currentTransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { detectStatusTransition } from 'src/devices/device-status-effects/transitions';
 import { DEVICE_METADATA_UPDATED } from 'src/events/events.types';
 import type { RedisPubSubService } from 'src/events/redis-pubsub.service';
@@ -32,10 +33,10 @@ interface AfterRow {
 }
 
 interface ExtensionDeps {
-  redisPubSub: RedisPubSubService;
-  statusEffectsQueue: Queue;
+  redisPubSub: Pick<RedisPubSubService, 'publish'>;
+  statusEffectsQueue: Pick<Queue, 'add'>;
   baseClient: PrismaClient;
-  logger: LoggerService;
+  logger: Pick<LoggerService, 'warn' | 'error'>;
 }
 
 function deviceUniqueWhereId(where: Prisma.DeviceWhereUniqueInput): string | undefined {
@@ -87,6 +88,8 @@ async function captureAfter(ids: string[], baseClient: PrismaClient): Promise<Af
 }
 
 async function fanOut(before: BeforeRow | undefined, after: AfterRow, deps: ExtensionDeps): Promise<void> {
+  // Captured before the SSE publish so it reflects the write, not publish latency.
+  const occurredAt = new Date().toISOString();
   const activeDeployment = after.deployments[0] ?? null;
 
   try {
@@ -113,6 +116,8 @@ async function fanOut(before: BeforeRow | undefined, after: AfterRow, deps: Exte
     transition,
     fromStatus: before.lifecycleStatus,
     toStatus: after.lifecycleStatus,
+    cause: currentTransitionCause(),
+    occurredAt,
   };
 
   try {

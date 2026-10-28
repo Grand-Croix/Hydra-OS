@@ -25,7 +25,7 @@ export const devicesPaginationConfig = createPaginationConfig<DeviceField>({
     role: {
       prismaField: 'role',
       type: 'enum',
-      allowedValues: ['Baremetal', 'DiscoveredHost', 'OffMarketplaceHost', 'Decommissioned'],
+      allowedValues: ['Server'],
     },
     status: { prismaField: 'status', type: 'string' },
     gpuModel: { prismaField: 'gpus.some.model', type: 'string' },

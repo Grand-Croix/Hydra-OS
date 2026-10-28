@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { PersistedDeviceSecretPurposeSchema } from '@repo/api-client';
 import {
   DeviceSecretActorType,
   DeviceSecretAuditEventType,
@@ -66,6 +67,9 @@ export class DeviceSecretService {
     createdById: string,
     opts?: { skipIfLivePresent?: boolean; tx?: Prisma.TransactionClient },
   ): Promise<DeviceSecretVersionMeta> {
+    if (!PersistedDeviceSecretPurposeSchema.safeParse(purpose).success) {
+      throw new BadRequestException(`${purpose} secrets are ephemeral token atoms and cannot be stored`);
+    }
     const hubPriv = this.requireHubPrivateKey();
     const zoneId = await this.zoneIdFor(deviceId, opts?.tx);
     if (zoneId === null) {
@@ -192,7 +196,7 @@ export class DeviceSecretService {
     }
 
     this.logger.log(
-      `Sealed ephemeral ${kind}/${purpose} secret for zone ${zoneId} (gen ${enrollment.generation}) under plan ${deviceId}`,
+      `Sealed ephemeral ${kind}/${purpose} secret for zone ${zoneId} (gen ${enrollment.generation}) (context ${deviceId})`,
     );
 
     return this.toEnvelope({

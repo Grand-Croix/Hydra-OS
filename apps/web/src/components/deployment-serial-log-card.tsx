@@ -1,6 +1,5 @@
 import { ExportLogsJobTypeSchema, type ExportLogsJobType } from '@repo/api-client';
-import { LogStreamView } from '@repo/domain-ui/components/log-stream-view';
-import { NO_SOL_LOG_MESSAGE, SOL_LOG_ARIA_LABEL } from '@repo/domain-ui/components/sol-log-viewer';
+import { SerialConsole } from '@repo/domain-ui/components/serial-console';
 import { isNotFoundError } from '@repo/domain-ui/hooks/api-errors';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@repo/ui/components/select';
@@ -58,13 +57,5 @@ function DeploymentSerialLog({ deploymentId, jobType }: { deploymentId: string; 
       </p>
     );
   }
-  return (
-    <LogStreamView
-      tail={tail}
-      ariaLabel={SOL_LOG_ARIA_LABEL}
-      emptyMessage={NO_SOL_LOG_MESSAGE}
-      waitingMessage="Waiting for console output."
-      showLevelFilter={false}
-    />
-  );
+  return <SerialConsole tail={tail} />;
 }

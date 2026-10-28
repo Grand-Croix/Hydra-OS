@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ZoneAddressType } from '@repo/database';
+import { Prisma, ZoneAddressType } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
@@ -18,8 +18,8 @@ export class RegionAssignmentService {
     @Logger(RegionAssignmentService.name) private readonly logger: LoggerService,
   ) {}
 
-  async loadRegions(): Promise<LoadedRegion[]> {
-    const rows = await this.prisma.region.findMany({ orderBy: { priority: 'asc' } });
+  async loadRegions(tx?: Prisma.TransactionClient): Promise<LoadedRegion[]> {
+    const rows = await (tx ?? this.prisma).region.findMany({ orderBy: { priority: 'asc' } });
     const loaded: LoadedRegion[] = [];
     for (const row of rows) {
       loaded.push({
@@ -72,9 +72,13 @@ export class RegionAssignmentService {
     }
   }
 
-  async recomputeAllZones(): Promise<{ total: number; assigned: number; unassigned: number }> {
-    const regions = await this.loadRegions();
-    const zones = await this.prisma.zone.findMany({
+  async recomputeAllZones(
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ total: number; assigned: number; unassigned: number }> {
+    if (!tx) return this.prisma.$transaction((client) => this.recomputeAllZones(client));
+
+    const regions = await this.loadRegions(tx);
+    const zones = await tx.zone.findMany({
       where: { deletedAt: null },
       select: {
         id: true,
@@ -88,21 +92,19 @@ export class RegionAssignmentService {
     });
 
     let assigned = 0;
-    let unassigned = 0;
-    const writes = [];
+    const moves = new Map<string | null, string[]>();
     for (const zone of zones) {
       const address = zone.addresses[0];
       const regionId =
         address?.latitude != null && address?.longitude != null
           ? resolveRegionForPoint(address.longitude, address.latitude, regions)
           : null;
-      if (regionId !== zone.regionId) {
-        writes.push(this.prisma.zone.update({ where: { id: zone.id }, data: { regionId } }));
-      }
       if (regionId) assigned++;
-      else unassigned++;
+      if (regionId !== zone.regionId) moves.set(regionId, [...(moves.get(regionId) ?? []), zone.id]);
     }
-    if (writes.length > 0) await this.prisma.$transaction(writes);
-    return { total: zones.length, assigned, unassigned };
+    for (const [regionId, ids] of moves) {
+      await tx.zone.updateMany({ where: { id: { in: ids } }, data: { regionId } });
+    }
+    return { total: zones.length, assigned, unassigned: zones.length - assigned };
   }
 }

@@ -27,20 +27,24 @@
     "build": "pnpm generate && tsc",
     "dev": "pnpm generate && tsc --watch",
     "typecheck": "pnpm generate && tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@hydrahost/plugin-sdk": "workspace:*",
-    "@hydrahost/plugin-webvm-terminal": "workspace:*"
+    "@hydrahost/plugin-webvm-terminal": "workspace:*",
+    "zod": "^3.25.0"
   },
   "optionalDependencies": {
-    "@hydrahost/plugin-nomad": "workspace:*"
+    "@hydrahost/plugin-netbird-zone-access": "workspace:*",
+    "@hydrahost/plugin-nomad": "workspace:*",
+    "@hydrahost/plugin-rediscloud-zone-acl": "workspace:*"
   },
   "devDependencies": {
     "@nestjs/common": "^11.1.11",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
     "typescript": "^5.9.3",
-    "zod": "^3.25.0"
+    "vitest": "^4.0.17"
   }
 }

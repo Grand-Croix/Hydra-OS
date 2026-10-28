@@ -18,6 +18,7 @@ const MANIFEST_EXPORTS: Record<string, string> = {
   '@hydrahost/plugin-email-mailgun': 'emailMailgunManifest',
   '@hydrahost/plugin-operator-hub': 'operatorHubManifest',
   '@hydrahost/plugin-commerce': 'commerceManifest',
+  '@hydrahost/plugin-ufm': 'ufmManifest',
   '@hydrahost/plugin-google-maps-geocoding': 'googleMapsGeocodingManifest',
   '@hydrahost/plugin-radar-geocoding': 'radarGeocodingManifest',
   '@hydrahost/plugin-hubspot-leads': 'hubspotLeadsManifest',
@@ -262,6 +263,38 @@ describe('loadOptionalPluginEntries', () => {
       );
       expect(enabled.get('bid-ask')).toBe(true);
       expect(enabled.get('hubspot-leads')).toBe(false);
+    });
+  });
+
+  describe('ufm enablement', () => {
+    it('keeps ufm disabled unless UFM_PLUGIN_ENABLED is true', async () => {
+      expect((await enabledWith({ UFM_PLUGIN_ENABLED: '' }, ['@hydrahost/plugin-ufm'])).get('ufm')).toBe(false);
+      expect((await enabledWith({ UFM_PLUGIN_ENABLED: 'yes' }, ['@hydrahost/plugin-ufm'])).get('ufm')).toBe(false);
+      expect((await enabledWith({ UFM_PLUGIN_ENABLED: 'true' }, ['@hydrahost/plugin-ufm'])).get('ufm')).toBe(true);
+    });
+
+    it('registers nothing for ufm when the package is absent', async () => {
+      expect((await enabledWith({ UFM_PLUGIN_ENABLED: 'true' }, [])).has('ufm')).toBe(false);
+    });
+
+    it('passes the P_Key ranges to the hub settings and nothing for the bridge', async () => {
+      const settings = await settingsWith({ UFM_PKEY_RANGES: ' zone-1=0x1000-0x1fff , *=0x2000-0x2fff' }, [
+        '@hydrahost/plugin-ufm',
+      ]);
+
+      expect(settings.ufm).toEqual({ hub: { pkeyRanges: { 'zone-1': '0x1000-0x1fff', '*': '0x2000-0x2fff' } } });
+    });
+
+    it('keeps a malformed P_Key range entry for the plugin schema to reject', async () => {
+      const settings = await settingsWith({ UFM_PKEY_RANGES: '0x1000-0x1fff' }, ['@hydrahost/plugin-ufm']);
+
+      expect(settings.ufm).toEqual({ hub: { pkeyRanges: { '': '0x1000-0x1fff' } } });
+    });
+
+    it('leaves the ranges empty when unset', async () => {
+      const settings = await settingsWith({ UFM_PKEY_RANGES: '' }, ['@hydrahost/plugin-ufm']);
+
+      expect(settings.ufm).toEqual({ hub: { pkeyRanges: {} } });
     });
   });
 

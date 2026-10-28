@@ -58,6 +58,10 @@ export function deploymentComputeFields(d: DeploymentDetail): { label: string; v
   return fields;
 }
 
+export function deploymentAppliedLayerFields(d: DeploymentDetail): { label: string; value: string }[] {
+  return d.appliedLayers.map((l) => ({ label: l.kind === 'COMPONENT' ? l.group.name : 'Base OS', value: l.name }));
+}
+
 export function deploymentStorageFields(d: DeploymentDetail): { label: string; value: string }[] {
   const fields: { label: string; value: string }[] = [];
   const nvme = formatStorageLine(d.specs.storage.nvmeCount, d.specs.storage.nvmeSize, 'NVMe');

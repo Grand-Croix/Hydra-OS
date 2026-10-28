@@ -34,6 +34,8 @@ model ProviderNetwork {
   provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
   providerId String
 
+  terminations CircuitTermination[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -98,10 +100,14 @@ model CircuitTermination {
   zone   Zone?   @relation(fields: [zoneId], references: [id])
   zoneId String?
 
+  providerNetwork   ProviderNetwork? @relation(fields: [providerNetworkId], references: [id], onDelete: SetNull)
+  providerNetworkId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([circuitId, termSide])
   @@index([circuitId])
   @@index([zoneId])
+  @@index([providerNetworkId])
 }

@@ -1,13 +1,12 @@
 import type { Table as TableType } from '@tanstack/react-table';
-import { Info, Loader2, Search, X } from 'lucide-react';
-import { type MutableRefObject, type ReactNode, useEffect, useRef } from 'react';
+import type { MutableRefObject, ReactNode } from 'react';
 
 import type { PaginationMeta } from '@repo/api-client';
+import { ColumnPicker } from '@repo/ui/components/column-picker';
 import { DataTable } from '@repo/ui/components/data-table';
 import { FilterBuilder } from '@repo/ui/components/filter-builder';
-import { Input } from '@repo/ui/components/input';
 import { Skeleton } from '@repo/ui/components/skeleton';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@repo/ui/components/tooltip';
+import { TableToolbar } from '@repo/ui/components/table-toolbar';
 import { cn } from '@repo/ui/utils';
 import type { useServerTable } from '../hooks/use-server-table';
 import { ServerPagination } from './server-pagination';
@@ -48,77 +47,17 @@ export function ServerDataTable<TData>({
   className,
 }: ServerDataTableProps<TData>) {
   const hasFilters = table.filterFields && table.filterFields.length > 0;
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      const isEditing = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable;
-
-      if (e.key === '/' && !isEditing && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        searchRef.current?.focus();
-      }
-
-      if (e.key === 'Escape' && tag === 'INPUT' && document.activeElement === searchRef.current) {
-        searchRef.current?.blur();
-      }
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, []);
 
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-col gap-4', className)}>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 md:flex-nowrap md:gap-4">
-        <div className="relative w-full shrink-0 md:w-auto">
-          {isFetching ? (
-            <Loader2 className="text-muted-foreground absolute top-1/2 left-2 z-10 h-4 w-4 -translate-y-1/2 animate-spin" />
-          ) : (
-            <Search className="text-muted-foreground absolute top-1/2 left-2 z-10 h-4 w-4 -translate-y-1/2" />
-          )}
-          <Input
-            ref={searchRef}
-            type="text"
-            autoFocus={false}
-            placeholder={searchPlaceholder}
-            aria-label={searchLabel}
-            value={table.search}
-            onChange={(e) => table.setSearch(e.target.value)}
-            className={`h-10 w-full pl-8 md:w-[150px] lg:w-[300px] ${searchableFields?.length ? 'pr-14' : 'pr-8'}`}
-          />
-          <div className="absolute top-1/2 right-2 z-10 flex -translate-y-1/2 items-center gap-1.5">
-            {searchableFields && searchableFields.length > 0 && (
-              <Tooltip>
-                <TooltipTrigger>
-                  <Info className="text-muted-foreground hover:text-text-primary h-3.5 w-3.5" />
-                </TooltipTrigger>
-                <TooltipContent side="bottom" align="start" className="font-sans">
-                  <p className="mb-1 font-medium">Search by:</p>
-                  <ul className="list-inside list-disc space-y-0.5">
-                    {searchableFields.map((field) => (
-                      <li key={field}>{field}</li>
-                    ))}
-                  </ul>
-                </TooltipContent>
-              </Tooltip>
-            )}
-            {table.search ? (
-              <button
-                type="button"
-                onClick={() => table.setSearch('')}
-                className="text-muted-foreground hover:text-text-primary cursor-pointer"
-                aria-label="Clear search"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            ) : (
-              <kbd className="border-border bg-bg-primary text-text-dim pointer-events-none rounded border px-1.5 py-0.5 font-mono text-[10px]">
-                /
-              </kbd>
-            )}
-          </div>
-        </div>
+      <TableToolbar
+        search={table.search}
+        onSearchChange={table.setSearch}
+        searchPlaceholder={searchPlaceholder}
+        searchLabel={searchLabel}
+        searchableFields={searchableFields}
+        isFetching={isFetching}
+      >
         {hasFilters && (
           <FilterBuilder
             fields={table.filterFields!}
@@ -129,7 +68,15 @@ export function ServerDataTable<TData>({
           />
         )}
         {toolbar}
-      </div>
+        <ColumnPicker
+          className="ml-auto"
+          columns={table.columnOptions}
+          visibleIds={table.visibleColumnIds}
+          onToggle={table.setColumnVisible}
+          onReset={table.resetColumns}
+          isDefault={table.isDefaultColumns}
+        />
+      </TableToolbar>
 
       <div className="relative min-h-0 min-w-0 grow overflow-auto">
         {isFetching && !isPending && (
@@ -153,6 +100,7 @@ export function ServerDataTable<TData>({
             columnVisibility={table.columnVisibility}
             renderTableActions={renderTableActions}
             onRowClick={onRowClick}
+            activeRowId={table.panelId}
             onRowSelectionChange={onRowSelectionChange}
             tableInstanceRef={tableInstanceRef}
             overflow="visible"

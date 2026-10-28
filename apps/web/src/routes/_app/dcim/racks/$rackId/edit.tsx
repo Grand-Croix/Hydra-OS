@@ -1,22 +1,28 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { DcimRackStatusSchema } from '@repo/api-client';
+import { RACK_STATUS_OPTIONS } from '@repo/domain-ui/components/rack-views';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { FormInput } from '@repo/ui/form/form-input';
+import { FormNumberInput } from '@repo/ui/form/form-number-input';
 import { FormSelect } from '@repo/ui/form/form-select';
+import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { Pencil } from 'lucide-react';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { RackRoleCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 const editSchema = z.object({
   name: z.string().min(1, 'Name is required'),
+  facilityId: z.string().max(50),
   status: DcimRackStatusSchema,
+  roleId: z.string(),
   heightU: z.coerce.number().int().min(1, 'Height must be at least 1'),
   startingUnit: z.coerce.number().int().min(1, 'Starting unit must be at least 1'),
   serial: z.string(),
@@ -51,7 +57,9 @@ function EditRackPage() {
     resolver: zodResolver(editSchema),
     defaultValues: {
       name: '',
+      facilityId: '',
       status: 'ACTIVE',
+      roleId: '',
       heightU: 42,
       startingUnit: 1,
       serial: '',
@@ -64,7 +72,9 @@ function EditRackPage() {
     if (rack) {
       reset({
         name: rack.name,
+        facilityId: rack.facilityId ?? '',
         status: rack.status,
+        roleId: rack.roleId ?? '',
         heightU: rack.heightU,
         startingUnit: rack.startingUnit,
         serial: rack.serial ?? '',
@@ -82,6 +92,8 @@ function EditRackPage() {
       params: { id: rackId },
       body: {
         ...formData,
+        facilityId: formData.facilityId || null,
+        roleId: formData.roleId || null,
         serial: formData.serial || undefined,
         assetTag: formData.assetTag || undefined,
         description: formData.description || undefined,
@@ -93,24 +105,37 @@ function EditRackPage() {
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Edit Rack</CardTitle>
-        <CardDescription>Update details for {rack.name}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <FormInput control={control} name="name" label="Name" />
-          <FormSelect control={control} name="status" label="Status" options={enumOptions(DcimRackStatusSchema)} />
-          <FormInput control={control} name="heightU" label="Height (U)" />
-          <FormInput control={control} name="startingUnit" label="Starting Unit" />
-          <FormInput control={control} name="serial" label="Serial" />
-          <FormInput control={control} name="assetTag" label="Asset Tag" />
+    <form onSubmit={handleSubmit(onSubmit)}>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Pencil className="h-5 w-5" />
+            Edit rack
+          </CardTitle>
+          <CardDescription>The zone is fixed; delete and recreate the rack to move it.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormInput control={control} name="name" label="Name" />
+            <FormInput
+              control={control}
+              name="facilityId"
+              label="Facility ID"
+              description="The number the DC floor uses for this rack."
+            />
+            <RackRoleCombobox
+              control={control}
+              name="roleId"
+              seedOption={rack?.role ? { value: rack.role.id, label: rack.role.name } : undefined}
+            />
+            <FormSelect control={control} name="status" label="Status" options={RACK_STATUS_OPTIONS} />
+            <FormNumberInput control={control} name="heightU" label="Height (U)" min={1} />
+            <FormNumberInput control={control} name="startingUnit" label="Starting unit" min={1} />
+            <FormInput control={control} name="serial" label="Serial" />
+            <FormInput control={control} name="assetTag" label="Asset tag" />
+          </div>
           <FormTextarea control={control} name="description" label="Description" />
-          <div className="flex gap-2 pt-2">
-            <Button type="submit" disabled={updateMutation.isPending}>
-              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
-            </Button>
+          <div className="flex justify-end gap-2">
             <Button
               type="button"
               variant="outline"
@@ -118,9 +143,10 @@ function EditRackPage() {
             >
               Cancel
             </Button>
+            <FormSubmitButton pending={updateMutation.isPending}>Save Changes</FormSubmitButton>
           </div>
-        </form>
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+    </form>
   );
 }

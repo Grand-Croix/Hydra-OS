@@ -72,9 +72,10 @@ export class WebhookService {
     });
   }
 
-  async findOne(id: string): Promise<Webhook> {
+  async findOne(id: string, organizationId: string): Promise<Webhook> {
     const webhook = await this.repo.findFirst({
       id,
+      organizationId,
       deletedAt: null,
     });
 

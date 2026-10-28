@@ -5,13 +5,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { FormNumberInput } from '@repo/ui/form/form-number-input';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { SlidersHorizontal } from 'lucide-react';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { tsr } from '~/lib/api';
+import { LiveOsCard } from './-live-os-card';
 
 export const Route = createFileRoute('/_app/dcim/zones/$zoneId/service-tuning')({
   staticData: { breadcrumb: 'Service tuning' },
@@ -60,7 +61,7 @@ function ZoneServiceTuningPage() {
 
   if (isPending) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-4">
         <Skeleton className="h-64" />
       </div>
     );
@@ -94,15 +95,7 @@ function ZoneServiceTuningPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2 text-sm">
-        <Link to="/dcim/zones/$zoneId" params={{ zoneId }} className="text-muted-foreground hover:text-foreground">
-          Zone
-        </Link>
-        <span className="text-muted-foreground">/</span>
-        <span>Service Tuning</span>
-      </div>
-
+    <div className="space-y-4">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -162,6 +155,7 @@ function ZoneServiceTuningPage() {
           </form>
         </CardContent>
       </Card>
+      <LiveOsCard zoneId={zoneId} />
     </div>
   );
 }

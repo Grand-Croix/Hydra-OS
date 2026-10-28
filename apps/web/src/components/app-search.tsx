@@ -25,7 +25,8 @@ import { filterLeavesByQuery } from '@repo/utils';
 import { useNavigate } from '@tanstack/react-router';
 import { ExternalLink } from 'lucide-react';
 
-import { notifyNavPopupResult, openNavPopup, safeExternalHref, safeInternalPath, type FlatLeaf } from '~/lib/nav';
+import { safeExternalHref, safeInternalPath, type FlatLeaf } from '@repo/ui/lib/nav';
+import { notifyNavPopupResult, openNavPopup } from '~/lib/nav';
 
 type AppSearchApi = {
   open: boolean;

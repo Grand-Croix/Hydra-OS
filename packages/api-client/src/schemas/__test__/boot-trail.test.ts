@@ -1,6 +1,17 @@
+import { LIVE_OS_SOURCES } from '@repo/utils';
 import { describe, expect, it } from 'vitest';
-import { DeviceBootReadinessSchema } from '../boot-readiness';
-import { DeviceBootTrailSchema, PxeDecisionHashSchema } from '../boot-trail';
+import { DeviceBootReadinessSchema, ZoneBootReadinessSchema, ZoneBridgeDhcpHealthSchema } from '../boot-readiness';
+import {
+  BootHandoffSchema,
+  BootTrailSchema,
+  ChainHitValueSchema,
+  DeviceBootTrailSchema,
+  DiscoveryFetchValueSchema,
+  EMPTY_BOOT_HANDOFF,
+  IpxeGiveUpValueSchema,
+  MarkerAtValueSchema,
+  PxeDecisionHashSchema,
+} from '../boot-trail';
 import { DeviceTokenSummarySchema } from '../device-tokens';
 import { DeviceHealthCheckSchema, DeviceHealthSummarySchema } from '../health-checks';
 import { LifecycleJobEventsResponseSchema } from '../jobs';
@@ -15,6 +26,14 @@ const trail = {
   chainAtMs: 1_789_500_008_000,
   chainDeviceMismatch: false,
   readError: null,
+  handoff: EMPTY_BOOT_HANDOFF,
+};
+
+const bridgeWithDhcp = {
+  instanceId: 'bridge-b',
+  online: true,
+  isLeader: false,
+  dhcp: { isLeader: false, hydrated: true, answering: false, pxePortBound: true },
 };
 
 describe('boot trail schemas', () => {
@@ -37,6 +56,80 @@ describe('boot trail schemas', () => {
     expect(PxeDecisionHashSchema.safeParse({ outcome: 'offered', at: 'now' }).success).toBe(false);
   });
 
+  it('maps an outcome this hub does not know to unrecognized and keeps a known one', () => {
+    expect(PxeDecisionHashSchema.parse({ outcome: 'pxe-future', at: '1700' }).outcome).toBe('unrecognized');
+    expect(PxeDecisionHashSchema.parse({ outcome: 'nak', at: '1700', mode: 'AUTHORITATIVE' })).toEqual({
+      outcome: 'nak',
+      at: '1700',
+      mode: 'AUTHORITATIVE',
+    });
+  });
+
+  it('accepts a hash without a mode and rejects OFF as a mode', () => {
+    expect(PxeDecisionHashSchema.parse({ outcome: 'offered', at: '1700' }).mode).toBeUndefined();
+    expect(PxeDecisionHashSchema.safeParse({ outcome: 'offered', at: '1700', mode: 'OFF' }).success).toBe(false);
+    expect(PxeDecisionHashSchema.safeParse({ at: '1700' }).success).toBe(false);
+  });
+
+  it('round-trips the chain marker with and without the handoff fields', () => {
+    const bare = { atMs: 1_789_500_008_000, deviceId: DEVICE };
+    expect(ChainHitValueSchema.parse(bare)).toEqual(bare);
+    const handoff = {
+      ...bare,
+      flavor: 'light',
+      flavorReason: 'tag',
+      kernelNetwork: 'dhcp-fallback',
+      kernelIp: null,
+      casperParams: 0,
+      jobId: 'job-1',
+    };
+    expect(ChainHitValueSchema.parse(handoff)).toEqual(handoff);
+    expect(ChainHitValueSchema.safeParse({ ...bare, kernelNetwork: 'bonded' }).success).toBe(false);
+    expect(ChainHitValueSchema.safeParse({ ...bare, casperParams: -1 }).success).toBe(false);
+    expect(ChainHitValueSchema.safeParse({ ...bare, flavor: 'medium' }).success).toBe(false);
+  });
+
+  it.each([...LIVE_OS_SOURCES, 'placeholder', 'single-flavor', 'enrich-override', 'tag', 'zone-tag'])(
+    'accepts the %s flavor reason in the chain marker',
+    (flavorReason) => {
+      const marker = { atMs: 1_789_500_008_000, deviceId: DEVICE, flavor: 'light', flavorReason };
+      expect(ChainHitValueSchema.parse(marker)).toEqual(marker);
+    },
+  );
+
+  it('parses the handoff block and rejects a network mode it does not know', () => {
+    const handoff = {
+      flavor: 'full',
+      flavorReason: 'default',
+      kernelNetwork: 'dhcp-fallback',
+      kernelIp: null,
+      imagesFetchedAt: 1_789_500_010_000,
+      isoFetchedAt: null,
+      liveContactAt: null,
+      chainGaveUpAt: null,
+    };
+    expect(BootHandoffSchema.parse(handoff)).toEqual(handoff);
+    expect(BootHandoffSchema.parse(EMPTY_BOOT_HANDOFF)).toEqual(EMPTY_BOOT_HANDOFF);
+    expect(BootHandoffSchema.safeParse({ ...handoff, kernelNetwork: 'bonded' }).success).toBe(false);
+    expect(BootHandoffSchema.safeParse({ ...handoff, imagesFetchedAt: -1 }).success).toBe(false);
+    expect(BootTrailSchema.safeParse({ ...trail, handoff: undefined }).success).toBe(false);
+  });
+
+  it('parses the marker values the bridge writes past the chain', () => {
+    expect(IpxeGiveUpValueSchema.parse({ atMs: 1_789_500_020_000, attempts: 3 })).toEqual({
+      atMs: 1_789_500_020_000,
+      attempts: 3,
+    });
+    expect(DiscoveryFetchValueSchema.parse({ atMs: 1_789_500_010_000, file: 'vmlinuz' }).file).toBe('vmlinuz');
+    expect(MarkerAtValueSchema.parse({ atMs: 1_789_500_030_000 })).toEqual({ atMs: 1_789_500_030_000 });
+    expect(IpxeGiveUpValueSchema.safeParse({ atMs: -1, attempts: 1 }).success).toBe(false);
+  });
+
+  it('accepts unrecognized as a trail outcome', () => {
+    const parsed = BootTrailSchema.parse({ ...trail, pxe: { outcome: 'unrecognized', atMs: 1_789_500_000_000 } });
+    expect(parsed.pxe?.outcome).toBe('unrecognized');
+  });
+
   it('parses a readiness response', () => {
     const parsed = DeviceBootReadinessSchema.parse({
       deviceId: DEVICE,
@@ -47,10 +140,47 @@ describe('boot trail schemas', () => {
       pxeMacSource: 'address',
       bmcAddress: null,
       findings: [{ code: 'PXE-107', severity: 'warn', message: 'no prefix', source: 'hub-prefix', prefixId: null }],
-      evaluated: { hubPrefix: false, bootTrail: true, bootedWithoutDhcp: false },
+      evaluated: { hubPrefix: false, bootTrail: true, bootedWithoutDhcp: false, gateway: false },
       trail,
     });
     expect(parsed.findings[0]?.code).toBe('PXE-107');
+  });
+
+  it('parses a zone readiness response and rejects a finding source it does not know', () => {
+    const finding = {
+      code: 'PXE-105',
+      severity: 'error',
+      message: 'no bridge',
+      source: 'bridge-health',
+      prefixId: null,
+    };
+    const parsed = ZoneBootReadinessSchema.parse({
+      zoneId: ZONE,
+      ready: false,
+      zoneServesDhcp: false,
+      bridges: [{ instanceId: 'bridge-a', online: true, isLeader: true, dhcp: null }, bridgeWithDhcp],
+      prefixes: [
+        {
+          prefixId: '33333333-3333-3333-3333-333333333333',
+          cidr: '10.0.1.0/24',
+          role: 'PRIMARY',
+          dhcpMode: null,
+          gatewayAddress: null,
+        },
+      ],
+      findings: [finding],
+      evaluated: { bridgeHealth: true, gateway: true, checkedAt: NOW },
+    });
+    expect(parsed.findings[0]?.source).toBe('bridge-health');
+    expect(parsed.bridges[1]?.dhcp).toEqual(bridgeWithDhcp.dhcp);
+    expect(ZoneBootReadinessSchema.safeParse({ ...parsed, findings: [{ ...finding, source: 'ops' }] }).success).toBe(
+      false,
+    );
+  });
+
+  it('round-trips a bridge dhcp health block and accepts null for a bridge that predates it', () => {
+    expect(ZoneBridgeDhcpHealthSchema.parse(bridgeWithDhcp)).toEqual(bridgeWithDhcp);
+    expect(ZoneBridgeDhcpHealthSchema.parse({ ...bridgeWithDhcp, dhcp: null }).dhcp).toBeNull();
   });
 });
 
@@ -99,6 +229,8 @@ describe('job events and token summaries', () => {
           result: 'not-an-object',
           error: 'BMC did not answer',
           attempt: 1,
+          deadlineAtMs: null,
+          warning: null,
           occurredAt: NOW,
           recordedAt: NOW,
           origin: 'bridge',

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { ProviderNetwork, ProviderNetworkListQuery, ProviderNetworkListResponse } from '@repo/api-client';
 import { ContextService } from 'src/common/context/context.service';
 import { ProviderNetworkPresenter } from './provider-network.presenter';
 import {
@@ -11,30 +12,37 @@ import {
 export class ProviderNetworkService {
   constructor(private readonly contextService: ContextService) {}
 
-  async list(filters?: { providerId?: string; search?: string }) {
-    const records = await ProviderNetworkRecord.list(filters);
-    return records.map((r) => ProviderNetworkPresenter.toResponse(r));
+  async list(query: ProviderNetworkListQuery): Promise<ProviderNetworkListResponse> {
+    const result = await ProviderNetworkRecord.listPaginated(query);
+    return { ...result, data: await this.presentAll(result.data) };
   }
 
   async findById(id: string) {
-    const record = await ProviderNetworkRecord.findByIdOrThrow(id);
-    return ProviderNetworkPresenter.toResponse(record);
+    return this.present(await ProviderNetworkRecord.findByIdOrThrow(id));
   }
 
   async create(input: CreateProviderNetworkInput) {
     this.contextService.requireInstanceOperator();
-    const record = await ProviderNetworkRecord.createOne(input);
-    return ProviderNetworkPresenter.toResponse(record);
+    return ProviderNetworkPresenter.toResponse(await ProviderNetworkRecord.createOne(input), 0);
   }
 
   async update(id: string, input: UpdateProviderNetworkInput) {
     this.contextService.requireInstanceOperator();
-    const record = await ProviderNetworkRecord.updateById(id, input);
-    return ProviderNetworkPresenter.toResponse(record);
+    return this.present(await ProviderNetworkRecord.updateById(id, input));
   }
 
   async delete(id: string) {
     this.contextService.requireInstanceOperator();
     await ProviderNetworkRecord.deleteById(id);
+  }
+
+  private async present(record: ProviderNetworkRecord): Promise<ProviderNetwork> {
+    const [network] = await this.presentAll([record]);
+    return network;
+  }
+
+  private async presentAll(records: ProviderNetworkRecord[]): Promise<ProviderNetwork[]> {
+    const counts = await ProviderNetworkRecord.circuitCounts(records.map((r) => r.data.id));
+    return records.map((r) => ProviderNetworkPresenter.toResponse(r, counts.get(r.data.id) ?? 0));
   }
 }

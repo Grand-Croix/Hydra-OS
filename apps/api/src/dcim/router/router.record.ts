@@ -1,33 +1,37 @@
 import { NotFoundException } from '@nestjs/common';
-import { createActiveRecord } from '@repo/active-record';
+import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import type { RoutersQuery, UpdateRouterRequest } from '@repo/api-client';
-import { DeviceRole, DeviceStatus, Prisma, RouterPowerStatus } from '@repo/database';
+import { DeviceRole, DeviceStatus, Prisma, RouterPowerStatus, TagObjectType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
-import { DeviceSpecColumnsSchema } from '@repo/device-domain';
-import { sanitizeNickname } from 'src/common/sanitize-nickname.util';
+import {
+  deviceCoreInclude,
+  DeviceCoreRowSchema,
+  deviceListPaginationConfig,
+  deviceListWhere,
+  DeviceSpecColumnsSchema,
+} from '@repo/device-domain';
+import { taggedWhereClause } from '@repo/tags';
+import { buildDeviceCorePatch } from 'src/common/device-core-patch.util';
 import { z } from 'zod';
-import { routerPaginationConfig } from './router.pagination';
 
 const routerAggregateInclude = {
   router: true,
-  supplier: { select: { id: true, name: true } },
-  zone: { select: { name: true, region: { select: { name: true } } } },
+  ...deviceCoreInclude,
 } satisfies Prisma.DeviceInclude;
 
-export const RouterPersistenceSchema = DeviceSpecColumnsSchema.extend({
+export const RouterPersistenceSchema = DeviceSpecColumnsSchema.merge(DeviceCoreRowSchema).extend({
   router: z.object({
     id: z.string(),
     routerType: z.string().nullable(),
-    bgpAsn: z.number().int().nullable(),
+    bgpAsn: z.coerce.number().int().nullable(),
     powerStatus: z.nativeEnum(RouterPowerStatus).nullable(),
   }),
-  supplier: z.object({ id: z.string(), name: z.string() }).nullable(),
 });
 
 type _RawRouterAggregate = Prisma.DeviceGetPayload<{ include: typeof routerAggregateInclude }>;
 export type RouterAggregate = Omit<_RawRouterAggregate, 'router'> & {
-  router: NonNullable<_RawRouterAggregate['router']>;
+  router: Omit<NonNullable<_RawRouterAggregate['router']>, 'bgpAsn'> & { bgpAsn: number | null };
 };
 
 export class RouterRecord extends createActiveRecord(RouterPersistenceSchema, 'device', {
@@ -61,15 +65,16 @@ export class RouterRecord extends createActiveRecord(RouterPersistenceSchema, 'd
 
   static async listPaginated(query: RoutersQuery): Promise<PaginatedResult<RouterAggregate>> {
     this.requireAction('read');
-    const where: Prisma.DeviceWhereInput = {};
-    if (query.zoneId) where.zoneId = query.zoneId;
-    if (query.decommissioned) where.deletedAt = { not: null };
-    else where.status = DeviceStatus.ACTIVE;
+    const where: Prisma.DeviceWhereInput = {
+      ...deviceListWhere(query),
+      ...(await taggedWhereClause(ActiveRecordRegistry.client, TagObjectType.DEVICE, query.tagId)),
+      ...(query.decommissioned ? { deletedAt: { not: null } } : {}),
+    };
 
     return paginateQuery<RouterAggregate>(
       this._paginationDelegate<RouterAggregate>({ includeDeleted: query.decommissioned ?? false }),
       query,
-      routerPaginationConfig,
+      deviceListPaginationConfig,
       { where },
     );
   }
@@ -90,10 +95,7 @@ export class RouterRecord extends createActiveRecord(RouterPersistenceSchema, 'd
   }
 
   private applyPatch(input: UpdateRouterRequest): void {
-    const devicePatch: { nickname?: string | null } = {};
-    if (input.nickname !== undefined) {
-      devicePatch.nickname = input.nickname === null ? null : sanitizeNickname(input.nickname).trim() || null;
-    }
+    const devicePatch = buildDeviceCorePatch(input);
 
     const routerPatch: {
       routerType?: string | null;

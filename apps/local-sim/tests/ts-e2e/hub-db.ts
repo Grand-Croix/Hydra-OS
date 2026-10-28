@@ -175,6 +175,18 @@ export class HubDB {
     return keys.map((k: { id: string }) => k.id);
   }
 
+  async attachDeploymentSshKey(deploymentId: string, publicKey: string, fingerprint: string): Promise<void> {
+    const deployment = await this.prisma.deployment.findUniqueOrThrow({
+      where: { id: deploymentId },
+      select: { deployerId: true },
+    });
+    const key = await this.prisma.sshKeys.create({
+      data: { name: `e2e-rescue-${Date.now()}`, key: publicKey, fingerprint, userId: deployment.deployerId },
+      select: { id: true },
+    });
+    await this.prisma.deploymentSshKeys.create({ data: { deploymentId, sshKeyId: key.id } });
+  }
+
   /**
    * Return `{id, zoneId}` for a Device -- the identity the commission request is
    * built from. Post-NetBox-removal the commission endpoint resolves devices by

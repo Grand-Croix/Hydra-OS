@@ -10,13 +10,21 @@ import pytest
 from local import live_initrd
 from local.config import get_settings
 from local.live_initrd import (
+    _AGENT_BUNDLE_REL,
     _AGENT_SERVICE_REL,
+    _LIVE_SRC,
+    MERGED_USR_TOP_LEVEL,
     LiveInitrdBuildError,
     _agent_inputs,
+    _cpio_entries,
+    _cpio_pack,
+    _live_img_is_stale,
     _live_inputs,
     _needs_rebuild,
     _stage_agent_unit,
+    build_bridge_agent_initrd,
     build_live_initrd,
+    merged_usr_top_level,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -160,3 +168,72 @@ def test_committed_agent_unit_still_has_service_anchor(tmp_path):
     _stage_agent_unit(src, dest)
 
     assert "Environment=LOCAL_SIMULATION_ENABLED=true" in dest.read_text()
+
+
+def test_merged_usr_top_level_check_flags_a_directory_entry():
+    entries = [".", "./sbin", "sbin/dhclient", "usr/sbin/dhclient", "scripts/init-top/brokkr", "lib64"]
+
+    assert merged_usr_top_level(entries) == {"sbin", "lib64"}
+    assert merged_usr_top_level(["usr/bin/x", "brokkr/etc/y"]) == set()
+
+
+def test_source_tree_has_no_merged_usr_top_level_dirs():
+    src = _REPO_ROOT / _LIVE_SRC
+    tops = sorted(p.name for p in src.iterdir())
+
+    assert tops, f"empty overlay source tree at {src}"
+    assert not set(tops) & MERGED_USR_TOP_LEVEL, tops
+
+
+def test_overlay_has_no_merged_usr_top_level_dirs(tmp_path, monkeypatch):
+    builds_dir = tmp_path / "initrd-builds"
+    builds_dir.mkdir()
+    output = _redirect_paths(monkeypatch, _REPO_ROOT, builds_dir)
+
+    result, rebuilt = build_live_initrd(force=True)
+    entries = _cpio_entries(result)
+
+    assert result == output and rebuilt is True
+    assert "scripts" in {e.removeprefix("./").split("/", 1)[0] for e in entries}
+    assert merged_usr_top_level(entries) == set(), sorted(entries)
+
+
+def test_agent_overlay_has_no_merged_usr_top_level_dirs(tmp_path, monkeypatch):
+    hub_repo = tmp_path / "hub-repo"
+    bundle = hub_repo / _AGENT_BUNDLE_REL
+    bundle.parent.mkdir(parents=True)
+    bundle.write_text("bundle\n")
+    service = hub_repo / _AGENT_SERVICE_REL
+    service.parent.mkdir(parents=True)
+    service.write_text((_REPO_ROOT / _AGENT_SERVICE_REL).read_text())
+    (hub_repo / _LIVE_SRC).mkdir(parents=True)
+    builds_dir = tmp_path / "initrd-builds"
+    builds_dir.mkdir()
+    _redirect_paths(monkeypatch, hub_repo, builds_dir)
+
+    result, rebuilt = build_bridge_agent_initrd(force=True)
+    entries = _cpio_entries(result)
+
+    assert rebuilt is True
+    assert "brokkr/opt/brokkr/agent/main.js" in entries
+    assert merged_usr_top_level(entries) == set(), sorted(entries)
+
+
+def test_stale_merged_usr_entry_forces_rebuild_while_a_clean_image_does_not(live_layout, tmp_path):
+    _, _, output = live_layout
+    build_live_initrd()
+    later = time.time() + 100
+    os.utime(output, (later, later))
+
+    assert _live_img_is_stale(output) is False
+    assert build_live_initrd() == (output, False)
+
+    staging = tmp_path / "stale-overlay"
+    (staging / "sbin").mkdir(parents=True)
+    (staging / "sbin" / "dhclient").write_text("#!/bin/sh\n")
+    _cpio_pack(staging, output, "stale")
+    os.utime(output, (later, later))
+
+    assert _live_img_is_stale(output) is True
+    assert build_live_initrd() == (output, True)
+    assert merged_usr_top_level(_cpio_entries(output)) == set()

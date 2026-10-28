@@ -23,6 +23,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
       this.eventBus.on('device.failed', (e) => this.handleDeviceFailed(e), opts),
       this.eventBus.on('zone.alert', (e) => this.handleZoneAlert(e), opts),
       this.eventBus.on('bridge.alert', (e) => this.handleBridgeAlert(e), opts),
+      this.eventBus.on('deployment.fabric_failed', (e) => this.handleFabricFailed(e), opts),
     );
   }
 
@@ -102,6 +103,29 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
       });
     } catch (error) {
       this.logger.warn(`Failed to publish bridge.alert notification: ${getErrorMessage(error)}`);
+    }
+  }
+
+  private async handleFabricFailed(event: BrokkrEventMap['deployment.fabric_failed']): Promise<void> {
+    try {
+      const recipients = await this.recipientsForZone(event.zoneId);
+      if (recipients.userIds.length === 0) return;
+
+      const verb = event.operation === 'apply' ? 'join' : 'leave';
+      await this.notifications.publish({
+        type: 'deployment.fabric_failed',
+        idempotencyKey: `fabric-failed:${event.deploymentId}:${event.planId}`,
+        userIds: recipients.userIds,
+        organizationId: recipients.organizationId,
+        title: 'InfiniBand partition update failed',
+        body:
+          `Host ${event.deviceId ?? 'unknown'} could not ${verb} InfiniBand partition ${event.pkey ?? 'unknown'} ` +
+          `for deployment ${event.deploymentId} (${event.errorCode}): ${event.message}`,
+        href: `/dcim/zones/${event.zoneId}`,
+        channels: { inApp: true, email: true },
+      });
+    } catch (error) {
+      this.logger.warn(`Failed to publish deployment.fabric_failed notification: ${getErrorMessage(error)}`);
     }
   }
 

@@ -61,10 +61,7 @@ import {
   type SagaCooldownCache,
   type SagaCooldownLogger,
 } from './saga-cooldown-clearer.service';
-import {
-  SAGA_PAYLOAD_SCHEMA_REGISTRY,
-  productionSagaPayloadSchemaRegistry,
-} from './saga-payload-schema-registry.provider';
+import { SAGA_PAYLOAD_SCHEMA_REGISTRY, sagaPayloadSchemaRegistry } from './saga-payload-schema-registry.provider';
 import type { SagaPayloadSchemaRegistry } from './saga-payload-validate';
 import type {
   SagaCooldownClearer,
@@ -75,7 +72,7 @@ import type {
   SagaPlanManagerLike,
   SagaRunnerLike,
 } from './saga.handler';
-import { SagaJobHandler } from './saga.handler';
+import { SagaJobHandler, type SagaWorkResultPurger } from './saga.handler';
 import type { TestingDispatcherLike, TestingLogger, TestingRegistryLike } from './testing.handler';
 import { TestingJobHandler } from './testing.handler';
 
@@ -85,6 +82,7 @@ export const SAGA_HANDLER_RUNNER = Symbol('SAGA_HANDLER_RUNNER');
 export const SAGA_HANDLER_DEF_PROVIDER = Symbol('SAGA_HANDLER_DEF_PROVIDER');
 export const SAGA_HANDLER_CONFIG = Symbol('SAGA_HANDLER_CONFIG');
 export const SAGA_HANDLER_LOGGER = Symbol('SAGA_HANDLER_LOGGER');
+export const SAGA_HANDLER_WORK_RESULTS = Symbol('SAGA_HANDLER_WORK_RESULTS');
 
 export const COLLECTION_HANDLER_DISPATCHER = Symbol('COLLECTION_HANDLER_DISPATCHER');
 export const COLLECTION_HANDLER_REGISTRY = Symbol('COLLECTION_HANDLER_REGISTRY');
@@ -113,6 +111,7 @@ export interface BullmqModuleOptions {
   sagaHandlerSagaProvider: SagaDefProvider;
   sagaHandlerConfig: SagaHandlerConfig;
   sagaHandlerLoggerToken?: BullmqDepToken<SagaHandlerLogger>;
+  sagaHandlerWorkResultsToken?: BullmqDepToken<SagaWorkResultPurger>;
   processorConfig?: BullmqProcessorConfig;
 
   collectionHandlerDispatcherToken: BullmqDepToken<CollectionDispatcherLike>;
@@ -167,7 +166,7 @@ export class BullmqHandlerRegistrar {
   providers: [
     BullmqSupervisorService,
     BullmqRegistryService,
-    { provide: SAGA_PAYLOAD_SCHEMA_REGISTRY, useValue: productionSagaPayloadSchemaRegistry },
+    { provide: SAGA_PAYLOAD_SCHEMA_REGISTRY, useValue: sagaPayloadSchemaRegistry },
   ],
   exports: [BullmqSupervisorService, BullmqRegistryService, SAGA_PAYLOAD_SCHEMA_REGISTRY],
 })
@@ -232,7 +231,19 @@ export class BullmqModule implements OnModuleInit, OnApplicationBootstrap, OnApp
         config: SagaHandlerConfig,
         cooldownClearer: SagaCooldownClearer,
         logger: SagaHandlerLogger,
-      ) => new SagaJobHandler(cache, planManager, runner, sagaProvider, schemas, config, cooldownClearer, logger),
+        workResults: SagaWorkResultPurger | null,
+      ) =>
+        new SagaJobHandler(
+          cache,
+          planManager,
+          runner,
+          sagaProvider,
+          schemas,
+          config,
+          cooldownClearer,
+          logger,
+          workResults,
+        ),
       inject: [
         SAGA_HANDLER_CACHE,
         SAGA_HANDLER_PLAN_MANAGER,
@@ -242,6 +253,7 @@ export class BullmqModule implements OnModuleInit, OnApplicationBootstrap, OnApp
         SAGA_HANDLER_CONFIG,
         SagaCooldownClearerService,
         SAGA_HANDLER_LOGGER,
+        SAGA_HANDLER_WORK_RESULTS,
       ],
     };
 
@@ -357,10 +369,13 @@ export class BullmqModule implements OnModuleInit, OnApplicationBootstrap, OnApp
     const providers: Provider[] = [
       BullmqSupervisorService,
       BullmqRegistryService,
-      { provide: SAGA_PAYLOAD_SCHEMA_REGISTRY, useValue: productionSagaPayloadSchemaRegistry },
+      { provide: SAGA_PAYLOAD_SCHEMA_REGISTRY, useValue: sagaPayloadSchemaRegistry },
       aliasProvider(SAGA_HANDLER_CACHE, options.sagaHandlerCacheToken),
       aliasProvider(SAGA_HANDLER_PLAN_MANAGER, options.sagaHandlerPlanManagerToken),
       aliasProvider(SAGA_HANDLER_RUNNER, options.sagaHandlerRunnerToken),
+      options.sagaHandlerWorkResultsToken === undefined
+        ? valueProvider(SAGA_HANDLER_WORK_RESULTS, null)
+        : aliasProvider(SAGA_HANDLER_WORK_RESULTS, options.sagaHandlerWorkResultsToken),
       valueProvider(SAGA_HANDLER_DEF_PROVIDER, options.sagaHandlerSagaProvider),
       valueProvider(SAGA_HANDLER_CONFIG, options.sagaHandlerConfig),
       aliasProvider(COLLECTION_HANDLER_DISPATCHER, options.collectionHandlerDispatcherToken),

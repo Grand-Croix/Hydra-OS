@@ -48,7 +48,12 @@ export const ApiKeysQuerySchema = PaginationQuerySchema.extend({
 
 export type ApiKeysQuery = z.infer<typeof ApiKeysQuerySchema>;
 
-const MAX_API_KEY_EXPIRES_IN_MILLISECONDS = 10 * 365 * 24 * 60 * 60 * 1000;
+export const API_KEY_MIN_EXPIRES_IN_DAYS = 1;
+export const API_KEY_MAX_EXPIRES_IN_DAYS = 365;
+const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
+export const API_KEY_MIN_EXPIRES_IN_MILLISECONDS = API_KEY_MIN_EXPIRES_IN_DAYS * DAY_MILLISECONDS;
+export const API_KEY_MAX_EXPIRES_IN_MILLISECONDS = API_KEY_MAX_EXPIRES_IN_DAYS * DAY_MILLISECONDS;
+const API_KEY_EXPIRES_IN_MESSAGE = `Expiration must be between ${API_KEY_MIN_EXPIRES_IN_DAYS} and ${API_KEY_MAX_EXPIRES_IN_DAYS} days`;
 
 export const CreateApiKeyRequestSchema = z.object({
   name: z
@@ -59,10 +64,12 @@ export const CreateApiKeyRequestSchema = z.object({
   expiresIn: z
     .number()
     .int()
-    .positive()
-    .max(MAX_API_KEY_EXPIRES_IN_MILLISECONDS)
+    .min(API_KEY_MIN_EXPIRES_IN_MILLISECONDS, API_KEY_EXPIRES_IN_MESSAGE)
+    .max(API_KEY_MAX_EXPIRES_IN_MILLISECONDS, API_KEY_EXPIRES_IN_MESSAGE)
     .optional()
-    .describe('Time in milliseconds until the key expires, capped at 10 years. Omit for a non-expiring key'),
+    .describe(
+      `Time in milliseconds until the key expires, from ${API_KEY_MIN_EXPIRES_IN_DAYS} to ${API_KEY_MAX_EXPIRES_IN_DAYS} days. Omit for a non-expiring key`,
+    ),
   permissions: z
     .array(z.string())
     .optional()

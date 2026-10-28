@@ -1,7 +1,7 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BgpPeerGroupRecord } from '../bgp-peer-group.record';
+import { BgpPeerGroupRecord, bgpPeerGroupInclude } from '../bgp-peer-group.record';
 
 describe('BgpPeerGroupRecord', () => {
   const mockDelegate = {
@@ -11,6 +11,7 @@ describe('BgpPeerGroupRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
   };
 
   const orgId = 'org-1';
@@ -20,6 +21,8 @@ describe('BgpPeerGroupRecord', () => {
     name: 'upstream-transit',
     description: null,
     organizationId: orgId,
+    organization: { id: orgId, name: 'Hydra Host' },
+    _count: { sessions: 3 },
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -37,24 +40,85 @@ describe('BgpPeerGroupRecord', () => {
 
   afterEach(() => vi.resetAllMocks());
 
-  describe('list', () => {
-    it('auto-scopes by ctx.organizationId via the policy', async () => {
+  describe('listPaginated', () => {
+    it('applies default sort + page size + scoped where to both findMany and count', async () => {
       mockDelegate.findMany.mockResolvedValue([fullGroup]);
-      const result = await BgpPeerGroupRecord.list();
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { organizationId: orgId },
-        orderBy: { name: 'asc' },
-      });
-      expect(result).toHaveLength(1);
+      mockDelegate.count.mockResolvedValue(1);
+
+      const result = await BgpPeerGroupRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: orgId },
+          orderBy: [{ name: 'asc' }],
+          skip: 0,
+          take: 50,
+        }),
+      );
+      expect(mockDelegate.count).toHaveBeenCalledWith({ where: { organizationId: orgId } });
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].data.id).toBe('pg-1');
+      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
     });
 
-    it('applies a case-insensitive name search', async () => {
+    it('includes the organization summary and the session count', async () => {
+      mockDelegate.findMany.mockResolvedValue([fullGroup]);
+      mockDelegate.count.mockResolvedValue(1);
+
+      const result = await BgpPeerGroupRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ include: bgpPeerGroupInclude }));
+      expect(result.data[0].data._count.sessions).toBe(3);
+    });
+
+    it('translates `search` into OR across name and description with case-insensitive contains', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
-      await BgpPeerGroupRecord.list('upstream');
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { organizationId: orgId, name: { contains: 'upstream', mode: 'insensitive' } },
-        orderBy: { name: 'asc' },
-      });
+
+      await BgpPeerGroupRecord.listPaginated({ search: 'upstream' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [
+              {
+                OR: [
+                  { name: { contains: 'upstream', mode: 'insensitive' } },
+                  { description: { contains: 'upstream', mode: 'insensitive' } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('honors page + pageSize and reports the right meta', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(25);
+
+      const result = await BgpPeerGroupRecord.listPaginated({ page: 2, pageSize: 10 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 10 }));
+      expect(result.meta).toEqual({ page: 2, pageSize: 10, totalItems: 25, totalPages: 3 });
+    });
+
+    it('parses sort and appends the default tie-breaker', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpPeerGroupRecord.listPaginated({ sort: 'createdAt:desc' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: [{ createdAt: 'desc' }, { name: 'asc' }] }),
+      );
+    });
+
+    it('falls back to default sort when the sort param references an unknown field', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpPeerGroupRecord.listPaginated({ sort: 'description:asc' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ name: 'asc' }] }));
     });
   });
 
@@ -65,6 +129,7 @@ describe('BgpPeerGroupRecord', () => {
       expect(result.data.id).toBe('pg-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'pg-1', organizationId: orgId },
+        include: bgpPeerGroupInclude,
       });
     });
 
@@ -82,6 +147,7 @@ describe('BgpPeerGroupRecord', () => {
       await expect(BgpPeerGroupRecord.findByIdOrThrow('pg-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 'pg-1', organizationId: orgId },
+        include: bgpPeerGroupInclude,
       });
     });
   });
@@ -95,6 +161,7 @@ describe('BgpPeerGroupRecord', () => {
 
       expect(mockDelegate.create).toHaveBeenCalledWith({
         data: { name: 'upstream-transit', organizationId: orgId },
+        include: bgpPeerGroupInclude,
       });
     });
 
@@ -126,6 +193,7 @@ describe('BgpPeerGroupRecord', () => {
       expect(mockDelegate.update).toHaveBeenCalledWith({
         where: { id: 'pg-1', organizationId: orgId },
         data: { name: 'renamed' },
+        include: bgpPeerGroupInclude,
       });
     });
 

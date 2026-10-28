@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { BgpSessionStatus } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BgpSessionRecord } from '../bgp-session.record';
+import { BgpSessionRecord, bgpSessionInclude } from '../bgp-session.record';
 
 describe('BgpSessionRecord', () => {
   const mockDelegate = {
@@ -12,6 +12,7 @@ describe('BgpSessionRecord', () => {
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    count: vi.fn(),
   };
 
   const orgId = 'org-1';
@@ -30,6 +31,15 @@ describe('BgpSessionRecord', () => {
     prefixListInId: null,
     prefixListOutId: null,
     organizationId: orgId,
+    device: null,
+    localAsn: null,
+    remoteAsn: null,
+    localAddress: null,
+    remoteAddress: null,
+    peerGroup: null,
+    prefixListIn: null,
+    prefixListOut: null,
+    organization: { id: orgId, name: 'Hydra Host' },
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -60,37 +70,192 @@ describe('BgpSessionRecord', () => {
 
   afterEach(() => vi.resetAllMocks());
 
-  describe('list', () => {
-    it('auto-scopes by ctx.organizationId', async () => {
+  describe('listPaginated', () => {
+    it('applies default sort + page size + scoped where to both findMany and count', async () => {
       mockDelegate.findMany.mockResolvedValue([fullSession]);
-      await BgpSessionRecord.list({});
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { organizationId: orgId },
-        orderBy: { name: 'asc' },
-      });
+      mockDelegate.count.mockResolvedValue(1);
+
+      const result = await BgpSessionRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: orgId },
+          orderBy: [{ name: 'asc' }],
+          skip: 0,
+          take: 50,
+        }),
+      );
+      expect(mockDelegate.count).toHaveBeenCalledWith({ where: { organizationId: orgId } });
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].data.id).toBe('s-1');
+      expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
     });
 
-    it('layers filter args on top of the tenant scope', async () => {
+    it('merges discrete filter params (deviceId, peerGroupId, status) into the scoped where', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
-      await BgpSessionRecord.list({ deviceId: 'd-1', peerGroupId: 'pg-1', status: BgpSessionStatus.OFFLINE });
+
+      await BgpSessionRecord.listPaginated({
+        deviceId: 'd-1',
+        peerGroupId: 'pg-1',
+        status: BgpSessionStatus.OFFLINE,
+      });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [{ deviceId: 'd-1' }, { peerGroupId: 'pg-1' }, { status: BgpSessionStatus.OFFLINE }],
+          },
+        }),
+      );
+    });
+
+    it('includes a summary for every foreign key', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ include: bgpSessionInclude }));
+    });
+
+    it('filters by zone through the device relation', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({ zoneId: 'z-1' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { organizationId: orgId, AND: [{ device: { zoneId: 'z-1' } }] } }),
+      );
+    });
+
+    it('matches asnId on the local or the remote side', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({ asnId: 'a-1' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: orgId, AND: [{ OR: [{ localAsnId: 'a-1' }, { remoteAsnId: 'a-1' }] }] },
+        }),
+      );
+    });
+
+    it('matches prefixListId on the inbound or the outbound side alongside other filters', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({ prefixListId: 'pl-1', status: BgpSessionStatus.ACTIVE });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [
+              { OR: [{ prefixListInId: 'pl-1' }, { prefixListOutId: 'pl-1' }] },
+              { status: BgpSessionStatus.ACTIVE },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('translates `search` into OR across name and description with case-insensitive contains', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({ search: 'core' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [
+              {
+                OR: [
+                  { name: { contains: 'core', mode: 'insensitive' } },
+                  { description: { contains: 'core', mode: 'insensitive' } },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('honors page + pageSize and reports the right meta', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(25);
+
+      const result = await BgpSessionRecord.listPaginated({ page: 2, pageSize: 10 });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 10 }));
+      expect(result.meta).toEqual({ page: 2, pageSize: 10, totalItems: 25, totalPages: 3 });
+    });
+
+    it('parses sort and appends the default tie-breaker', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({ sort: 'status:desc' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: [{ status: 'desc' }, { name: 'asc' }] }),
+      );
+    });
+
+    it('falls back to default sort when the sort param references an unknown field', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({ sort: 'description:asc' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ name: 'asc' }] }));
+    });
+  });
+
+  describe('countDistinctByPrefixListIds', () => {
+    it('counts a session once per list even when it uses the list on both sides', async () => {
+      mockDelegate.findMany.mockResolvedValue([
+        { prefixListInId: 'pl-1', prefixListOutId: 'pl-1' },
+        { prefixListInId: 'pl-1', prefixListOutId: 'pl-2' },
+        { prefixListInId: null, prefixListOutId: 'pl-other' },
+      ]);
+
+      const counts = await BgpSessionRecord.countDistinctByPrefixListIds(['pl-1', 'pl-2']);
+
       expect(mockDelegate.findMany).toHaveBeenCalledWith({
         where: {
           organizationId: orgId,
-          deviceId: 'd-1',
-          peerGroupId: 'pg-1',
-          status: BgpSessionStatus.OFFLINE,
+          OR: [{ prefixListInId: { in: ['pl-1', 'pl-2'] } }, { prefixListOutId: { in: ['pl-1', 'pl-2'] } }],
         },
-        orderBy: { name: 'asc' },
+        select: { prefixListInId: true, prefixListOutId: true },
       });
+      expect(counts.get('pl-1')).toBe(2);
+      expect(counts.get('pl-2')).toBe(1);
+      expect(counts.has('pl-other')).toBe(false);
     });
 
-    it('applies a case-insensitive name search', async () => {
-      mockDelegate.findMany.mockResolvedValue([]);
-      await BgpSessionRecord.list({ search: 'core' });
+    it('skips the query for an empty page', async () => {
+      const counts = await BgpSessionRecord.countDistinctByPrefixListIds([]);
+      expect(counts.size).toBe(0);
+      expect(mockDelegate.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('countDistinctByAsnIds', () => {
+    it('counts an iBGP session once and each eBGP session for its own side', async () => {
+      mockDelegate.findMany.mockResolvedValue([
+        { localAsnId: 'asn-1', remoteAsnId: 'asn-1' },
+        { localAsnId: 'asn-1', remoteAsnId: 'asn-2' },
+      ]);
+
+      const counts = await BgpSessionRecord.countDistinctByAsnIds(['asn-1', 'asn-2']);
+
       expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { organizationId: orgId, name: { contains: 'core', mode: 'insensitive' } },
-        orderBy: { name: 'asc' },
+        where: {
+          organizationId: orgId,
+          OR: [{ localAsnId: { in: ['asn-1', 'asn-2'] } }, { remoteAsnId: { in: ['asn-1', 'asn-2'] } }],
+        },
+        select: { localAsnId: true, remoteAsnId: true },
       });
+      expect(counts.get('asn-1')).toBe(2);
+      expect(counts.get('asn-2')).toBe(1);
     });
   });
 
@@ -101,6 +266,7 @@ describe('BgpSessionRecord', () => {
       expect(r.data.id).toBe('s-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 's-1', organizationId: orgId },
+        include: bgpSessionInclude,
       });
     });
 
@@ -118,6 +284,7 @@ describe('BgpSessionRecord', () => {
       await expect(BgpSessionRecord.findByIdOrThrow('s-1')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 's-1', organizationId: orgId },
+        include: bgpSessionInclude,
       });
     });
   });
@@ -134,6 +301,7 @@ describe('BgpSessionRecord', () => {
           status: BgpSessionStatus.ACTIVE,
           organizationId: orgId,
         }),
+        include: bgpSessionInclude,
       });
     });
 
@@ -168,6 +336,7 @@ describe('BgpSessionRecord', () => {
           prefixListInId: 'pl-in',
           prefixListOutId: 'pl-out',
         }),
+        include: bgpSessionInclude,
       });
       expect(mockDeviceDelegate.findUnique).toHaveBeenCalledWith({
         where: { id: 'd-1', supplierId: orgId, deletedAt: null },
@@ -253,10 +422,12 @@ describe('BgpSessionRecord', () => {
       expect(r.data.status).toBe(BgpSessionStatus.OFFLINE);
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { id: 's-1', organizationId: orgId },
+        include: bgpSessionInclude,
       });
       expect(mockDelegate.update).toHaveBeenCalledWith({
         where: { id: 's-1', organizationId: orgId },
         data: { status: BgpSessionStatus.OFFLINE },
+        include: bgpSessionInclude,
       });
     });
 

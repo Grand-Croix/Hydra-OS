@@ -1,13 +1,19 @@
-import { Badge } from '@repo/ui/components/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Skeleton } from '@repo/ui/components/skeleton';
-import { getIpamStatusBadgeVariant } from '@repo/utils';
+import { CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { UtilizationBar } from '@repo/ui/components/utilization-bar';
+import { ipRangeUtilization } from '@repo/utils';
 import { createFileRoute } from '@tanstack/react-router';
+import { ListTree, Network } from 'lucide-react';
+import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { FactCard } from '~/components/fact-card';
 import { PrefixBondParametersCard } from '~/components/prefix-bond-parameters-card';
 import { PrefixDhcpSummaryCard } from '~/components/prefix-dhcp-summary-card';
-import { PrefixVrrpSummaryCard } from '~/components/prefix-vrrp-summary-card';
-import { SummaryRow } from '~/components/summary-row';
-import { tsr } from '~/lib/api';
+import { PrefixTreeCard } from '~/components/prefixes/prefix-tree-card';
+import { usePrefix } from '~/components/prefixes/use-prefix';
+import { AddressChip, SummaryChip } from '~/components/summary-chips';
+import { IpamRoleBadge, IpamStatusBadge } from '~/components/vlans/vlan-cells';
+
+const PrefixIcon = entityIcon('prefix');
 
 export const Route = createFileRoute('/_app/ipam/prefixes/$prefixId/')({
   component: PrefixOverview,
@@ -15,116 +21,70 @@ export const Route = createFileRoute('/_app/ipam/prefixes/$prefixId/')({
 
 function PrefixOverview() {
   const { prefixId } = Route.useParams();
-
-  const { data, isPending } = tsr.getPrefix.useQuery({
-    queryKey: ['prefix', prefixId],
-    queryData: { params: { id: prefixId } },
-  });
-
-  const prefix = data?.status === 200 ? data.body : null;
-
-  const { data: zoneData, isError: zoneError } = tsr.getZoneById.useQuery({
-    queryKey: ['zone', prefix?.zoneId],
-    queryData: { params: { zoneId: prefix?.zoneId ?? '' } },
-    enabled: !!prefix?.zoneId,
-  });
-
-  const { data: gatewayData, isError: gatewayError } = tsr.getIpAddress.useQuery({
-    queryKey: ['ip-address', prefix?.gatewayIpId],
-    queryData: { params: { id: prefix?.gatewayIpId ?? '' } },
-    enabled: !!prefix?.gatewayIpId,
-  });
-
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <div className="grid gap-6 md:grid-cols-2">
-          {[1, 2].map((i) => (
-            <Card key={i}>
-              <CardContent className="space-y-3 pt-6">
-                {[1, 2, 3].map((j) => (
-                  <Skeleton key={j} className="h-4 w-full" />
-                ))}
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-        <Skeleton className="h-48" />
-        <Skeleton className="h-48" />
-      </div>
-    );
-  }
-
-  if (!prefix) {
-    return null;
-  }
-
-  const zoneName =
-    zoneData?.status === 200 ? zoneData.body.name : prefix.zoneId ? (zoneError ? 'Failed to load' : '...') : undefined;
-  const gatewayAddress =
-    gatewayData?.status === 200 ? (
-      <span className="font-mono">{gatewayData.body.address}</span>
-    ) : prefix.gatewayIpId ? (
-      gatewayError ? (
-        'Failed to load'
-      ) : (
-        '...'
-      )
-    ) : undefined;
+  const { item: prefix } = usePrefix(prefixId);
+  if (!prefix) return null;
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-6 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Details</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="divide-border divide-y">
-              <SummaryRow label="Prefix" nullFallback="--">
-                <span className="font-mono">{prefix.prefix}</span>
-              </SummaryRow>
-              <SummaryRow label="Status" nullFallback="--">
-                <Badge variant={getIpamStatusBadgeVariant(prefix.status)}>{prefix.status}</Badge>
-              </SummaryRow>
-              <SummaryRow label="Is Pool" nullFallback="--">
-                <Badge variant={prefix.isPool ? 'default' : 'outline'}>{prefix.isPool ? 'Yes' : 'No'}</Badge>
-              </SummaryRow>
-              <SummaryRow label="Role" nullFallback="--">
-                {prefix.role}
-              </SummaryRow>
-              <SummaryRow label="Zone" nullFallback="--">
-                {zoneName}
-              </SummaryRow>
-              <SummaryRow label="Gateway" nullFallback="--">
-                {gatewayAddress}
-              </SummaryRow>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Metadata</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="divide-border divide-y">
-              <SummaryRow label="VRF ID" nullFallback="--">
-                {prefix.vrfId}
-              </SummaryRow>
-              <SummaryRow label="Created" nullFallback="--">
-                {new Date(prefix.createdAt).toLocaleDateString()}
-              </SummaryRow>
-              <SummaryRow label="Updated" nullFallback="--">
-                {new Date(prefix.updatedAt).toLocaleDateString()}
-              </SummaryRow>
-            </div>
-          </CardContent>
-        </Card>
+    <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FactCard icon={PrefixIcon} title="Prefix" description="Network, lifecycle, usage and what it is used for.">
+          <SummaryRow label="Prefix">
+            <span className="font-mono">{prefix.prefix}</span>
+          </SummaryRow>
+          <SummaryRow label="Status">
+            <IpamStatusBadge status={prefix.status} />
+          </SummaryRow>
+          <SummaryRow label="Role">{prefix.role && <IpamRoleBadge role={prefix.role} />}</SummaryRow>
+          <SummaryRow label="IPAM role">
+            <SummaryChip kind="ipamRole" summary={prefix.prefixRole} />
+          </SummaryRow>
+          <SummaryRow label="Utilization">
+            <UtilizationBar
+              percent={prefix.utilization.percent}
+              label={ipRangeUtilization({ size: prefix.utilization.size, usedCount: prefix.utilization.used })}
+              className="w-72"
+            />
+          </SummaryRow>
+          <SummaryRow label="Enable VLAN tag">{prefix.enableVlanTag ? 'Yes' : 'No'}</SummaryRow>
+          <SummaryRow label="Description">{prefix.description}</SummaryRow>
+        </FactCard>
+        <FactCard icon={Network} title="Placement" description="Where the prefix routes and what it nests under.">
+          <SummaryRow label="VRF">
+            <SummaryChip kind="vrf" summary={prefix.vrf} />
+          </SummaryRow>
+          <SummaryRow label="Zone">
+            <SummaryChip kind="zone" summary={prefix.zone} />
+          </SummaryRow>
+          <SummaryRow label="VLAN">
+            <SummaryChip kind="vlan" summary={prefix.vlan} />
+          </SummaryRow>
+          <SummaryRow label="Parent prefix">
+            {prefix.parent && <EntityChip kind="prefix" id={prefix.parent.id} label={prefix.parent.prefix} />}
+          </SummaryRow>
+          <SummaryRow label="Associated prefix">
+            {prefix.associatedPrefix && (
+              <EntityChip kind="prefix" id={prefix.associatedPrefix.id} label={prefix.associatedPrefix.prefix} />
+            )}
+          </SummaryRow>
+          <SummaryRow label="Gateway">
+            <AddressChip summary={prefix.gatewayIp} />
+          </SummaryRow>
+        </FactCard>
       </div>
-
+      <PrefixTreeCard
+        scope={{ rootId: prefix.parent?.id ?? prefix.id }}
+        activeId={prefix.id}
+        header={
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ListTree className="h-5 w-5" />
+              Hierarchy
+            </CardTitle>
+            <CardDescription>This prefix in its parent, with the prefixes nested inside it.</CardDescription>
+          </CardHeader>
+        }
+      />
       <PrefixBondParametersCard prefixId={prefixId} bondParameters={prefix.bondParameters} />
-      <PrefixVrrpSummaryCard prefixId={prefixId} vrrpVipId={prefix.vrrpVipId} zoneId={prefix.zoneId} />
       <PrefixDhcpSummaryCard prefixId={prefixId} />
     </div>
   );

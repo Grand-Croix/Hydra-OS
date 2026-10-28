@@ -64,7 +64,7 @@ function BmcSecretsPage() {
   );
 
   return (
-    <div className="relative space-y-6">
+    <div className="relative space-y-4">
       <DecommissionedServerOverlay deletedAt={device.deletedAt} />
       <BmcCredentialsCard
         deviceId={deviceId}

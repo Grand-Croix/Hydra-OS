@@ -17,7 +17,7 @@ Built-in plugins add email delivery, geocoding, CRM lead capture, and an in-brow
 - `src/index.ts` is the backend registry. Each entry pairs a plugin manifest with an `enabled` flag and its `settings`, both derived from environment variables at startup.
 - `src/frontend.ts` is the frontend registry. It lists only the plugins that ship a frontend manifest, so backend-only plugins such as `email-mailgun` do not appear. It declares no enablement. The SPA fetches enablement from the server at runtime.
 
-You do not edit these files to use the built-in catalog. Edit them only when you add a plugin you wrote yourself (see [Writing a Plugin](/extend/writing-a-plugin)) or when you remove a plugin permanently (below).
+You do not edit these files to turn built-in plugins on or off. Environment variables do that. Edit them when a plugin ships inside this repo (see [Writing a Plugin](/extend/writing-a-plugin)) or when you remove one permanently (below). A plugin you install from npm is listed in `hydraos.config.json` instead, so the tracked registry stays untouched.
 
 ## The built-in catalog
 
@@ -46,13 +46,41 @@ Additional proprietary plugins load only when their packages are installed. On t
 
 The SPA does not decide which plugin UI to show. At load time it calls `GET /api/v1/plugins/enabled` and mounts routes and slot contributions only for plugins the server reports as enabled. Plugins marked operator-only also require the instance-operator context. One environment change governs both the backend and the UI. There is no separate frontend flag to keep in sync, and a disabled plugin's pages do not exist in the UI.
 
+## Plugins installed from npm
+
+Install the package, then list it in `hydraos.config.json`. The hub reads that file from the process working directory (`BROKKR_PLUGINS_FILE` overrides the path); the frontend generator uses that override, then the working directory, then the copy at the repo root. A missing file adds no plugins. Built-in entries stay in charge: a local package name or manifest id that the tracked registry already claims is ignored, and its settings and enabled flag are left as the registry set them.
+
+```json
+{
+  "plugins": [
+    {
+      "package": "@example/brokkr-plugin-foo",
+      "enabled": true,
+      "settings": {}
+    }
+  ]
+}
+```
+
+`package` is an npm package name. `enabled` defaults to true and `settings` defaults to `{}`. Relative paths, absolute paths, and `node:` or `file:` URLs are rejected. The loaded module must export one plain object with a string `id` and a string `version`. When several exports match, the conventional name wins: `@scope/plugin-foo` uses `fooManifest`, and `@scope/brokkr-plugin-foo` uses `brokkrPluginFooManifest` (the same camelCase as the built-in `@hydrahost/plugin-*` manifests). A `default` export is used when that name is absent. Anything still ambiguous fails startup and names the exports.
+
+An enabled plugin that declares a config schema has `settings` parsed against it. A mismatch fails startup with the plugin id and the schema issues. `enabled: false` keeps the plugin unloaded and skips that parse. A package that is not installed, a duplicate package name, a duplicate id, or any other load error also fails startup. See `hydraos.config.example.json`.
+
+Restart the hub after editing the file. The SPA cannot scan `node_modules`, so a plugin that ships a `./frontend-manifest` export also needs a frontend rebuild. Packages with no frontend manifest are skipped. Disabled entries are still imported; the SPA drops any id the hub does not report as enabled. Unknown sidebar ids render last.
+
+```bash
+pnpm --filter @hydrahost/plugins-config build
+```
+
+Rebuild the web app after that command. Remove a community plugin by deleting its entry, uninstalling the package, and running the same build.
+
 ## When boot fails
 
 The plugin runtime validates everything up front. A misconfigured plugin fails the hub at startup instead of misbehaving later. Three checks can stop boot:
 
 1. **Settings validation.** The runtime parses each enabled plugin's settings against its config schema. Failure throws `Plugin "<id>" config validation failed:` with one bullet per bad field. Disabled plugins skip this check, so unset variables never throw.
 2. **Contract validation.** Every plugin API route must live under `/api/v1/plugins/<plugin-id>/`, and route keys must be unique across core and all enabled plugins. A path outside the namespace or a key collision throws with the offending plugin and key named.
-3. **Migrations.** On application bootstrap the runtime applies each stateful plugin's SQL migrations into that plugin's own Postgres schema. It takes an advisory lock so concurrent replicas cannot race, and it runs one transaction per migration file. It requires `DATABASE_URL`. Hard errors include an invalid schema name, an unreadable migrations directory, a migration file whose name does not match `NNNN_name.sql`, SQL that fails to apply (the transaction rolls back and boot aborts), and a checksum mismatch on an already-applied migration. Never edit an applied migration. Add a new one instead.
+3. **Migrations.** On application bootstrap the runtime applies each enabled stateful plugin's SQL migrations into that plugin's own Postgres schema. It takes an advisory lock so concurrent replicas cannot race, and it runs one transaction per migration file. It requires `DATABASE_URL`. Hard errors include an invalid schema name, an unreadable migrations directory, a migration file whose name does not match `NNNN_name.sql`, SQL that fails to apply (the transaction rolls back and boot aborts), and a checksum mismatch on an already-applied migration. Never edit an applied migration. Add a new one instead.
 
 ## Disable or uninstall
 

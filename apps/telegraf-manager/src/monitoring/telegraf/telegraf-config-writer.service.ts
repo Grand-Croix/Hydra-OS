@@ -1,0 +1,176 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { chmod, mkdir, open, rename, unlink } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
+import { Injectable } from '@nestjs/common';
+import { getErrorMessage } from '@repo/utils';
+
+import { logInfo, logWarning } from '../../logger';
+import type { OwnedDevice, RenderConfig } from './telegraf-config-renderer.service';
+import { renderOwnedDevicesConf } from './telegraf-config-renderer.service';
+
+export const APP_CLASS_NAME = 'telegraf-config-writer';
+
+const DEFAULT_DEBOUNCE_SECONDS = 30.0;
+const DEFAULT_POLL_INTERVAL_SECONDS = 10.0;
+const DEFAULT_FILE_MODE = 0o600;
+
+export interface TelegrafConfigWriterConfig {
+  readonly outputPath: string;
+  readonly renderConfig: RenderConfig;
+  readonly debounceSeconds?: number;
+  readonly pollIntervalSeconds?: number;
+  readonly fileMode?: number;
+  // When present and false, tick() skips: the source isn't primed yet, so don't clobber a good conf.
+  readonly isReady?: () => boolean;
+}
+
+// The owned device set is fed by the bridge push (TargetRegistry); this manager only renders + writes.
+export type OwnedDevicesFetcher = () => Promise<OwnedDevice[]>;
+
+@Injectable()
+export class TelegrafConfigWriterService {
+  private readonly debounceSeconds: number;
+  private readonly pollIntervalSeconds: number;
+  private readonly fileMode: number;
+
+  private lastWrittenHash: string | null = null;
+  private lastSeenHash: string | null = null;
+  private stableSince: number | null = null;
+  private firstWriteDone = false;
+  private running = false;
+
+  constructor(
+    private readonly fetchOwnedDevices: OwnedDevicesFetcher,
+    private readonly config: TelegrafConfigWriterConfig,
+    private readonly jobId: string = '',
+  ) {
+    this.debounceSeconds = config.debounceSeconds ?? DEFAULT_DEBOUNCE_SECONDS;
+    this.pollIntervalSeconds = config.pollIntervalSeconds ?? DEFAULT_POLL_INTERVAL_SECONDS;
+    this.fileMode = config.fileMode ?? DEFAULT_FILE_MODE;
+  }
+
+  async tick(now: number = monotonicSeconds()): Promise<boolean> {
+    if (this.config.isReady && !this.config.isReady()) return false;
+
+    let devices: OwnedDevice[];
+    try {
+      devices = await this.fetchOwnedDevices();
+    } catch (error) {
+      logWarning(`fetch owned devices failed: ${getErrorMessage(error)}`, {
+        appClassName: APP_CLASS_NAME,
+        jobId: this.jobId,
+      });
+      return false;
+    }
+
+    const content = renderOwnedDevicesConf(devices, this.config.renderConfig);
+    const currentHash = createHash('sha256').update(content, 'utf8').digest('hex');
+
+    if (!this.firstWriteDone) {
+      await this.writeAndRecord(content, currentHash, now);
+      this.firstWriteDone = true;
+      logInfo(`wrote initial telegraf config: ${devices.length} owned devices, hash=${currentHash.slice(0, 8)}`, {
+        appClassName: APP_CLASS_NAME,
+        jobId: this.jobId,
+      });
+      return true;
+    }
+
+    if (currentHash !== this.lastSeenHash) {
+      this.lastSeenHash = currentHash;
+      this.stableSince = now;
+    }
+
+    if (
+      currentHash !== this.lastWrittenHash &&
+      this.stableSince !== null &&
+      now - this.stableSince >= this.debounceSeconds
+    ) {
+      await this.writeAndRecord(content, currentHash, now);
+      logInfo(`wrote updated telegraf config: ${devices.length} owned devices, hash=${currentHash.slice(0, 8)}`, {
+        appClassName: APP_CLASS_NAME,
+        jobId: this.jobId,
+      });
+      return true;
+    }
+
+    return false;
+  }
+
+  async start(): Promise<void> {
+    this.running = true;
+    logInfo(`TelegrafConfigWriter starting; output=${this.config.outputPath}`, {
+      appClassName: APP_CLASS_NAME,
+      jobId: this.jobId,
+    });
+    while (this.running) {
+      try {
+        await this.tick();
+      } catch (error) {
+        logWarning(`writer tick failed: ${getErrorMessage(error)}`, {
+          appClassName: APP_CLASS_NAME,
+          jobId: this.jobId,
+        });
+      }
+      await sleep(this.pollIntervalSeconds * 1000);
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.running = false;
+  }
+
+  private async writeAndRecord(content: string, contentHash: string, now: number): Promise<void> {
+    await this.atomicWrite(content);
+    this.lastWrittenHash = contentHash;
+    this.lastSeenHash = contentHash;
+    this.stableSince = now;
+  }
+
+  private async atomicWrite(content: string): Promise<void> {
+    const final = this.config.outputPath;
+    const finalDir = dirname(final);
+    const finalName = basename(final);
+    await mkdir(finalDir, { recursive: true, mode: 0o700 });
+
+    const tmpPath = `${finalDir}/.${finalName}.${randomBytes(8).toString('hex')}.tmp`;
+    let renamed = false;
+    try {
+      const handle = await open(tmpPath, 'w', this.fileMode);
+      try {
+        await handle.writeFile(content);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await chmod(tmpPath, this.fileMode);
+      await rename(tmpPath, final);
+      renamed = true;
+    } finally {
+      if (!renamed) {
+        try {
+          await unlink(tmpPath);
+        } catch (error) {
+          logWarning(`telegraf config tmp file cleanup failed: ${getErrorMessage(error)}`, {
+            appClassName: APP_CLASS_NAME,
+            jobId: this.jobId,
+          });
+        }
+      }
+    }
+  }
+}
+
+function monotonicSeconds(): number {
+  return performance.now() / 1000;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function basename(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash >= 0 ? path.slice(slash + 1) : path;
+}

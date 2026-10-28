@@ -1,0 +1,10 @@
+{
+  "extends": "@repo/typescript-config/nestjs.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": ".",
+    "lib": ["ES2022"]
+  },
+  "include": ["plugin.ts", "contract.ts", "schemas.ts", "backend/**/*.ts"],
+  "exclude": ["node_modules", "dist", "database", "**/__test__/**"]
+}

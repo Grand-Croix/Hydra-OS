@@ -1,58 +1,78 @@
-import { Button } from '@repo/ui/components/button';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { ASN_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
+import { Badge } from '@repo/ui/components/badge';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import { PageHeader } from '@repo/ui/components/page-header';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { asnLabel, isRecord } from '@repo/utils';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
+import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
+import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
 export const Route = createFileRoute('/_app/ipam/asns/$asnId')({
-  staticData: { breadcrumb: 'ASN Detail' },
+  staticData: {
+    breadcrumb: (data) => (isRecord(data) && typeof data.asn === 'number' ? asnLabel(data.asn) : 'ASN'),
+  },
+  loader: async ({ context: { queryClient }, params }) => {
+    const response = await queryClient.fetchQuery({
+      queryKey: ['asn', params.asnId],
+      queryFn: () => tsr.getAsn.query({ params: { id: params.asnId } }),
+    });
+    return response.status === 200 ? response.body : null;
+  },
   component: AsnLayout,
+  pendingComponent: IpamDetailLayoutSkeleton,
 });
 
 function AsnLayout() {
   const { asnId } = Route.useParams();
-
   const { data, isPending } = tsr.getAsn.useQuery({
     queryKey: ['asn', asnId],
     queryData: { params: { id: asnId } },
   });
 
-  useDocumentTitle(data?.status === 200 ? `ASN ${data.body.asn}` : 'ASN Detail');
+  useDocumentTitle(data?.status === 200 ? asnLabel(data.body.asn) : 'ASN Detail');
 
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
+  if (isPending) return <IpamDetailLayoutSkeleton />;
 
   if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">ASN not found.</p>;
+    return <p className="text-text-muted py-8 text-center">ASN not found.</p>;
   }
 
   const asn = data.body;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-lg font-medium">AS{asn.asn}</span>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/ipam/asns/$asnId/edit" params={{ asnId }}>
+      <PageHeader
+        title={<TypewriterText text={asnLabel(asn.asn)} />}
+        description={asn.description ?? undefined}
+        meta={
+          <>
+            <ClickToCopyString value={asn.id} />
+            {asn.asdot && <Badge variant="secondary">asdot {asn.asdot}</Badge>}
+            <Badge variant="secondary">Sessions {asn.sessionCount}</Badge>
+            <SummaryChip kind="organization" summary={asn.organization} empty={null} />
+          </>
+        }
+        actions={
+          <>
+            <ButtonLink variant="outline" size="sm" to="/ipam/asns/$asnId/edit" params={{ asnId }}>
+              <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/ipam/asns/$asnId/delete" params={{ asnId }}>
+            </ButtonLink>
+            <ButtonLink variant="destructive" size="sm" to="/ipam/asns/$asnId/delete" params={{ asnId }}>
+              <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+            </ButtonLink>
+          </>
+        }
+      >
+        <DetailTabs basePath={`/ipam/asns/${asnId}`} tabs={ASN_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

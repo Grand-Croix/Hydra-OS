@@ -21,6 +21,15 @@ export type PluginRunBenchmarksResult =
   | { enqueued: true; planId: string; gpuBurnRunId: string; ncclRunId: string }
   | { enqueued: false; skipped: true };
 
+export interface PluginRunInferenceBenchmarksRequest {
+  deviceId: string;
+  suites?: string[];
+}
+
+export type PluginRunInferenceBenchmarksResult =
+  | { enqueued: true; planId: string; testRunIds: Record<string, string> }
+  | { enqueued: false; skipped: true };
+
 export interface PluginActivateRescueModeRequest {
   /** Device whose active deployment is rebooted into the rescue OS. */
   deviceId: string;
@@ -51,6 +60,9 @@ export interface PluginDeviceOpsRequests {
 
   /** Enqueue the `benchmarks` saga (GPU burn-in + NCCL) for the device's active deployment. */
   requestRunBenchmarks(input: PluginRunBenchmarksRequest): Promise<PluginRunBenchmarksResult>;
+  requestRunInferenceBenchmarks(
+    input: PluginRunInferenceBenchmarksRequest,
+  ): Promise<PluginRunInferenceBenchmarksResult>;
 
   /** Boot the device's active deployment into a rescue OS. Requires an active, unlocked deployment. */
   requestActivateRescueMode(input: PluginActivateRescueModeRequest): Promise<void>;

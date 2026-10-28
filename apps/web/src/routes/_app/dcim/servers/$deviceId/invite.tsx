@@ -14,7 +14,7 @@ import { Card, CardContent } from '@repo/ui/components/card';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, getRouteApi, useNavigate, useRouter } from '@tanstack/react-router';
-import { AlertTriangle, ArrowLeft, Loader2, Trash2 } from 'lucide-react';
+import { AlertTriangle, Loader2, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { tsr } from '~/lib/api';
 import { DcimInviteForm, type DcimInviteFormValues } from './-components/dcim-invite-form';
@@ -142,41 +142,27 @@ function ServerInvitePage() {
 
   if (!isInventoryStatus) {
     return (
-      <div className="space-y-6">
-        <PageHeader title="Invite" onBack={handleCancel} />
-        <ServerBlockedMessage message='This server must be in "Inventory" status (available to rent) before creating a reservation invite.' />
-      </div>
+      <ServerBlockedMessage message='This server must be in "Inventory" status (available to rent) before creating a reservation invite.' />
     );
   }
 
   if (isServerUnhealthy) {
     return (
-      <div className="space-y-6">
-        <PageHeader title="Invite" onBack={handleCancel} />
-        <ServerBlockedMessage message="This server is currently unhealthy and cannot accept reservation invites. The server must pass health checks before it can be rented." />
-      </div>
+      <ServerBlockedMessage message="This server is currently unhealthy and cannot accept reservation invites. The server must pass health checks before it can be rented." />
     );
   }
 
   return (
     <>
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <PageHeader title={isEdit ? 'Edit Invite' : 'Create Invite'} onBack={handleCancel}>
-            <p className="text-muted-foreground text-sm">
-              {isEdit
-                ? 'Modify the reservation invite for this device.'
-                : 'Create a new reservation invite for a customer.'}
-            </p>
-          </PageHeader>
-
-          {isEdit && invite?.id && (
+      <div className="space-y-4">
+        {isEdit && invite?.id && (
+          <div className="flex justify-end">
             <Button variant="destructive" size="sm" onClick={() => setShowDeleteDialog(true)}>
               <Trash2 className="mr-2 h-4 w-4" />
               Delete Invite
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
         {!isListingActive && (
           <ServerBlockedMessage message="This server is not listed on the public marketplace. Creating this invite will not list it — only the invitee can provision." />
@@ -223,19 +209,5 @@ function ServerInvitePage() {
         </AlertDialogContent>
       </AlertDialog>
     </>
-  );
-}
-
-function PageHeader({ title, onBack, children }: { title: string; onBack: () => void; children?: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-3">
-      <Button variant="ghost" size="icon" onClick={onBack}>
-        <ArrowLeft className="h-4 w-4" />
-      </Button>
-      <div>
-        <h1 className="text-2xl font-semibold">{title}</h1>
-        {children}
-      </div>
-    </div>
   );
 }

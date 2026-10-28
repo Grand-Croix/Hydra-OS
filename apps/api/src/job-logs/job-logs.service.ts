@@ -2,7 +2,6 @@ import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/co
 import { type JobLogsResponse } from '@repo/api-client';
 import { type JobLogStream, JobLogStreamReader, LifecycleJobRecord } from '@repo/lifecycle';
 import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { resolvePlanDeviceId } from 'src/brokkr-bridge/job-logs/plan-device-id';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { REDIS_CLIENT } from 'src/common/redis';
@@ -38,8 +37,7 @@ export class JobLogsService {
   async getJobLogs(jobId: string, query: { cursor?: string; limit: number }): Promise<JobLogsResponse> {
     this.gate();
 
-    const deviceId = await this.resolveJobDeviceId(jobId);
-    const zoneId = await this.resolveZoneId(deviceId);
+    const zoneId = await this.resolveJobZoneId(jobId);
     const page = await this.reader.readPage(zoneId, jobId, query.cursor, query.limit);
     const audit = this.contextService.buildAuditPayload();
     this.logger.log(`Job logs read: job=${jobId} actor=${audit.triggeredBy}`);
@@ -95,12 +93,15 @@ export class JobLogsService {
     };
   }
 
-  private async resolveJobDeviceId(jobId: string): Promise<string> {
-    const deviceId = await resolvePlanDeviceId(this.prisma, jobId);
-    if (!deviceId) {
-      throw new NotFoundException('Job not found');
-    }
-    return deviceId;
+  // a system job such as discovery has no device row; its log lines are keyed under the zone its payload names
+  private async resolveJobZoneId(jobId: string): Promise<string> {
+    const lifecycleJob: LifecycleJobRecord | null = await LifecycleJobRecord.findByIdUnscoped(jobId);
+    if (lifecycleJob?.data.deviceId) return this.resolveZoneId(lifecycleJob.data.deviceId);
+    const systemZoneId = lifecycleJob?.systemZoneId() ?? null;
+    if (systemZoneId !== null) return systemZoneId;
+    const legacyJob = await this.prisma.job.findUnique({ where: { id: jobId }, select: { deviceId: true } });
+    if (!legacyJob?.deviceId) throw new NotFoundException('Job not found');
+    return this.resolveZoneId(legacyJob.deviceId);
   }
 
   private async resolveZoneId(deviceId: string): Promise<string> {

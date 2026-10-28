@@ -1,5 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WebhookEventTypeSchema } from '@repo/api-client';
+import {
+  API_KEY_MAX_EXPIRES_IN_DAYS,
+  API_KEY_MAX_EXPIRES_IN_MILLISECONDS,
+  API_KEY_MIN_EXPIRES_IN_DAYS,
+  API_KEY_MIN_EXPIRES_IN_MILLISECONDS,
+  WebhookEventTypeSchema,
+} from '@repo/api-client';
 import { z } from 'zod';
 import { getApiUrl } from '../../config/env.js';
 import { getSession } from '../../config/store.js';
@@ -156,10 +162,12 @@ export function registerOrgTools(server: McpServer) {
       expiresIn: z
         .number()
         .int()
-        .positive()
-        .max(10 * 365 * 24 * 60 * 60 * 1000)
+        .min(API_KEY_MIN_EXPIRES_IN_MILLISECONDS)
+        .max(API_KEY_MAX_EXPIRES_IN_MILLISECONDS)
         .optional()
-        .describe('Expiry duration in milliseconds from now, capped at 10 years'),
+        .describe(
+          `Expiry duration in milliseconds from now, from ${API_KEY_MIN_EXPIRES_IN_DAYS} to ${API_KEY_MAX_EXPIRES_IN_DAYS} days`,
+        ),
     },
     (args) => withClient((client) => createApiKey(client, { name: args.name, expiresInMilliseconds: args.expiresIn })),
   );

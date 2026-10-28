@@ -4,6 +4,7 @@ import { stubSagaStep } from '../../saga-framework/__test__/stub-saga-steps';
 import { buildBenchmarksSaga } from '../benchmarks.workflow';
 
 const BENCHMARKS_SAGA = buildBenchmarksSaga({
+  checkGpus: stubSagaStep,
   checkCcMode: stubSagaStep,
   runBenchmarks: stubSagaStep,
   reportResults: stubSagaStep,
@@ -20,10 +21,11 @@ describe('BENCHMARKS_SAGA', () => {
 
   it('step order is stable', () => {
     const stepNames = BENCHMARKS_SAGA.steps.map((s) => s.name);
-    expect(stepNames).toEqual(['check_cc_mode', 'run_benchmarks', 'report_results']);
+    expect(stepNames).toEqual(['check_gpus', 'check_cc_mode', 'run_benchmarks', 'report_results']);
   });
 
   it.each([
+    ['check_gpus', 'Check the device has NVIDIA GPUs'],
     ['check_cc_mode', 'Check Confidential Compute mode'],
     ['run_benchmarks', 'Run GPU burn-in and NCCL tests'],
     ['report_results', 'Report results to hub'],
@@ -41,8 +43,8 @@ describe('BENCHMARKS_SAGA', () => {
     expect(rewindTargets).toEqual(['run_benchmarks']);
   });
 
-  it('check_cc_mode and report_results have no recovery (default single attempt)', () => {
-    for (const name of ['check_cc_mode', 'report_results']) {
+  it('check_gpus, check_cc_mode and report_results have no recovery (default single attempt)', () => {
+    for (const name of ['check_gpus', 'check_cc_mode', 'report_results']) {
       const step = BENCHMARKS_SAGA.steps.find((s) => s.name === name);
       expect(step?.recovery).toBeUndefined();
       expect(step?.maxAttempts).toBeUndefined();

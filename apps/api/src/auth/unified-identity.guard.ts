@@ -1,3 +1,4 @@
+import { IS_PUBLIC_KEY } from '@hydrahost/plugin-sdk';
 import {
   CanActivate,
   ExecutionContext,
@@ -18,7 +19,6 @@ import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { buildApiKeyIdentityContext } from './api-key-identity';
 import { AuthRepository } from './auth.repo';
-import { IS_PUBLIC_KEY } from './decorators/public.decorator';
 import { IS_SESSION_ONLY_KEY } from './decorators/session-only.decorator';
 import { AuthType, IdentityContext } from './identity-context';
 import { assertOrganizationNotDeleted, assertUserNotBanned } from './identity-guards';

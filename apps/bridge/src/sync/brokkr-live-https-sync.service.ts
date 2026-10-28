@@ -1,4 +1,9 @@
-import { buildDiscoveryFileBaseUrl, buildDiscoveryManifestUrl, withFlavorSuffix } from '@repo/utils';
+import {
+  buildDiscoveryFileBaseUrl,
+  buildDiscoveryManifestUrl,
+  withFlavorSuffix,
+  type DiscoveryFlavor,
+} from '@repo/utils';
 import { createHash } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { request as httpRequest, type ClientRequestArgs, type IncomingMessage } from 'node:http';
@@ -7,7 +12,7 @@ import { join, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 
 import { getErrorMessage } from '../common/error-utils';
-import { getDiscoveryFileConfig, type DiscoveryFlavor } from '../download/discovery.config.js';
+import { getDiscoveryFileConfig } from '../download/discovery.config.js';
 
 import { allowsUnverifiedArtifacts, getStorageConfig, getSyncConfig, type SyncConfig } from './sync.config.js';
 import { logDebug, logError, logInfo, logWarning } from './sync.logger.js';
@@ -57,13 +62,17 @@ export function buildArchCacheDir(baseDir: string, flavor: DiscoveryFlavor, arch
 
 export type DownloadVerification = 'ok' | 'size_mismatch' | 'sha256_mismatch';
 
+function coerceBooleanSize(size: unknown): unknown {
+  return typeof size === 'boolean' ? Number(size) : size;
+}
+
 export function classifyDownloadVerification(
   downloadedSize: number,
   computedSha256: string,
   expectedSize: unknown,
   expectedSha256: unknown,
 ): DownloadVerification {
-  const sizeForCheck = typeof expectedSize === 'boolean' ? Number(expectedSize) : expectedSize;
+  const sizeForCheck = coerceBooleanSize(expectedSize);
   if (typeof sizeForCheck !== 'number') {
     throw new TypeError(`expected_size must be a number, got ${typeof expectedSize}`);
   }
@@ -72,18 +81,25 @@ export function classifyDownloadVerification(
   return 'ok';
 }
 
-export type CacheAction = 'skip' | 'download';
+export type CacheAction = 'skip' | 'verify' | 'stale' | 'download';
+
+export type DiskStat = Readonly<{ size: number; mtimeMs: number }>;
 
 export function decideCacheAction(
-  fileInfo: Readonly<{ sha256sum?: unknown }> | null,
-  cachedMetadata: Readonly<{ sha256sum?: unknown }> | null,
-  fileExists: boolean,
+  fileInfo: Readonly<{ sha256sum?: unknown; size?: unknown }>,
+  cachedMetadata: Readonly<{ sha256sum?: unknown; mtime_ms?: unknown }> | null,
+  diskStat: DiskStat | null,
+  verifyOnDisk: boolean,
 ): CacheAction {
-  if (!fileInfo) return 'download';
   const manifestSha256 = typeof fileInfo.sha256sum === 'string' ? fileInfo.sha256sum : '';
   if (!manifestSha256) return 'download';
   if (!cachedMetadata || cachedMetadata.sha256sum !== manifestSha256) return 'download';
-  if (!fileExists) return 'download';
+  if (!diskStat) return 'download';
+  const size = coerceBooleanSize(fileInfo.size === undefined ? 0 : fileInfo.size);
+  // left to classifyDownloadVerification, which throws on it
+  if (typeof size !== 'number') return 'download';
+  if (size > 0 && diskStat.size !== size) return 'stale';
+  if (verifyOnDisk || cachedMetadata.mtime_ms !== diskStat.mtimeMs) return 'verify';
   return 'skip';
 }
 
@@ -179,13 +195,17 @@ export function hasVerifiableSha256(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-async function pathExists(path: string): Promise<boolean> {
+async function statFile(path: string): Promise<DiskStat | null> {
   try {
-    await stat(path);
-    return true;
+    const st = await stat(path);
+    return { size: st.size, mtimeMs: st.mtimeMs };
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  return (await statFile(path)) !== null;
 }
 
 async function hashInto(hasher: ReturnType<typeof createHash>, path: string): Promise<void> {
@@ -219,7 +239,8 @@ export class BrokkrLiveHTTPSSyncService {
     this.metadataFile = join(this.cacheDir, '.cache_metadata.json');
   }
 
-  async syncDiscoveryImages(flavor: DiscoveryFlavor): Promise<number> {
+  async syncDiscoveryImages(flavor: DiscoveryFlavor, options: { verifyOnDisk?: boolean } = {}): Promise<number> {
+    const verifyOnDisk = options.verifyOnDisk ?? false;
     logInfo(`Starting Brokkr Live ${flavor} discovery image sync (version: ${this.syncConfig.brokkrLiveVersion})`, {
       appClassName: APP_CLASS_NAME,
       jobId: this.jobId,
@@ -235,7 +256,7 @@ export class BrokkrLiveHTTPSSyncService {
 
       let syncedCount = 0;
       for (const arch of architectures) {
-        if (await this.syncArchitecture(flavor, arch)) {
+        if (await this.syncArchitecture(flavor, arch, verifyOnDisk)) {
           syncedCount += 1;
         }
       }
@@ -263,7 +284,7 @@ export class BrokkrLiveHTTPSSyncService {
     }
   }
 
-  private async syncArchitecture(flavor: DiscoveryFlavor, arch: string): Promise<boolean> {
+  private async syncArchitecture(flavor: DiscoveryFlavor, arch: string, verifyOnDisk: boolean): Promise<boolean> {
     logInfo(`Syncing discovery images for ${flavor}/${arch}`, { appClassName: APP_CLASS_NAME, jobId: this.jobId });
 
     const originalCacheDir = this.cacheDir;
@@ -327,7 +348,7 @@ export class BrokkrLiveHTTPSSyncService {
       const baseUrl = buildDiscoveryFileBaseUrl(this.syncConfig.discoveryBaseUrl, fileVersion, arch);
 
       for (const fileInfo of files) {
-        await this.syncFile(baseUrl, fileInfo);
+        await this.syncFile(baseUrl, fileInfo, verifyOnDisk);
       }
 
       await this.saveCacheMetadata();
@@ -434,7 +455,7 @@ export class BrokkrLiveHTTPSSyncService {
     return null;
   }
 
-  private async syncFile(baseUrl: string, fileInfo: ManifestFileEntry): Promise<void> {
+  private async syncFile(baseUrl: string, fileInfo: ManifestFileEntry, verifyOnDisk: boolean): Promise<void> {
     if (typeof fileInfo.name !== 'string') {
       throw new HTTPSSyncError(`Manifest file entry missing 'name'`);
     }
@@ -457,13 +478,31 @@ export class BrokkrLiveHTTPSSyncService {
 
     const shaForCacheCheck = typeof manifestSha256 === 'string' ? manifestSha256 : '';
     const cachedMetadata = this.cacheMetadata[filename] ?? null;
-    const fileExists = await pathExists(cachePath);
-    if (decideCacheAction({ sha256sum: shaForCacheCheck }, cachedMetadata, fileExists) === 'skip') {
-      logInfo(`Skipping ${filename} (cached, sha256 matches: ${shaForCacheCheck.slice(0, 16)}...)`, {
+    const diskStat = await statFile(cachePath);
+    const action = decideCacheAction({ sha256sum: shaForCacheCheck, size }, cachedMetadata, diskStat, verifyOnDisk);
+    if (diskStat && action === 'skip') {
+      logInfo(`Skipping ${filename} (cached, size+mtime match, recorded sha256: ${shaForCacheCheck.slice(0, 16)}...)`, {
         appClassName: APP_CLASS_NAME,
         jobId: this.jobId,
       });
       return;
+    }
+    if (diskStat && action === 'verify') {
+      const hasher = createHash('sha256');
+      await hashInto(hasher, cachePath);
+      const actualSha256 = hasher.digest('hex');
+      if (classifyDownloadVerification(diskStat.size, actualSha256, size, shaForCacheCheck) === 'ok') {
+        this.cacheMetadata[filename] = { ...cachedMetadata, size: diskStat.size, mtime_ms: diskStat.mtimeMs };
+        await this.saveCacheMetadata();
+        logInfo(`Skipping ${filename} (cached, sha256 verified on disk: ${actualSha256.slice(0, 16)}...)`, {
+          appClassName: APP_CLASS_NAME,
+          jobId: this.jobId,
+        });
+        return;
+      }
+      await this.discardStaleFile(filename, cachePath, size, shaForCacheCheck, diskStat, actualSha256);
+    } else if (diskStat && action === 'stale') {
+      await this.discardStaleFile(filename, cachePath, size, shaForCacheCheck, diskStat, null);
     }
 
     if (!hasVerifiableSha256(manifestSha256)) {
@@ -486,13 +525,36 @@ export class BrokkrLiveHTTPSSyncService {
     });
 
     const computedSha256 = await this.downloadFile(fileUrl, cachePath, size, manifestSha256);
+    const written = await stat(cachePath);
 
     this.cacheMetadata[filename] = {
       sha256sum: computedSha256,
       filename,
-      size,
+      size: written.size,
+      mtime_ms: written.mtimeMs,
       last_updated: Date.now() / 1000,
     };
+    await this.saveCacheMetadata();
+  }
+
+  // absent beats stale: a missing file 404s loudly, wrong bytes boot silently
+  private async discardStaleFile(
+    filename: string,
+    cachePath: string,
+    expectedSize: unknown,
+    expectedSha256: string,
+    diskStat: DiskStat,
+    actualSha256: string | null,
+  ): Promise<void> {
+    logError(
+      `Cached ${filename} contradicts its metadata, deleting before re-download ` +
+        `(expected sha256=${expectedSha256} size=${String(expectedSize)}; ` +
+        `on disk sha256=${actualSha256 ?? 'not hashed'} size=${diskStat.size} mtime_ms=${diskStat.mtimeMs})`,
+      { appClassName: APP_CLASS_NAME, jobId: this.jobId },
+    );
+    await rm(cachePath, { force: true });
+    delete this.cacheMetadata[filename];
+    await this.saveCacheMetadata();
   }
 
   private async downloadFile(
@@ -677,7 +739,9 @@ export class BrokkrLiveHTTPSSyncService {
 
   private async saveCacheMetadata(): Promise<void> {
     try {
-      await writeFile(this.metadataFile, JSON.stringify(this.cacheMetadata, null, 2));
+      const tempFile = `${this.metadataFile}.tmp`;
+      await writeFile(tempFile, JSON.stringify(this.cacheMetadata, null, 2));
+      await rename(tempFile, this.metadataFile);
       logDebug(`Saved cache metadata: ${Object.keys(this.cacheMetadata).length} entries`, {
         appClassName: APP_CLASS_NAME,
         jobId: this.jobId,

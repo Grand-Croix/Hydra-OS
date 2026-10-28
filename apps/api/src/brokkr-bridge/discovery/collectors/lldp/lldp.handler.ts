@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { isRecord } from '@repo/utils';
-import type { CollectorHandler, DeviceMutation, InterfaceUpsert } from '../collector.types';
+import type { CollectorContext, CollectorHandler, DeviceMutation, InterfaceUpsert } from '../collector.types';
 import { type LldpInput, lldpSchema } from './lldp.schema';
 
 interface ParsedNeighbor {
@@ -17,13 +17,14 @@ export class LldpHandler implements CollectorHandler<LldpInput> {
   readonly name = 'lldp' as const;
   readonly schema = lldpSchema;
 
-  async handle(input: LldpInput): Promise<DeviceMutation> {
+  async handle(input: LldpInput, ctx?: CollectorContext): Promise<DeviceMutation> {
     const raw = input.lldp.interface;
     if (raw == null) return {};
 
     const neighbors = extractNeighbors(raw);
     const interfaces: InterfaceUpsert[] = neighbors.map((n) => ({
-      name: n.interfaceName,
+      // lldpcli names by kernel name; every other collector names by udev altname
+      name: ctx?.resolveInterfaceName(n.interfaceName) ?? n.interfaceName,
       lldpNeighborName: n.chassisName,
       lldpNeighborDescr: n.descr,
       lldpNeighborMgmtIp: n.mgmtIp,

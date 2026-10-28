@@ -41,7 +41,6 @@ function makePrefixRow(overrides?: Record<string, unknown>) {
     id: 'prefix-1',
     prefix: '10.0.0.0/24',
     status: 'ACTIVE',
-    isPool: false,
     role: null,
     zoneId: null,
     organizationId: ORG_ID,

@@ -50,6 +50,6 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      # excludes @repo/e2e; DB-gated suites self-skip with DATABASE_URL unset
+      # DB-gated suites self-skip with DATABASE_URL unset
       - name: Test
         run: pnpm test

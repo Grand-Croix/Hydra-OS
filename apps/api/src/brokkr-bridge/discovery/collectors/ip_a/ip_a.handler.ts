@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { CollectorHandler, DeviceMutation, InterfaceUpsert } from '../collector.types';
-import { isUsbIpmiNicName, osInterfaceName } from '../interface-name';
+import { isUsbIpmiNicName } from '../interface-name';
 import { type IpAInput, ipASchema, ipInterfaceSchema } from './ip_a.schema';
 
 @Injectable()
@@ -36,7 +36,7 @@ export class IpAHandler implements CollectorHandler<IpAInput> {
       const operstate = ifc.operstate ?? null;
       const hasNoCarrier = ifc.flags.includes('NO-CARRIER');
       interfaces.push({
-        name: osInterfaceName(ifc.ifname, ifc.altnames),
+        name: ifc.ifname,
         operstate,
         linkOperUp: operstate === 'UP',
         linkPhysicalUp: !hasNoCarrier,

@@ -45,18 +45,26 @@ slot applies only the static `.sql`.
   (+ system layers: rescue, discovery, custom-iPXE). Needs network at gen time.
 - `45-zone.py` — sim `Zone` + role=Bridge `Device` (+ `Bridge`).
 - `46-prefixes.py` — per-zone `IpamPrefixVlanRole` + primary/management `Prefix`
-  rows (optional DHCP gateway/pool on primary).
+  rows, each with a `.1` `Gateway` (optional DHCP mode + pool on primary).
 - `47-vrfs-vlan-groups.py` — org-scoped `Vrf` (`sim-vrf`) + per-zone `VlanGroup`;
   attaches existing prefixes to the VRF so admin IPAM relation counts are non-zero.
 - `48-vlans-ip-ranges.py` — per-zone `Vlan` rows (data/mgmt/reserved) + always-on
   admin `IpRange` pools on primary/management prefixes (DHCP pools from 46 are
   optional extras); links prefixes→VLANs so VLAN `prefixCount` is non-zero.
+- `49-device-prune.py` — soft-deletes the sim-numbered `Device` rows of departed tail nodes
+  and of `seed: none` nodes, with their `Interface`/`IpAddress` rows, so the hub can take the
+  BMC address when a scan commissions the node. SQL only: after a `fleet-rebuild` or add-node seed,
+  `fleet.py` withdraws the retired devices' bridge Redis atoms (`local.device_atoms`); the other
+  seed paths leave that to the hub reconciler.
 - `50-devices.py` — per-VM `Device`/`Server`/`storageLayouts`/`netplanOverride`/
   `StorageDrive`/`Cpu`/`MemoryConfig`/`DeviceFirmware`/`Gpu` + enriched
   `Interface` rows (eth0/IPMI/ib0) from `fleet.yml` (site/location/supplier via
   `Zone` subquery).
-- `51-commissioning-devices.py` — `seed_as_server=false` fleet nodes → `role=NULL`
-  commissioning devices (IPMI-only, DHCP).
+- `51-commissioning-devices.py` — `seed: commissioning` fleet nodes → `role=NULL`
+  commissioning devices (IPMI address; eth0 carries the node's static data-plane
+  address, or stays MAC-only under `network.dhcp`). A `seed: none` node gets no row from any
+  generator, and `49` retires the row an earlier seed mode left at its position: only a
+  BMC-subnet scan finds it.
 - `53-unassigned-devices.py` — two static `PLANNED` / `role=NULL` devices
   (`unassigned-1` / `unassigned-2`) for admin Create Switch/Server pickers
   (`adminListDevices?role=unassigned`). Independent of fleet.yml.

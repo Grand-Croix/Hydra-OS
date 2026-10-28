@@ -1,4 +1,6 @@
+import type { BadgeProps } from '@repo/ui/components/badge';
 import type { ChartConfig } from '@repo/ui/components/chart';
+import type { StagedTag } from '@repo/ui/components/staged-tag-list';
 import type { SelectOption } from '@repo/ui/form/form-select';
 
 // Deterministic, hand-written data shared across stories. Domain-heavy
@@ -12,6 +14,7 @@ export interface Person {
   role: 'Admin' | 'Member' | 'Viewer';
   status: 'active' | 'invited' | 'disabled';
   createdAt: string;
+  updatedAt: string;
 }
 
 const FIRST = [
@@ -69,6 +72,12 @@ const LAST = [
   'You',
 ] as const;
 
+export const personStatusVariant: Record<Person['status'], BadgeProps['variant']> = {
+  active: 'online',
+  invited: 'warning',
+  disabled: 'offline',
+};
+
 export const people: Person[] = FIRST.map((first, index) => ({
   id: `usr_${String(index + 1).padStart(3, '0')}`,
   name: `${first} ${LAST[index]}`,
@@ -76,6 +85,7 @@ export const people: Person[] = FIRST.map((first, index) => ({
   role: (['Admin', 'Member', 'Viewer'] as const)[index % 3]!,
   status: (['active', 'active', 'invited', 'disabled'] as const)[index % 4]!,
   createdAt: `2026-0${(index % 6) + 1}-${String((index % 27) + 1).padStart(2, '0')}`,
+  updatedAt: `2026-0${(index % 3) + 7}-${String((index % 27) + 1).padStart(2, '0')}`,
 }));
 
 export const selectOptions: SelectOption[] = [
@@ -158,3 +168,11 @@ export const fleetDistribution = [
 // adopting visual-snapshot CI.
 export const countdownEnd = () => new Date(Date.now() + 1000 * 60 * 90);
 export const countdownExpired = () => new Date(Date.now() - 1000 * 60 * 5);
+
+export const tagOptions: StagedTag[] = [
+  { id: 'allocation', name: 'Allocation (global)', color: '9e9e9e' },
+  { id: 'east-west', name: 'East West', color: '2196f3' },
+  { id: 'cabling-red', name: 'Cabling Red', color: 'f44336' },
+  { id: 'oob', name: 'OOB', color: '607d8b' },
+];
+export const assignedTags = tagOptions.slice(0, 2);

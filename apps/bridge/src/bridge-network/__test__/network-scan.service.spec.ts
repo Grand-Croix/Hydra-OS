@@ -21,7 +21,9 @@ import {
   NetworkScanTimeoutError,
   NetworkScanValidationError,
   cidrContains,
+  computeScanBudgetMs,
   createNetworkScanService,
+  discoveryTimeoutSeconds,
   normalizeMac,
   parseArpAnOutput,
   parseIpNeighbourJson,
@@ -31,25 +33,29 @@ import {
   type Runner,
   type SubnetScanOutput,
 } from '../network-scan.service';
-import type { NetworkConfig } from '../network.config';
+import { buildNetworkConfig, type NetworkConfig } from '../network.config';
 
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof os>();
   return { ...actual, networkInterfaces: vi.fn(actual.networkInterfaces) };
 });
 
-type RedfishReply = { kind: 'response'; statusCode: number; body: string } | { kind: 'error'; message: string };
+type RedfishReply =
+  | { kind: 'response'; statusCode: number; body: string; headers?: Record<string, string> }
+  | { kind: 'error'; message: string };
 type TransportRequest = (
   options: RequestOptions,
-  callback?: (res: PassThrough & { statusCode: number }) => void,
+  callback?: (res: PassThrough & { statusCode: number; headers: Record<string, string> }) => void,
 ) => EventEmitter;
 
 const probeState = vi.hoisted<{
   redfishReply: RedfishReply;
+  redfishRepliesByPath: Record<string, RedfishReply> | null;
   httpRedfishReply: RedfishReply;
   tcpConnectAttempts: number;
 }>(() => ({
   redfishReply: { kind: 'response', statusCode: 200, body: '{"RedfishVersion":"1.6.0"}' },
+  redfishRepliesByPath: null,
   httpRedfishReply: { kind: 'error', message: 'ECONNREFUSED' },
   tcpConnectAttempts: 0,
 }));
@@ -60,16 +66,16 @@ const HTTP_PROBE_REFUSED: RedfishReply = probeState.httpRedfishReply;
 const httpsRequestMock = vi.hoisted(() => vi.fn<TransportRequest>());
 const httpRequestMock = vi.hoisted(() => vi.fn<TransportRequest>());
 
-function fakeTransportRequest(reply: () => RedfishReply): TransportRequest {
-  return (_options, callback) => {
+function fakeTransportRequest(reply: (path: string) => RedfishReply): TransportRequest {
+  return (options, callback) => {
     const req = Object.assign(new EventEmitter(), { end: (): void => {}, destroy: (): void => {} });
-    const current = reply();
+    const current = reply(typeof options.path === 'string' ? options.path : '');
     queueMicrotask(() => {
       if (current.kind === 'error') {
         req.emit('error', new Error(current.message));
         return;
       }
-      const res = Object.assign(new PassThrough(), { statusCode: current.statusCode });
+      const res = Object.assign(new PassThrough(), { statusCode: current.statusCode, headers: current.headers ?? {} });
       callback?.(res);
       res.end(Buffer.from(current.body, 'utf8'));
     });
@@ -85,7 +91,13 @@ vi.mock('../../oob/ipmi/ping', async (importOriginal) => {
 });
 
 vi.mock('node:https', () => ({
-  request: httpsRequestMock.mockImplementation(fakeTransportRequest(() => probeState.redfishReply)),
+  request: httpsRequestMock.mockImplementation(
+    fakeTransportRequest((path) =>
+      probeState.redfishRepliesByPath === null
+        ? probeState.redfishReply
+        : (probeState.redfishRepliesByPath[path] ?? { kind: 'response', statusCode: 404, body: '' }),
+    ),
+  ),
 }));
 
 vi.mock('node:http', () => ({
@@ -369,7 +381,9 @@ describe('scanNetworks', () => {
     };
     const svc = buildService({ runner });
     const output = await svc.scanNetworks(['10.0.0.0/23']);
-    expect(output).toEqual({ '10.0.0.0/23': { errored: true, results: {} } });
+    expect(output).toEqual({
+      '10.0.0.0/23': { errored: true, results: {}, error: expect.any(String), reason: 'discovery_timeout' },
+    });
   });
 
   it('marks a subnet errored when nmap exits nonzero', async () => {
@@ -379,7 +393,12 @@ describe('scanNetworks', () => {
     };
     const svc = buildService({ runner });
     const output = await svc.scanNetworks(['10.0.0.0/23']);
-    expect(output['10.0.0.0/23']?.errored).toBe(true);
+    expect(output['10.0.0.0/23']).toEqual({
+      errored: true,
+      results: {},
+      error: 'nmap scan failed: boom',
+      reason: 'nmap_failed',
+    });
   });
 
   it('marks a subnet errored when nmap throws CommandFailed', async () => {
@@ -389,7 +408,27 @@ describe('scanNetworks', () => {
     };
     const svc = buildService({ runner });
     const output = await svc.scanNetworks(['10.0.0.0/23']);
-    expect(output['10.0.0.0/23']?.errored).toBe(true);
+    expect(output['10.0.0.0/23']).toEqual({
+      errored: true,
+      results: {},
+      error: 'nmap scan failed: boom',
+      reason: 'nmap_failed',
+    });
+  });
+
+  it('marks a subnet errored with bridge_failed when discovery fails for an unclassified reason', async () => {
+    const svc = buildService({
+      nmapDiscover: async () => {
+        throw new Error('arp table exploded');
+      },
+    });
+    const output = await svc.scanNetworks(['10.0.0.0/23']);
+    expect(output['10.0.0.0/23']).toEqual({
+      errored: true,
+      results: {},
+      error: 'arp table exploded',
+      reason: 'bridge_failed',
+    });
   });
 
   it('accepts narrow masks like /24 (management subnets)', async () => {
@@ -410,7 +449,12 @@ describe('scanNetworks', () => {
     };
     const svc = buildService({ runner });
     const output = await svc.scanNetworks(['10.0.0.0/16']);
-    expect(output['10.0.0.0/16']).toEqual({ errored: true, results: {} });
+    expect(output['10.0.0.0/16']).toEqual({
+      errored: true,
+      results: {},
+      error: 'scans will not continue: /16 is too broad',
+      reason: 'subnet_too_broad',
+    });
   });
 
   it('scales the discovery timeout off the base: /24 x1, /22-/23 x2, /17-/21 x8', async () => {
@@ -590,7 +634,26 @@ describe('scanNetworks', () => {
     const output = await svc.scanNetworks(['10.0.0.0/23', '192.168.0.0/23']);
     expect(output['10.0.0.0/23']?.errored).toBe(false);
     expect(output['10.0.0.0/23']?.results['10.0.0.5']).toEqual({ mac: '', ipmi: false, redfish: false });
-    expect(output['192.168.0.0/23']).toEqual({ errored: true, results: {} });
+    expect(output['192.168.0.0/23']).toEqual({
+      errored: true,
+      results: {},
+      error: 'Host discovery timed out for 192.168.0.0/23',
+      reason: 'discovery_timeout',
+    });
+  });
+
+  it('names the reason on an errored subnet and leaves it off a clean one', async () => {
+    const svc = buildService({
+      nmapDiscover: async (network) => {
+        if (network === '10.0.0.0/23') return [];
+        throw new NetworkScanTimeoutError(`Host discovery timed out for ${network}`);
+      },
+    });
+    const output = await svc.scanNetworks(['10.0.0.0/23', '192.168.0.0/23']);
+    expect(output['192.168.0.0/23']?.error).toBe('Host discovery timed out for 192.168.0.0/23');
+    expect(output['192.168.0.0/23']?.reason).toBe('discovery_timeout');
+    expect(output['10.0.0.0/23']).not.toHaveProperty('error');
+    expect(output['10.0.0.0/23']).not.toHaveProperty('reason');
   });
 
   it('treats per-host probe rejections as false', async () => {
@@ -689,12 +752,48 @@ describe('getLocalIps loopback handling (real method, no provider override)', ()
     expect(results['10.0.0.5']).toEqual({ mac: '', ipmi: false, redfish: false });
     expect(results['10.0.0.9']).toEqual({ mac: '', ipmi: false, redfish: false });
   });
+
+  it('keeps a discovered host whose address only matches a bridge IP on another network', async () => {
+    vi.mocked(networkInterfaces).mockReturnValue(makeIfaceMap({ eth0: ['10.0.5.2'] }));
+
+    const svc = new NetworkScanService('test-job-123', {
+      config: TEST_CONFIG,
+      runner: async () => fakeRunResult('[]'),
+      nmapDiscover: async () => ['10.0.0.2'],
+      gatewayIpProvider: async () => null,
+      ipmiPingFn: async () => false,
+      redfishCheckFn: async () => false,
+    });
+
+    const output = await svc.scanNetworks(['10.0.0.0/24']);
+    expect(output['10.0.0.0/24']?.results['10.0.0.2']).toEqual({ mac: '', ipmi: false, redfish: false });
+  });
+
+  it('excludes bridge IPs on every non-loopback interface, not just the first', async () => {
+    vi.mocked(networkInterfaces).mockReturnValue(makeIfaceMap({ eth0: ['10.0.0.2'], eth1: ['10.0.0.3'] }));
+
+    const svc = new NetworkScanService('test-job-123', {
+      config: TEST_CONFIG,
+      runner: async () => fakeRunResult('[]'),
+      nmapDiscover: async () => ['10.0.0.2', '10.0.0.3', '10.0.0.9'],
+      gatewayIpProvider: async () => null,
+      ipmiPingFn: async () => false,
+      redfishCheckFn: async () => false,
+    });
+
+    const output = await svc.scanNetworks(['10.0.0.0/24']);
+    const results = output['10.0.0.0/24']?.results ?? {};
+    expect(results['10.0.0.2']).toBeUndefined();
+    expect(results['10.0.0.3']).toBeUndefined();
+    expect(results['10.0.0.9']).toEqual({ mac: '', ipmi: false, redfish: false });
+  });
 });
 
 describe('default probe wiring (no injected probe fns)', () => {
   beforeEach(() => {
     probeState.tcpConnectAttempts = 0;
     probeState.redfishReply = REDFISH_ROOT_REPLY;
+    probeState.redfishRepliesByPath = null;
     probeState.httpRedfishReply = HTTP_PROBE_REFUSED;
     httpsRequestMock.mockClear();
     httpRequestMock.mockClear();
@@ -758,7 +857,7 @@ describe('default probe wiring (no injected probe fns)', () => {
       expect.objectContaining({
         host: '10.0.0.7',
         port: 8443,
-        path: '/redfish/v1',
+        path: '/redfish/v1/',
         method: 'GET',
         timeout: 9000,
       }),
@@ -778,9 +877,46 @@ describe('default probe wiring (no injected probe fns)', () => {
     expect(output['10.0.0.0/24']?.results['10.0.0.7']?.redfish).toBe(true);
     expect(httpsRequestMock).toHaveBeenCalledTimes(1);
     expect(httpRequestMock).toHaveBeenCalledWith(
-      expect.objectContaining({ host: '10.0.0.7', port: 8000, path: '/redfish/v1', method: 'GET' }),
+      expect.objectContaining({ host: '10.0.0.7', port: 8000, path: '/redfish/v1/', method: 'GET' }),
       expect.any(Function),
     );
+  });
+
+  it('detects Redfish on a BMC that redirects the no-slash service root, as HP iLO 4 does', async () => {
+    probeState.redfishRepliesByPath = {
+      '/redfish/v1': {
+        kind: 'response',
+        statusCode: 308,
+        body: '',
+        headers: { location: 'https://10.0.0.7/redfish/v1/' },
+      },
+      '/redfish/v1/': { kind: 'response', statusCode: 200, body: '{"RedfishVersion":"1.0.0"}' },
+    };
+
+    const output = await scanHost('10.0.0.7', { ipmiPingFn: async () => false });
+
+    expect(output['10.0.0.0/24']?.results['10.0.0.7']?.redfish).toBe(true);
+    expect(httpsRequestMock).toHaveBeenCalledTimes(1);
+    expect(httpsRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/redfish/v1/' }),
+      expect.any(Function),
+    );
+  });
+
+  it('reports no Redfish when the service root redirects, so the probe stays one request per coordinate', async () => {
+    probeState.redfishRepliesByPath = {
+      '/redfish/v1/': {
+        kind: 'response',
+        statusCode: 308,
+        body: '',
+        headers: { location: 'https://10.0.0.7/redfish/v1/next' },
+      },
+      '/redfish/v1/next': { kind: 'response', statusCode: 200, body: '{"RedfishVersion":"1.0.0"}' },
+    };
+
+    const output = await scanHost('10.0.0.7', { ipmiPingFn: async () => false });
+
+    expect(output['10.0.0.0/24']?.results['10.0.0.7']?.redfish).toBe(false);
   });
 
   it('reports no Redfish when the endpoint answers without a RedfishVersion', async () => {
@@ -820,5 +956,58 @@ describe('createNetworkScanService factory', () => {
   it('returns a NetworkScanService instance carrying the supplied jobId', () => {
     const svc = createNetworkScanService('factory-test', { config: TEST_CONFIG });
     expect(svc).toBeInstanceOf(NetworkScanService);
+  });
+});
+
+describe('discoveryTimeoutSeconds', () => {
+  it.each([
+    [32, 60],
+    [24, 60],
+    [23, 120],
+    [22, 120],
+    [21, 480],
+    [17, 480],
+  ])('/%i scales a 60 s base to %i s', (mask, expected) => {
+    expect(discoveryTimeoutSeconds(mask, 60)).toBe(expected);
+  });
+
+  it('returns null at /16 and wider', () => {
+    expect(discoveryTimeoutSeconds(16, 60)).toBeNull();
+    expect(discoveryTimeoutSeconds(0, 60)).toBeNull();
+  });
+});
+
+describe('computeScanBudgetMs', () => {
+  const defaults = buildNetworkConfig({});
+
+  it.each([
+    ['10.0.0.0/24', 120_000],
+    ['10.0.0.0/28', 76_000],
+    ['10.0.0.0/23', 180_000],
+    ['10.0.0.0/20', 540_000],
+  ])('%s with the default config → %i ms', (subnet, expected) => {
+    expect(computeScanBudgetMs(subnet, defaults)).toBe(expected);
+  });
+
+  it('returns null for a too-broad or invalid subnet', () => {
+    expect(computeScanBudgetMs('10.0.0.0/16', defaults)).toBeNull();
+    expect(computeScanBudgetMs('not-a-subnet', defaults)).toBeNull();
+  });
+
+  it('caps the probe allowance at 60 s while the discovery timeout keeps scaling', () => {
+    expect(computeScanBudgetMs('10.0.0.0/24', { ...defaults, maxConcurrentScans: 1 })).toBe(120_000);
+    expect(computeScanBudgetMs('10.0.0.0/32', defaults)).toBe(68_000);
+  });
+
+  it('bounds a batch by the slower probe family, not the sum of both', () => {
+    expect(computeScanBudgetMs('10.0.0.0/28', { ...defaults, ipmiTimeoutMs: 5000, redfishTimeoutMs: 100 })).toBe(
+      60_000 + 2 * (3 * 5000 + 2 * 250),
+    );
+    expect(computeScanBudgetMs('10.0.0.0/28', TEST_CONFIG)).toBe(60_000 + 2 * (2 * 2000));
+  });
+
+  it('scanBudgetMs derives from the service config', () => {
+    expect(buildService().scanBudgetMs('10.0.0.0/28')).toBe(computeScanBudgetMs('10.0.0.0/28', TEST_CONFIG));
+    expect(buildService().scanBudgetMs('10.0.0.0/16')).toBeNull();
   });
 });

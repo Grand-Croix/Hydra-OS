@@ -34,7 +34,9 @@ export const MachineSchema = z.object({
   deviceId: z
     .string()
     .nullable()
-    .describe('Index-derived hub Device.id; null for an unconfigured domain, which has no fleet index to derive from'),
+    .describe(
+      'Index-derived hub Device.id; null for an unconfigured domain, which has no fleet index to derive from, and for a dormant seed: none vm, which the hub has not discovered yet',
+    ),
   bmc: BmcProbeSchema.nullable().describe(
     'Live BMC probe for a bare-metal row; null for a VM row, whose power comes from libvirt',
   ),
@@ -170,6 +172,19 @@ export const CONSOLE_PORT_MIN = 1024;
 export const CONSOLE_PORT_MAX = 65535;
 export const CONSOLE_PORT_BASE = 9300;
 
+export const FleetNodeSeedSchema = z
+  .enum(['server', 'commissioning', 'none'])
+  .describe(
+    "How the hub learns of the node. 'server' seeds a role=Server device + Server row; 'commissioning' a role=NULL commissioning device that PXE-boots and self-collects; 'none' seeds no hub row and leaves the VM powered off, so only a BMC-subnet scan finds it and enrich boots it.",
+  );
+export type FleetNodeSeed = z.infer<typeof FleetNodeSeedSchema>;
+
+/** The engine's alias rule (schema.py): a node without `seed` reads its mode off `seed_as_server`, and one with neither is a server. */
+export function resolveNodeSeed(node: { seed?: FleetNodeSeed; seed_as_server?: boolean }): FleetNodeSeed {
+  if (node.seed) return node.seed;
+  return node.seed_as_server === false ? 'commissioning' : 'server';
+}
+
 export const FleetNodeSchema = z.object({
   name: z.string(),
   zone: z.string().describe('Hub Zone.name this node belongs to (e.g. sim-zone1) — drives the per-node zone selector'),
@@ -221,11 +236,14 @@ export const FleetNodeSchema = z.object({
     .describe(
       `Slot-derived serial-console telnet port stamped by the Nix topology for stack slots >= 1, bounded to ${CONSOLE_PORT_MIN}..${CONSOLE_PORT_MAX} (the range the simulator's loader accepts); absent/null on slot 0, which derives ${CONSOLE_PORT_BASE} + index. Must survive a save — dropping it collapses this console onto the slot-0 ${CONSOLE_PORT_BASE} band.`,
     ),
+  seed: FleetNodeSeedSchema.optional().describe(
+    "Seed mode; omitted = 'server' unless the deprecated seed_as_server alias says otherwise.",
+  ),
   seed_as_server: z
     .boolean()
     .optional()
     .describe(
-      'false → seed this node as a role=NULL commissioning candidate (IPMI-only, DHCP, no server row / static OS) so it can be discovered + commissioned; omitted/true = a normal provisioned server.',
+      "Deprecated alias for `seed`, accepted one release: false = 'commissioning', true = 'server'. Omit it when `seed` is written; the engine rejects a contradiction.",
     ),
 });
 export type FleetNode = z.infer<typeof FleetNodeSchema>;

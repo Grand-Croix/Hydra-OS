@@ -48,7 +48,9 @@ import { OsLayersResolverService } from './lifecycle/os-layers-resolver.service'
 import { BridgePowerControlService } from './lifecycle/power-control.service';
 import { BridgeProvisionService } from './lifecycle/provision.service';
 import { QualifyOrchestrationService } from './lifecycle/qualify-orchestration.service';
+import { QualifyPhoneHomeSweeper } from './lifecycle/qualify-phone-home.sweeper';
 import { NetplanModule } from './netplan/netplan.module';
+import { PluginBridgeResultRouterModule } from './plugin-sagas/plugin-bridge-result-router.module';
 import { BridgeQueueService } from './queue/bridge-queue.service';
 import { BridgeResultsConsumer } from './queue/bridge-results.consumer';
 import { RenderRequestModule } from './render-request/render-request.module';
@@ -66,6 +68,7 @@ import { ServerTokenModule } from './server-token/server-token.module';
     IpamModule,
     JobLogWriterModule,
     NetplanModule,
+    PluginBridgeResultRouterModule,
     RedisModule,
     RenderRequestModule,
     SanitizationReportModule,
@@ -91,6 +94,7 @@ import { ServerTokenModule } from './server-token/server-token.module';
     LifecyclePreparationService,
     OsLayersResolverService,
     QualifyOrchestrationService,
+    QualifyPhoneHomeSweeper,
     BridgeQueueService,
     BridgeResultsConsumer,
     SealedEnvelopeService,

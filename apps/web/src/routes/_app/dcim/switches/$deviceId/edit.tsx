@@ -1,41 +1,35 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { SWITCH_FABRICS, SWITCH_ROLES } from '@repo/api-client';
+import { SWITCH_FABRIC_OPTIONS, SWITCH_ROLE_OPTIONS } from '@repo/domain-ui/components/device-views';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
+import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { invalidateRoleDevice, SWITCH_ROLE } from '~/components/devices/device-roles';
 import { tsr } from '~/lib/api';
 
 const wholeNumber = z.string().regex(/^\d*$/, 'Must be a whole number');
 
 const editSchema = z.object({
   nickname: z.string(),
-  switchRole: z.enum(['', 'leaf', 'spine', 'management', 'serial-console']),
-  fabric: z.enum(['', 'east-west', 'north-south']),
+  description: z.string(),
+  switchRole: z.enum(['', ...SWITCH_ROLES]),
+  fabric: z.enum(['', ...SWITCH_FABRICS]),
   portCount: wholeNumber,
   powerStatus: z.enum(['', 'On', 'Off']),
 });
 
 type EditFormData = z.infer<typeof editSchema>;
 
-const ROLE_OPTIONS = [
-  { label: 'Unspecified', value: '' },
-  { label: 'Leaf', value: 'leaf' },
-  { label: 'Spine', value: 'spine' },
-  { label: 'Management', value: 'management' },
-  { label: 'Serial console', value: 'serial-console' },
-] as const;
-
-const FABRIC_OPTIONS = [
-  { label: 'Unspecified', value: '' },
-  { label: 'East-west', value: 'east-west' },
-  { label: 'North-south', value: 'north-south' },
-] as const;
+const ROLE_OPTIONS = [{ label: 'Unspecified', value: '' }, ...SWITCH_ROLE_OPTIONS];
+const FABRIC_OPTIONS = [{ label: 'Unspecified', value: '' }, ...SWITCH_FABRIC_OPTIONS];
 
 const POWER_OPTIONS = [
   { label: 'Unknown', value: '' },
@@ -53,19 +47,15 @@ function EditSwitchPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getSwitchById.useQuery({
-    queryKey: ['switch', deviceId],
-    queryData: { params: { deviceId } },
-  });
+  const { item: sw, isPending: isLoading } = SWITCH_ROLE.useItem(deviceId);
 
   const updateMutation = tsr.updateSwitch.useMutation({ meta: { successMessage: 'Switch updated' } });
-
-  const sw = data?.status === 200 ? data.body : null;
 
   const { control, handleSubmit, reset } = useForm<EditFormData>({
     resolver: zodResolver(editSchema),
     defaultValues: {
       nickname: '',
+      description: '',
       switchRole: '',
       fabric: '',
       portCount: '',
@@ -77,13 +67,17 @@ function EditSwitchPage() {
     if (sw) {
       const role = editSchema.shape.switchRole.safeParse(sw.switchRole);
       const fabric = editSchema.shape.fabric.safeParse(sw.fabric);
-      reset({
-        nickname: sw.nickname ?? '',
-        switchRole: role.success ? role.data : '',
-        fabric: fabric.success ? fabric.data : '',
-        portCount: sw.portCount != null ? String(sw.portCount) : '',
-        powerStatus: sw.powerStatus ?? '',
-      });
+      reset(
+        {
+          nickname: sw.nickname ?? '',
+          description: sw.description ?? '',
+          switchRole: role.success ? role.data : '',
+          fabric: fabric.success ? fabric.data : '',
+          portCount: sw.portCount != null ? String(sw.portCount) : '',
+          powerStatus: sw.powerStatus ?? '',
+        },
+        { keepDirtyValues: true },
+      );
     }
   }, [sw, reset]);
 
@@ -119,14 +113,14 @@ function EditSwitchPage() {
       params: { deviceId },
       body: {
         nickname: formData.nickname.trim() || null,
+        description: formData.description,
         ...(preserveLegacyRole ? {} : { switchRole: formData.switchRole === '' ? null : formData.switchRole }),
         ...(preserveLegacyFabric ? {} : { fabric: formData.fabric === '' ? null : formData.fabric }),
         portCount: formData.portCount.trim() === '' ? null : Number(formData.portCount),
         powerStatus: formData.powerStatus === '' ? null : formData.powerStatus,
       },
     });
-    await queryClient.invalidateQueries({ queryKey: ['switch', deviceId] });
-    await queryClient.invalidateQueries({ queryKey: ['switches-active'] });
+    await invalidateRoleDevice(SWITCH_ROLE, queryClient, deviceId);
     navigate({ to: '/dcim/switches/$deviceId', params: { deviceId } });
   };
 
@@ -139,6 +133,12 @@ function EditSwitchPage() {
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <FormInput control={control} name="nickname" label="Nickname" />
+          <FormTextarea
+            control={control}
+            name="description"
+            label="Description"
+            description="Operator notes: what it feeds, quirks, who to call."
+          />
           <FormSelect control={control} name="switchRole" label="Role" options={ROLE_OPTIONS} />
           <FormSelect control={control} name="fabric" label="Fabric" options={FABRIC_OPTIONS} />
           <FormInput

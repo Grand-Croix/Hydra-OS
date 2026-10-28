@@ -1,12 +1,21 @@
-import { BRIDGE_AGENT_DISPATCH, BRIDGE_PLUGIN_KV, type PluginManifest } from '@hydrahost/plugin-sdk';
+import {
+  BRIDGE_AGENT_DISPATCH,
+  BRIDGE_PLUGIN_KV,
+  BRIDGE_PLUGIN_SAGAS,
+  type PluginManifest,
+} from '@hydrahost/plugin-sdk';
 import { Module, type DynamicModule, type Type } from '@nestjs/common';
 import type { z } from 'zod';
 
-import { Dispatcher } from '../agent/dispatch/dispatcher.service.js';
+import { Dispatcher } from '@repo/agent-channel-server';
+
+import { registerPluginSagaPayloadSchema } from '../bullmq/saga-payload-schema-registry.provider.js';
 import { RedisService } from '../common/redis/redis.service.js';
+import { registerSagaDef } from '../saga-framework/saga-registry.js';
 
 import { PrefixedBridgeAgentDispatch } from './bridge-plugin-dispatch.js';
 import { PrefixedBridgePluginKv } from './bridge-plugin-kv.js';
+import { PrefixedBridgePluginSagas } from './bridge-plugin-sagas.js';
 
 interface BackendEntry {
   plugin: PluginManifest<z.ZodTypeAny | undefined>;
@@ -34,8 +43,16 @@ function scopedBridgePluginModule(moduleClass: Type<unknown>, pluginId: string):
         useFactory: (dispatcher: Dispatcher) => new PrefixedBridgeAgentDispatch(dispatcher, pluginId),
         inject: [Dispatcher],
       },
+      {
+        provide: BRIDGE_PLUGIN_SAGAS,
+        useFactory: () =>
+          new PrefixedBridgePluginSagas(
+            { registerSagaDef, registerPayloadSchema: registerPluginSagaPayloadSchema },
+            pluginId,
+          ),
+      },
     ],
-    exports: [BRIDGE_PLUGIN_KV, BRIDGE_AGENT_DISPATCH],
+    exports: [BRIDGE_PLUGIN_KV, BRIDGE_AGENT_DISPATCH, BRIDGE_PLUGIN_SAGAS],
   };
   return {
     module: moduleClass,

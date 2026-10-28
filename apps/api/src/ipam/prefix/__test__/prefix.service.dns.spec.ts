@@ -35,6 +35,7 @@ function makeService(overrides: { requirePermission?: ReturnType<typeof vi.fn> }
     {} as never,
     dnsPublisher as unknown as DnsConfigPublisherService,
     logger as unknown as LoggerService,
+    {} as never,
   );
   return { service, repo, contextService, dnsPublisher };
 }

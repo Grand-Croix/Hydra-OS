@@ -1,22 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { FormInput } from '@repo/ui/form/form-input';
-import { FormTextarea } from '@repo/ui/form/form-textarea';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
+import { VrfFormFields, emptyVrfForm, vrfFormSchema, type VrfFormData } from '~/components/vrfs/vrf-form';
 import { tsr } from '~/lib/api';
-
-const createVrfSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  rd: z.string(),
-  description: z.string(),
-});
-
-type CreateVrfFormData = z.infer<typeof createVrfSchema>;
 
 export const Route = createFileRoute('/_app/ipam/vrfs/create')({
   staticData: { breadcrumb: 'Create' },
@@ -31,21 +21,18 @@ function CreateVrfPage() {
     meta: { successMessage: 'VRF created' },
   });
 
-  const { control, handleSubmit } = useForm<CreateVrfFormData>({
-    resolver: zodResolver(createVrfSchema),
-    defaultValues: {
-      name: '',
-      rd: '',
-      description: '',
-    },
+  const { control, handleSubmit } = useForm<VrfFormData>({
+    resolver: zodResolver(vrfFormSchema),
+    defaultValues: emptyVrfForm,
   });
 
-  const onSubmit = async (data: CreateVrfFormData) => {
+  const onSubmit = async (data: VrfFormData) => {
     await createVrf({
       body: {
         name: data.name,
         rd: data.rd || undefined,
         description: data.description || undefined,
+        zoneId: data.zoneId || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['vrfs'] });
@@ -53,28 +40,24 @@ function CreateVrfPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>VRF Details</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <FormInput control={control} name="name" label="Name" />
-            <FormInput control={control} name="rd" label="Route Distinguisher" description="e.g. 65000:100" />
-            <FormTextarea control={control} name="description" label="Description" />
-          </CardContent>
-        </Card>
-
-        <div className="flex gap-2">
-          <Button type="submit" disabled={isPending}>
-            {isPending ? 'Creating...' : 'Create VRF'}
-          </Button>
-          <Button type="button" variant="outline" onClick={() => navigate({ to: '/ipam/vrfs' })}>
-            Cancel
-          </Button>
-        </div>
-      </form>
-    </div>
+    <form onSubmit={handleSubmit(onSubmit)}>
+      <Card>
+        <CardHeader>
+          <CardTitle>Create VRF</CardTitle>
+          <CardDescription>A routing table whose prefixes and addresses may overlap other VRFs.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <VrfFormFields control={control} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => navigate({ to: '/ipam/vrfs' })}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isPending}>
+              {isPending ? 'Creating...' : 'Create VRF'}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </form>
   );
 }

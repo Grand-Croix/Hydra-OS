@@ -72,7 +72,6 @@ function buildContext(fix: {
       enabled: true,
       markConnected: false,
       mtu: null,
-      untaggedVlan: null,
       lag: null,
       parent: null,
       ipAddresses: (iface.ips ?? []).map((address, i) => ({

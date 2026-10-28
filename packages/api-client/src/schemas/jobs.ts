@@ -1,4 +1,5 @@
 import { JobType, LifecycleJobPhase } from '@repo/database/enums';
+import { SAGA_PLAN_STEP_NAME, type SagaPlanManifest } from '@repo/utils';
 import { z } from 'zod';
 import { PaginationQuerySchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
@@ -36,6 +37,12 @@ export type ListLifecycleJobsQuery = z.infer<typeof ListLifecycleJobsQuerySchema
 
 export const LIFECYCLE_JOB_EVENT_CAP = 500;
 
+export const LifecycleJobEventWarningSchema = z.object({
+  code: z.string().describe('Machine-readable finding code, for example PXE-117'),
+  message: z.string().describe('Operator-facing sentence the bridge attached to the finding'),
+});
+export type LifecycleJobEventWarning = z.infer<typeof LifecycleJobEventWarningSchema>;
+
 export const LifecycleJobEventSchema = z.object({
   id: z.string().describe('Event row id'),
   sagaName: z.string().describe('Bridge saga that produced the event, for example provision or power_on'),
@@ -60,6 +67,16 @@ export const LifecycleJobEventSchema = z.object({
     .describe('Redacted step result. Keys that look like secrets are removed and the payload is capped at 16 KiB'),
   error: z.string().nullable().describe('Error text the bridge reported for a failed step'),
   attempt: z.number().int().nonnegative().describe('Retry ordinal of the step; the only retry trace the hub holds'),
+  deadlineAtMs: z
+    .number()
+    .int()
+    .nullable()
+    .describe(
+      'Unix epoch in milliseconds by which the bridge expects a running wait step to finish; null when the step carries no deadline',
+    ),
+  warning: LifecycleJobEventWarningSchema.nullable().describe(
+    'Non-fatal finding the bridge attached to the step; null when it reported none',
+  ),
   occurredAt: z.string().describe('Event clock, ISO 8601. Bridge time for bridge rows, hub time for hub-stamped rows'),
   recordedAt: z.string().describe('Hub ingest clock, ISO 8601'),
   origin: z
@@ -76,3 +93,27 @@ export const LifecycleJobEventsResponseSchema = z.object({
   }),
 });
 export type LifecycleJobEventsResponse = z.infer<typeof LifecycleJobEventsResponseSchema>;
+
+export const SagaPlanManifestSchema = z
+  .object({
+    steps: z
+      .array(
+        z.object({
+          step_name: z.string().describe('Step name as the bridge plan declares it'),
+          operation: z.string().nullable().describe("The bridge's label for the step; null when it declares none"),
+          group: z
+            .string()
+            .nullable()
+            .describe('Timeline group id the step renders under, for example power_cycle; null when it declares none'),
+        }),
+      )
+      .describe('Every step of the plan in run order'),
+  })
+  .describe(
+    `Result of the ${SAGA_PLAN_STEP_NAME} running row: the steps the bridge plans to run`,
+  ) satisfies z.ZodType<SagaPlanManifest>;
+
+export function parseSagaPlanManifest(result: unknown): SagaPlanManifest | null {
+  const parsed = SagaPlanManifestSchema.safeParse(result);
+  return parsed.success ? parsed.data : null;
+}

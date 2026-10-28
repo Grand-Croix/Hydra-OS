@@ -1,0 +1,1320 @@
+{
+  "version": "collector-partial-validate-v1",
+  "comment": "Pattern A test-vector corpus locking the four-outcome decision table of classify_collector_partial (bridge/servicers/agent_service.py).\n\nClassifier signature:\n  classify_collector_partial(status, success_status, unit, data) -> str\n\nLocked outcomes (token strings):\n  - 'accept'           passed every gate; caller mirrors the partial\n                       into results:collection:data:{device_id}\n  - 'skip_non_success' status != success_status\n  - 'skip_empty'       unit or data is empty\n  - 'skip_bad_unit'    unit fails the ^[a-z][a-z0-9_]{0,63}$ regex\n                       (Redis hash field-name guard against a\n                       buggy/compromised agent choosing arbitrary\n                       strings for the cache field)\n\nGate precedence (locked by the 'ordering' branch vectors):\n  non_success > empty > bad_unit > accept\n\nCoverage branches:\n  1. happy        - well-formed inputs across realistic collector\n                    names + assorted data payload shapes + the\n                    'custom success_status' configurability path\n  2. non_success  - status mismatches across the proto3 enum\n                    values (UNSPECIFIED=0, SUCCESS=1, FAILURE=2)\n                    and out-of-range ints (defense against future\n                    enum additions / buggy agents)\n  3. empty        - unit/data/both empty under status==success\n  4. bad_unit     - every regex rejection mode (case, leading\n                    digit/underscore/hyphen, embedded punctuation,\n                    unicode/emoji, length>64, control chars)\n  5. ordering     - multi-violation inputs locking the precedence\n                    chain so a future refactor can't silently\n                    swap gate order\n  6. nested_data  - structured/multiline/unicode payload bodies\n                    proving the classifier is data-content-agnostic\n\nDeterminism: pure (int, int, str, str) -> str. No clocks, no UUIDs,\nno env, no state. Output is byte-stable across runs. The TS port\nmust produce the byte-identical outcome token for every vector.",
+  "constants": {
+    "status_unspecified": 0,
+    "status_success": 1,
+    "status_failure": 2,
+    "unit_regex": "^[a-z][a-z0-9_]{0,63}$",
+    "unit_max_len": 64
+  },
+  "outcomes": [
+    "accept",
+    "skip_non_success",
+    "skip_empty",
+    "skip_bad_unit"
+  ],
+  "stats": {
+    "branch_happy": 40,
+    "outcome_accept": 53,
+    "branch_non_success": 7,
+    "outcome_skip_non_success": 12,
+    "branch_empty": 3,
+    "outcome_skip_empty": 4,
+    "branch_bad_unit": 30,
+    "outcome_skip_bad_unit": 30,
+    "branch_ordering": 6,
+    "skipped_dup": 3,
+    "branch_nested_data": 13,
+    "vectors_generated": 99
+  },
+  "vectors": [
+    {
+      "name": "happy_lsblk",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_lscpu",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lscpu",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_lshw",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lshw",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_ghw",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ghw",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_bmc",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "bmc",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_is_virtual",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "is_virtual",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_nvidia_detailed",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "nvidia_detailed",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_modules",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "modules",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_hostname",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "hostname",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_meta",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "meta",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_counts",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "counts",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_smartctl",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "smartctl",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_dmidecode",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "dmidecode",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_mac_addresses",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "mac_addresses",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_ip_addresses",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ip_addresses",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_pci_devices",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "pci_devices",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_usb_devices",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "usb_devices",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_disk_layout",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "disk_layout",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_memory_total",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "memory_total",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_boot_mode",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "boot_mode",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_single_char_unit",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "a",
+        "data": "1"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_letter_then_underscores",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "a_________________",
+        "data": "x"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_letter_then_digits",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "a0123456789",
+        "data": "x"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_mixed_alnum_underscore",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "collector_v2_aggregated",
+        "data": "x"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_unit_exact_max_len_64",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "data": "x"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_00",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_01",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"value\":1}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_02",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"is_virtual\":false,\"virt_type\":\"none\"}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_03",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"lsblk\":[{\"name\":\"sda\",\"size\":\"1.8T\"}]}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_04",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "raw scalar payload"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_05",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "1"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_06",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "false"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_07",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "null"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_08",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "\"a single json string\""
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_payload_shape_09",
+      "branch": "happy",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"unicode\":\"☃\",\"ja\":\"ディスカバリ\"}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_custom_success_status_0",
+      "branch": "happy",
+      "input": {
+        "status": 0,
+        "success_status": 0,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_custom_success_status_2",
+      "branch": "happy",
+      "input": {
+        "status": 2,
+        "success_status": 2,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_custom_success_status_7",
+      "branch": "happy",
+      "input": {
+        "status": 7,
+        "success_status": 7,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_custom_success_status_42",
+      "branch": "happy",
+      "input": {
+        "status": 42,
+        "success_status": 42,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "happy_custom_success_status_neg1",
+      "branch": "happy",
+      "input": {
+        "status": -1,
+        "success_status": -1,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "non_success_status_0",
+      "branch": "non_success",
+      "input": {
+        "status": 0,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "non_success_status_2",
+      "branch": "non_success",
+      "input": {
+        "status": 2,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "non_success_status_3",
+      "branch": "non_success",
+      "input": {
+        "status": 3,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "non_success_status_99",
+      "branch": "non_success",
+      "input": {
+        "status": 99,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "non_success_status_neg1",
+      "branch": "non_success",
+      "input": {
+        "status": -1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "non_success_status_2147483647",
+      "branch": "non_success",
+      "input": {
+        "status": 2147483647,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "non_success_success_param_zero_status_one",
+      "branch": "non_success",
+      "input": {
+        "status": 1,
+        "success_status": 0,
+        "unit": "lsblk",
+        "data": "{}"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "empty_unit_only",
+      "branch": "empty",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_empty"
+      }
+    },
+    {
+      "name": "empty_data_only",
+      "branch": "empty",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": ""
+      },
+      "expected": {
+        "outcome": "skip_empty"
+      }
+    },
+    {
+      "name": "empty_both_unit_and_data",
+      "branch": "empty",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "",
+        "data": ""
+      },
+      "expected": {
+        "outcome": "skip_empty"
+      }
+    },
+    {
+      "name": "bad_unit_uppercase_first",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "Lsblk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_uppercase_middle",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsBlk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_all_uppercase",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "LSBLK",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_leading_digit",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "0lsblk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_leading_underscore",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "_lsblk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_leading_hyphen",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "-lsblk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_embedded_hyphen",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls-blk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_embedded_dot",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls.blk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_trailing_dot",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk.",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_embedded_space",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls blk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_leading_space",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": " lsblk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_trailing_space",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk ",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_slash",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls/blk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_backslash",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls\\blk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_colon",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls:blk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_redis_field_sep",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls\u0000blk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_newline",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls\nblk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_tab",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "ls\tblk",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_unicode_letter",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "café",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_unicode_snowman",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "☃",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_emoji",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "🚀",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_one_over_max_len_65",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_huge_256",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "axxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_just_digits",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "123",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_just_underscore",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "_",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_just_hyphen",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "-",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_dollar_sign",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk$",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_brace",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "{lsblk}",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_bracket",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "[lsblk]",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "bad_unit_paren",
+      "branch": "bad_unit",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "(lsblk)",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_bad_unit"
+      }
+    },
+    {
+      "name": "ordering_non_success_beats_empty_unit",
+      "branch": "ordering",
+      "input": {
+        "status": 2,
+        "success_status": 1,
+        "unit": "",
+        "data": "x"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "ordering_non_success_beats_empty_data",
+      "branch": "ordering",
+      "input": {
+        "status": 2,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": ""
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "ordering_non_success_beats_empty_both",
+      "branch": "ordering",
+      "input": {
+        "status": 2,
+        "success_status": 1,
+        "unit": "",
+        "data": ""
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "ordering_non_success_beats_bad_unit",
+      "branch": "ordering",
+      "input": {
+        "status": 2,
+        "success_status": 1,
+        "unit": "UPPER",
+        "data": "{\"ok\":true}"
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "ordering_non_success_beats_empty_data_and_bad_unit",
+      "branch": "ordering",
+      "input": {
+        "status": 2,
+        "success_status": 1,
+        "unit": "UPPER",
+        "data": ""
+      },
+      "expected": {
+        "outcome": "skip_non_success"
+      }
+    },
+    {
+      "name": "ordering_empty_data_beats_bad_unit",
+      "branch": "ordering",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "UPPER",
+        "data": ""
+      },
+      "expected": {
+        "outcome": "skip_empty"
+      }
+    },
+    {
+      "name": "nested_json_object",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"a\":{\"b\":{\"c\":[1,2,3]}}}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_json_array",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "[1,[2,[3,[4]]]]"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_multiline",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "line1\nline2\nline3"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_tabs",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "col1\tcol2\tcol3"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_carriage_return",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "a\rb"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_null_byte_in_data",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "before\u0000after"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_unicode_payload",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"snowman\":\"☃\",\"heart\":\"❤\"}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_emoji_payload",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"rocket\":\"🚀\"}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_huge_payload_1kib",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "{\"k\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_just_whitespace_single_space",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": " "
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_just_whitespace_tab",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "\t"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_just_whitespace_newline",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "\n"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    },
+    {
+      "name": "nested_zero_char",
+      "branch": "nested_data",
+      "input": {
+        "status": 1,
+        "success_status": 1,
+        "unit": "lsblk",
+        "data": "0"
+      },
+      "expected": {
+        "outcome": "accept"
+      }
+    }
+  ]
+}

@@ -32,9 +32,9 @@ describe('SERVER_TABS gating', () => {
     const names = visibleTabs(SERVER_TABS, { canAccessJobLogs: true, canViewJobs: true }, GATE_PASSES).map(
       (t) => t.name,
     );
-    expect(names).toHaveLength(10);
+    expect(names).toHaveLength(11);
     expect(names.slice(0, 3)).toEqual(['Overview', 'Networking', 'BMC Secrets']);
-    expect(names.at(-1)).toBe('Settings');
+    expect(names.at(-1)).toBe('Metadata');
   });
 });
 

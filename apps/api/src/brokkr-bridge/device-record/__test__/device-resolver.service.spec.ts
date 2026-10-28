@@ -89,9 +89,7 @@ describe('DeviceResolverService', () => {
 
   describe('uuid match', () => {
     it('matches systemUuid through the active-status filter', async () => {
-      prisma.device.findMany
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([makeRow(NEW_DEVICE_ID)]);
+      prisma.device.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([makeRow(NEW_DEVICE_ID)]);
       const result = await resolver.resolve({ mac: MAC_INPUT, system_uuid: SYSTEM_UUID });
       expect(result.kind).toBe('known');
       const uuidCall = prisma.device.findMany.mock.calls[1][0];
@@ -123,6 +121,140 @@ describe('DeviceResolverService', () => {
       expect(result.kind).toBe('known');
       if (result.kind !== 'known') throw new Error('expected known resolution');
       expect(result.matchedOn).toBe('serial');
+    });
+
+    it('queries systemSerial OR legacy serial case-insensitively behind the active filter', async () => {
+      prisma.device.findMany.mockResolvedValueOnce([]);
+      await resolver.resolve({ serial: SERIAL });
+      const call = prisma.device.findMany.mock.calls[0][0];
+      expect(call.where).toEqual({
+        AND: [
+          { deletedAt: null },
+          {
+            OR: [
+              { systemSerial: { equals: SERIAL, mode: 'insensitive' } },
+              { serial: { equals: SERIAL, mode: 'insensitive' } },
+            ],
+          },
+        ],
+      });
+      expect(call.orderBy).toEqual({ createdAt: 'desc' });
+      expect(call.take).toBe(2);
+    });
+  });
+
+  describe('serial match against stored rows', () => {
+    type StoredRow = {
+      id: string;
+      createdAt: Date;
+      deletedAt: Date | null;
+      systemSerial: string | null;
+      serial: string | null;
+      systemUuid: string | null;
+      chassisSerial: string | null;
+      baseboardSerial: string | null;
+    };
+
+    function isRecord(value: unknown): value is Record<string, unknown> {
+      return typeof value === 'object' && value !== null && !Array.isArray(value);
+    }
+
+    function matches(row: StoredRow, where: unknown): boolean {
+      if (!isRecord(where)) return true;
+      const fields: Record<string, unknown> = row;
+      return Object.entries(where).every(([key, condition]) => {
+        if (key === 'AND') return Array.isArray(condition) && condition.every((c) => matches(row, c));
+        if (key === 'OR') return Array.isArray(condition) && condition.some((c) => matches(row, c));
+        if (key === 'interfaces') return false;
+        if (condition === null) return fields[key] === null;
+        if (isRecord(condition) && typeof condition.equals === 'string') {
+          const stored = fields[key];
+          return typeof stored === 'string' && stored.toLowerCase() === condition.equals.toLowerCase();
+        }
+        return false;
+      });
+    }
+
+    function storeRows(rows: StoredRow[]) {
+      prisma.device.findMany.mockImplementation(async (args: { where: unknown; take: number }) =>
+        rows
+          .filter((row) => matches(row, args.where))
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .slice(0, args.take)
+          .map((row) => makeRow(row.id)),
+      );
+    }
+
+    function storedRow(overrides: Partial<StoredRow>): StoredRow {
+      return {
+        id: NEW_DEVICE_ID,
+        createdAt: new Date('2026-01-02T00:00:00Z'),
+        deletedAt: null,
+        systemSerial: null,
+        serial: null,
+        systemUuid: null,
+        chassisSerial: null,
+        baseboardSerial: null,
+        ...overrides,
+      };
+    }
+
+    it('resolves a freshly commissioned device that has only systemSerial', async () => {
+      storeRows([storedRow({ systemSerial: SERIAL })]);
+      const result = await resolver.resolve({ mac: MAC_INPUT, serial: SERIAL.toLowerCase() });
+      expect(result).toEqual({ kind: 'known', device: makeRow(NEW_DEVICE_ID), matchedOn: 'serial' });
+    });
+
+    it('still resolves a device that has only the legacy serial', async () => {
+      storeRows([storedRow({ serial: SERIAL })]);
+      const result = await resolver.resolve({ mac: MAC_INPUT, serial: SERIAL });
+      expect(result).toEqual({ kind: 'known', device: makeRow(NEW_DEVICE_ID), matchedOn: 'serial' });
+    });
+
+    it('does not resolve a soft-deleted device by systemSerial', async () => {
+      storeRows([storedRow({ systemSerial: SERIAL, deletedAt: new Date('2026-01-03T00:00:00Z') })]);
+      const result = await resolver.resolve({ serial: SERIAL });
+      expect(result).toEqual({ kind: 'pending' });
+    });
+
+    it('warns and returns the newest row when systemSerial and legacy serial match different devices', async () => {
+      storeRows([
+        storedRow({ id: OLD_DEVICE_ID, serial: SERIAL, createdAt: new Date('2026-01-01T00:00:00Z') }),
+        storedRow({ id: NEW_DEVICE_ID, systemSerial: SERIAL }),
+      ]);
+      const result = await resolver.resolve({ serial: SERIAL });
+      expect(result).toEqual({ kind: 'known', device: makeRow(NEW_DEVICE_ID), matchedOn: 'serial' });
+      expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+      expect(mockLogger.warn.mock.calls[0][0]).toContain(`serial=${SERIAL}`);
+    });
+
+    it('does not match a systemSerial against the chassis or board serial arms', async () => {
+      storeRows([storedRow({ systemSerial: SERIAL })]);
+      const result = await resolver.resolve({ chassis_serial: SERIAL, board_serial: SERIAL });
+      expect(result).toEqual({ kind: 'pending' });
+    });
+
+    it('resolves by chassis and board serial columns unchanged', async () => {
+      storeRows([storedRow({ chassisSerial: 'CH-1', baseboardSerial: 'BB-1' })]);
+      expect(await resolver.resolve({ chassis_serial: 'ch-1' })).toEqual({
+        kind: 'known',
+        device: makeRow(NEW_DEVICE_ID),
+        matchedOn: 'chassis_serial',
+      });
+      expect(await resolver.resolve({ board_serial: 'bb-1' })).toEqual({
+        kind: 'known',
+        device: makeRow(NEW_DEVICE_ID),
+        matchedOn: 'board_serial',
+      });
+    });
+
+    it('prefers system_uuid over serial when both match', async () => {
+      storeRows([
+        storedRow({ id: OLD_DEVICE_ID, systemUuid: SYSTEM_UUID, createdAt: new Date('2026-01-01T00:00:00Z') }),
+        storedRow({ id: NEW_DEVICE_ID, systemSerial: SERIAL }),
+      ]);
+      const result = await resolver.resolve({ system_uuid: SYSTEM_UUID, serial: SERIAL });
+      expect(result).toEqual({ kind: 'known', device: makeRow(OLD_DEVICE_ID), matchedOn: 'system_uuid' });
     });
   });
 

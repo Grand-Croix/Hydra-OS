@@ -1,17 +1,41 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import { INTERFACE_NAME_MESSAGE, INTERFACE_NAME_REGEX, MAC_ADDRESS_REGEX } from '@repo/api-client';
-import { InterfaceLinkType, InterfaceMode, InterfaceType, Prisma } from '@repo/database';
+import { InterfaceLinkType, InterfaceMode, InterfaceType, IpStatus, Prisma, TagObjectType } from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
-import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
-import { paginateQuery } from '@repo/database/pagination';
+import type { PaginatedResult } from '@repo/database/pagination';
+import { retireIpsOnInterfaces } from '@repo/device-domain';
+import { deleteObjectTagAssignments } from '@repo/tags';
+import {
+  DeviceRoleSummaryRowSchema,
+  deviceRoleSummarySelect,
+  IpAddressSummaryRowSchema,
+  ipAddressSummarySelect,
+  NameSummaryRowSchema,
+  nameSummarySelect,
+} from 'src/common/summary-select';
 import { z } from 'zod';
+import { listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceOwnedOrSupplied, assertParentDeviceReachable } from '../parent-device.utils';
+import { INTERFACE_TABLE, interfaceListConditions, VIRTUAL_INTERFACE_TYPES } from './interface-list.query';
 import { interfacePaginationConfig } from './interface.pagination';
 
-const VIRTUAL_INTERFACE_TYPE_VALUES: ReadonlySet<string> = new Set([InterfaceType.VIRTUAL, InterfaceType.BOND]);
+const VIRTUAL_INTERFACE_TYPE_VALUES: ReadonlySet<string> = new Set(VIRTUAL_INTERFACE_TYPES);
 const MIN_MTU = 68;
 const MAX_MTU = 65536;
+
+const InterfaceIpRowSchema = IpAddressSummaryRowSchema.extend({
+  status: z.nativeEnum(IpStatus),
+  dnsName: z.string().nullable(),
+  vrf: NameSummaryRowSchema.nullable(),
+});
+
+const InterfaceMemberRowSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.nativeEnum(InterfaceType).nullable(),
+  enabled: z.boolean(),
+});
 
 export const InterfacePersistenceSchema = z.object({
   id: z.string(),
@@ -23,6 +47,7 @@ export const InterfacePersistenceSchema = z.object({
   speed: z.number().nullable(),
   mgmtOnly: z.boolean(),
   markConnected: z.boolean(),
+  untagged: z.boolean(),
   mode: z.string().nullable(),
   description: z.string().nullable(),
   linkType: z.string().nullable(),
@@ -37,7 +62,16 @@ export const InterfacePersistenceSchema = z.object({
   deviceId: z.string(),
   lagId: z.string().nullable(),
   parentId: z.string().nullable(),
-  untaggedVlanId: z.string().nullable(),
+  driver: z.string().nullable(),
+  operstate: z.string().nullable(),
+  linkOperUp: z.boolean().nullable(),
+  linkPhysicalUp: z.boolean().nullable(),
+  device: DeviceRoleSummaryRowSchema.optional(),
+  lag: NameSummaryRowSchema.nullable().optional(),
+  parent: NameSummaryRowSchema.nullable().optional(),
+  ipAddresses: z.array(InterfaceIpRowSchema).optional(),
+  children: z.array(InterfaceMemberRowSchema).optional(),
+  lagMembers: z.array(InterfaceMemberRowSchema).optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -51,6 +85,7 @@ export interface CreateInterfaceInput {
   speed?: number | null;
   mgmtOnly?: boolean;
   markConnected?: boolean;
+  untagged?: boolean;
   mode?: InterfaceMode | null;
   description?: string | null;
   linkType?: InterfaceLinkType | null;
@@ -64,7 +99,6 @@ export interface CreateInterfaceInput {
   lldpNeighborMgmtIp?: string | null;
   lagId?: string | null;
   parentId?: string | null;
-  untaggedVlanId?: string | null;
 }
 
 export interface UpdateInterfaceInput {
@@ -76,6 +110,7 @@ export interface UpdateInterfaceInput {
   speed?: number | null;
   mgmtOnly?: boolean;
   markConnected?: boolean;
+  untagged?: boolean;
   mode?: InterfaceMode | null;
   description?: string | null;
   linkType?: InterfaceLinkType | null;
@@ -89,7 +124,6 @@ export interface UpdateInterfaceInput {
   lldpNeighborMgmtIp?: string | null;
   lagId?: string | null;
   parentId?: string | null;
-  untaggedVlanId?: string | null;
 }
 
 interface BulkInterfaceOps {
@@ -98,13 +132,32 @@ interface BulkInterfaceOps {
   creates: CreateInterfaceInput[];
 }
 
-const interfaceWithIpsInclude = {
+const live = { where: { deletedAt: null } } as const;
+const memberSelect = {
+  ...live,
+  select: { id: true, name: true, type: true, enabled: true },
+  orderBy: { name: 'asc' },
+} as const;
+
+/** Everything a list row or the device tab shows: FK summaries and the live IPs with their VRF. */
+const interfaceReadInclude = {
+  device: { select: deviceRoleSummarySelect },
+  lag: { select: nameSummarySelect },
+  parent: { select: nameSummarySelect },
   ipAddresses: {
-    where: { deletedAt: null },
-    select: { id: true, address: true, status: true },
+    ...live,
+    select: { ...ipAddressSummarySelect, status: true, dnsName: true, vrf: { select: nameSummarySelect } },
+    orderBy: { address: 'asc' },
   },
 } satisfies Prisma.InterfaceInclude;
-export type InterfaceWithIps = Prisma.InterfaceGetPayload<{ include: typeof interfaceWithIpsInclude }>;
+
+const interfaceDetailInclude = {
+  ...interfaceReadInclude,
+  children: memberSelect,
+  lagMembers: memberSelect,
+} satisfies Prisma.InterfaceInclude;
+
+const isVirtualType = (type: string | null) => type !== null && VIRTUAL_INTERFACE_TYPE_VALUES.has(type);
 
 // Tenant-facing record scoped via the parent device.supplierId relation-path policy (see RearPortRecord for the supplier-scope semantics); admin/cross-supplier operations live on AdminInterfaceRecord.
 // The invariant checks below are exported pure functions so AdminInterfaceRecord reuses them; the same-device check runs in each record via its own scope-appropriate lookup + assertReferencedInterfaceMatchesDevice.
@@ -112,22 +165,22 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
   tenantField: 'device.supplierId',
   actions: { read: 'dcim:read', create: 'dcim:create', update: 'dcim:update', delete: 'dcim:delete' },
 }) {
-  static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<InterfaceRecord>> {
+  static async listPaginated(
+    query: PortListQuery & Parameters<typeof interfaceListConditions>[0],
+  ): Promise<PaginatedResult<InterfaceRecord>> {
     this.requireAction('read');
-    const result = await paginateQuery<z.infer<typeof InterfacePersistenceSchema>>(
-      this._delegate(),
+    return listPortRecords(
+      INTERFACE_TABLE,
       query,
       interfacePaginationConfig,
+      (ids): Promise<InterfaceRecord[]> => this.findMany({ where: { id: { in: ids } }, include: interfaceReadInclude }),
+      interfaceListConditions(query),
     );
-    return {
-      ...result,
-      data: result.data.map((row) => this.fromRow(row)),
-    };
   }
 
   static async findByIdOrThrow(id: string): Promise<InterfaceRecord> {
     this.requireAction('read');
-    const record = await this.findOne({ where: { id } });
+    const record = await this.findOne({ where: { id }, include: interfaceDetailInclude });
     if (!record) {
       throw new NotFoundException('Interface not found');
     }
@@ -157,9 +210,6 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     }
     if (input.parentId) {
       await this.assertReferenceOnSameDevice(input.parentId, deviceId, 'parent');
-    }
-    if (input.untaggedVlanId) {
-      await assertUntaggedVlanReachable(input.untaggedVlanId, ctx.organizationId);
     }
 
     // Share the single-create field projection with the bulk path so a new column is added once.
@@ -200,15 +250,6 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     if (parentChanged && input.parentId) {
       await this.assertReferenceOnSameDevice(input.parentId, record.data.deviceId, 'parent');
     }
-    const untaggedVlanChanged =
-      input.untaggedVlanId !== undefined && input.untaggedVlanId !== record.data.untaggedVlanId;
-    if (untaggedVlanChanged && input.untaggedVlanId) {
-      const ctx = ActiveRecordRegistry.context;
-      if (!ctx) {
-        throw new BadRequestException('No active organization in request context');
-      }
-      await assertUntaggedVlanReachable(input.untaggedVlanId, ctx.organizationId);
-    }
 
     // record.save() puts the dotted-policy tenant filter from _scopeWhere() in the update WHERE — defense-in-depth matching the rest of the DCIM port records.
     // Normalize the MAC (trim; blank → null "no MAC"); null/undefined pass through untouched.
@@ -217,23 +258,23 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     return record;
   }
 
-  static async deleteById(id: string): Promise<{ deviceId: string }> {
+  static async deleteById(id: string): Promise<{ deviceId: string; releasedDeviceIds: string[] }> {
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
     // Retire assigned IPs first: the hard delete FK-nulls interfaceId but leaves the IP rows ACTIVE with a stale assignedObjectId.
     const client = ActiveRecordRegistry.client;
-    await client.$transaction(async (tx) => {
-      await tx.ipAddress.updateMany({
-        where: { interfaceId: id, deletedAt: null },
-        data: { deletedAt: new Date() },
-      });
+    const releasedDeviceIds = await client.$transaction(async (tx) => {
+      const released = await retireIpsOnInterfaces(tx, [id]);
+      await deleteObjectTagAssignments(tx, TagObjectType.INTERFACE, id);
       await record.delete({ tx });
+      return released;
     });
-    return { deviceId: record.data.deviceId };
+    return { deviceId: record.data.deviceId, releasedDeviceIds };
   }
 
   // The unscoped by-device query is safe only because assertParentDeviceOwnedOrSupplied confirms the device is the caller's first.
-  static async listForDeviceWithIps(deviceId: string): Promise<InterfaceWithIps[]> {
+  /** Every live interface of one device, virtual first then natural name, for the device tab's bulk editor. */
+  static async listForDevice(deviceId: string): Promise<InterfaceRecord[]> {
     this.requireAction('read');
     const ctx = ActiveRecordRegistry.context;
     if (!ctx) {
@@ -241,14 +282,16 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     }
     // Owner-OR-supplier: servers are supplier-scoped, bridges owner-scoped.
     await assertParentDeviceOwnedOrSupplied(deviceId, ctx.organizationId);
-    return ActiveRecordRegistry.client.interface.findMany({
+    const rows = await ActiveRecordRegistry.client.interface.findMany({
       where: { deviceId, deletedAt: null },
-      include: interfaceWithIpsInclude,
+      include: interfaceReadInclude,
       orderBy: { name: 'asc' },
     });
+    const records: InterfaceRecord[] = rows.map((row) => this.fromRow(row));
+    return records.sort((a, b) => Number(isVirtualType(b.data.type)) - Number(isVirtualType(a.data.type)));
   }
 
-  static async bulkApplyForDevice(deviceId: string, ops: BulkInterfaceOps): Promise<void> {
+  static async bulkApplyForDevice(deviceId: string, ops: BulkInterfaceOps): Promise<{ releasedDeviceIds: string[] }> {
     // Baseline gate that always fires: an all-empty payload would otherwise skip every action check
     // below, letting a permission-less org context reach device-ownership validation (a minor oracle).
     this.requireAction('read');
@@ -274,7 +317,6 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
         macAddress: true,
         lagId: true,
         parentId: true,
-        untaggedVlanId: true,
       },
     });
     const byId = new Map(current.map((i) => [i.id, i]));
@@ -343,7 +385,6 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
       assertVirtualCannotHaveLag(c.type, c.lagId);
       assertRefOnDevice(c.lagId, 'LAG');
       assertRefOnDevice(c.parentId, 'parent');
-      if (c.untaggedVlanId) await assertUntaggedVlanReachable(c.untaggedVlanId, ctx.organizationId);
     }
     for (const { id, data } of ops.updates) {
       const existing = byId.get(id);
@@ -360,9 +401,6 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
       if (data.lagId !== undefined && data.lagId !== existing.lagId) assertRefOnDevice(data.lagId, 'LAG');
       if (data.parentId !== undefined && data.parentId !== existing.parentId) {
         assertRefOnDevice(data.parentId, 'parent');
-      }
-      if (data.untaggedVlanId !== undefined && data.untaggedVlanId !== existing.untaggedVlanId && data.untaggedVlanId) {
-        await assertUntaggedVlanReachable(data.untaggedVlanId, ctx.organizationId);
       }
     }
 
@@ -397,12 +435,13 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     const macChanges = ops.updates.filter(
       ({ id, data }) => data.macAddress !== undefined && normalizeMac(data.macAddress) !== byId.get(id)?.macAddress,
     );
-    await client.$transaction(async (tx) => {
+    return client.$transaction(async (tx) => {
+      let releasedDeviceIds: string[] = [];
       if (ops.deletes.length > 0) {
         // Same IP retirement as deleteById — no active IP row may survive the interface hard delete.
-        await tx.ipAddress.updateMany({
-          where: { interfaceId: { in: ops.deletes }, deletedAt: null },
-          data: { deletedAt: new Date() },
+        releasedDeviceIds = await retireIpsOnInterfaces(tx, ops.deletes);
+        await tx.tagAssignment.deleteMany({
+          where: { objectType: TagObjectType.INTERFACE, objectId: { in: ops.deletes } },
         });
         await tx.interface.deleteMany({ where: { id: { in: ops.deletes }, deviceId } });
       }
@@ -425,6 +464,7 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
         if (input.speed !== undefined) data.speed = input.speed;
         if (input.mgmtOnly !== undefined) data.mgmtOnly = input.mgmtOnly;
         if (input.markConnected !== undefined) data.markConnected = input.markConnected;
+        if (input.untagged !== undefined) data.untagged = input.untagged;
         if (input.mode !== undefined) data.mode = input.mode;
         if (input.description !== undefined) data.description = input.description;
         if (input.linkType !== undefined) data.linkType = input.linkType;
@@ -438,12 +478,12 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
         if (input.lldpNeighborMgmtIp !== undefined) data.lldpNeighborMgmtIp = input.lldpNeighborMgmtIp;
         if (input.lagId !== undefined) data.lagId = input.lagId;
         if (input.parentId !== undefined) data.parentId = input.parentId;
-        if (input.untaggedVlanId !== undefined) data.untaggedVlanId = input.untaggedVlanId;
         await tx.interface.update({ where: { id }, data });
       }
       for (const c of ops.creates) {
         await tx.interface.create({ data: toBulkCreateData(deviceId, c), select: { id: true } });
       }
+      return { releasedDeviceIds };
     });
   }
 
@@ -480,14 +520,6 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     const reference: InterfaceRecord | null = await this.findOne({ where: { id: referenceId } });
     assertReferencedInterfaceMatchesDevice(reference?.data.deviceId, label, expectedDeviceId);
   }
-}
-
-async function assertUntaggedVlanReachable(vlanId: string, organizationId: string): Promise<void> {
-  const ok = await ActiveRecordRegistry.client.vlan.findUnique({
-    where: { id: vlanId, organizationId, deletedAt: null },
-    select: { id: true },
-  });
-  if (!ok) throw new NotFoundException('VLAN not found');
 }
 
 export function assertValidMtu(mtu?: number | null): void {
@@ -572,6 +604,7 @@ function toBulkCreateData(deviceId: string, input: CreateInterfaceInput): Prisma
     speed: input.speed ?? undefined,
     mgmtOnly: input.mgmtOnly ?? false,
     markConnected: input.markConnected ?? false,
+    untagged: input.untagged ?? false,
     mode: input.mode ?? undefined,
     description: input.description ?? undefined,
     linkType: input.linkType ?? undefined,
@@ -585,6 +618,5 @@ function toBulkCreateData(deviceId: string, input: CreateInterfaceInput): Prisma
     lldpNeighborMgmtIp: input.lldpNeighborMgmtIp ?? undefined,
     lagId: input.lagId ?? undefined,
     parentId: input.parentId ?? undefined,
-    untaggedVlanId: input.untaggedVlanId ?? undefined,
   };
 }

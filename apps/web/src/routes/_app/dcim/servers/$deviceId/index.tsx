@@ -1,5 +1,5 @@
 import { createFileRoute, getRouteApi, Link } from '@tanstack/react-router';
-import { Cpu, HardDrive, MemoryStick, Network, Server as ServerIcon, Zap } from 'lucide-react';
+import { Cpu, HardDrive, Layers, MemoryStick, Network, Server as ServerIcon, Zap } from 'lucide-react';
 
 import type { Server } from '@repo/api-client';
 import { Badge } from '@repo/ui/components/badge';
@@ -128,7 +128,7 @@ function ServerOverview() {
     <div className="grid gap-4 md:grid-cols-2">
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2 text-sm">
             <ServerIcon className="h-4 w-4" />
             Compute
           </CardTitle>
@@ -140,7 +140,7 @@ function ServerOverview() {
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2 text-sm">
             <HardDrive className="h-4 w-4" />
             Storage
           </CardTitle>
@@ -163,7 +163,7 @@ function ServerOverview() {
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2 text-sm">
             <Network className="h-4 w-4" />
             Networking
           </CardTitle>
@@ -189,7 +189,7 @@ function ServerOverview() {
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2 text-sm">
             <Zap className="h-4 w-4" />
             Deployment
           </CardTitle>
@@ -222,7 +222,10 @@ function ServerOverview() {
       {device.availableBaseLayers.length > 0 && (
         <Card className="md:col-span-2">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">Available Base Layers</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <Layers className="h-5 w-5" />
+              Available Base Layers
+            </CardTitle>
             <CardDescription>
               {device.availableBaseLayers.length} base layer
               {device.availableBaseLayers.length !== 1 ? 's' : ''} available for provisioning.

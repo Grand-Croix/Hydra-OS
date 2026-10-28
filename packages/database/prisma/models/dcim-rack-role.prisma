@@ -5,6 +5,8 @@ model DcimRackRole {
   color       String?
   description String?
 
+  racks Rack[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

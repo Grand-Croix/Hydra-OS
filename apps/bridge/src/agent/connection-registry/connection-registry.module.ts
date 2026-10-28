@@ -1,6 +1,6 @@
 import { DynamicModule, Module, Provider } from '@nestjs/common';
 
-import { ConnectionRegistry } from './connection-registry.service';
+import { ConnectionRegistry } from '@repo/agent-channel-server';
 
 @Module({
   providers: [ConnectionRegistry],

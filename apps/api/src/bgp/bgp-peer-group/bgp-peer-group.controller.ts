@@ -13,7 +13,7 @@ export class BgpPeerGroupController {
   async list() {
     return tsRestHandler(contract.listBgpPeerGroups, async ({ query }) => ({
       status: 200,
-      body: await this.service.list(query.search),
+      body: await this.service.list(query),
     }));
   }
 

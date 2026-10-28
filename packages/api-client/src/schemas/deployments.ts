@@ -2,7 +2,7 @@ import { InterruptibleClaimStatus } from '@repo/database/enums';
 import { z } from 'zod';
 import { DeviceDiagnosticsTypeSchema } from './bmc';
 import { IpxeBootUrlSchema } from './common';
-import { availableLayersFields } from './customizations';
+import { AppliedLayerSchema, availableLayersFields } from './customizations';
 import { LifecycleRequestResponseSchema } from './lifecycle-requests';
 import { zodEnumFromPrisma } from './prisma-enum';
 import {
@@ -176,6 +176,11 @@ export const DeploymentSchema = z.object({
   specs: deploymentSpecsSchema.describe('Hardware and OS specifications'),
   sshKeys: z.array(SshKeyWithUserSchema).describe('SSH keys deployed to this device'),
   ...availableLayersFields,
+  appliedLayers: z
+    .array(AppliedLayerSchema)
+    .describe(
+      'Layers provisioned onto this deployment, recorded at provision time: base OS first, then customization components in display order. Empty for custom iPXE deployments and deployments provisioned before layer tracking.',
+    ),
   storageLayouts: storageLayoutsSchema.describe('Storage hardware layout and configuration options'),
   defaultDiskLayouts: defaultDiskLayoutsSchema.describe('Pre-configured default disk layouts'),
   isLocked: z.boolean().describe('Whether destructive actions are locked for this deployment'),

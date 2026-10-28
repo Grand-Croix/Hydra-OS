@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RESULT_PUBSUB_TIMEOUT } from '../../../agent/result-publisher/result-publisher.service';
 
 import { buildBufferRedisDriver } from '../redis-buffer-driver';
+import { loadRedisConfig } from '../redis-client';
 
 const h = vi.hoisted(() => {
   class FakePipe {
@@ -57,6 +58,17 @@ const h = vi.hoisted(() => {
     async getBuffer(key: string): Promise<Buffer | null> {
       return this.buffers.get(key) ?? null;
     }
+    readonly scanPages: string[][] = [];
+    readonly scanStreamCalls: unknown[] = [];
+    scanStream(opts: unknown): AsyncIterable<string[]> {
+      this.scanStreamCalls.push(opts);
+      const pages = this.scanPages;
+      return {
+        async *[Symbol.asyncIterator]() {
+          for (const page of pages) yield page;
+        },
+      };
+    }
     async hgetall(key: string): Promise<Record<string, string>> {
       return this.hashes.get(key) ?? {};
     }
@@ -104,6 +116,24 @@ describe('buildBufferRedisDriver', () => {
     const got = await driver.get('results:device:42');
     expect(Buffer.isBuffer(got)).toBe(true);
     expect(got).toEqual(bytes);
+  });
+
+  it('scan drains every scanStream page into one list', async () => {
+    const driver = buildBufferRedisDriver();
+    const client = h.instances[0];
+    client.scanPages.push(['zone:work:result:plan-a:x:0'], ['zone:work:result:plan-a:y:0']);
+
+    const keys = await driver.scan('zone:work:result:plan-a:*');
+    expect(keys).toEqual(['zone:work:result:plan-a:x:0', 'zone:work:result:plan-a:y:0']);
+    expect(client.scanStreamCalls).toEqual([{ match: 'zone:work:result:plan-a:*', count: 1000 }]);
+  });
+
+  it('scan pages with the configured REDIS_SCAN_COUNT so the plan-start purge is tunable per zone', async () => {
+    const driver = buildBufferRedisDriver({ ...loadRedisConfig({}), scanCount: 4321 });
+    const client = h.instances[0];
+
+    await driver.scan('zone:work:result:plan-a:*');
+    expect(client.scanStreamCalls).toEqual([{ match: 'zone:work:result:plan-a:*', count: 4321 }]);
   });
 
   it('hgetall returns hash fields', async () => {

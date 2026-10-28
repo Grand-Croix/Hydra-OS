@@ -94,6 +94,18 @@ describe('EmailService send gating', () => {
   });
 });
 
+describe('EmailService organization invite', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('links the invitee to the login page', async () => {
+    const { service } = await buildService({ IS_LOCAL: 'false', BASE_URL: 'https://app.example.com' }, true);
+    await service.send.organizationInvite({ email: 'a@example.com', inviterName: 'Ada', organizationName: 'Acme' });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: 'a@example.com', subject: 'Join your team!' }));
+    const html = String(send.mock.calls[0]?.[0]?.html ?? '');
+    expect(html).toContain('href="https://app.example.com/auth/login"');
+  });
+});
+
 describe('EmailService in-app notification links', () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -159,4 +171,3 @@ describe('EmailService in-app notification links', () => {
     expect(html).not.toContain('http://localhost:5173//plugins');
   });
 });
-

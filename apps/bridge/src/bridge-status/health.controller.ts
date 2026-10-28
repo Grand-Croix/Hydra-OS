@@ -1,13 +1,16 @@
-import { Controller, Get, Optional } from '@nestjs/common';
+import { Controller, Get, Inject, Optional, Req } from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
 
-import { getGrpcServerStatus } from '../agent/gateway/grpc-server.service.js';
+import { getGrpcServerStatus } from '@repo/agent-channel-server';
 import { getBullmqConfig } from '../bullmq/bullmq.config.js';
 import { BullmqQueueService } from '../bullmq/queue.service.js';
+import { extractClientIpFromRequest } from '../common/middleware/client-ip.js';
 import { RedisService } from '../common/redis/redis.service.js';
 import { getLeaderService } from '../leader-election/leader-election.service.js';
 import { logDebug } from '../logger/logger.service.js';
 import { SnmpEngine } from '../snmp/engine.js';
 import { getBridgeVersion } from './bridge.config.js';
+import { LIVE_CONTACT_RECORDER, type LiveContactRecorder } from './live-contact.recorder.js';
 
 interface CountableQueue {
   getJobCounts(...states: string[]): Promise<Record<string, number>>;
@@ -31,15 +34,18 @@ export class HealthController {
     private readonly snmpEngine: SnmpEngine,
     @Optional() private readonly redis?: RedisService,
     @Optional() private readonly bullmq?: BullmqQueueService,
+    @Optional() @Inject(LIVE_CONTACT_RECORDER) private readonly recordLiveContact?: LiveContactRecorder,
   ) {}
 
   @Get('api/health')
-  async healthCheck(): Promise<Record<string, unknown>> {
+  async healthCheck(@Req() req?: FastifyRequest): Promise<Record<string, unknown>> {
     try {
       await logDebug('Health check request received');
     } catch {
       // Logger failure must not flap k8s/Nomad readiness.
     }
+
+    await this.noteLiveContact(req);
 
     let snmpStatus: string;
     try {
@@ -127,5 +133,15 @@ export class HealthController {
       grpc: grpcStatus,
       leader,
     };
+  }
+
+  // the live initrd hits this endpoint before it fetches the iso; a marker failure must not flap readiness
+  private async noteLiveContact(req: FastifyRequest | undefined): Promise<void> {
+    if (req === undefined || this.recordLiveContact === undefined) return;
+    try {
+      await this.recordLiveContact(extractClientIpFromRequest(req.headers, req.ip ?? null));
+    } catch {
+      // Same rule as the subsystem probes above: never fail the health check over telemetry.
+    }
   }
 }

@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   type DhcpConfigRow,
   findBootPrefixForDevice,
+  findPrimaryBootPrefix,
+  listZoneServingPrefixes,
   readDhcpConfig,
+  readPrefixGateway,
   readProxyAllowlist,
   resolveBootIdentity,
   toDhcpConfig,
@@ -164,5 +167,82 @@ describe('findBootPrefixForDevice', () => {
     const { client, queries } = fakeClient([[], []]);
     await findBootPrefixForDevice(client, { deviceId: DEVICE, zoneId: ZONE });
     for (const query of queries) expect(query.sql).not.toContain('organizationId');
+  });
+});
+
+describe('findPrimaryBootPrefix', () => {
+  it('returns the oldest PRIMARY prefix of the zone', async () => {
+    const { client, queries } = fakeClient([[{ id: PREFIX }]]);
+    await expect(findPrimaryBootPrefix(client, { zoneId: ZONE })).resolves.toEqual({ id: PREFIX });
+    expect(queries[0].sql).toContain(`'PRIMARY'::"IpamRole"`);
+    expect(queries[0].sql).toContain('ORDER BY p."createdAt" ASC');
+    expect(queries[0].values).toContain(ZONE);
+  });
+
+  it('returns null when the zone has no PRIMARY prefix', async () => {
+    const { client } = fakeClient([[]]);
+    await expect(findPrimaryBootPrefix(client, { zoneId: ZONE })).resolves.toBeNull();
+  });
+
+  it('fences on the organization when one is given', async () => {
+    const { client, queries } = fakeClient([[]]);
+    await findPrimaryBootPrefix(client, { zoneId: ZONE, organizationId: ORG });
+    expect(queries[0].sql).toContain('AND p."organizationId" = ?');
+    expect(queries[0].values).toContain(ORG);
+  });
+});
+
+describe('listZoneServingPrefixes', () => {
+  it('maps each row to its role, cidr and dhcp config', async () => {
+    const { client, queries } = fakeClient([
+      [
+        { ...ROW, id: PREFIX, cidr: '10.0.1.0/24', role: 'PRIMARY', dhcpMode: null },
+        { ...ROW, id: 'p-2', cidr: '10.0.2.0/24', role: null },
+      ],
+    ]);
+    const out = await listZoneServingPrefixes(client, { zoneId: ZONE });
+    expect(out).toEqual([
+      { id: PREFIX, cidr: '10.0.1.0/24', role: 'PRIMARY', config: { ...ROW, dhcpMode: null } },
+      { id: 'p-2', cidr: '10.0.2.0/24', role: null, config: ROW },
+    ]);
+    expect(queries[0].sql).toContain(
+      `p.role = 'PRIMARY'::"IpamRole" OR (p."dhcpMode" IS NOT NULL AND p."dhcpMode" <> 'OFF'::"DhcpMode")`,
+    );
+    expect(queries[0].values).toContain(ZONE);
+  });
+
+  it('fences on the organization when one is given and reads hub-wide otherwise', async () => {
+    const fenced = fakeClient([[]]);
+    await listZoneServingPrefixes(fenced.client, { zoneId: ZONE, organizationId: ORG });
+    expect(fenced.queries[0].sql).toContain('AND p."organizationId" = ?');
+    const open = fakeClient([[]]);
+    await listZoneServingPrefixes(open.client, { zoneId: ZONE });
+    expect(open.queries[0].sql).not.toContain('organizationId');
+  });
+});
+
+describe('readPrefixGateway', () => {
+  it('returns the highest-priority gateway address as a host', async () => {
+    const { client, queries } = fakeClient([[{ address: '10.0.1.1', routingPriority: 100 }]]);
+    await expect(readPrefixGateway(client, { prefixId: PREFIX })).resolves.toEqual({
+      address: '10.0.1.1',
+      routingPriority: 100,
+    });
+    expect(queries[0].sql).toContain('FROM "Gateway" g');
+    expect(queries[0].sql).toContain('host(ip.address)');
+    expect(queries[0].sql).toContain('ORDER BY g."routingPriority" ASC NULLS LAST');
+    expect(queries[0].values).toContain(PREFIX);
+  });
+
+  it('returns null when the prefix has no gateway row', async () => {
+    const { client } = fakeClient([[]]);
+    await expect(readPrefixGateway(client, { prefixId: PREFIX })).resolves.toBeNull();
+  });
+
+  it('fences on the prefix organization when one is given', async () => {
+    const { client, queries } = fakeClient([[]]);
+    await readPrefixGateway(client, { prefixId: PREFIX, organizationId: ORG });
+    expect(queries[0].sql).toContain('AND p."organizationId" = ?');
+    expect(queries[0].values).toContain(ORG);
   });
 });

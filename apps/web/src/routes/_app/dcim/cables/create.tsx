@@ -7,6 +7,7 @@ import {
 } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { FormColorPicker } from '@repo/ui/form/form-color-picker';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
@@ -16,9 +17,9 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { CableTerminationPicker } from '~/components/cables/cable-termination-picker';
 import { tsr } from '~/lib/api';
 import { enumOptions } from '~/lib/enum-options';
-import { CableTerminationPicker } from './-termination-picker';
 
 const createSchema = z.object({
   type: DcimCableTypeSchema.or(z.literal('')),
@@ -28,23 +29,34 @@ const createSchema = z.object({
   length: z.string(),
   lengthUnit: DcimCableLengthUnitSchema.or(z.literal('')),
   description: z.string(),
-  aDeviceId: z.string().min(1, 'Select a device'),
+  cableDetails: z.string(),
+  aOwnerId: z.string().min(1, 'Select a device or circuit'),
   aType: DcimCableTerminationTypeSchema.or(z.literal('')),
   aPortId: z.string().min(1, 'Select a port'),
-  bDeviceId: z.string().min(1, 'Select a device'),
+  bOwnerId: z.string().min(1, 'Select a device or circuit'),
   bType: DcimCableTerminationTypeSchema.or(z.literal('')),
   bPortId: z.string().min(1, 'Select a port'),
 });
 
 type CreateFormData = z.infer<typeof createSchema>;
 
+// A port's Connection card links here with its own side prefilled.
+const prefillSchema = z.object({
+  aDeviceId: z.string().optional(),
+  aCircuitId: z.string().optional(),
+  aType: DcimCableTerminationTypeSchema.optional(),
+  aPortId: z.string().optional(),
+});
+
 export const Route = createFileRoute('/_app/dcim/cables/create')({
   staticData: { breadcrumb: 'Create' },
+  validateSearch: prefillSchema,
   component: CreateCablePage,
 });
 
 function CreateCablePage() {
   useDocumentTitle('Create Cable');
+  const prefill = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -62,10 +74,11 @@ function CreateCablePage() {
       length: '',
       lengthUnit: '',
       description: '',
-      aDeviceId: '',
-      aType: '',
-      aPortId: '',
-      bDeviceId: '',
+      cableDetails: '',
+      aOwnerId: prefill.aDeviceId ?? prefill.aCircuitId ?? '',
+      aType: prefill.aType ?? '',
+      aPortId: prefill.aPortId ?? '',
+      bOwnerId: '',
       bType: '',
       bPortId: '',
     },
@@ -73,6 +86,8 @@ function CreateCablePage() {
 
   const resetAPort = useCallback(() => setValue('aPortId', ''), [setValue]);
   const resetBPort = useCallback(() => setValue('bPortId', ''), [setValue]);
+  const resetAOwner = useCallback(() => setValue('aOwnerId', ''), [setValue]);
+  const resetBOwner = useCallback(() => setValue('bOwnerId', ''), [setValue]);
 
   const onSubmit = async (data: CreateFormData) => {
     if (!data.aType || !data.bType) return;
@@ -85,6 +100,7 @@ function CreateCablePage() {
         length: data.length ? parseFloat(data.length) : undefined,
         lengthUnit: data.lengthUnit || undefined,
         description: data.description || undefined,
+        cableDetails: data.cableDetails || undefined,
         aTermination: { type: data.aType, id: data.aPortId },
         bTermination: { type: data.bType, id: data.bPortId },
       },
@@ -116,7 +132,7 @@ function CreateCablePage() {
               options={enumOptions(DcimCableStatusSchema)}
               placeholder="Select status"
             />
-            <FormInput control={control} name="color" label="Color" description="Hex color code (e.g. #ff0000)" />
+            <FormColorPicker control={control} name="color" label="Color" />
             <FormInput control={control} name="length" label="Length" />
             <FormSelect
               control={control}
@@ -126,6 +142,12 @@ function CreateCablePage() {
               placeholder="Select length unit"
             />
             <FormTextarea control={control} name="description" label="Description" />
+            <FormTextarea
+              control={control}
+              name="cableDetails"
+              label="Cable details"
+              description="Part number, vendor or other notes about the cable itself."
+            />
           </CardContent>
         </Card>
 
@@ -133,7 +155,8 @@ function CreateCablePage() {
           <CableTerminationPicker
             control={control}
             resetPort={resetAPort}
-            deviceName="aDeviceId"
+            resetOwner={resetAOwner}
+            ownerName="aOwnerId"
             typeName="aType"
             portName="aPortId"
             title="A-side termination"
@@ -141,7 +164,8 @@ function CreateCablePage() {
           <CableTerminationPicker
             control={control}
             resetPort={resetBPort}
-            deviceName="bDeviceId"
+            resetOwner={resetBOwner}
+            ownerName="bOwnerId"
             typeName="bType"
             portName="bPortId"
             title="B-side termination"

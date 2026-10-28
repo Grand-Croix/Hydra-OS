@@ -202,7 +202,7 @@ describe('iPXE × netplan kernel-params integration', () => {
       service.convertNetplanToKernelParams('invalid: yaml: [', { hostname: 'test-host' }),
     ).rejects.toMatchObject({
       name: 'NetplanToKernelParamsError',
-      message: expect.stringContaining('Failed to convert Netplan to kernel params'),
+      message: expect.stringContaining('Failed to parse Netplan YAML'),
     });
 
     await expect(

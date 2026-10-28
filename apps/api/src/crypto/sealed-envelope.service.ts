@@ -45,6 +45,8 @@ type ZonePubCacheEntry = { zonePub: Buffer; expiresAt: number };
 @Injectable()
 export class SealedEnvelopeService {
   private readonly zonePubCache = new Map<string, ZonePubCacheEntry>();
+  // Process-local: a null lookup for a zone already seen enrolled is transient, never de-activation — keeps both directions fail-closed.
+  private readonly seenSealed = new Set<string>();
 
   constructor(
     private readonly config: ZoneCryptoConfig,
@@ -144,7 +146,7 @@ export class SealedEnvelopeService {
 
   // Deliberately does NOT check hub-key availability — folding that in caused a fail-OPEN (dormant key downgraded outbound BMC creds to plaintext); seal()/open() enforce it fail-closed.
   async isZoneEnrolled(zoneId: string): Promise<boolean> {
-    return (await this.lookupZonePub(zoneId)) !== null;
+    return (await this.lookupZonePub(zoneId)) !== null || this.seenSealed.has(zoneId);
   }
 
   private async lookupZonePub(zoneId: string): Promise<Buffer | null> {
@@ -155,7 +157,18 @@ export class SealedEnvelopeService {
     }
 
     const enrollment = await this.repository.findEnrollmentByZoneId(zoneId);
-    if (!enrollment) return null;
+    if (!enrollment) {
+      if (this.seenSealed.has(zoneId)) {
+        this.logger.warn(
+          `zone-crypto: downgrade guard fired (reason=transient_enrollment_null) zone=${zoneId} — enrollment lookup returned null for a zone already active this process; treating as transient (fail closed), NOT de-activation`,
+        );
+      }
+      return null;
+    }
+    if (!this.seenSealed.has(zoneId)) {
+      this.seenSealed.add(zoneId);
+      this.logger.log(`zone-crypto: zone ${zoneId} sealed transport ACTIVE (first enrollment observed this process)`);
+    }
     const zonePub = Buffer.from(enrollment.zonePub);
     this.zonePubCache.set(zoneId, { zonePub, expiresAt: now + ZONE_PUB_CACHE_TTL_MS });
     return zonePub;

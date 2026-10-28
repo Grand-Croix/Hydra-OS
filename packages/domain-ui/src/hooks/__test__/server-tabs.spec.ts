@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { activeTab, tabHref, visibleTabs, type ServerTab, type TabGatePasses } from '../server-tabs';
+import { activeTab, tabHref, visibleTabs, withTabCounts, type ServerTab, type TabGatePasses } from '../server-tabs';
 
 type Gate = 'logs' | 'jobs';
 
@@ -57,5 +57,21 @@ describe('tabHref and activeTab', () => {
   it('returns undefined outside the base path or the catalog', () => {
     expect(activeTab('/servers/dev-1/unknown', BASE, TABS)).toBeUndefined();
     expect(activeTab('/deployments/dep-1', BASE, TABS)).toBeUndefined();
+  });
+});
+
+describe('withTabCounts', () => {
+  it('appends the count to the tabs it names and leaves the rest alone', () => {
+    const tabs: ServerTab[] = [
+      { name: 'Overview', segment: '' },
+      { name: 'VLANs', segment: 'vlans' },
+      { name: 'Prefixes', segment: 'prefixes' },
+    ];
+
+    expect(withTabCounts(tabs, { vlans: 0, prefixes: 12 }).map((tab) => tab.name)).toEqual([
+      'Overview',
+      'VLANs (0)',
+      'Prefixes (12)',
+    ]);
   });
 });

@@ -25,6 +25,8 @@ import {
   type CustomizationCatalog,
 } from '@repo/layers';
 import { mibSizesToGib, normalizeArchForArtifact, provisionContractTypeWriteRejection } from '@repo/utils';
+import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
+import { requireLiveLayerId } from 'src/brokkr-bridge/device-record/live-os.reader';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
 import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
@@ -63,6 +65,7 @@ export class BaremetalService {
     private readonly eventEmitter: EventEmitter2,
     private readonly deviceSecretService: DeviceSecretService,
     private readonly dhcpPublisher: DhcpConfigPublisherService,
+    private readonly liveOsRepublisher: LiveOsRepublisher,
     private readonly deviceTokensService: DeviceTokensService,
     @Logger(BaremetalService.name) private readonly logger: LoggerService,
   ) {}
@@ -278,6 +281,8 @@ export class BaremetalService {
   async updateServerInfo(deviceUuid: string, updateFields: UpdateServerInfoRequest) {
     this.contextService.requirePermission('device', 'update');
     const record = await this.resolveDevice(deviceUuid);
+    // resolve before any write is queued so an unknown slug cannot commit the other fields
+    const liveLayerId = updateFields.liveOs ? await requireLiveLayerId(this.prisma, updateFields.liveOs) : null;
 
     const promises: Promise<any>[] = [];
 
@@ -294,6 +299,10 @@ export class BaremetalService {
       promises.push(this.updateIpxeBuildTarget(record.data.id, updateFields.ipxeBuildTarget));
     }
 
+    if (updateFields.liveOs !== undefined) {
+      promises.push(this.updateLiveOs(record.data.id, liveLayerId));
+    }
+
     try {
       await Promise.all(promises);
     } catch (error) {
@@ -306,10 +315,22 @@ export class BaremetalService {
     if (updateFields.ipxeBuildTarget !== undefined) {
       await this.dhcpPublisher.republishForDevice(record.data.id);
     }
+
+    if (updateFields.liveOs !== undefined) {
+      const audit = this.contextService.buildAuditPayload();
+      this.logger.log(
+        `Live OS for server ${record.data.id} set to ${updateFields.liveOs ?? 'zone default'} | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
+      );
+      await this.liveOsRepublisher.enqueue({ level: 'device', deviceId: record.data.id });
+    }
   }
 
   private async updateIpxeBuildTarget(deviceId: string, value: IpxeBuildTarget | null) {
     await this.prisma.server.update({ where: { deviceId }, data: { ipxeBuildTarget: value } });
+  }
+
+  private async updateLiveOs(deviceId: string, liveLayerId: string | null) {
+    await this.prisma.server.update({ where: { deviceId }, data: { liveLayerId } });
   }
 
   async provisionServer(deviceUuid: string, body: ProvisionServerRequest) {

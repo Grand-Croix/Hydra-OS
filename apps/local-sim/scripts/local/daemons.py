@@ -43,6 +43,11 @@ def libvirt_uri_for_root() -> str:
 # One daemon per VM: Apple's vmnet.framework serializes packet I/O per handle, so a noisy VM
 # starves quiet ones on a shared handle. Same gateway + DHCP range keeps guests on one NAT subnet.
 
+# macOS releases the previous shared network late, so the owner's first creates after a `fleet down`
+# can fail with VMNET_FAILURE; the respawn loop keeps trying for this long.
+OWNER_CREATE_BUDGET_S = 90.0
+_STOP_WAIT_S = 10.0
+
 
 def _socket_vmnet_running(node: str) -> bool:
     pid = _read_pid(get_settings().state.socket_vmnet_pid_for(node))
@@ -167,24 +172,50 @@ def _wait_for_socks(
         raise RuntimeError(f"socket_vmnet did not create sockets within 15s: {sorted(pending)}")
 
 
+def _start_owner(gateway: str, dhcp_end: str) -> None:
+    """Bring the owner up until it has published the blob and is still alive. An owner that exits
+    before writing the blob is respawned with backoff while OWNER_CREATE_BUDGET_S lasts; one that
+    hangs without writing, or dies right after writing, is not retried."""
+    blob = _shared_blob_path()
+    budget_end = time.monotonic() + OWNER_CREATE_BUDGET_S
+    attempt = 0
+    backoff = 1.0
+    while True:
+        attempt += 1
+        if not _socket_vmnet_running("owner"):
+            _spawn_owner(gateway, dhcp_end)
+        # The owner must publish the blob before any joiner can attach.
+        deadline = time.monotonic() + 15.0
+        while not blob.exists() and time.monotonic() < deadline:
+            if not _socket_vmnet_running("owner"):
+                break
+            time.sleep(0.25)
+        if blob.exists():
+            break
+        if _socket_vmnet_running("owner"):
+            raise RuntimeError("socket_vmnet owner did not write the shared-network blob within 15s")
+        remaining = budget_end - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                f"socket_vmnet owner exited before writing the shared-network blob on {attempt} attempts "
+                f"over {OWNER_CREATE_BUDGET_S:g}s (see its log)"
+            )
+        delay = min(backoff, remaining)
+        log.warn(
+            f"socket_vmnet owner exited before writing the shared-network blob (attempt {attempt}); retry in {delay:g}s"
+        )
+        time.sleep(delay)
+        backoff = min(backoff * 2, 10.0)
+    # Blob can exist while owner crashed. Re-verify liveness to prevent joiners hanging on dead owner.
+    if not _socket_vmnet_running("owner"):
+        raise RuntimeError("socket_vmnet owner exited immediately after writing the shared-network blob (see its log)")
+
+
 def _start_shared_network(fleet: Fleet, gateway: str, dhcp_end: str) -> list[str]:
     """DHCP mode: owner creates the shared disable-dhcp network, nodes join with their own
     interface (macOS-26 single-owner API; per-node isolation via separate joiners)."""
     s = get_settings()
-    blob = _shared_blob_path()
-    if not _socket_vmnet_running("owner"):
-        _spawn_owner(gateway, dhcp_end)
-    # The owner must publish the blob before any joiner can attach.
-    deadline = time.monotonic() + 15.0
-    while not blob.exists() and time.monotonic() < deadline:
-        if not _socket_vmnet_running("owner"):
-            raise RuntimeError("socket_vmnet owner exited before writing the shared-network blob (see its log)")
-        time.sleep(0.25)
-    if not blob.exists():
-        raise RuntimeError("socket_vmnet owner did not write the shared-network blob within 15s")
-    # Blob can exist while owner crashed. Re-verify liveness to prevent joiners hanging on dead owner.
-    if not _socket_vmnet_running("owner"):
-        raise RuntimeError("socket_vmnet owner exited immediately after writing the shared-network blob (see its log)")
+    _start_owner(gateway, dhcp_end)
 
     pending: dict[str, Path] = {}
     for node in fleet.nodes:
@@ -234,6 +265,15 @@ def start_socket_vmnet(fleet: Fleet) -> list[str]:
     return started
 
 
+def _wait_for_socket_vmnet_exit(node: str) -> bool:
+    deadline = time.monotonic() + _STOP_WAIT_S
+    while _socket_vmnet_running(node):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.25)
+    return True
+
+
 def _stop_one_socket_vmnet(node: str) -> None:
     s = get_settings()
     pid_path = s.state.socket_vmnet_pid_for(node)
@@ -244,15 +284,18 @@ def _stop_one_socket_vmnet(node: str) -> None:
     # helper reads the pid from the pidfile, verifies the process is actually socket_vmnet
     # before killing, then removes the socket — both paths validated under the user's home.
     sudo_priv("vmnet-stop", str(pid_path), str(s.state.socket_vmnet_sock_for(node)), check=False)
+    if not _wait_for_socket_vmnet_exit(node):
+        log.warn(f"socket_vmnet[{node}] (pid {pid}) did not exit within {_STOP_WAIT_S:g}s; continuing")
     pid_path.unlink(missing_ok=True)
 
 
 def stop_socket_vmnet() -> None:
-    """Stop every per-node socket_vmnet daemon. Globs live ``socket_vmnet.*.pid`` rather than
-    reading ``fleet.yml`` so daemons for removed/renamed nodes aren't silently orphaned."""
+    """Stop every socket_vmnet daemon, joiners before the owner so the shared network is released
+    with nothing still attached to it. Globs live ``socket_vmnet.*.pid`` rather than reading
+    ``fleet.yml`` so daemons for removed/renamed nodes aren't silently orphaned."""
     s = get_settings()
-    for pid_file in s.state.run_dir.glob("socket_vmnet.*.pid"):
-        node = pid_file.name[len("socket_vmnet.") : -len(".pid")]
+    nodes = [p.name[len("socket_vmnet.") : -len(".pid")] for p in s.state.run_dir.glob("socket_vmnet.*.pid")]
+    for node in sorted(nodes, key=lambda n: n == "owner"):
         _stop_one_socket_vmnet(node)
 
 

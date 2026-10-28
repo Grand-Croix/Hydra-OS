@@ -3,7 +3,7 @@
 > **Auto-generated — do not edit by hand.** Regenerate with `pnpm licenses:third-party`
 > (`scripts/generate-third-party-licenses.mjs`, sourced from `pnpm licenses list --prod --json`).
 
-This project bundles the following 1201 production dependencies. Their licenses and, where
+This project bundles the following 1191 production dependencies. Their licenses and, where
 available, their license texts are reproduced below to satisfy attribution requirements.
 
 > Platform-specific prebuilt native binaries (e.g. `@esbuild/<os>`, `@rollup/rollup-<os>-<libc>`,
@@ -27,7 +27,7 @@ available, their license texts are reproduced below to satisfy attribution requi
 | CC-BY-4.0 | 1 |
 | CC0-1.0 | 1 |
 | ISC | 55 |
-| MIT | 944 |
+| MIT | 934 |
 | MIT AND ISC | 1 |
 | MIT-0 | 3 |
 | MPL-2.0 | 1 |
@@ -139,7 +139,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @asamuzakjp/css-color@3.2.0, 4.1.2
+### @asamuzakjp/css-color@4.1.2
 
 - License: `MIT`
 - Homepage: https://github.com/asamuzaK/cssColor#readme
@@ -5377,7 +5377,7 @@ _No license text found in the package; see the SPDX identifier above._
 
 _No license text found in the package; see the SPDX identifier above._
 
-### @csstools/color-helpers@5.1.0, 6.1.1
+### @csstools/color-helpers@6.1.1
 
 - License: `MIT-0`
 - Homepage: https://github.com/csstools/postcss-plugins/tree/main/packages/color-helpers#readme
@@ -5403,7 +5403,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @csstools/css-calc@2.1.4, 3.3.0
+### @csstools/css-calc@3.3.0
 
 - License: `MIT`
 - Homepage: https://github.com/csstools/postcss-plugins/tree/main/packages/css-calc#readme
@@ -5431,7 +5431,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### @csstools/css-color-parser@3.1.0, 4.2.0
+### @csstools/css-color-parser@4.2.0
 
 - License: `MIT`
 - Homepage: https://github.com/csstools/postcss-plugins/tree/main/packages/css-color-parser#readme
@@ -5459,7 +5459,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### @csstools/css-parser-algorithms@3.0.5, 4.0.0
+### @csstools/css-parser-algorithms@4.0.0
 
 - License: `MIT`
 - Homepage: https://github.com/csstools/postcss-plugins/tree/main/packages/css-parser-algorithms#readme
@@ -5513,7 +5513,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @csstools/css-tokenizer@3.0.4, 4.0.0
+### @csstools/css-tokenizer@4.0.0
 
 - License: `MIT`
 - Homepage: https://github.com/csstools/postcss-plugins/tree/main/packages/css-tokenizer#readme
@@ -6634,6 +6634,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### @fastify/middie@9.3.4
+
+- License: `MIT`
+- Homepage: https://github.com/fastify/middie#readme
+- Author: Matteo Collina
+
+```
+MIT License
+
+Copyright (c) 2017-present The Fastify team <https://github.com/fastify/fastify#team>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### @fastify/otel@0.20.1
 
 - License: `MIT`
@@ -7017,7 +7047,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### @grpc/grpc-js@1.14.4
+### @grpc/grpc-js@1.14.5
 
 - License: `Apache-2.0`
 - Homepage: https://grpc.io/
@@ -7676,7 +7706,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @jridgewell/sourcemap-codec@1.5.5
+### @jridgewell/sourcemap-codec@1.5.5, 1.6.0
 
 - License: `MIT`
 - Homepage: https://github.com/jridgewell/sourcemaps/tree/main/packages/sourcemap-codec
@@ -7907,7 +7937,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### @modelcontextprotocol/sdk@1.30.0
+### @modelcontextprotocol/sdk@1.32.1
 
 - License: `MIT`
 - Homepage: https://modelcontextprotocol.io
@@ -8087,7 +8117,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @nestjs/common@11.2.1
+### @nestjs/common@11.2.7
 
 - License: `MIT`
 - Homepage: https://nestjs.com
@@ -8148,7 +8178,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @nestjs/core@11.2.1
+### @nestjs/core@11.2.7
 
 - License: `MIT`
 - Homepage: https://nestjs.com
@@ -8240,7 +8270,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### @nestjs/microservices@11.2.1
+### @nestjs/microservices@11.2.7
 
 - License: `MIT`
 - Homepage: https://nestjs.com
@@ -8271,7 +8301,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### @nestjs/platform-express@11.2.1
+### @nestjs/platform-express@11.2.7
 
 - License: `MIT`
 - Homepage: https://nestjs.com
@@ -8302,7 +8332,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### @nestjs/platform-fastify@11.2.1
+### @nestjs/platform-fastify@11.2.7
 
 - License: `MIT`
 - Homepage: https://nestjs.com
@@ -23844,7 +23874,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/core@3.30.2
+### @tiptap/core@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -23873,7 +23903,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-blockquote@3.30.2
+### @tiptap/extension-blockquote@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -23902,7 +23932,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-bold@3.30.2
+### @tiptap/extension-bold@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -23931,7 +23961,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-bubble-menu@3.30.2
+### @tiptap/extension-bubble-menu@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -23960,7 +23990,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-bullet-list@3.30.2
+### @tiptap/extension-bullet-list@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -23989,7 +24019,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-code@3.30.2
+### @tiptap/extension-code@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24018,7 +24048,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-code-block@3.30.2
+### @tiptap/extension-code-block@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24047,7 +24077,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-document@3.30.2
+### @tiptap/extension-document@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24076,7 +24106,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-dropcursor@3.30.2
+### @tiptap/extension-dropcursor@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24105,7 +24135,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-floating-menu@3.30.2
+### @tiptap/extension-floating-menu@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24134,7 +24164,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-gapcursor@3.30.2
+### @tiptap/extension-gapcursor@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24163,7 +24193,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-hard-break@3.30.2
+### @tiptap/extension-hard-break@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24192,7 +24222,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-heading@3.30.2
+### @tiptap/extension-heading@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24221,7 +24251,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-horizontal-rule@3.30.2
+### @tiptap/extension-horizontal-rule@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24250,7 +24280,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-italic@3.30.2
+### @tiptap/extension-italic@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24279,7 +24309,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-link@3.30.2
+### @tiptap/extension-link@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24308,7 +24338,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-list@3.30.2
+### @tiptap/extension-list@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24337,7 +24367,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-list-item@3.30.2
+### @tiptap/extension-list-item@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24366,7 +24396,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-list-keymap@3.30.2
+### @tiptap/extension-list-keymap@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24395,7 +24425,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-ordered-list@3.30.2
+### @tiptap/extension-ordered-list@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24424,7 +24454,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-paragraph@3.30.2
+### @tiptap/extension-paragraph@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24453,7 +24483,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-strike@3.30.2
+### @tiptap/extension-strike@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24482,7 +24512,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-text@3.30.2
+### @tiptap/extension-text@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24511,7 +24541,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extension-underline@3.30.2
+### @tiptap/extension-underline@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24540,7 +24570,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/extensions@3.30.2
+### @tiptap/extensions@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24569,7 +24599,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/pm@3.30.2
+### @tiptap/pm@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24598,7 +24628,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/react@3.30.2
+### @tiptap/react@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -24627,7 +24657,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tiptap/starter-kit@3.30.2
+### @tiptap/starter-kit@3.31.4
 
 - License: `MIT`
 - Homepage: https://tiptap.dev
@@ -25246,34 +25276,6 @@ MIT License
 
 - License: `MIT`
 - Homepage: https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/deep-eql
-
-```
-MIT License
-
-    Copyright (c) Microsoft Corporation.
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE
-```
-
-### @types/dompurify@3.2.0
-
-- License: `MIT`
 
 ```
 MIT License
@@ -28378,7 +28380,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### axios@1.19.0
+### axios@1.20.0
 
 - License: `MIT`
 - Homepage: https://axios-http.com
@@ -29106,7 +29108,7 @@ programs and associated documentation files created by the
 Original Author, when distributed with the Software.
 ```
 
-### brace-expansion@2.1.4, 5.0.9
+### brace-expansion@2.1.7, 5.0.12
 
 - License: `MIT`
 - Homepage: https://github.com/juliangruber/brace-expansion#readme
@@ -31084,39 +31086,6 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### concat-stream@2.0.0
-
-- License: `MIT`
-- Homepage: https://github.com/maxogden/concat-stream#readme
-- Author: Max Ogden
-
-```
-The MIT License
-
-Copyright (c) 2013 Max Ogden
-
-Permission is hereby granted, free of charge,
-to any person obtaining a copy of this software and
-associated documentation files (the "Software"), to
-deal in the Software without restriction, including
-without limitation the rights to use, copy, modify,
-merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom
-the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
-OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
-ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### confbox@0.2.4
 
 - License: `MIT`
@@ -31683,7 +31652,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### cssstyle@4.6.0, 5.3.7
+### cssstyle@5.3.7
 
 - License: `MIT`
 - Homepage: https://github.com/jsdom/cssstyle#readme
@@ -32600,7 +32569,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### data-urls@5.0.0, 6.0.1
+### data-urls@6.0.1
 
 - License: `MIT`
 - Homepage: https://github.com/jsdom/data-urls#readme
@@ -33747,7 +33716,7 @@ THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRE
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### dompurify@3.4.13
+### dompurify@3.4.17
 
 - License: `Apache-2.0`
 - Elected Apache-2.0 from (MPL-2.0 OR Apache-2.0): Dual-licensed; we elect Apache-2.0 (matches the repo license; discharges the MPL option).
@@ -34367,7 +34336,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### entities@4.5.0, 6.0.1, 7.0.1, 8.0.0
+### entities@4.5.0, 7.0.1, 8.0.0
 
 - License: `BSD-2-Clause`
 - Homepage: https://github.com/fb55/entities#readme
@@ -35680,7 +35649,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fast-uri@3.1.7, 4.1.4
+### fast-uri@3.1.7, 4.2.1
 
 - License: `BSD-3-Clause`
 - Homepage: https://github.com/fastify/fast-uri
@@ -35779,7 +35748,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastify@5.11.3, 5.12.1
+### fastify@5.12.5
 
 - License: `MIT`
 - Homepage: https://fastify.dev/
@@ -37499,7 +37468,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### hono@4.13.3
+### hono@4.13.13
 
 - License: `MIT`
 - Homepage: https://hono.dev
@@ -37529,7 +37498,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### html-encoding-sniffer@4.0.0, 6.0.0
+### html-encoding-sniffer@6.0.0
 
 - License: `MIT`
 - Homepage: https://github.com/jsdom/html-encoding-sniffer#readme
@@ -38346,7 +38315,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### ip-address@10.5.0
+### ip-address@10.7.3
 
 - License: `MIT`
 - Homepage: https://github.com/beaugunderson/ip-address#readme
@@ -38791,35 +38760,6 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### isomorphic-dompurify@2.14.0
-
-- License: `MIT`
-- Homepage: https://github.com/kkomelin/isomorphic-dompurify#readme
-
-```
-MIT License
-
-Copyright (c) 2020 Konstantin Komelin
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### istanbul-lib-coverage@3.2.2
 
 - License: `BSD-3-Clause`
@@ -39181,7 +39121,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### jsdom@24.1.3, 27.4.0
+### jsdom@27.4.0
 
 - License: `MIT`
 - Homepage: https://github.com/jsdom/jsdom#readme
@@ -40745,7 +40685,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 ```
 
-### lru-cache@5.1.1, 10.4.3
+### lru-cache@5.1.1
 
 - License: `ISC`
 - Homepage: https://github.com/isaacs/node-lru-cache#readme
@@ -43149,7 +43089,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### multer@2.2.0
+### multer@2.4.0
 
 - License: `MIT`
 - Homepage: https://github.com/expressjs/multer#readme
@@ -43902,7 +43842,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### nodemailer@9.1.1
+### nodemailer@10.0.13
 
 - License: `MIT-0`
 - Homepage: https://nodemailer.com/
@@ -43960,37 +43900,6 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-### nwsapi@2.2.24
-
-- License: `MIT`
-- Homepage: https://javascript.nwbox.com/nwsapi/
-- Author: Diego Perini
-
-```
-Copyright (c) 2007-2026 Diego Perini (http://www.iport.it/)
-
-Permission is hereby granted, free of charge, to any person
-obtaining a copy of this software and associated documentation
-files (the "Software"), to deal in the Software without
-restriction, including without limitation the rights to use,
-copy, modify, merge, publish, distribute, sublicense, and/or
-sell copies of the Software, and to permit persons to whom the
-Software is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
-OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
-HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### nypm@0.6.9
@@ -44572,7 +44481,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### parse5@7.3.0, 8.0.1
+### parse5@8.0.1
 
 - License: `MIT`
 - Homepage: https://parse5.js.org
@@ -46482,7 +46391,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### prosemirror-model@1.25.11
+### prosemirror-model@1.25.12
 
 - License: `MIT`
 
@@ -46616,7 +46525,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### prosemirror-view@1.42.2
+### prosemirror-view@1.42.6
 
 - License: `MIT`
 
@@ -46690,7 +46599,7 @@ standalone and requires a support library to be linked with it. This
 support library is itself covered by the above license.
 ```
 
-### proxy-addr@2.0.7
+### proxy-addr@2.0.8
 
 - License: `MIT`
 - Homepage: https://github.com/jshttp/proxy-addr#readme
@@ -46748,24 +46657,6 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-### psl@1.15.0
-
-- License: `MIT`
-- Homepage: https://github.com/lupomontero/psl#readme
-- Author: Lupo Montero
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2017 Lupo Montero lupomontero@gmail.com
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### pump@3.0.4
@@ -46900,36 +46791,6 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-### querystringify@2.2.0
-
-- License: `MIT`
-- Homepage: https://github.com/unshiftio/querystringify
-- Author: Arnout Kazemier
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2015 Unshift.io, Arnout Kazemier,  the Contributors.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ```
 
 ### quick-format-unescaped@4.0.4
@@ -47094,6 +46955,36 @@ Redistribution and use in source and binary forms, with or without modification,
 3. Neither the name of the  nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### re2js@2.8.6
+
+- License: `MIT`
+- Homepage: https://github.com/le0pard/re2js#readme
+- Author: Oleksii Vasyliev
+
+```
+MIT License
+
+Copyright (c) 2023 Oleksii Vasyliev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### react@19.2.3
@@ -48267,36 +48158,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### requires-port@1.0.0
-
-- License: `MIT`
-- Homepage: https://github.com/unshiftio/requires-port
-- Author: Arnout Kazemier
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2015 Unshift.io, Arnout Kazemier,  the Contributors.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### reselect@5.2.0
 
 - License: `MIT`
@@ -49268,35 +49129,6 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### rrweb-cssom@0.7.1, 0.8.0
-
-- License: `MIT`
-- Homepage: https://github.com/rrweb-io/CSSOM#readme
-- Author: Nikita Vasilyev
-
-```
-Copyright (c) Nikita Vasilyev
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### rxjs@7.8.2
 
 - License: `Apache-2.0`
@@ -49807,7 +49639,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### seroval@1.6.2
+### seroval@1.6.8
 
 - License: `MIT`
 - Homepage: https://github.com/lxsmnsyc/seroval/tree/main/packages/seroval
@@ -49823,7 +49655,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### seroval-plugins@1.6.2
+### seroval-plugins@1.6.8
 
 - License: `MIT`
 - Homepage: https://github.com/lxsmnsyc/seroval/tree/main/packages/plugins
@@ -50666,7 +50498,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### source-map-js@1.2.1
+### source-map-js@1.2.2
 
 - License: `BSD-3-Clause`
 - Homepage: https://github.com/7rulnik/source-map-js
@@ -52643,7 +52475,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### tough-cookie@4.1.4, 6.0.2
+### tough-cookie@6.0.2
 
 - License: `BSD-3-Clause`
 - Homepage: https://github.com/salesforce/tough-cookie
@@ -52664,7 +52496,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### tr46@0.0.3, 5.1.1, 6.0.0
+### tr46@0.0.3, 6.0.0
 
 - License: `MIT`
 - Homepage: https://github.com/jsdom/tr46#readme
@@ -53195,50 +53027,6 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### typedarray@0.0.6
-
-- License: `MIT`
-- Homepage: https://github.com/substack/typedarray
-- Author: James Halliday
-
-```
-/*
- Copyright (c) 2010, Linden Research, Inc.
- Copyright (c) 2012, Joshua Bell
-
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated documentation files (the "Software"), to deal
- in the Software without restriction, including without limitation the rights
- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions:
-
- The above copyright notice and this permission notice shall be included in
- all copies or substantial portions of the Software.
-
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- THE SOFTWARE.
- $/LicenseInfo$
- */
-
-// Original can be found at:
-//   https://bitbucket.org/lindenlab/llsd
-// Modifications by Joshua Bell inexorabletash@gmail.com
-//   https://github.com/inexorabletash/polyfill
-
-// ES3/ES5 implementation of the Krhonos Typed Array Specification
-//   Ref: http://www.khronos.org/registry/typedarray/specs/latest/
-//   Date: 2011-02-01
-//
-// Variations:
-//  * Allows typed_array.get/set() as alias for subscripts (typed_array[])
-```
-
 ### typescript@5.5.4, 5.9.3
 
 - License: `Apache-2.0`
@@ -53321,7 +53109,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### uint8array-extras@1.5.0
+### uint8array-extras@1.6.0
 
 - License: `MIT`
 - Homepage: https://github.com/sindresorhus/uint8array-extras#readme
@@ -53339,7 +53127,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### undici@8.10.0
+### undici@8.12.3
 
 - License: `MIT`
 - Homepage: https://undici.nodejs.org
@@ -53582,35 +53370,6 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### universalify@0.2.0
-
-- License: `MIT`
-- Homepage: https://github.com/RyanZim/universalify#readme
-- Author: Ryan Zimmerman
-
-```
-(The MIT License)
-
-Copyright (c) 2017, Ryan Zimmerman <opensrc@ryanzim.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the 'Software'), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### unpipe@1.0.0
 
 - License: `MIT`
@@ -53737,36 +53496,6 @@ THE SOFTWARE.
 - Author: https://github.com/andreinwald
 
 _No license text found in the package; see the SPDX identifier above._
-
-### url-parse@1.5.10
-
-- License: `MIT`
-- Homepage: https://github.com/unshiftio/url-parse#readme
-- Author: Arnout Kazemier
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2015 Unshift.io, Arnout Kazemier,  the Contributors.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
 
 ### url-template@2.0.8
 
@@ -54090,7 +53819,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 _No license text found in the package; see the SPDX identifier above._
 
-### vite@7.3.6
+### vite@7.3.7
 
 - License: `MIT`
 - Homepage: https://vite.dev
@@ -57399,7 +57128,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### webidl-conversions@3.0.1, 7.0.0, 8.0.1
+### webidl-conversions@3.0.1, 8.0.1
 
 - License: `BSD-2-Clause`
 - Homepage: https://github.com/jsdom/webidl-conversions#readme
@@ -57509,22 +57238,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### whatwg-encoding@3.1.1
-
-- License: `MIT`
-- Homepage: https://github.com/jsdom/whatwg-encoding#readme
-- Author: Domenic Denicola
-
-```
-Copyright © Domenic Denicola <d@domenic.me>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### whatwg-mimetype@3.0.0, 4.0.0, 5.0.0
 
 - License: `MIT`
@@ -57541,7 +57254,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### whatwg-url@5.0.0, 14.2.0, 15.1.0
+### whatwg-url@5.0.0, 15.1.0
 
 - License: `MIT`
 - Homepage: https://github.com/jsdom/whatwg-url#readme
@@ -58031,7 +57744,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### yaml@1.10.3, 2.9.0
+### yaml@1.10.3, 2.9.0, 2.9.1
 
 - License: `ISC`
 - Homepage: https://eemeli.org/yaml/
@@ -58193,7 +57906,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### zod@3.25.76, 4.4.3
+### zod@3.25.76, 4.6.7
 
 - License: `MIT`
 - Homepage: https://zod.dev

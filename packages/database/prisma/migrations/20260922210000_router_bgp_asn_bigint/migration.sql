@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Router" ALTER COLUMN "bgpAsn" SET DATA TYPE BIGINT;
