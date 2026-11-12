@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { RequestOriginSchema } from './common';
 
 export const RunSectionSchema = z
-  .enum(['stack', 'fleet', 'build', 'storage', 'test', 'queues'])
+  .enum(['stack', 'fleet', 'build', 'storage', 'test', 'queues', 'scenario'])
   .describe('Domain that minted the run — a wider axis than StackOp.section, which is UI placement');
 export type RunSection = z.infer<typeof RunSectionSchema>;
 

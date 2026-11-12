@@ -7,7 +7,11 @@ export interface TableColumn<T> {
   header: string;
   accessor: (row: T) => string;
   width?: number;
+  // keeps its natural width when the table shrinks, unless the kept columns alone overflow it
+  noShrink?: boolean;
 }
+
+const MIN_COL_WIDTH = 6;
 
 // eslint-disable-next-line no-control-regex -- intentional ANSI/terminal control sequence
 const ANSI_RE = /\x1B\[[0-9;]*[a-zA-Z]/g;
@@ -31,11 +35,7 @@ export function buildRow(cells: string[], widths: number[], border: string): str
   return border + padded.join(border) + border;
 }
 
-export function computeWidths<T>(
-  columns: { header: string; width?: number; accessor: (row: T) => string }[],
-  rows: T[],
-  maxWidth?: number,
-): number[] {
+export function computeWidths<T>(columns: TableColumn<T>[], rows: T[], maxWidth?: number): number[] {
   const widths = columns.map((col) => {
     if (col.width) return col.width;
     const headerLen = col.header.length;
@@ -52,13 +52,23 @@ export function computeWidths<T>(
   if (totalWidth <= termCols) return widths;
 
   const available = termCols - borderChars;
-  const minColWidth = 6;
+  const keep = columns.map((col) => col.noShrink === true);
+  const kept = widths.reduce((sum, w, i) => (keep[i] ? sum + w : sum), 0);
+  const shrinkable = widths.filter((_, i) => !keep[i]);
+  if (kept === 0 || available - kept < shrinkable.length * MIN_COL_WIDTH) return fitWidths(widths, available);
+
+  const fitted = fitWidths(shrinkable, available - kept);
+  let next = 0;
+  return widths.map((w, i) => (keep[i] ? w : (fitted[next++] ?? MIN_COL_WIDTH)));
+}
+
+function fitWidths(widths: number[], available: number): number[] {
   const scale = available / widths.reduce((sum, w) => sum + w, 0);
-  const scaled = widths.map((w) => Math.max(minColWidth, Math.floor(w * scale)));
+  const scaled = widths.map((w) => Math.max(MIN_COL_WIDTH, Math.floor(w * scale)));
 
   let remainder = available - scaled.reduce((sum, w) => sum + w, 0);
   for (let i = 0; remainder > 0 && i < scaled.length; i++) {
-    scaled[i] = (scaled[i] ?? minColWidth) + 1;
+    scaled[i] = (scaled[i] ?? MIN_COL_WIDTH) + 1;
     remainder--;
   }
 
@@ -68,7 +78,7 @@ export function computeWidths<T>(
     for (let i = 1; i < scaled.length; i++) {
       if ((scaled[i] ?? 0) > (scaled[maxIdx] ?? 0)) maxIdx = i;
     }
-    scaled[maxIdx] = (scaled[maxIdx] ?? minColWidth) - 1;
+    scaled[maxIdx] = (scaled[maxIdx] ?? MIN_COL_WIDTH) - 1;
     total--;
   }
 

@@ -6,7 +6,7 @@
     "composite": true,
     "jsx": "react-jsx",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "tsBuildInfoFile": "./tsconfig.frontend.tsbuildinfo",
+    "tsBuildInfoFile": "./dist/esm/tsconfig.frontend.tsbuildinfo",
     "module": "esnext",
     "moduleResolution": "bundler",
     // Re-enable over nestjs.json's relaxation: zod inference collapses every
@@ -14,6 +14,13 @@
     // consumed by required-prop component APIs (e.g. FormSelect options).
     "strictNullChecks": true
   },
-  "include": ["plugin-frontend.ts", "contract.ts", "schemas.ts", "frontend/**/*.ts", "frontend/**/*.tsx"],
+  "include": [
+    "manifest.ts",
+    "plugin-frontend.ts",
+    "contract.ts",
+    "schemas.ts",
+    "frontend/**/*.ts",
+    "frontend/**/*.tsx"
+  ],
   "exclude": ["node_modules", "dist", "database"]
 }

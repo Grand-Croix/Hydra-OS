@@ -1,12 +1,17 @@
 import { Test } from '@nestjs/testing';
+import { zoneTelegrafConfigSchema } from '@repo/monitoring-common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TargetRegistry } from '../../telegraf/target-registry';
+import type { OwnedDevice } from '../../telegraf/telegraf-config-renderer.service';
 import { DeviceSensorsController } from '../device-sensors.controller';
 import { DeviceSensorsService } from '../device-sensors.service';
 
 const collect = vi.fn();
+const tierOf = vi.fn();
 let controller: DeviceSensorsController;
+let registry: TargetRegistry;
 
 function makeReply() {
   return {
@@ -29,11 +34,13 @@ function asRequest(body: unknown): FastifyRequest {
 
 beforeEach(async () => {
   collect.mockReset();
+  tierOf.mockReset();
   const moduleRef = await Test.createTestingModule({
     controllers: [DeviceSensorsController],
-    providers: [{ provide: DeviceSensorsService, useValue: { collect } }],
+    providers: [{ provide: DeviceSensorsService, useValue: { collect, tierOf } }, TargetRegistry],
   }).compile();
   controller = moduleRef.get(DeviceSensorsController);
+  registry = moduleRef.get(TargetRegistry);
 });
 
 describe('DeviceSensorsController', () => {
@@ -62,5 +69,57 @@ describe('DeviceSensorsController', () => {
 
     expect(reply.statusCode).toBe(200);
     expect(reply.body).toEqual({ status: { bmc_auth_ok: 0 } });
+  });
+
+  describe('states', () => {
+    const device = (device_id: string, kind: string): OwnedDevice => ({
+      device_id,
+      kind,
+      pdu_profile: null,
+      bmc_ip: '10.0.0.1',
+      address_families: ['ipmi'],
+      icmp_addresses: {},
+    });
+
+    const PAUSED_ZONE = {
+      intervalsSeconds: {
+        icmp: null,
+        chassis_status: null,
+        sensors: null,
+        health: null,
+        inventory: null,
+        pdu_snmp: null,
+        cdu: null,
+      },
+      scrapeTimeoutSeconds: null,
+      snmpTimeoutSeconds: null,
+      pingCount: null,
+      addendum: null,
+      pausedDeviceIds: ['off'],
+    };
+
+    it('reports the tier of monitored servers, CDUs, PDUs and switches, and nothing for an untracked kind', () => {
+      registry.replaceAll([
+        device('srv', 'server'),
+        device('cdu', 'cdu'),
+        device('pdu', 'pdu'),
+        device('sw', 'switch'),
+        device('rack', 'rack-brush'),
+        device('off', 'server'),
+      ]);
+      registry.setZoneConfig({ config: zoneTelegrafConfigSchema.parse(PAUSED_ZONE), addendum: null });
+      tierOf.mockImplementation((id: string) => (id === 'srv' ? 'suspended' : 'unauthorized'));
+
+      expect(controller.states()).toEqual({
+        devices: { srv: 'suspended', cdu: 'unauthorized', pdu: 'unauthorized', sw: 'unauthorized' },
+      });
+    });
+
+    it('leaves out a device with no outcome yet, so the hub shows it as unknown rather than ok', () => {
+      registry.replaceAll([device('new', 'server'), device('seen', 'server')]);
+      tierOf.mockImplementation((id: string) => (id === 'seen' ? 'full' : null));
+
+      expect(controller.states()).toEqual({ devices: { seen: 'full' } });
+    });
   });
 });

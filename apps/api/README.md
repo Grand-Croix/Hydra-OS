@@ -20,7 +20,7 @@ If you plan to `build` or `test` the app. Please make sure to build the `package
 ## Deployment: trusted proxy & client IP
 
 Better Auth's rate limiter (per-IP brute-force throttles on `/sign-in/email`,
-`/sign-up/email`, `/forget-password`, `/request-password-reset`) keys on the
+`/sign-up/request-code`, `/sign-up/complete`, `/forget-password`, `/request-password-reset`) keys on the
 resolved client IP. The auth controller always stamps Express `req.ip` into an
 internal, server-set header and keys the limiter solely on that value, so the
 limiter never reads a client-controllable header (`x-forwarded-for`,
@@ -28,9 +28,11 @@ limiter never reads a client-controllable header (`x-forwarded-for`,
 which honours the configured hop count — eliminating both the leftmost-XFF and
 the spoofable-`cf-connecting-ip` bypasses.
 
-- **`TRUST_PROXY`** (unset by default): Express `trust proxy` value — `true`/`1`
-  for the first hop, an integer for N hops, or an address/preset (e.g.
-  `loopback`, a CIDR list). It MUST match the real number of trusted reverse
+- **`TRUST_PROXY`** (unset by default): Express `trust proxy` value — an integer
+  for N trusted hops (use `1` for a single proxy), or an address/preset (e.g.
+  `loopback`, a CIDR list). `true` is accepted but means _trust every hop_: it
+  makes `req.ip` the left-most `X-Forwarded-For` entry, which any client can
+  forge, so do not use it in production. It MUST match the real number of trusted reverse
   proxies in front of the API so `req.ip` resolves to the genuine client and not
   an attacker-appended `x-forwarded-for` entry.
 - When `TRUST_PROXY` is **unset**, `req.ip` is the non-spoofable peer address, so

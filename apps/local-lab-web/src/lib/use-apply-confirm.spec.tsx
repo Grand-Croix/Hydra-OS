@@ -12,7 +12,7 @@ vi.mock('@/lib/api', () => ({
   tsr: { getFleetApplyPlan: { useQuery: () => ({ refetch: () => Promise.resolve({ data: lab.plan }) }) } },
 }));
 
-import { ApplyConfirmProvider, useApplyConfirm, type ApplyConfirm } from './use-apply-confirm';
+import { ApplyConfirmProvider, ApplyPlanItems, useApplyConfirm, type ApplyConfirm } from './use-apply-confirm';
 
 function plan(over: Partial<ApplyPlan> = {}): ApplyPlan {
   return {
@@ -99,6 +99,30 @@ describe('useApplyConfirm — the gate for a destructive plan', () => {
     expect(screen.getByText('total ~10m')).toBeTruthy();
   });
 
+  it('shows only the total for a full rebuild, which runs no per-node step', async () => {
+    await clickApply(
+      plan({
+        fallbackFullRebuild: true,
+        reason: 'network changed (cidr)',
+        dataLoss: false,
+        etaSec: 702,
+        items: [
+          {
+            name: 'network',
+            action: 'full-rebuild-required',
+            reason: 'network changed (cidr)',
+            fields: ['cidr'],
+            etaSec: 117,
+            dataLoss: false,
+          },
+        ],
+      }),
+    );
+
+    expect(screen.getByText('total ~12m')).toBeTruthy();
+    expect(screen.queryByText('~2m')).toBeNull();
+  });
+
   it('leads with the rebuild reason when identity shifted', async () => {
     await clickApply(plan({ fallbackFullRebuild: true, reason: 'node count changed' }));
 
@@ -141,5 +165,16 @@ describe('useApplyConfirm — a plan that changes nothing destructive', () => {
 
     await vi.waitFor(() => expect(results).toEqual([{ proceed: true, allowDataLoss: false }]));
     expect(screen.queryByText('Confirm: Apply fleet changes')).toBeNull();
+  });
+});
+
+describe('ApplyPlanItems — the plan items outside the modal', () => {
+  it('renders each item and the total without the modal headline', () => {
+    render(<ApplyPlanItems plan={plan()} />);
+
+    expect(screen.getByText('cpu-1')).toBeTruthy();
+    expect(screen.getByText('vcpu count changed')).toBeTruthy();
+    expect(screen.getByText('total ~10m')).toBeTruthy();
+    expect(screen.queryByText(/Continue\?/)).toBeNull();
   });
 });

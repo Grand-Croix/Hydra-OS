@@ -6,6 +6,8 @@ import type { PaginatedResult } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
 import { hasCableEnd } from '@repo/device-domain';
 import { deleteObjectTagAssignments, taggedWhereClause } from '@repo/tags';
+import { BgpSessionRecord } from 'src/bgp/bgp-session/bgp-session.record';
+import { conflictOnUniqueViolation } from 'src/common/errors/unique-violation';
 import { NameSummaryRowSchema, nameSummarySelect } from 'src/common/summary-select';
 import { z } from 'zod';
 import {
@@ -14,12 +16,17 @@ import {
 } from '../circuit-termination/circuit-termination.record';
 import { circuitPaginationConfig } from './circuit.pagination';
 
-const circuitInclude = {
-  provider: { select: nameSummarySelect },
-  circuitType: { select: { ...nameSummarySelect, color: true } },
-  organization: { select: nameSummarySelect },
-  terminations: { include: circuitTerminationInclude, orderBy: { termSide: 'asc' } },
-} as const;
+function circuitInclude() {
+  return {
+    provider: { select: nameSummarySelect },
+    circuitType: { select: { ...nameSummarySelect, color: true } },
+    organization: { select: nameSummarySelect },
+    terminations: { include: circuitTerminationInclude, orderBy: { termSide: 'asc' } },
+    _count: { select: { bgpSessions: { where: BgpSessionRecord.scopedWhere() } } },
+  } as const;
+}
+
+const DUPLICATE_CID_MESSAGE = 'Circuit ID must be unique';
 
 export const CircuitPersistenceSchema = z.object({
   id: z.string(),
@@ -37,6 +44,7 @@ export const CircuitPersistenceSchema = z.object({
   circuitType: NameSummaryRowSchema.extend({ color: z.string().nullable() }),
   organization: NameSummaryRowSchema.nullable(),
   terminations: z.array(CircuitTerminationPersistenceSchema),
+  _count: z.object({ bgpSessions: z.number() }),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -80,7 +88,7 @@ export class CircuitRecord extends createActiveRecord(CircuitPersistenceSchema, 
           ...(await taggedWhereClause(ActiveRecordRegistry.client, TagObjectType.CIRCUIT, query.tagId)),
           AND: circuitTerminationFilters(query),
         },
-        include: circuitInclude,
+        include: circuitInclude(),
       },
     );
     return {
@@ -94,7 +102,7 @@ export class CircuitRecord extends createActiveRecord(CircuitPersistenceSchema, 
     opts?: Pick<SaveOptions, 'tx'> & { includeDeleted?: boolean },
   ): Promise<CircuitRecord | null> {
     this.requireAction('read');
-    return this.findOne({ where: { id }, include: circuitInclude }, opts);
+    return this.findOne({ where: { id }, include: circuitInclude() }, opts);
   }
 
   static async findByIdOrThrow(id: string): Promise<CircuitRecord> {
@@ -112,10 +120,14 @@ export class CircuitRecord extends createActiveRecord(CircuitPersistenceSchema, 
       throw new BadRequestException('No active organization in request context');
     }
     const delegate = this._unscopedDelegate();
-    const created = await delegate.create({
-      data: { ...buildCircuitCreateData(input), organizationId: ctx.organizationId },
-      include: circuitInclude,
-    });
+    const created = await conflictOnUniqueViolation(
+      () =>
+        delegate.create({
+          data: { ...buildCircuitCreateData(input), organizationId: ctx.organizationId },
+          include: circuitInclude(),
+        }),
+      DUPLICATE_CID_MESSAGE,
+    );
     return new this(created, 'persisted');
   }
 
@@ -131,15 +143,19 @@ export class CircuitRecord extends createActiveRecord(CircuitPersistenceSchema, 
       ...rest
     } = input as UpdateCircuitInput & { organizationId?: unknown };
 
-    const updated = await delegate.update({
-      where: { id, organizationId: existing.data.organizationId },
-      data: {
-        ...rest,
-        ...(providerId !== undefined ? { providerId } : {}),
-        ...(circuitTypeId !== undefined ? { circuitTypeId } : {}),
-      },
-      include: circuitInclude,
-    });
+    const updated = await conflictOnUniqueViolation(
+      () =>
+        delegate.update({
+          where: { id, organizationId: existing.data.organizationId },
+          data: {
+            ...rest,
+            ...(providerId !== undefined ? { providerId } : {}),
+            ...(circuitTypeId !== undefined ? { circuitTypeId } : {}),
+          },
+          include: circuitInclude(),
+        }),
+      DUPLICATE_CID_MESSAGE,
+    );
     return new this(updated, 'persisted');
   }
 

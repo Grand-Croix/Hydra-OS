@@ -13,6 +13,12 @@ export function stripHostMask(address: string): string {
   return slash === -1 ? address : address.slice(0, slash);
 }
 
+// IPv6 hosts must be bracketed in a URL authority.
+export function hostHttpsUrl(address: string): string {
+  const host = stripHostMask(address);
+  return `https://${host.includes(':') ? `[${host}]` : host}`;
+}
+
 function ipv4ToNumber(ip: string): number | null {
   if (!isValidIpv4(ip)) return null;
   return ip.split('.').reduce((acc, part) => acc * 256 + parseInt(part, 10), 0);

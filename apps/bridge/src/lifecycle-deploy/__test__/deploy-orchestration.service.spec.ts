@@ -294,6 +294,16 @@ describe('deployOs device payload fields', () => {
     expect('serial_ports' in grub).toBe(false);
   });
 
+  it('ram params carry through to grub_vars.ram_params', async () => {
+    const payload = await runWith({ deviceRamParams: { mem: '1248G' } });
+    expect((payload['grub_vars'] as Record<string, unknown>)['ram_params']).toEqual({ mem: '1248G' });
+  });
+
+  it('ram_params omitted when the device has none, so older agents see an unchanged payload', async () => {
+    const payload = await runWith({ deviceRamParams: null });
+    expect('ram_params' in (payload['grub_vars'] as Record<string, unknown>)).toBe(false);
+  });
+
   it('deviceType slug drives pci_realloc_off=true', async () => {
     const payload = await runWith({ deviceType: 'poweredge-xe9780' });
     expect((payload['grub_vars'] as Record<string, unknown>)['pci_realloc_off']).toBe(true);

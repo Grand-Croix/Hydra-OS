@@ -1,4 +1,11 @@
-import type { Customizations, DiskLayoutSelection, PlanCatalog, PlanJson, PlanStepJson, StepSpec } from '../contract';
+import type {
+  Customizations,
+  DiskLayoutSelection,
+  PlanCatalog,
+  PlanJson,
+  PlanStepJson,
+  PlanStepSpec,
+} from '../contract';
 
 export interface PlanOpts {
   base?: string;
@@ -113,7 +120,7 @@ export function planForScenario(id: string, opts?: PlanOpts): PlanJson | null {
   }
 }
 
-const PROVISION_PARAMS: StepSpec['params'] = [
+const PROVISION_PARAMS: PlanStepSpec['params'] = [
   { key: 'osSlug', label: 'OS slug', kind: 'string', optional: true },
   { key: 'deploymentName', label: 'Deployment name', kind: 'string', optional: true },
   { key: 'customizations', label: 'Customizations (JSON: {group: slug|[slug]})', kind: 'json', optional: true },
@@ -122,7 +129,7 @@ const PROVISION_PARAMS: StepSpec['params'] = [
   { key: 'diskLayout', label: 'Disk layout (JSON: {os, data})', kind: 'json', optional: true },
 ];
 
-export const STEP_CATALOG: StepSpec[] = [
+export const STEP_CATALOG: PlanStepSpec[] = [
   { id: 'provision', label: 'Provision', params: PROVISION_PARAMS },
   { id: 'reprovision', label: 'Reprovision', params: PROVISION_PARAMS },
   { id: 'power-cycle', label: 'Power cycle', params: [] },

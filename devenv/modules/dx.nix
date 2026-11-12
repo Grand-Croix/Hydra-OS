@@ -16,30 +16,11 @@ let
   maxCommentLinesScript = ../../scripts/agent-hooks/max-comment-lines.mjs;
 
   # ported from the former .husky/pre-push: link the workspace first (catches newly added
-  # packages), full typecheck, then tests for packages affected since origin/master.
+  # packages), then typecheck and test the packages changed since the merge-base with
+  # origin/master. The store copy, not the checkout path, so a push from a branch that
+  # predates the script still runs the hook.
   prePush = pkgs.writeShellScript "brokkr-pre-push" ''
-    set -euo pipefail
-
-    # Render output live on the terminal instead of letting prek buffer it (prek surfaces a
-    # hook's captured output only on failure). Pairs with turbo's stream renderer below. No
-    # /dev/tty (CI / non-interactive push) → leave stdio as-is.
-    if { : >/dev/tty; } 2>/dev/null; then
-      exec >/dev/tty 2>&1 </dev/tty
-    fi
-
-    echo "Ensuring workspace dependencies are installed..."
-    if command -v brokkr-pnpm-install >/dev/null 2>&1; then
-      brokkr-pnpm-install --frozen-lockfile
-    else
-      pnpm install --frozen-lockfile
-    fi
-    # turbo's interactive TUI (turbo.json `ui: "tui"`) panics under prek — its crossterm input
-    # reader has no controlling terminal as a wrapped git hook ("reader source not set"). Force
-    # the stream renderer for the pre-push run.
-    echo "Running type checks..."
-    pnpm turbo run typecheck --ui stream
-    echo "Running tests for affected packages..."
-    pnpm turbo run test --filter=...[origin/master] --ui stream
+    exec ${pkgs.bash}/bin/bash ${../scripts/brokkr-pre-push.sh} "$@"
   '';
 
   # Linked worktrees share .git/hooks but git runs hooks with CWD at the worktree root.
@@ -136,10 +117,11 @@ in
 
     # eslint --fix on staged JS/TS (linting; treefmt owns formatting). prek passes the staged
     # matching files. Same fail-on-change model as treefmt, so the whole pre-commit surface is
-    # one consistent gate.
+    # one consistent gate. The cache only pays off on a retried commit whose staged files had no
+    # messages; CI lint stays the gate for type results that cross files.
     eslint-fix = {
       enable = true;
-      entry = "pnpm exec eslint --fix";
+      entry = "node_modules/.bin/eslint --fix --cache --cache-strategy content --cache-location node_modules/.cache/eslint/";
       files = "\\.(ts|tsx|js|mjs|cjs)$";
       pass_filenames = true;
       stages = [ "pre-commit" ];
@@ -166,7 +148,7 @@ in
     # the commit-msg stage appends the message-file path → `commitlint --edit <file>`.
     commitlint = {
       enable = true;
-      entry = "pnpm exec commitlint --edit";
+      entry = "node_modules/.bin/commitlint --edit";
       stages = [ "commit-msg" ];
     };
 

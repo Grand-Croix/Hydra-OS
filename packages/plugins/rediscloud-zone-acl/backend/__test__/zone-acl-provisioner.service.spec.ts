@@ -31,7 +31,7 @@ const config = {
 
 function makeClient() {
   return {
-    resolveSubscriptionId: vi.fn().mockResolvedValue(1),
+    resolveSubscription: vi.fn().mockResolvedValue({ id: 1, planType: 'fixed' }),
     resolveDatabaseId: vi.fn().mockResolvedValue(2),
     createAclRule: vi.fn().mockResolvedValue(10),
     createAclRole: vi.fn().mockResolvedValue(20),
@@ -107,9 +107,33 @@ describe('ZoneAclProvisionerService.provisionZone', () => {
 
     await service.provisionZone('z1');
 
-    expect(client.resolveSubscriptionId).not.toHaveBeenCalled();
+    expect(client.resolveSubscription).not.toHaveBeenCalled();
     expect(client.createAclRule).not.toHaveBeenCalled();
     expect(ledger.upsertProvisioned).not.toHaveBeenCalled();
+  });
+
+  it('uses a pre-resolved target without re-resolving', async () => {
+    const client = makeClient();
+    const ledger = makeLedger();
+    const service = await makeService(client, ledger);
+
+    await service.provisionZone('z1', { subscriptionId: 7, databaseId: 8 });
+
+    expect(client.resolveSubscription).not.toHaveBeenCalled();
+    expect(client.resolveDatabaseId).not.toHaveBeenCalled();
+    expect(client.createAclRole).toHaveBeenCalledWith('brokkr-spoke-z1', 'brokkr-spoke-z1', 7, 8);
+  });
+
+  it('resolves the target itself when none is passed', async () => {
+    const client = makeClient();
+    const ledger = makeLedger();
+    const service = await makeService(client, ledger);
+
+    await service.provisionZone('z1');
+
+    expect(client.resolveSubscription).toHaveBeenCalledExactlyOnceWith('sub');
+    expect(client.resolveDatabaseId).toHaveBeenCalledExactlyOnceWith({ id: 1, planType: 'fixed' }, 'db');
+    expect(client.createAclRole).toHaveBeenCalledWith('brokkr-spoke-z1', 'brokkr-spoke-z1', 1, 2);
   });
 
   it('re-provisions when a torn-down ledger row exists', async () => {
@@ -254,6 +278,18 @@ describe('ZoneAclProvisionerService.provisionZone', () => {
     expect(client.deleteAclRole).not.toHaveBeenCalled();
     expect(client.deleteAclRule).toHaveBeenCalledWith(10);
     expect(ledger.upsertProvisioned).not.toHaveBeenCalled();
+  });
+});
+
+describe('ZoneAclProvisionerService.resolveTarget', () => {
+  it('resolves the subscription by name, then the database within it on that plan type', async () => {
+    const client = makeClient();
+    const service = await makeService(client, makeLedger());
+
+    await expect(service.resolveTarget()).resolves.toEqual({ subscriptionId: 1, databaseId: 2 });
+
+    expect(client.resolveSubscription).toHaveBeenCalledExactlyOnceWith('sub');
+    expect(client.resolveDatabaseId).toHaveBeenCalledExactlyOnceWith({ id: 1, planType: 'fixed' }, 'db');
   });
 });
 

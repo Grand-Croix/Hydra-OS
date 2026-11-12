@@ -41,21 +41,21 @@ export interface DeploymentDetail {
   rescueOs: string | null;
   specs: {
     os: string | null;
-    gpu: { model: string; count: number };
+    gpu: { model: string | null; count: number | null };
     cpu: {
-      model: string;
-      count: number;
-      totalCores: number;
-      totalThreads: number;
+      model: string | null;
+      count: number | null;
+      totalCores: number | null;
+      totalThreads: number | null;
     };
-    memory: { total: number };
+    memory: { total: number | null };
     storage: {
-      nvmeCount: number;
-      nvmeSize: number;
-      ssdCount: number;
-      ssdSize: number;
-      hddCount: number;
-      hddSize: number;
+      nvmeCount: number | null;
+      nvmeSize: number | null;
+      ssdCount: number | null;
+      ssdSize: number | null;
+      hddCount: number | null;
+      hddSize: number | null;
       total: number;
     };
   };
@@ -86,7 +86,7 @@ export function inferSshUser(os: string | null, rescueOs: string | null): string
   return 'root';
 }
 
-export function formatGpu(gpu: { model: string; count: number }): string {
+export function formatGpu(gpu: { model: string | null; count: number | null }): string {
   if (!gpu.count) return '—';
   return `${gpu.count}x ${gpu.model?.slice(0, 20) ?? ''}`;
 }
@@ -98,7 +98,7 @@ export function mapDeploymentListItem(d: {
   status: { label: string };
   powerStatus: { label: string };
   location: string;
-  specs: { gpu: { model: string; count: number }; operating_system?: string | null };
+  specs: { gpu: { model: string | null; count: number | null }; operating_system?: string | null };
   networking?: { ipv4?: string | null } | null;
   isLocked: boolean;
 }): DeploymentListItem {

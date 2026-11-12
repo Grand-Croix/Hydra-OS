@@ -12,15 +12,21 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { APPLY_SATISFIES } from '@repo/local-lab-contract';
+
 import type { KnobCatalogEntry } from '../../common/pc-schemas';
-import { OverlayStoreService } from '../overlay-store';
+import { NULL_OP_LEASE_GATE, type OpLeaseGate } from '../../runner/op-lease-gate';
+import { ScenarioLeaseService } from '../../scenario/run/scenario-lease.service';
+import { snapshotPath } from '../applied-snapshot';
+import { OverlayStoreService, supervisedBridges } from '../overlay-store';
 import { ProcessComposeClient } from '../process-compose.client';
 import { RenderedConfigService } from '../rendered-config.service';
 import { StackRegistryClient } from '../stack-registry-client';
+import { useScratchState } from './isolated-state';
 
 const knob = (over: Partial<KnobCatalogEntry> & { path: string }): KnobCatalogEntry => ({
   label: 'Label',
@@ -32,6 +38,7 @@ const knob = (over: Partial<KnobCatalogEntry> & { path: string }): KnobCatalogEn
   editable: true,
   danger: false,
   secret: false,
+  portable: true,
   alias: [],
   overrideFrom: null,
   ...over,
@@ -185,7 +192,13 @@ const EVAL_SEED = {
   osLayerCache: { originHost: 'brokkr.assets.hydra.host', resolvers: '1.1.1.1 8.8.8.8' },
   lan: { mode: 'loopback', bindAddress: '', publicHost: '', datastoreAuth: true, expose: false },
 };
-const evalSeedJson = (extra: Record<string, unknown> = {}): string => {
+const BASE_NETWORK = {
+  name: 'lab-net',
+  cidr: '192.168.200.0/24',
+  domain: 'lab.test',
+  bmc_cidr: '192.168.105.0/24',
+};
+const evalSeedJson =(extra: Record<string, unknown> = {}): string => {
   const { envPins, ...rest } = extra;
   const pins =
     envPins && !Array.isArray(envPins)
@@ -226,8 +239,8 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
-function makeOverlay(): OverlayStoreService {
-  return new OverlayStoreService(new RenderedConfigService(new ProcessComposeClient()));
+function makeOverlay(gate: OpLeaseGate = NULL_OP_LEASE_GATE): OverlayStoreService {
+  return new OverlayStoreService(new RenderedConfigService(new ProcessComposeClient()), gate);
 }
 
 const origDevenvRoot = process.env.DEVENV_ROOT;
@@ -246,18 +259,87 @@ afterEach(() => {
   for (const dir of createdDirs) rmSync(dir, { recursive: true, force: true });
   createdDirs.length = 0;
 });
+useScratchState();
 
-function setupUnseeded(): { overlay: OverlayStoreService; dir: string } {
+function setupUnseeded(gate?: OpLeaseGate): { overlay: OverlayStoreService; dir: string } {
   process.env.DEVENV_ROOT = mkdtempSync(join(tmpdir(), 'lab-overlay-'));
   createdDirs.push(process.env.DEVENV_ROOT);
-  return { overlay: makeOverlay(), dir: process.env.DEVENV_ROOT };
+  return { overlay: makeOverlay(gate), dir: process.env.DEVENV_ROOT };
 }
 
-async function setupWithRoot(): Promise<{ overlay: OverlayStoreService; dir: string }> {
-  const ctx = setupUnseeded();
+const applyEverything = (overlay: OverlayStoreService): void =>
+  overlay.recordApplied(APPLY_SATISFIES['datastore-reset'], 'run-0');
+
+async function setupWithRoot(gate?: OpLeaseGate): Promise<{ overlay: OverlayStoreService; dir: string }> {
+  const ctx = setupUnseeded(gate);
   await ctx.overlay.reseed();
   return ctx;
 }
+
+describe('OverlayStoreService.setStackConfig — the scenario stack lease', () => {
+  const leased = () => {
+    const lease = new ScenarioLeaseService();
+    lease.acquire({ kind: 'stack', scenarioRunId: 'sr1', label: 'netris-agent-upgrade', nodeIndex: null });
+    return setupWithRoot(lease);
+  };
+  const entries = { 'telemetry.enable': 'true' };
+
+  it('refuses a knob write for any caller but the scenario that holds the stack lease', async () => {
+    const { overlay, dir } = await leased();
+
+    await expect(overlay.setStackConfig({ entries })).rejects.toThrow("scenario run 'netris-agent-upgrade' (sr1)");
+    await expect(overlay.setStackConfig({ entries }, 'other-run')).rejects.toBeInstanceOf(ConflictException);
+    expect(existsSync(join(dir, 'stack.local.nix'))).toBe(false);
+  });
+
+  it('writes the knobs of the scenario that holds the stack lease', async () => {
+    const { overlay, dir } = await leased();
+
+    await overlay.setStackConfig({ entries }, 'sr1');
+    expect(readFileSync(join(dir, 'stack.local.nix'), 'utf8')).toContain('telemetry.enable = true;');
+  });
+});
+
+describe('OverlayStoreService — the scenario stack lease on the zone, fleet and slot writes', () => {
+  const leased = async () => {
+    const lease = new ScenarioLeaseService();
+    lease.acquire({ kind: 'stack', scenarioRunId: 'sr1', label: 'netris-agent-upgrade', nodeIndex: null });
+    const dir = mkdtempSync(join(tmpdir(), 'lab-overlay-'));
+    const registryDir = mkdtempSync(join(tmpdir(), 'stack-registry-'));
+    createdDirs.push(dir, registryDir);
+    process.env.DEVENV_ROOT = dir;
+    const overlay = new OverlayStoreService(
+      new RenderedConfigService(new ProcessComposeClient()),
+      lease,
+      new StackRegistryClient(registryDir),
+    );
+    await overlay.reseed();
+    return { overlay, path: join(dir, 'stack.local.nix') };
+  };
+  const zones = { zones: [{ name: 'edge', index: 1, bridges: 1 }], nodeZones: {} };
+  const fleet = { nodes: [{ name: 'cpu-1', spec: { cpus: 2 } }] };
+
+  it('refuses a zone, fleet or slot write for any caller but the scenario that holds the stack lease', async () => {
+    const { overlay, path } = await leased();
+
+    expect(() => overlay.setZonesConfig(zones)).toThrow("scenario run 'netris-agent-upgrade' (sr1)");
+    expect(() => overlay.setFleetConfig(fleet, 'other-run')).toThrow(ConflictException);
+    await expect(overlay.setStackSlot(2)).rejects.toBeInstanceOf(ConflictException);
+    expect(existsSync(path)).toBe(false);
+    expect(overlay.slot()).toBe(0);
+  });
+
+  it('writes the zones, the fleet and a slot move of the scenario that holds the stack lease', async () => {
+    const { overlay, path } = await leased();
+
+    overlay.setZonesConfig(zones, 'sr1');
+    overlay.setFleetConfig(fleet, 'sr1');
+    expect(readFileSync(path, 'utf8')).toContain('"edge"');
+    await overlay.setStackConfig({ entries: {}, slot: 2 }, 'sr1');
+    expect(overlay.slot()).toBe(2);
+    expect(readFileSync(path, 'utf8')).toContain('stack.slot = 2;');
+  });
+});
 
 describe('OverlayStoreService — telemetry + rebind latch', () => {
   it('writes telemetry.enable into the stack.local.nix overlay', async () => {
@@ -289,22 +371,22 @@ describe('OverlayStoreService — telemetry + rebind latch', () => {
     expect(overlay.stackConfig().telemetry).toEqual({ enable: false });
   });
 
-  it('arms the rebind latch on a datastore-port change', async () => {
+  it('puts a datastore-port change behind a recreate', async () => {
     const { overlay } = await setupWithRoot();
     await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' } });
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(overlay.pendingClasses()).toContain('rebind-recreate');
   });
 
-  it('arms the rebind latch on a LAN-bind change', async () => {
+  it('puts a LAN-bind change behind a recreate', async () => {
     const { overlay } = await setupWithRoot();
     await overlay.setStackConfig({ entries: { 'lan.expose': 'true' } });
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(overlay.pendingClasses()).toContain('rebind-recreate');
   });
 
-  it('arms the rebind latch on a network-mode change', async () => {
+  it('puts a network-mode change behind a recreate', async () => {
     const { overlay } = await setupWithRoot();
     await overlay.setStackConfig({ entries: { 'lan.mode': 'direct' } });
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(overlay.pendingClasses()).toContain('rebind-recreate');
   });
 });
 
@@ -500,12 +582,13 @@ describe('OverlayStoreService — the LAN and datastore-credential write round t
     expect(written).not.toContain('lan.datastoreAuth');
   });
 
-  it('does not arm the latch for a telemetry-only save (but still invokes the hook)', async () => {
+  it('leaves nothing pending for a telemetry-only save, which applies itself through the hook', async () => {
     const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
     const hook = vi.fn();
     overlay.registerTelemetryApplyHook(hook);
     await overlay.setStackConfig({ entries: { 'telemetry.enable': 'true' } });
-    expect(overlay.isRebindPending()).toBe(false);
+    expect(overlay.pendingClasses()).toEqual([]);
     expect(hook).toHaveBeenCalledTimes(1);
   });
 
@@ -515,7 +598,7 @@ describe('OverlayStoreService — the LAN and datastore-credential write round t
     overlay.registerTelemetryApplyHook(hook);
     await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' } });
     expect(hook).not.toHaveBeenCalled();
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(overlay.pendingClasses()).toContain('rebind-recreate');
   });
 
   it('writes stack.local.nix atomically via tmp+rename, leaving no .tmp residue', async () => {
@@ -676,10 +759,19 @@ describe('OverlayStoreService.stackConfig — the Nix eval is the source', () =>
 
   it('takes a blank as a value now, rather than as a second way to revert', async () => {
     const { overlay } = await setupWithRoot();
-    const res = await overlay.setStackConfig({ entries: { 'identity.pg.user': '' } });
+    const res = await overlay.setStackConfig({ entries: { 'stackDefaults.hub.DATABASE_URL': '' } });
 
-    expect(res.applied).toContain('identity.pg.user');
-    expect(overlay.stackConfig().identity.pg.user).toBe('');
+    expect(res.applied).toContain('stackDefaults.hub.DATABASE_URL');
+    expect(overlay.stackConfig().values.hub.DATABASE_URL).toBe('');
+  });
+});
+
+describe('supervisedBridges', () => {
+  it('selects the supervised bridges and their replicas in supervised order, and nothing else', () => {
+    const supervised = ['hub-api', 'spoke', 'spoke-watch', 'spoke-2', 'spoke-telegraf', 'spoke-zone2'];
+    const bridges = [{ proc: 'spoke-zone2' }, { proc: 'spoke' }, { proc: 'spoke-2' }, { proc: 'spoke-gone' }];
+
+    expect(supervisedBridges(supervised, bridges)).toEqual(['spoke', 'spoke-2', 'spoke-zone2']);
   });
 });
 
@@ -885,12 +977,50 @@ describe('OverlayStoreService.configTree', () => {
     expect(entry?.value).not.toBe(String(entry?.default));
   });
 
+  it('serves fleet.autoStart writable:false and still refuses its write as no-writer', async () => {
+    const { overlay } = await setupWithRoot();
+
+    expect(overlay.configTree().entries.find((e) => e.path === 'fleet.autoStart')?.writable).toBe(false);
+    const res = await overlay.setStackConfig({ entries: { 'fleet.autoStart': 'false' } });
+    expect(res.rejected).toEqual([{ path: 'fleet.autoStart', reason: 'no-writer' }]);
+  });
+
   it('reads an env knob from both the defaults block and the overrides block', async () => {
     const { overlay } = await setupWithRoot();
 
     expect(overlay.configTree().entries.find((e) => e.path === 'stackDefaults.hub.LOG_LEVEL')?.definedIn).toEqual([
       'devenv/modules/hub.nix',
       'devenv/stack.local.nix',
+    ]);
+  });
+
+  it('configTree names stack.local.nix as the winning definition for a knob saved since the last seed', async () => {
+    const { overlay } = await setupWithRoot();
+    await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' } });
+
+    expect(overlay.configTree().entries.find((e) => e.path === 'ports.postgres')?.definedIn).toEqual([
+      'devenv/modules/ports.nix',
+      'stack.local.nix',
+    ]);
+  });
+
+  it('configTree drops stack.local.nix from definedIn after a revert, before the reseed lands', async () => {
+    const { overlay } = await setupWithRoot();
+    await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': null } });
+
+    expect(overlay.configTree().entries.find((e) => e.path === 'stackDefaults.hub.LOG_LEVEL')?.definedIn).toEqual([
+      'devenv/modules/hub.nix',
+    ]);
+  });
+
+  it('configTree serves the seeded definedIn again once the reseed lands', async () => {
+    const { overlay } = await setupWithRoot();
+    await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' } });
+    overlay.configTree();
+    await overlay.reseed();
+
+    expect(overlay.configTree().entries.find((e) => e.path === 'ports.postgres')?.definedIn).toEqual([
+      'devenv/modules/ports.nix',
     ]);
   });
 
@@ -949,6 +1079,51 @@ describe('OverlayStoreService.baremetalNodesByZone', () => {
 });
 
 describe('OverlayStoreService.setStackConfig — applied/rejected reporting', () => {
+  it('refuses a port another listener on the slot already holds and arms no recreate', async () => {
+    const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
+    const res = await overlay.setStackConfig({ entries: { 'ports.mailpitWeb': '10902' } });
+
+    expect(res.rejected).toEqual([
+      { path: 'ports.mailpitWeb', reason: 'not-coercible', detail: 'port 10902 is already thanosHttp' },
+    ]);
+    expect(res.applied).not.toContain('ports.mailpitWeb');
+    expect(overlay.stackPending({ status: 'idle' }).rebindArmed).toBe(false);
+    expect(overlay.stackConfig().servicePorts.find((p) => p.key === 'mailpitWeb')?.value).toBe(8025);
+    expect(overlay.stackPending({ status: 'idle' }).savedNotApplied.paths).not.toContain('ports.mailpitWeb');
+  });
+
+  it('refuses a port a bridge already listens on', async () => {
+    const { overlay } = await setupWithRoot();
+    const res = await overlay.setStackConfig({ entries: { 'ports.redis': '9082' } });
+
+    expect(res.rejected).toEqual([{ path: 'ports.redis', reason: 'not-coercible', detail: 'port 9082 is already spoke gRPC' }]);
+  });
+
+  it('lets two editable ports swap in one save', async () => {
+    const { overlay } = await setupWithRoot();
+    const res = await overlay.setStackConfig({ entries: { 'ports.postgres': '6379', 'ports.redis': '5432' } });
+
+    expect(res.rejected).toEqual([]);
+    expect(res.applied).toEqual(['ports.postgres', 'ports.redis']);
+  });
+
+  it('still applies the other entries of a save with one collision', async () => {
+    const { overlay } = await setupWithRoot();
+    const res = await overlay.setStackConfig({
+      entries: { 'ports.mailpitWeb': '10902', 'stackDefaults.hub.LOG_LEVEL': 'info' },
+    });
+
+    expect(res.applied).toEqual(['stackDefaults.hub.LOG_LEVEL']);
+    expect(res.rejected.map((r) => r.path)).toEqual(['ports.mailpitWeb']);
+  });
+
+  it('serves the seeded definedIn for a refused port', async () => {
+    const { overlay } = await setupWithRoot();
+    await overlay.setStackConfig({ entries: { 'ports.mailpitWeb': '10902' } });
+
+    expect(overlay.configTree().entries.find((e) => e.path === 'ports.mailpitWeb')?.definedIn).toEqual([]);
+  });
   it('reports an unknown hub env key as rejected', async () => {
     const { overlay } = await setupWithRoot();
     const res = await overlay.setStackConfig({ entries: { 'stackDefaults.hub.NOPE': 'x' } });
@@ -1430,12 +1605,16 @@ describe('OverlayStoreService.setStackSlot — mirror rebase with registry confl
       fleet: OWNED_FLEET,
     });
     const registry = opts.registry ?? emptyRegistry();
-    const overlay = new OverlayStoreService(new RenderedConfigService(new ProcessComposeClient()), registry);
+    const overlay = new OverlayStoreService(
+      new RenderedConfigService(new ProcessComposeClient()),
+      NULL_OP_LEASE_GATE,
+      registry,
+    );
     await overlay.reseed();
     return { overlay, path, registry };
   }
 
-  it('renders a changed slot as a plain line, drops fleet/port pins, and arms rebind', async () => {
+  it('renders a changed slot as a plain line, drops fleet/port pins, and leaves a reslot pending', async () => {
     const { overlay, path } = await setupOwned();
 
     await overlay.setStackSlot(2);
@@ -1445,9 +1624,7 @@ describe('OverlayStoreService.setStackSlot — mirror rebase with registry confl
     expect(text).not.toContain('ports.postgres');
     expect(text).not.toContain('fleet.zones');
     expect(overlay.slot()).toBe(2);
-    expect(overlay.isRebindPending()).toBe(true);
-    expect(overlay.rebindReasonText()).toBe('slot change');
-    expect(overlay.rebindWipeKind()).toBe('stack-reslot');
+    expect(overlay.pendingClasses()).toContain('reslot');
     expect(overlay.fleetCustomized()).toBe(false);
   });
 
@@ -1490,18 +1667,19 @@ describe('OverlayStoreService.setStackSlot — mirror rebase with registry confl
 
     expect(res.applied).toContain('stack.slot');
     expect(readFileSync(path, 'utf8')).toContain('stack.slot = 4;');
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(overlay.pendingClasses()).toContain('reslot');
   });
 
-  it('names the entries a save that also moves the slot dropped, rather than silently losing them', async () => {
+  it('refuses a save that moves the slot and carries entries, and writes nothing', async () => {
     const { overlay, path } = await setupOwned();
+    const before = readFileSync(path);
 
-    const res = await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' }, slot: 2 });
+    await expect(overlay.setStackConfig({ entries: { 'ports.postgres': '5433' }, slot: 2 })).rejects.toThrow(
+      ConflictException,
+    );
 
-    const text = readFileSync(path, 'utf8');
-    expect(text).toContain('stack.slot = 2;');
-    expect(text).not.toContain('ports.postgres');
-    expect(res.rejected).toEqual([{ path: 'ports.postgres', reason: 'slot-move-drops-entries' }]);
+    expect(readFileSync(path).equals(before)).toBe(true);
+    expect(overlay.slot()).toBe(0);
   });
 
   it('writes no stack.slot line for a save that leaves the slot unchanged', async () => {
@@ -1510,6 +1688,35 @@ describe('OverlayStoreService.setStackSlot — mirror rebase with registry confl
     await overlay.setStackConfig({ entries: { 'telemetry.enable': 'true' } });
 
     expect(readFileSync(path, 'utf8')).not.toContain('stack.slot');
+  });
+
+  it('arms no reslot for a slot pinned before any snapshot existed', async () => {
+    process.env.DEVENV_ROOT = mkdtempSync(join(tmpdir(), 'lab-overlay-'));
+    createdDirs.push(process.env.DEVENV_ROOT);
+    writeFileSync(join(process.env.DEVENV_ROOT, 'stack.local.nix'), '{ ... }:\n{\n  stack.slot = 3;\n}\n');
+    seedEval.stdout = evalSeedJson({ 'stack.slot': 3 });
+    const overlay = new OverlayStoreService(
+      new RenderedConfigService(new ProcessComposeClient()),
+      NULL_OP_LEASE_GATE,
+      emptyRegistry(),
+    );
+
+    await overlay.reseed();
+
+    expect(overlay.overlayEntries()['stack.slot']).toBe('3');
+    expect(overlay.pendingClasses()).not.toContain('reslot');
+  });
+
+  it('reads the slot the host registry holds for this checkout', async () => {
+    const registryDir = mkdtempSync(join(tmpdir(), 'stack-registry-'));
+    createdDirs.push(registryDir);
+    const { overlay } = await setupOwned({ registry: new StackRegistryClient(registryDir) });
+    writeFileSync(
+      join(registryDir, 'stack-6.json'),
+      JSON.stringify({ slot: 6, checkout: process.env.DEVENV_ROOT, pcDaemonPid: 0, state: 'up' }),
+    );
+
+    expect(overlay.heldSlot()).toBe(6);
   });
 
   it('surfaces the seeded slot on the config catalog', async () => {
@@ -1587,6 +1794,7 @@ describe('OverlayStoreService.stackPending', () => {
 
   it('reports a clean stack with no strongest class rather than a placeholder one', async () => {
     const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
 
     const pending = overlay.stackPending(idle);
 
@@ -1595,26 +1803,22 @@ describe('OverlayStoreService.stackPending', () => {
     expect(pending.rebindArmed).toBe(false);
   });
 
-  it('accumulates what a save wrote and names the strongest class among it', async () => {
+  it('lists what a save moved away from the applied state and names the strongest class among it', async () => {
     const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
 
     await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn', 'ports.postgres': '5433' } });
     const pending = overlay.stackPending(idle);
 
     expect(pending.savedNotApplied.paths).toEqual(['ports.postgres', 'stackDefaults.hub.LOG_LEVEL']);
+    expect(pending.savedNotApplied.classes).toEqual(['reload-hub', 'rebind-recreate']);
     expect(pending.strongestClass).toBe('rebind-recreate');
+    expect(pending.rebindArmed).toBe(true);
   });
 
-  it('arms the latch from the declared class rather than by comparing port values', async () => {
+  it('reports no recreate for a save that only reloads a service', async () => {
     const { overlay } = await setupWithRoot();
-
-    await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' } });
-
-    expect(overlay.stackPending(idle).rebindArmed).toBe(true);
-  });
-
-  it('leaves the latch alone for a save that only reloads a service', async () => {
-    const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
 
     await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
 
@@ -1623,19 +1827,43 @@ describe('OverlayStoreService.stackPending', () => {
 
   it('names a path needing a datastore reset instead of offering an action for it', async () => {
     const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
 
     await overlay.setStackConfig({ entries: { 'identity.pg.db': 'other' } });
 
     expect(overlay.stackPending(idle).resetRequired).toEqual(['identity.pg.db']);
   });
 
-  it('forgets the accumulated set once the latch is cleared', async () => {
+  it('clears a row once an apply records its class', async () => {
     const { overlay } = await setupWithRoot();
     await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' } });
 
-    overlay.clearRebindPending();
+    applyEverything(overlay);
 
-    expect(overlay.stackPending(idle).savedNotApplied.paths).toEqual([]);
+    expect(overlay.stackPending(idle).savedNotApplied).toEqual({ paths: [], classes: [] });
+  });
+
+  it('reads every overridden class but the destructive ones as pending until something records it', async () => {
+    const { overlay } = await setupWithRoot();
+
+    expect(overlay.stackPending(idle).savedNotApplied.classes).toEqual(['redeploy', 'rebind-recreate']);
+  });
+
+  it('treats a corrupt snapshot like a missing one for the destructive classes', async () => {
+    const path = snapshotPath()!;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '{ not json');
+
+    const { overlay } = await setupWithRoot();
+
+    expect(overlay.pendingClasses()).toEqual(['redeploy', 'rebind-recreate']);
+    expect(overlay.stackPending(idle).resetRequired).toEqual([]);
+  });
+
+  it('reports nothing pending while the mirror is unseeded rather than a guess', () => {
+    const { overlay } = setupUnseeded();
+
+    expect(overlay.stackPending(idle).savedNotApplied).toEqual({ paths: [], classes: [] });
   });
 
   it('carries the restart marker through, so a failed restart never reads as idle', async () => {
@@ -1730,85 +1958,183 @@ describe('OverlayStoreService — a knob the option declares no value for', () =
   });
 });
 
-describe('OverlayStoreService — a revert still costs what the change cost', () => {
+describe('OverlayStoreService — pending is the overlay measured against the applied snapshot', () => {
   const idle = { status: 'idle' as const };
+  const TWO_ZONES = [
+    { name: 'sim-zone', index: 0, bridges: 1 },
+    { name: 'edge', index: 1, bridges: 1 },
+  ];
 
-  it('arms the recreate latch when a port is reverted, not only when one is set', async () => {
+  beforeEach(() => {
+    seedEval.stdout = evalSeedJson({ fleet: { network: BASE_NETWORK } });
+  });
+
+  it('clears a path saved back to the value the last apply recorded', async () => {
     const { overlay } = await setupWithRoot();
+    await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
+    applyEverything(overlay);
+    await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'info' } });
+    expect(overlay.pendingClasses()).toEqual(['reload-hub']);
+
+    await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
+
+    expect(overlay.pendingClasses()).toEqual([]);
+  });
+
+  it('clears a path saved back to its default when no apply ever saw the change', async () => {
+    const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
     await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' } });
-    overlay.clearRebindPending();
 
     await overlay.setStackConfig({ entries: { 'ports.postgres': null } });
 
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(overlay.stackPending(idle).savedNotApplied).toEqual({ paths: [], classes: [] });
   });
 
-  it('lists a reverted path as still waiting on an apply', async () => {
+  it('keeps a revert pending once an apply has read the override it removes', async () => {
     const { overlay } = await setupWithRoot();
+    await overlay.setStackConfig({ entries: { 'ports.postgres': '5433' } });
+    applyEverything(overlay);
 
     await overlay.setStackConfig({ entries: { 'ports.postgres': null } });
 
     expect(overlay.stackPending(idle).savedNotApplied.paths).toEqual(['ports.postgres']);
+    expect(overlay.pendingClasses()).toContain('rebind-recreate');
   });
 
-  it('forgets the pending set once a plain apply clears it, not only a recreate', async () => {
+  it('clears only the class the apply reached', async () => {
     const { overlay } = await setupWithRoot();
-    await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
+    applyEverything(overlay);
+    await overlay.setStackConfig({
+      entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn', 'stackDefaults.spoke.LOG_LEVEL': 'error' },
+    });
 
-    overlay.clearSatisfiedBy('redeploy');
+    overlay.recordApplied(APPLY_SATISFIES['reload-hub'], 'run-1');
 
-    expect(overlay.stackPending(idle).savedNotApplied.paths).toEqual([]);
+    expect(overlay.stackPending(idle).savedNotApplied.paths).toEqual(['stackDefaults.spoke.LOG_LEVEL']);
   });
 
-  it('keeps a datastore-reset path pending after a redeploy, which does not perform one', async () => {
+  it('keeps a datastore-reset path pending after a recreate, which does not perform one', async () => {
     const { overlay } = await setupWithRoot();
-    await overlay.setStackConfig({ entries: { 'identity.pg.user': 'other', 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
+    applyEverything(overlay);
+    await overlay.setStackConfig({ entries: { 'identity.pg.user': 'other', 'ports.postgres': '5433' } });
 
-    overlay.clearSatisfiedBy('redeploy');
+    overlay.recordApplied(APPLY_SATISFIES['rebind-recreate'], 'run-1');
 
     const pending = overlay.stackPending(idle);
     expect(pending.savedNotApplied.paths).toEqual(['identity.pg.user']);
     expect(pending.resetRequired).toEqual(['identity.pg.user']);
   });
 
-  it('keeps a datastore-reset path pending after a recreate too, since no apply performs one', async () => {
-    const { overlay } = await setupWithRoot();
-    await overlay.setStackConfig({ entries: { 'identity.pg.user': 'other' } });
-
-    overlay.clearSatisfiedBy('rebind-recreate');
-
-    expect(overlay.stackPending(idle).resetRequired).toEqual(['identity.pg.user']);
-  });
-
-  it('keeps a spoke path pending after a hub reload, which never restarted the spoke', async () => {
-    const { overlay } = await setupWithRoot();
-    await overlay.setStackConfig({
-      entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn', 'stackDefaults.spoke.LOG_LEVEL': 'debug' },
-    });
-
-    overlay.clearSatisfiedBy('reload-hub');
-
-    expect(overlay.stackPending(idle).savedNotApplied.paths).toEqual(['stackDefaults.spoke.LOG_LEVEL']);
-  });
-
-  it('keeps a service reload pending after a fleet apply, which restarts no service', async () => {
-    const { overlay } = await setupWithRoot();
-    await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
-
-    overlay.clearSatisfiedBy('fleet-op');
-
-    expect(overlay.stackPending(idle).savedNotApplied.paths).toEqual(['stackDefaults.hub.LOG_LEVEL']);
-  });
-
   it('records nothing pending for a class no action can apply', async () => {
     const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
 
-    await overlay.setStackConfig({ entries: { 'telemetry.enable': 'false' } });
+    await overlay.setStackConfig({ entries: { 'telemetry.enable': 'true', 'stackCounts.spoke': '2' } });
 
     expect(overlay.stackPending(idle).savedNotApplied).toEqual({ paths: [], classes: [] });
   });
 
-  it('reports no foreign write when this process wrote every change itself', async () => {
+  it('keeps the rows across a restart of the control center, since the snapshot is on disk', async () => {
+    const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
+    await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
+
+    seedEval.stdout = evalSeedJson({ stackOverrides: { hub: { LOG_LEVEL: 'warn' } } });
+    const restarted = makeOverlay();
+    await restarted.reseed();
+
+    expect(restarted.stackPending(idle).savedNotApplied.paths).toEqual(['stackDefaults.hub.LOG_LEVEL']);
+    overlay.recordApplied(APPLY_SATISFIES['reload-hub'], 'run-1');
+    expect(restarted.pendingClasses()).toEqual([]);
+  });
+
+  it('leaves a fleet save to the engine manifest diff instead of a stack row', async () => {
+    const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
+
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: { cpus: 8 } }], network: { domain: 'lab.test' } });
+
+    expect(overlay.pendingClasses()).not.toContain('fleet-op');
+    expect(overlay.stackPending(idle).savedNotApplied).toEqual({ paths: [], classes: [] });
+  });
+
+  it('leaves the network clean after a node-only save over the base network', async () => {
+    const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
+
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: {} }] });
+
+    expect(overlay.pendingClasses()).not.toContain('fleet-net');
+    expect(overlay.stackPending(idle).savedNotApplied.paths).toEqual([]);
+  });
+
+  it('reads a slot move that drops fleet ownership as the slot alone, not a removed network', async () => {
+    const registryDir = mkdtempSync(join(tmpdir(), 'stack-registry-'));
+    createdDirs.push(registryDir);
+    process.env.DEVENV_ROOT = mkdtempSync(join(tmpdir(), 'lab-overlay-'));
+    createdDirs.push(process.env.DEVENV_ROOT);
+    const overlay = new OverlayStoreService(
+      new RenderedConfigService(new ProcessComposeClient()),
+      NULL_OP_LEASE_GATE,
+      new StackRegistryClient(registryDir),
+    );
+    await overlay.reseed();
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: {} }] });
+    applyEverything(overlay);
+
+    await overlay.setStackSlot(2);
+
+    expect(overlay.stackPending(idle).savedNotApplied).toEqual({ paths: ['stack.slot'], classes: ['reslot'] });
+  });
+
+  it('keeps an applied network override clean across a reseed, and keeps writing it', async () => {
+    const { overlay, dir } = await setupWithRoot();
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: {} }], network: { cidr: '192.168.210.0/24' } });
+    applyEverything(overlay);
+
+    seedEval.stdout = evalSeedJson({
+      fleet: {
+        network: { ...BASE_NETWORK, cidr: '192.168.210.0/24' },
+        zones: { 'sim-zone': { index: 0, bridges: 1, nodes: { 'gpu-1': { index: 0 } } } },
+      },
+    });
+    await overlay.reseed();
+
+    expect(overlay.stackPending(idle).savedNotApplied).toEqual({ paths: [], classes: [] });
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: { cpus: 4 } }] });
+    expect(readFileSync(join(dir, 'stack.local.nix'), 'utf8')).toContain('fleet.network.cidr = "192.168.210.0/24";');
+    expect(overlay.stackPending(idle).savedNotApplied).toEqual({ paths: [], classes: [] });
+  });
+
+  it('keeps a network save pending until the fleet apply that read it also restarted the spoke', async () => {
+    const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: {} }], network: { cidr: '192.168.210.0/24' } });
+
+    overlay.recordApplied(APPLY_SATISFIES['fleet-op'], 'run-1');
+    expect(overlay.stackPending(idle).savedNotApplied).toEqual({
+      paths: ['fleet.network.cidr'],
+      classes: ['fleet-net'],
+    });
+
+    overlay.recordApplied(APPLY_SATISFIES['fleet-net'], 'run-2');
+    expect(overlay.pendingClasses()).toEqual([]);
+  });
+
+  it('records a network apply only against the network the apply started from', async () => {
+    const { overlay } = await setupWithRoot();
+    applyEverything(overlay);
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: {} }], network: { bmc_cidr: '192.168.106.0/24' } });
+    const captured = overlay.overlayEntries();
+
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: {} }], network: { bmc_cidr: '192.168.107.0/24' } });
+    overlay.recordApplied(APPLY_SATISFIES['fleet-net'], 'run-1', captured);
+
+    expect(overlay.stackPending(idle).savedNotApplied.paths).toEqual(['fleet.network.bmc_cidr']);
+  });
+
+  it('reports no unread write while the file is the one this process wrote', async () => {
     const { overlay } = await setupWithRoot();
 
     await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
@@ -1816,68 +2142,138 @@ describe('OverlayStoreService — a revert still costs what the change cost', ()
     expect(overlay.stackPending(idle).unknownSince).toBeNull();
   });
 
-  it('reports an overlay write it did not make, rather than a clean-looking stack', async () => {
+  it('reports an overlay write it has not read yet, and re-reads it', async () => {
     const { overlay, dir } = await setupWithRoot();
     const overlayFile = join(dir, 'stack.local.nix');
     await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': 'warn' } });
-    overlay.clearSatisfiedBy('reload-hub');
+    const before = seedEval.calls;
 
     writeFileSync(overlayFile, '{ }\n');
     const future = new Date(Math.ceil(Date.now() / 1000) * 1000 + 60_000);
     utimesSync(overlayFile, future, future);
 
-    const pending = overlay.stackPending(idle);
-    expect(pending.savedNotApplied.paths).toEqual([]);
     const recorded = new Date(statSync(overlayFile).mtimeMs).toISOString();
-    expect(pending.unknownSince).toBe(recorded);
-    expect(Math.abs(Date.parse(recorded) - future.getTime())).toBeLessThan(5);
+    expect(overlay.stackPending(idle).unknownSince).toBe(recorded);
+    await overlay.reseed();
+    expect(seedEval.calls).toBeGreaterThan(before);
+    expect(overlay.stackPending(idle).unknownSince).toBeNull();
   });
 
-  it('records a saved zone set as outstanding, so a refresh cannot lose the plan', async () => {
+  it('names the zone seed steps while a zone index move is outstanding', async () => {
     const { overlay } = await setupWithRoot();
-    const steps = [{ id: 'sim:seed', label: 'Seed the hub zone', why: 'the uuid derives from the index' }];
+    overlay.setZonesConfig({ zones: TWO_ZONES, nodeZones: {} });
+    applyEverything(overlay);
 
-    overlay.setZonesConfig({ zones: [{ name: 'edge', index: 1, bridges: 1 }], nodeZones: {}, steps });
+    overlay.setZonesConfig({ zones: [TWO_ZONES[0], { name: 'edge', index: 2, bridges: 1 }], nodeZones: {} });
 
     const pending = overlay.stackPending(idle);
-    expect(pending.savedNotApplied.classes).toEqual(['zone-apply']);
-    expect(pending.zoneSteps).toEqual(steps);
+    expect(pending.savedNotApplied.classes).toEqual(['zone-seed']);
+    expect(pending.zoneSteps.map((step) => step.id)).toEqual([
+      'sim:seed',
+      'redis-acl:seed',
+      'zone-crypto:mint-tokens',
+      'restart the bridges',
+    ]);
   });
 
-  it('forgets the zone steps once the seed op reports them applied', async () => {
+  it('drops the zone steps once the seed op records its class', async () => {
     const { overlay } = await setupWithRoot();
-    overlay.setZonesConfig({
-      zones: [{ name: 'edge', index: 1, bridges: 1 }],
-      nodeZones: {},
-      steps: [{ id: 'sim:seed', label: 'x', why: 'y' }],
-    });
+    overlay.setZonesConfig({ zones: TWO_ZONES, nodeZones: {} });
+    applyEverything(overlay);
+    overlay.setZonesConfig({ zones: [TWO_ZONES[0], { name: 'edge', index: 2, bridges: 1 }], nodeZones: {} });
 
-    overlay.clearSatisfiedBy('zone-apply');
+    overlay.recordApplied(APPLY_SATISFIES['zone-seed'], 'run-1');
 
     const pending = overlay.stackPending(idle);
     expect(pending.savedNotApplied.paths).toEqual([]);
     expect(pending.zoneSteps).toEqual([]);
   });
 
-  it('keeps the zone steps after an apply that does not reach them', async () => {
+  it('offers no zone seed for an added zone, which only a recreate can start bridges for', async () => {
     const { overlay } = await setupWithRoot();
-    overlay.setZonesConfig({
-      zones: [{ name: 'edge', index: 1, bridges: 1 }],
-      nodeZones: {},
-      steps: [{ id: 'sim:seed', label: 'x', why: 'y' }],
+    applyEverything(overlay);
+
+    overlay.setZonesConfig({ zones: TWO_ZONES, nodeZones: {} });
+
+    const pending = overlay.stackPending(idle);
+    expect(pending.savedNotApplied).toEqual({ paths: ['fleet.zones'], classes: ['zone-roster'] });
+    expect(pending.zoneSteps).toEqual([]);
+  });
+});
+
+describe('OverlayStoreService — the overlay carries only what differs from a default', () => {
+  it('writes a fleet network line only for a value the base network does not already hold', async () => {
+    seedEval.stdout = evalSeedJson({ fleet: { network: BASE_NETWORK } });
+    const { overlay, dir } = await setupWithRoot();
+
+    overlay.setFleetConfig({
+      nodes: [{ name: 'gpu-1', spec: {} }],
+      network: { domain: 'lab.test', cidr: '192.168.210.0/24' },
     });
 
-    overlay.clearSatisfiedBy('reload-hub');
-
-    expect(overlay.stackPending(idle).zoneSteps).toHaveLength(1);
+    const text = readFileSync(join(dir, 'stack.local.nix'), 'utf8');
+    expect(text).toContain('fleet.network.cidr = "192.168.210.0/24";');
+    expect(text).not.toMatch(/fleet\.network\.(name|domain|bmc_cidr)/);
   });
 
-  it('leaves the latch alone for a reverted path whose class is a reload', async () => {
+  it('writes no line for an option saved back to its declared default', async () => {
+    const { overlay, dir } = await setupWithRoot();
+    await overlay.setStackConfig({ entries: { 'spoke.watch': 'false' } });
+    expect(readFileSync(join(dir, 'stack.local.nix'), 'utf8')).toContain('spoke.watch = false;');
+
+    const res = await overlay.setStackConfig({ entries: { 'spoke.watch': 'true' } });
+
+    expect(res.applied).toEqual([]);
+    expect(readFileSync(join(dir, 'stack.local.nix'), 'utf8')).not.toContain('spoke.watch');
+  });
+});
+
+describe('OverlayStoreService — identity values the datastores splice into a command', () => {
+  it('refuses a postgres user or database outside the identifier charset', async () => {
     const { overlay } = await setupWithRoot();
 
-    await overlay.setStackConfig({ entries: { 'stackDefaults.hub.LOG_LEVEL': null } });
+    const res = await overlay.setStackConfig({ entries: { 'identity.pg.user': 'a:b', 'identity.pg.db': 'db;x' } });
 
-    expect(overlay.isRebindPending()).toBe(false);
+    expect(res.rejected.map((r) => [r.path, r.reason])).toEqual([
+      ['identity.pg.db', 'not-coercible'],
+      ['identity.pg.user', 'not-coercible'],
+    ]);
+  });
+
+  it('refuses an org id that is not a uuid and takes one that is', async () => {
+    const { overlay } = await setupWithRoot();
+
+    const bad = await overlay.setStackConfig({ entries: { 'identity.orgId': 'org; rm' } });
+    const good = await overlay.setStackConfig({
+      entries: { 'identity.orgId': '0b7a9f2e-4c1d-4e8b-9a3f-2d6c5e1b7a90', 'identity.pg.user': 'lab_user' },
+    });
+
+    expect(bad.rejected).toEqual([{ path: 'identity.orgId', reason: 'not-coercible', detail: 'uuid' }]);
+    expect(good.rejected).toEqual([]);
+  });
+});
+
+describe('OverlayStoreService.fleetTombstones — a node the overlay alone declares', () => {
+  it('lets a node this session added and then dropped be pruned without a fresh eval', async () => {
+    const { overlay } = await setupWithRoot();
+    overlay.setFleetConfig({ nodes: [{ name: 'fresh-1', spec: { cpus: 2 } }] });
+
+    overlay.setFleetConfig({ nodes: [] });
+
+    expect(overlay.fleetTombstones()).toEqual([{ name: 'fresh-1', zone: 'sim-zone', baseDeclared: false }]);
+  });
+
+  it('keeps a node the base declares from being pruned', async () => {
+    seedEval.stdout = evalSeedJson({
+      fleet: { zones: { 'sim-zone': { index: 0, bridges: 1, nodes: { 'gpu-1': { index: 0 } } } } },
+      labFleetNodeFiles: { 'sim-zone': { 'gpu-1': ['devenv/modules/fleet-topology.nix'] } },
+    });
+    const { overlay } = await setupWithRoot();
+    overlay.setFleetConfig({ nodes: [{ name: 'gpu-1', spec: { cpus: 2 } }] });
+
+    overlay.setFleetConfig({ nodes: [] });
+
+    expect(overlay.fleetTombstones()).toEqual([{ name: 'gpu-1', zone: 'sim-zone', baseDeclared: true }]);
   });
 });
 

@@ -9,17 +9,62 @@ import { promisify } from 'node:util';
 import { getErrorMessage, isRecord } from '@repo/utils';
 import { parseBoundary, RenderedConfigSchema } from '../common/pc-schemas';
 import { SingleFlightCache } from '../common/single-flight-cache';
-import { APPLY_SCOPE_ALL, describeApplyScope, inApplyScope, type ApplyScope } from './apply-scope';
+import { APPLY_SCOPE_ALL, CONTROL_NAMESPACE, describeApplyScope, inApplyScope, type ApplyScope } from './apply-scope';
 import { parseEnvEntries, stripQuoted } from './env-entries';
-import { specMatchesRunning, swapDiffSet } from './mode-drift';
+import { mtimeOrNull } from './init-task-facts';
+import {
+  canonicalJson,
+  differsOnlyByTaskFile,
+  EXTENDED_SPEC_FIELDS,
+  REWRITTEN_SPEC_FIELDS,
+  specFieldDiff,
+  specMatchesRunning,
+  swapDiffSet,
+} from './mode-drift';
 import { devenvRoot } from './paths';
-import { ProcessComposeClient, type PcProcessConfig } from './process-compose.client';
+import { ProcessComposeClient, type PcProcessConfig, type ProjectUpdate } from './process-compose.client';
 
 const execFileP = promisify(execFile);
 
 const DEPS_RETRY_COOLDOWN_MS = 30_000;
 
-const INFRA_NAMESPACES = ['datastore', 'fleet'];
+export const RENDER_TIMEOUT_MS = 300_000;
+// a --refresh-eval-cache build re-evaluates the whole devenv from scratch
+export const FORCED_RENDER_TIMEOUT_MS = 900_000;
+
+export type FleetRestage = { path: string } | { error: string };
+
+const FLEET_NAMESPACE = 'fleet';
+const INFRA_NAMESPACES = ['datastore', FLEET_NAMESPACE];
+
+/** A process block in rendered-yaml form and the project-level environment of the file it came from. */
+type Baseline = { spec: Record<string, unknown>; projectEnv: string[] };
+
+/** A submitted spec and whether its environment already carries the project block, which the drift
+ *  check must then not prepend a second time. */
+type Pinned = { spec: Record<string, unknown>; envIncludesProject: boolean };
+
+/** The source spec of a pinned or revived process, for the fields the daemon rewrites in its report. */
+type PinSource = { baseline: Record<string, unknown>; envIncludesProject: boolean };
+
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((e): e is string => typeof e === 'string') : []);
+
+const sameList = (a: string[], b: string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** The fields `project update` would see move between a submitted spec and the running process, with
+ *  `projectEnv` as the project block the daemon puts in front of the spec's own environment. */
+function runningFieldDrift(spec: Record<string, unknown>, projectEnv: string[], info: PcProcessConfig): string[] {
+  const fields: string[] = [];
+  if (spec.command !== info.command) fields.push('command');
+  if (!sameList([...projectEnv, ...strList(spec.environment)], info.environment ?? [])) fields.push('environment');
+  for (const [yamlKey, liveKey] of EXTENDED_SPEC_FIELDS)
+    if (canonicalJson(spec[yamlKey]) !== canonicalJson(info[liveKey])) fields.push(yamlKey);
+  return fields;
+}
+
+const rewrittenFields = (from: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(REWRITTEN_SPEC_FIELDS.map((key) => [key, from[key]]));
+
 export const isServiceNamespace = (ns: string): boolean => ns.length > 0 && !INFRA_NAMESPACES.includes(ns);
 export const isRollableService = (ns: string): boolean => isServiceNamespace(ns) && ns !== 'control';
 
@@ -44,6 +89,19 @@ export const SERVICE_FEATURE_FLAGS: ReadonlyArray<{ env: string; label: string }
 
 export const featuresFromEnv = (env: ReadonlyMap<string, string>): string[] =>
   SERVICE_FEATURE_FLAGS.filter((f) => (env.get(f.env) ?? '').toLowerCase() === 'true').map((f) => f.label);
+
+/** The pin holds every out-of-scope spec at its running value, so a recreate or removal the daemon
+ *  reports there means a field the pin does not copy still differs — the apply must not pass. */
+export function movedBeyondScope(update: ProjectUpdate, scope: ApplyScope, namespaces: Map<string, string>): string[] {
+  const moved = (names: string[], verb: string): string[] =>
+    names
+      .filter((name) => !inApplyScope(scope, name, namespaces.get(name) ?? ''))
+      .map(
+        (name) =>
+          `${namespaces.get(name) === CONTROL_NAMESPACE ? 'control' : 'out-of-scope'} process ${name} was ${verb}`,
+      );
+  return [...moved(update.updated, 'recreated'), ...moved(update.removed, 'removed')];
+}
 
 export function resolveCatalog(
   name: string,
@@ -76,8 +134,6 @@ export function extractFleetPaths(cfgPath: string): { source: string; path: stri
     return null;
   }
   if (!isRecord(doc)) return null;
-  const strList = (v: unknown): string[] =>
-    Array.isArray(v) ? v.filter((e): e is string => typeof e === 'string') : [];
   const candidates: string[] = [...strList(doc.environment)];
   const procs = isRecord(doc.processes) ? doc.processes : {};
   for (const spec of Object.values(procs)) {
@@ -188,7 +244,7 @@ export class RenderedConfigService implements OnModuleInit {
 
   /** refreshEvalCache (explicit or the armed forceRefreshEval one-shot) inserts --refresh-eval-cache so a
    *  mode flip doesn't render a stale eval — stack.local.nix is a conditional import the eval cache misses. */
-  private async loadRenderedConfigPath(opts: { refreshEvalCache?: boolean } = {}): Promise<string> {
+  private async loadRenderedConfigPath(opts: { refreshEvalCache?: boolean; timeoutMs?: number } = {}): Promise<string> {
     const refreshEvalCache = opts.refreshEvalCache || this.forceRefreshEval;
     this.forceRefreshEval = false;
     const args = [
@@ -198,7 +254,7 @@ export class RenderedConfigService implements OnModuleInit {
     ];
     const { stdout } = await execFileP('devenv', args, {
       cwd: this.devenvRoot,
-      timeout: 300_000,
+      timeout: opts.timeoutMs ?? RENDER_TIMEOUT_MS,
     });
     const cfgPath = JSON.parse(stdout)['process.managers.process-compose.configFile'];
     if (typeof cfgPath !== 'string') throw new Error(`unexpected devenv build output: ${stdout.slice(0, 200)}`);
@@ -207,7 +263,7 @@ export class RenderedConfigService implements OnModuleInit {
 
   /** Forced render for the fleet-apply/mode-flip paths: always builds now, and primes the cache so
    *  subsequent renderedConfigPath/catalog/deps reads serve the fresh path instead of a stale one. */
-  async buildRenderedConfig(opts: { refreshEvalCache?: boolean } = {}): Promise<string> {
+  async buildRenderedConfig(opts: { refreshEvalCache?: boolean; timeoutMs?: number } = {}): Promise<string> {
     return this.renderedConfigCache.prime(() => this.loadRenderedConfigPath(opts));
   }
 
@@ -277,10 +333,10 @@ export class RenderedConfigService implements OnModuleInit {
 
   private async applyOverlayLocked(cfgPath: string | undefined, scope: ApplyScope): Promise<string | null> {
     const rendered = cfgPath ?? (await this.renderedConfigPath());
-    const { path, namespaces } = await this.pinOutOfScope(rendered, scope);
+    const { path, namespaces, baselines } = await this.pinOutOfScope(rendered, scope);
     await this.refuseSwapBeyondScope(path, scope, namespaces);
-    await this.refusePinGap(path, scope);
-    await this.pc.projectUpdate(path);
+    await this.refuseSpecDrift(path, scope, baselines);
+    const update = await this.pc.projectUpdate(path);
     this.renderedConfigCache.invalidate();
     // the config (depends_on graph + namespaces/labels, incl. a process this apply adds — which the
     // supervisor supervises but cannot start, its task list being fixed at bring-up) may have changed
@@ -289,20 +345,27 @@ export class RenderedConfigService implements OnModuleInit {
     this.log.log(`applied stack overlay (${path}) scoped to ${describeApplyScope(scope)}`);
     // the rendered config, never the pinned one: LOCAL_FLEET_SOURCE lives on the out-of-scope fleet
     // process, so staging from the pin would copy the running topology back over a newer one
-    return this.stageFleetYaml(rendered, { logSuccess: true, failMessage: 'fleet yaml refresh failed' });
+    const staged = await this.stageFleetYaml(rendered, { logSuccess: true, failMessage: 'fleet yaml refresh failed' });
+    // judged after the staging: the daemon already holds this config either way
+    const moved = movedBeyondScope(update, scope, namespaces);
+    if (moved.length > 0)
+      throw new Error(`the ${describeApplyScope(scope)} apply moved what it was told to keep: ${moved.join('; ')}`);
+    return staged;
   }
 
-  /** Returns the config to submit and the namespace of every process it may recreate OR delete —
-   *  a render that drops a supervised process is judged too, not passed over unseen. */
+  /** The config to submit, each pinned process's source spec, and the namespace of every process it
+   *  may recreate OR delete — a render that drops a supervised process is judged too. */
   private async pinOutOfScope(
     cfgPath: string,
     scope: ApplyScope,
-  ): Promise<{ path: string; namespaces: Map<string, string> }> {
+  ): Promise<{ path: string; namespaces: Map<string, string>; baselines: Map<string, PinSource> }> {
     const doc = loadYaml(readFileSync(cfgPath, 'utf8'));
     const namespaces = new Map<string, string>();
+    const baselines = new Map<string, PinSource>();
     if (!isRecord(doc) || !isRecord(doc.processes))
       throw new Error(`overlay apply refused: ${cfgPath} declares no processes map`);
     const processes = doc.processes;
+    const renderedProjectEnv = strList(doc.environment);
     const supervised = new Set((await this.pc.listAll()).map((p) => p.name));
     // Nothing supervised while the render declares processes is a failed read, not an empty stack.
     // Pinning would then cover nothing and the raw render would recreate every process that moved.
@@ -318,14 +381,29 @@ export class RenderedConfigService implements OnModuleInit {
         const namespace = typeof spec.namespace === 'string' ? spec.namespace : '';
         namespaces.set(name, namespace);
         // a process the daemon does not run yet has no spec to preserve, and recreating it kills nothing
-        if (!supervised.has(name) || inApplyScope(scope, name, namespace)) continue;
-        const { info, command } = await this.runningSpec(name, scope);
-        // only the fields the daemon reports in their rendered form: its depends_on carries the
-        // condition as an enum int, and its probes/availability come back normalized
-        spec.command = command;
-        spec.environment = info.environment ?? [];
-        if (info.disabled === true) spec.disabled = true;
-        else delete spec.disabled;
+        if (!supervised.has(name)) continue;
+        if (inApplyScope(scope, name, namespace)) {
+          const kept =
+            scope.kind === 'all' &&
+            namespace === FLEET_NAMESPACE &&
+            (await this.unmovedFleet(name, spec, renderedProjectEnv));
+          if (kept) {
+            processes[name] = this.pinnedSpec(kept.baseline, renderedProjectEnv, kept.info).spec;
+            pinned.push(name);
+          }
+          continue;
+        }
+        const { info } = await this.runningSpec(name, scope);
+        // the daemon rewrites probes, shutdown and availability in its report, so only the file it was
+        // given round-trips them: a spec rebuilt from processInfo recreates the process it meant to keep
+        const baseline = await this.daemonSpec(name, info, renderedProjectEnv);
+        if (!baseline)
+          throw new Error(
+            `overlay apply refused: cannot source the spec ${name} was started with — neither ${overlayConfigPath()} nor the bring-up config still describes it, and pinning it from its normalized report would recreate it outside the ${describeApplyScope(scope)} scope`,
+          );
+        const pin = this.pinnedSpec(baseline, renderedProjectEnv, info);
+        processes[name] = pin.spec;
+        baselines.set(name, { baseline: baseline.spec, envIncludesProject: pin.envIncludesProject });
         pinned.push(name);
         continue;
       }
@@ -335,7 +413,9 @@ export class RenderedConfigService implements OnModuleInit {
       namespaces.set(name, namespace);
       // dropping an in-scope process is the legitimate removal this apply is allowed to make
       if (inApplyScope(scope, name, namespace)) continue;
-      processes[name] = this.reviveDropped(name, info, command, scope);
+      const revive = this.reviveDropped(name, info, command, scope);
+      processes[name] = revive.spec;
+      baselines.set(name, revive.baseline);
       revived.push(name);
     }
     const covered = new Set([...pinned, ...revived]);
@@ -343,7 +423,7 @@ export class RenderedConfigService implements OnModuleInit {
     if (missed.length > 0) throw new Error(`overlay apply refused: the pin did not cover ${missed.join(', ')}`);
     if (pinned.length === 0 && revived.length === 0) {
       this.log.log(`overlay scoped to ${describeApplyScope(scope)}: nothing out of scope to pin`);
-      return { path: cfgPath, namespaces };
+      return { path: cfgPath, namespaces, baselines };
     }
     const path = overlayConfigPath();
     mkdirSync(dirname(path), { recursive: true });
@@ -357,7 +437,88 @@ export class RenderedConfigService implements OnModuleInit {
       `overlay scoped to ${describeApplyScope(scope)}: pinned ${pinned.length} process(es) to their running spec` +
         (revived.length > 0 ? `, kept ${revived.join(', ')} the render no longer declares` : ''),
     );
-    return { path, namespaces };
+    return { path, namespaces, baselines };
+  }
+
+  /** A copy of the baseline block: the render's own project environment applies to it too, so when
+   *  that differs from the baseline's, the block carries the baseline's project entries first. */
+  private pinnedSpec(baseline: Baseline, renderedProjectEnv: string[], info: PcProcessConfig): Pinned {
+    const spec = structuredClone(baseline.spec);
+    const envIncludesProject = !sameList(renderedProjectEnv, baseline.projectEnv);
+    if (envIncludesProject) spec.environment = [...baseline.projectEnv, ...strList(spec.environment)];
+    if (info.disabled === true) spec.disabled = true;
+    else if (spec.disabled === true) delete spec.disabled;
+    return { spec, envIncludesProject };
+  }
+
+  /** Under Redeploy the fleet supervisor is in scope, but recreating it SIGTERMs it into `fleet down`;
+   *  a render that moved only the shared task-file hash has nothing for it to pick up. */
+  private async unmovedFleet(
+    name: string,
+    spec: Record<string, unknown>,
+    renderedProjectEnv: string[],
+  ): Promise<{ baseline: Baseline; info: PcProcessConfig } | null> {
+    let info: PcProcessConfig;
+    try {
+      info = await this.pc.processInfo(name);
+    } catch (e) {
+      this.log.warn(`cannot read the running spec of ${name} (${getErrorMessage(e)}) — the apply recreates it`);
+      return null;
+    }
+    const baseline = await this.daemonSpec(name, info, renderedProjectEnv);
+    return baseline && differsOnlyByTaskFile(spec, baseline.spec) ? { baseline, info } : null;
+  }
+
+  /** The spec the daemon was last given for `name`: the overlay while it is newer than the daemon and
+   *  matches the process on every drift-checked field, else the config the daemon was started with. */
+  private async daemonSpec(
+    name: string,
+    info: PcProcessConfig,
+    renderedProjectEnv: string[],
+  ): Promise<Baseline | null> {
+    const started = this.pc.socketMtimeMs();
+    const written = mtimeOrNull(overlayConfigPath());
+    // after a recreate the daemon holds the bring-up probe, shutdown and availability, which no
+    // running-process check can see
+    if (started !== null && written !== null && written < started) {
+      this.log.warn(`${overlayConfigPath()} predates the running daemon — sourcing ${name} from the bring-up config`);
+      return this.bringUpSpec(name, info);
+    }
+    const applied = this.lastAppliedSpec(name, info);
+    if (applied) {
+      // the overlay file outlives a stack recreate, so its hash-normalized match can carry a stale --task-file
+      const pin = this.pinnedSpec(applied, renderedProjectEnv, info);
+      const drift = runningFieldDrift(pin.spec, pin.envIncludesProject ? [] : renderedProjectEnv, info);
+      if (drift.length === 0) return started === null ? this.unambiguousSpec(name, info, applied) : applied;
+      this.log.warn(
+        `${overlayConfigPath()} pins ${name} with ${drift.join(', ')} the running process no longer has — sourcing it from the bring-up config`,
+      );
+    }
+    return this.bringUpSpec(name, info);
+  }
+
+  /** With the daemon's start unknown, the overlay and the bring-up config both fit the running
+   *  process, so they must agree on the fields its report cannot confirm. */
+  private async unambiguousSpec(name: string, info: PcProcessConfig, applied: Baseline): Promise<Baseline | null> {
+    const bringUp = await this.bringUpSpec(name, info);
+    if (!bringUp) return applied;
+    const fields = specFieldDiff(rewrittenFields(applied.spec), rewrittenFields(bringUp.spec));
+    if (fields.length === 0) return applied;
+    this.log.warn(
+      `cannot tell whether ${overlayConfigPath()} or the bring-up config holds the running ${name}: the daemon start is unreadable and they differ on ${fields.join(', ')}`,
+    );
+    return null;
+  }
+
+  private async bringUpSpec(name: string, info: PcProcessConfig): Promise<Baseline | null> {
+    let files: string[];
+    try {
+      files = await this.pc.projectConfigFiles();
+    } catch (e) {
+      this.log.warn(`cannot read the config process-compose was started with: ${getErrorMessage(e)}`);
+      return null;
+    }
+    return files[0] ? this.specFromConfig(files[0], name, info) : null;
   }
 
   /** Both failures are refusals: the alternative is submitting a config that recreates or deletes it. */
@@ -385,7 +546,7 @@ export class RenderedConfigService implements OnModuleInit {
     info: PcProcessConfig,
     command: string,
     scope: ApplyScope,
-  ): Record<string, unknown> {
+  ): { spec: Record<string, unknown>; baseline: PinSource } {
     if (Object.keys(info.dependsOn ?? {}).length > 0)
       throw new Error(
         `${name} is running with depends_on the rendered config no longer declares — refusing an apply that would delete it outside the ${describeApplyScope(scope)} scope`,
@@ -395,49 +556,51 @@ export class RenderedConfigService implements OnModuleInit {
       throw new Error(
         `${name} is running but the rendered config no longer declares it, and ${overlayConfigPath()} holds no spec that still matches it — refusing an apply that would either delete it or revive it without its health gate, outside the ${describeApplyScope(scope)} scope`,
       );
-    const spec: Record<string, unknown> = { ...previous, command, environment: info.environment ?? [] };
+    const spec: Record<string, unknown> = { ...previous.spec, command, environment: info.environment ?? [] };
     if (info.disabled === true) spec.disabled = true;
     else delete spec.disabled;
-    return spec;
+    // info.environment is the daemon's merged report, so it already holds the project block
+    return { spec, baseline: { baseline: previous.spec, envIncludesProject: true } };
   }
 
   /** The spec the last overlay apply submitted for `name`, in rendered-yaml form. Null when that
    *  config is absent, silent about the process, or no longer describes what the daemon runs. */
-  private lastAppliedSpec(name: string, info: PcProcessConfig): Record<string, unknown> | null {
-    const path = overlayConfigPath();
+  private lastAppliedSpec(name: string, info: PcProcessConfig): Baseline | null {
+    return this.specFromConfig(overlayConfigPath(), name, info);
+  }
+
+  private specFromConfig(path: string, name: string, info: PcProcessConfig): Baseline | null {
     let doc: unknown;
     try {
       doc = loadYaml(readFileSync(path, 'utf8'));
     } catch (e) {
-      this.log.debug(`no previously applied config for ${name} (${path}): ${getErrorMessage(e)}`);
+      this.log.debug(`no config to source ${name} from (${path}): ${getErrorMessage(e)}`);
       return null;
     }
     if (!isRecord(doc) || !isRecord(doc.processes)) return null;
     const spec = doc.processes[name];
     if (!isRecord(spec)) return null;
-    const strList = (v: unknown): string[] =>
-      Array.isArray(v) ? v.filter((e): e is string => typeof e === 'string') : [];
+    const projectEnv = strList(doc.environment);
     const matches = specMatchesRunning(
       {
         command: typeof spec.command === 'string' ? spec.command : '',
-        environment: [...strList(doc.environment), ...strList(spec.environment)],
+        environment: [...projectEnv, ...strList(spec.environment)],
         dependsOn: isRecord(spec.depends_on) ? Object.keys(spec.depends_on) : [],
       },
       info,
     );
-    if (!matches) this.log.warn(`${path} no longer describes the running ${name} — it cannot source a revive`);
-    return matches ? spec : null;
+    if (!matches) this.log.warn(`${path} no longer describes the running ${name} — it cannot source its spec`);
+    return matches ? { spec, projectEnv } : null;
   }
 
-  /** Checks the config actually submitted, not the inputs it was built from: any cause that leaves the
-   *  pin uncovered ends here. Command and environment only — the two fields the pin writes verbatim. */
-  private async refusePinGap(cfgPath: string, scope: ApplyScope): Promise<void> {
+  /** Checks the config actually submitted against every field `project update` compares: the ones the
+   *  daemon reports in rendered form against processInfo, the ones it rewrites against the baseline. */
+  private async refuseSpecDrift(cfgPath: string, scope: ApplyScope, baselines: Map<string, PinSource>): Promise<void> {
     const doc = loadYaml(readFileSync(cfgPath, 'utf8'));
     if (!isRecord(doc) || !isRecord(doc.processes)) return;
     const processes = doc.processes;
-    const sameEnv = (a: unknown, b: string[]): boolean =>
-      Array.isArray(a) && a.length === b.length && a.every((v, i) => v === b[i]);
-    const gaps: string[] = [];
+    const projectEnv = strList(doc.environment);
+    const drift: string[] = [];
     for (const proc of await this.pc.listAll()) {
       const spec = processes[proc.name];
       // a supervised process the render dropped is refuseSwapBeyondScope's case, not this one
@@ -445,12 +608,18 @@ export class RenderedConfigService implements OnModuleInit {
       const namespace = typeof spec.namespace === 'string' ? spec.namespace : '';
       if (inApplyScope(scope, proc.name, namespace)) continue;
       const info = await this.pc.processInfo(proc.name);
-      if (spec.command !== info.command || !sameEnv(spec.environment, info.environment ?? [])) gaps.push(proc.name);
+      const source = baselines.get(proc.name);
+      const fields = runningFieldDrift(spec, source?.envIncludesProject ? [] : projectEnv, info);
+      if (source) {
+        fields.push(...specFieldDiff(rewrittenFields(spec), rewrittenFields(source.baseline)));
+      }
+      if (fields.length > 0)
+        drift.push(
+          `${proc.name} would be recreated outside the ${describeApplyScope(scope)} scope (${fields.join(', ')} differ)`,
+        );
     }
-    if (gaps.length === 0) return;
-    throw new Error(
-      `overlay apply refused: ${gaps.join(', ')} still carry the render's spec outside the ${describeApplyScope(scope)} scope — the pin did not take`,
-    );
+    if (drift.length === 0) return;
+    throw new Error(`overlay apply refused: ${drift.join('; ')}`);
   }
 
   /** Deliberately redundant with the pinning above: a regression there must be loud, not destructive.
@@ -470,10 +639,25 @@ export class RenderedConfigService implements OnModuleInit {
     );
   }
 
+  async refreshFleetYamlResult(cfgPath?: string): Promise<FleetRestage> {
+    let resolved = cfgPath;
+    if (!resolved) {
+      try {
+        resolved = await this.buildRenderedConfig({ refreshEvalCache: true, timeoutMs: FORCED_RENDER_TIMEOUT_MS });
+      } catch (e) {
+        // execFile sets killed when it ends the build at its timeout
+        if (isRecord(e) && e.killed === true) {
+          return { error: `devenv build timed out after ${FORCED_RENDER_TIMEOUT_MS / 1000} s` };
+        }
+        return { error: `devenv build failed: ${getErrorMessage(e)}` };
+      }
+    }
+    return this.stageFleetYamlResult(resolved);
+  }
+
   async refreshFleetYaml(cfgPath?: string): Promise<string | null> {
-    const resolved = cfgPath ?? (await this.buildRenderedConfig({ refreshEvalCache: true }).catch(() => null));
-    if (!resolved) return null;
-    return this.stageFleetYaml(resolved);
+    const result = await this.refreshFleetYamlResult(cfgPath);
+    return 'path' in result ? result.path : null;
   }
 
   async renderDesiredFleetYaml(): Promise<string | null> {
@@ -486,9 +670,17 @@ export class RenderedConfigService implements OnModuleInit {
     cfgPath: string | undefined,
     opts: { siblingName?: string | null; logSuccess?: boolean; failMessage?: string } = {},
   ): string | null {
+    const result = this.stageFleetYamlResult(cfgPath, opts);
+    return 'path' in result ? result.path : null;
+  }
+
+  private stageFleetYamlResult(
+    cfgPath: string | undefined,
+    opts: { siblingName?: string | null; logSuccess?: boolean; failMessage?: string } = {},
+  ): FleetRestage {
     const { siblingName = null, logSuccess = false, failMessage = 'fleet yaml stage failed' } = opts;
     const fleet = cfgPath ? extractFleetPaths(cfgPath) : null;
-    if (!fleet) return null;
+    if (!fleet) return { error: `${cfgPath ?? 'the rendered config'} names no LOCAL_FLEET_SOURCE/LOCAL_FLEET_PATH` };
     const src = fleet.source;
     const dst = siblingName ? join(dirname(fleet.path), siblingName) : fleet.path;
     try {
@@ -499,11 +691,11 @@ export class RenderedConfigService implements OnModuleInit {
       copyFileSync(src, tmp);
       renameSync(tmp, dst);
       if (logSuccess) this.log.log(`fleet yaml refreshed (${src} → ${dst})`);
-      return dst;
+      return { path: dst };
     } catch (e) {
       // Callers pass the returned path to spawned local.fleet processes — don't return one that doesn't reflect the seed.
-      this.log.warn(`${failMessage}: ${(e as Error).message}`);
-      return null;
+      this.log.warn(`${failMessage}: ${getErrorMessage(e)}`);
+      return { error: `could not copy ${src} to ${dst}: ${getErrorMessage(e)}` };
     }
   }
 

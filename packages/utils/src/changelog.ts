@@ -10,11 +10,27 @@ export const IPAM_CHANGELOG_TABLES = [
   'VlanGroup',
   'IpamPrefixVlanRole',
   'Gateway',
+  'PrefixVrrpBinding',
+  'TagAssignment',
 ] as const;
 export type IpamChangelogTable = (typeof IPAM_CHANGELOG_TABLES)[number];
 
 export const isIpamChangelogTable = (value: string): value is IpamChangelogTable =>
   IPAM_CHANGELOG_TABLES.some((table) => table === value);
+
+/** Written only by a forced port delete, for the ports and cables it removes. */
+export const DCIM_CHANGELOG_TABLES = [
+  'Cable',
+  'Interface',
+  'ConsolePort',
+  'ConsoleServerPort',
+  'PowerPort',
+  'PowerOutlet',
+  'FrontPort',
+  'RearPort',
+] as const;
+export type DcimChangelogTable = (typeof DCIM_CHANGELOG_TABLES)[number];
+export type ChangelogTable = IpamChangelogTable | DcimChangelogTable;
 
 export const CHANGELOG_ACTIONS = ['create', 'update', 'delete'] as const;
 export type ChangelogAction = (typeof CHANGELOG_ACTIONS)[number];

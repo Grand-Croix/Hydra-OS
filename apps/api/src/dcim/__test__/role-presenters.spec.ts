@@ -25,7 +25,7 @@ import { RouterRecord } from '../router/router.record';
 import { SwitchPresenter } from '../switch/switch.presenter';
 import { SwitchRecord } from '../switch/switch.record';
 
-const tags = [{ id: '7a0c8f5e-1f0b-4d5e-9a51-0d9a3f1c2b11', name: 'leaf-pod-a', color: '#10b981' }];
+const tags = [{ id: '7a0c8f5e-1f0b-4d5e-9a51-0d9a3f1c2b11', name: 'leaf-pod-a', slug: 'leaf-pod-a', color: '#10b981' }];
 const extras = { tags, cables: 4 };
 
 const device = {
@@ -40,10 +40,16 @@ const device = {
   zone: {
     id: '9e2d7c4b-5a6f-4e1d-8b3c-2a1f0e9d8c7b',
     name: 'PHX1',
+    uuidSuffix: 'd8c7b',
     region: { id: '1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9', name: 'US West' },
   },
   supplier: { id: '4c1e9b7a-2d3f-4a5b-8c6d-7e8f9a0b1c2d', name: 'Hydra Host' },
-  deviceModel: { id: '6d5c4b3a-2918-4f7e-8d6c-5b4a39281706', manufacturer: 'Nvidia', model: 'SN2201', heightU: 1 },
+  deviceModel: {
+    id: '6d5c4b3a-2918-4f7e-8d6c-5b4a39281706',
+    manufacturer: { id: '7e6d5c4b-3a29-4180-9e7d-6c5b4a392817', name: 'Nvidia' },
+    model: 'SN2201',
+    heightU: 1,
+  },
   rackAssignment: {
     position: new Prisma.Decimal(36),
     face: RackFace.FRONT,

@@ -63,7 +63,7 @@ function CreateContactRoute() {
 
   const onClose = () => {
     navigate({
-      to: '/dcim/zones/$zoneId',
+      to: '/dcim/zones/$zoneId/contacts',
       params: { zoneId: params.zoneId },
     });
   };
@@ -77,7 +77,7 @@ function CreateContactRoute() {
     await queryClient.invalidateQueries({ queryKey: ['zones'] });
     await queryClient.invalidateQueries({ queryKey: ['zone', params.zoneId, 'contacts'] });
     navigate({
-      to: '/dcim/zones/$zoneId',
+      to: '/dcim/zones/$zoneId/contacts',
       params: { zoneId: params.zoneId },
     });
   });

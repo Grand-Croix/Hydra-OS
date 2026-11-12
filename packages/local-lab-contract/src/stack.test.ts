@@ -9,6 +9,7 @@ import {
   initAggregateState,
   initTaskDone,
   InitTaskSchema,
+  opsShareLane,
   RESTART_STALE_AFTER_LABEL,
   RESTART_STALE_AFTER_MS,
   RestartStatusSchema,
@@ -343,5 +344,22 @@ describe('initAggregateState', () => {
     for (const state of InitTaskSchema.shape.state.options) {
       expect(initAggregateState([initTask(state)])).not.toBe('cached');
     }
+  });
+});
+
+describe('opsShareLane', () => {
+  const op = (group: 'status' | 'bringup' | 'destructive', lanes: Array<'stack' | 'fleet'>) => ({ group, lanes });
+
+  it('conflicts two non-status ops that share a lane', () => {
+    expect(opsShareLane(op('destructive', ['stack', 'fleet']), op('bringup', ['fleet']))).toBe(true);
+  });
+
+  it('does not conflict ops on disjoint lanes', () => {
+    expect(opsShareLane(op('bringup', ['stack']), op('bringup', ['fleet']))).toBe(false);
+  });
+
+  it('never conflicts a status op on either side', () => {
+    expect(opsShareLane(op('status', ['fleet']), op('bringup', ['fleet']))).toBe(false);
+    expect(opsShareLane(op('bringup', ['fleet']), op('status', ['fleet']))).toBe(false);
   });
 });

@@ -39,6 +39,10 @@ export function pathLengthLabel(totalLengthM: number | null, definitive: boolean
   return `${round(totalLengthM)}${plus} m / ${round(totalLengthM * FEET_PER_METER)}${plus} ft`;
 }
 
+export const CABLED_PORT_DELETE_MESSAGE = 'Disconnect the cable before deleting this port';
+export const PORT_DELETE_RACE_MESSAGE = 'The port changed while it was being deleted; try again';
+export const MAPPED_REAR_PORT_DELETE_MESSAGE = 'Delete the front ports mapped to this rear port before deleting it';
+
 /** URL slug of each cable termination type, as the cable trace route spells it. */
 export const CABLE_PORT_SLUGS = {
   INTERFACE: 'interface',

@@ -3,6 +3,7 @@ import { Prisma } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { isHardwarePlaceholder } from '../discovery/collectors/hardware-string';
 import type { IpxeIdentifierBundle } from '../types/render-request.types';
 
 const deviceResolverSelect = {
@@ -55,7 +56,7 @@ export class DeviceResolverService {
   }
 
   private async byMac(mac: string | undefined): Promise<ResolvedDeviceRow | null> {
-    if (!mac) return null;
+    if (!mac || isHardwarePlaceholder(mac)) return null;
     const normalized = normalizeMacForPrisma(mac);
     return this.findFirstActive(
       {
@@ -69,7 +70,7 @@ export class DeviceResolverService {
   }
 
   private async byUuid(uuid: string | undefined): Promise<ResolvedDeviceRow | null> {
-    if (!uuid) return null;
+    if (!uuid || isHardwarePlaceholder(uuid)) return null;
     return this.findFirstActive(
       { AND: [deviceActiveFilter, { systemUuid: { equals: uuid, mode: 'insensitive' } }] },
       `systemUuid=${uuid}`,
@@ -77,7 +78,7 @@ export class DeviceResolverService {
   }
 
   private async bySerial(serial: string | undefined): Promise<ResolvedDeviceRow | null> {
-    if (!serial) return null;
+    if (!serial || isHardwarePlaceholder(serial)) return null;
     // Commissioning and admin create write only systemSerial; the legacy serial is backfilled later by discovery.
     return this.findFirstActive(
       {
@@ -96,7 +97,7 @@ export class DeviceResolverService {
   }
 
   private async byChassisSerial(serial: string | undefined): Promise<ResolvedDeviceRow | null> {
-    if (!serial) return null;
+    if (!serial || isHardwarePlaceholder(serial)) return null;
     return this.findFirstActive(
       { AND: [deviceActiveFilter, { chassisSerial: { equals: serial, mode: 'insensitive' } }] },
       `chassisSerial=${serial}`,
@@ -104,7 +105,7 @@ export class DeviceResolverService {
   }
 
   private async byBoardSerial(serial: string | undefined): Promise<ResolvedDeviceRow | null> {
-    if (!serial) return null;
+    if (!serial || isHardwarePlaceholder(serial)) return null;
     return this.findFirstActive(
       { AND: [deviceActiveFilter, { baseboardSerial: { equals: serial, mode: 'insensitive' } }] },
       `baseboardSerial=${serial}`,

@@ -13,39 +13,39 @@ import {
   APPLY_CLASS_RANK,
   applyClassFor,
   LanModeSchema,
+  portCollisions,
   strongestApplyClass,
   type ApplyClass,
   type LanMode,
-  type RejectedEntry,
   type StackConfig,
   type StackKnob,
 } from '@/contract';
 import { applyCosts } from '@/features/config/apply-model';
 import { changedBySection } from '@/features/config/config-model';
+import { fieldState } from '@/features/config/draft-model';
 import { AREA_SECTIONS, knobAnchor } from '@/features/config/knob-location';
-import { tsr } from '@/lib/api';
-import { useReportDirty } from '@/lib/config-dirty';
+import { useConfigDraft } from '@/lib/config-draft';
 import { useBranchCheckout } from '@/lib/use-branch-checkout';
 import { useConfigModel } from '@/lib/use-config-model';
+import { useScrollIntoViewOnMount } from '@/lib/use-scroll-into-view';
 import { MAX_SLOT, useStackConfigForm, type Svc } from '@/lib/use-stack-config-form';
 
 const SECTIONS = AREA_SECTIONS.stack;
 const SVC_OF: Partial<Record<string, Svc>> = { HUB: 'hub', SPOKE: 'spoke' };
 
 export function ConfigStackPage() {
-  const form = useStackConfigForm();
   const model = useConfigModel();
+  const form = useStackConfigForm(model);
+  const draft = useConfigDraft();
   const branch = useBranchCheckout();
-  const put = tsr.putStackConfig.useMutation();
-  const [rejected, setRejected] = useState<RejectedEntry[]>([]);
   const [active, setActive] = useState<string>();
   const [changedOnly, setChangedOnly] = useState(false);
-  useReportDirty('stack', form.dirty);
 
   const catalog = form.catalog;
   const counts = changedBySection(model.entries, 'stack');
   // the pre-save cost, which the apply panel cannot answer: it reports what is already written.
-  const dirtyPaths = form.dirty ? Object.keys(form.saveBody().entries) : [];
+  const dirtyPaths = Object.keys(draft.draft);
+  const branchPending = branch.pending() !== undefined;
   const dirtyClasses = [...new Set(dirtyPaths.map(applyClassFor).filter((c): c is ApplyClass => c !== null))];
   const strongestDirty = strongestApplyClass(dirtyClasses);
   const needsRedeploy = strongestDirty !== null && APPLY_CLASS_RANK[strongestDirty] >= APPLY_CLASS_RANK.redeploy;
@@ -70,21 +70,10 @@ export function ConfigStackPage() {
       form.markSaveRefused();
       return;
     }
-    put.mutate(
-      { body: form.saveBody() },
-      {
-        onSuccess: (res) => {
-          form.markSaved();
-          setRejected(res.body.rejected);
-          void form.refetch();
-          after?.();
-        },
-        onError: (err) => {
-          form.markSaveFailed(err);
-          void form.refetch();
-        },
-      },
-    );
+    void draft.persist().then(() => {
+      form.markSaved();
+      after?.();
+    }, form.markSaveFailed);
   };
 
   const withBranch = (after?: () => void) => () => {
@@ -99,7 +88,7 @@ export function ConfigStackPage() {
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:h-full lg:grid-cols-[260px_1fr]">
-      <UnsavedNavGate dirty={form.dirty} what="stack config" />
+      <UnsavedNavGate dirty={form.dirty || branchPending} what="stack config" />
       <SectionRail
         items={rail}
         activeId={active}
@@ -133,7 +122,6 @@ export function ConfigStackPage() {
       <div className="flex min-h-0 flex-col gap-4 lg:overflow-auto">
         <ApplyBar
           model={{
-            seeded: form.seedFailed ? false : true,
             overridden: counts.reduce((n, c) => n + c.changed, 0),
             total: model.entries.length,
             unsaved: dirtyPaths.length,
@@ -142,11 +130,11 @@ export function ConfigStackPage() {
           actions={
             <button
               onClick={save}
-              disabled={!form.dirty || put.isPending}
+              disabled={!(form.dirty || branchPending) || draft.saving}
               title={needsRedeploy ? 'saving alone does not apply this — the panel above offers the run' : undefined}
               className="bg-accent/20 text-accent hover:bg-accent/30 rounded-md px-3 py-1 text-[11px] disabled:opacity-40"
             >
-              {put.isPending ? 'saving…' : form.dirty ? 'Save config' : 'Saved'}
+              {draft.saving ? 'saving…' : form.dirty || branchPending ? 'Save config' : 'Saved'}
             </button>
           }
         />
@@ -162,7 +150,7 @@ export function ConfigStackPage() {
           </div>
         )}
         <RejectedWrites
-          rejected={rejected}
+          rejected={draft.rejected}
           note="The rest of the overlay saved. A key an environment pin holds outranks the overlay, and a key the catalog does not declare has nowhere to go."
         />
         {!catalog && !form.error && <div className="text-text-dim text-xs">loading…</div>}
@@ -208,6 +196,7 @@ function Section({
   changedOnly: boolean;
 }) {
   const svc = SVC_OF[id];
+  useScrollIntoViewOnMount(id);
   return (
     <div id={id} className="scroll-mt-2 space-y-3">
       <SectionHeading>{id}</SectionHeading>
@@ -222,10 +211,10 @@ function Section({
             changedOnly={changedOnly}
           />
         )}
-        {id === 'IDENTITY' && <IdentityFields form={form} model={model} />}
-        {id === 'PORTS' && <PortFields form={form} model={model} catalog={catalog} />}
+        {id === 'IDENTITY' && <IdentityFields form={form} />}
+        {id === 'PORTS' && <PortFields form={form} catalog={catalog} />}
         {id === 'TOPOLOGY' && <TopologyFields form={form} model={model} catalog={catalog} />}
-        {id === 'STACK' && <StackFields form={form} model={model} />}
+        {id === 'STACK' && <StackFields form={form} />}
       </div>
     </div>
   );
@@ -246,8 +235,8 @@ function ServiceKnobs({
   branch?: Branch;
   changedOnly: boolean;
 }) {
-  const vals = form.valsOf(svc);
-  const shown = changedOnly ? knobs.filter((k) => model.provenanceOf(k.path)?.overridden === true) : knobs;
+  const { draft } = useConfigDraft();
+  const shown = changedOnly ? knobs.filter((k) => fieldState(k.path, draft, model.entry(k.path)).changed) : knobs;
   const groups = [...new Set(shown.map((k) => k.group))];
   if (shown.length === 0) {
     return <div className="text-text-dim text-[11px]">every {svc} knob is on the value Nix declares</div>;
@@ -264,23 +253,19 @@ function ServiceKnobs({
               return (
                 <ConfigField
                   key={knob.env}
-                  prov={model.provenanceOf(path)}
                   path={path}
                   label={knob.label}
                   tag={knob.env}
                   description={knob.info}
                   danger={knob.danger}
-                  anchor={knobAnchor(path)}
-                  dirty={vals[knob.env] != null && vals[knob.env] !== '' && vals[knob.env] !== knob.default}
-                  onRevert={() => form.setVal(svc, knob.env, null)}
                 >
                   {({ disabled, id }) => (
                     <KnobControl
                       knob={knob}
-                      value={vals[knob.env] ?? ''}
+                      value={form.text(path)}
                       disabled={disabled}
                       id={id}
-                      onSet={(v) => form.setVal(svc, knob.env, v)}
+                      onSet={(v) => form.set(path, v)}
                     />
                   )}
                 </ConfigField>
@@ -336,30 +321,25 @@ const LAN_MODE_HELP: Record<LanMode, string> = {
 function PlainField({
   path,
   label,
-  model,
-  value,
-  onSet,
+  form,
   secret,
   description,
 }: {
   path: string;
   label: string;
-  model: Model;
-  value: string;
-  onSet: (v: string) => void;
+  form: Form;
   secret?: boolean;
   description?: string;
 }) {
-  const prov = model.provenanceOf(path);
   return (
-    <ConfigField prov={prov} path={path} label={label} tag={path} description={description} anchor={knobAnchor(path)}>
+    <ConfigField path={path} label={label} tag={path} description={description}>
       {({ disabled, id }) => (
         <input
           id={id}
           type={secret ? 'password' : 'text'}
           disabled={disabled}
-          value={value}
-          onChange={(e) => onSet(e.target.value)}
+          value={form.text(path)}
+          onChange={(e) => form.set(path, e.target.value)}
           className={TEXT_INPUT}
         />
       )}
@@ -367,91 +347,71 @@ function PlainField({
   );
 }
 
-function IdentityFields({ form, model }: { form: Form; model: Model }) {
-  const { pg } = form.identity;
+function IdentityFields({ form }: { form: Form }) {
   return (
     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-      <PlainField
-        path="identity.pg.user"
-        label="Postgres user"
-        model={model}
-        value={pg.user}
-        onSet={(v) => form.updateIdentity((s) => ({ ...s, pg: { ...s.pg, user: v } }))}
-      />
-      <PlainField
-        path="identity.pg.db"
-        label="Postgres database"
-        model={model}
-        value={pg.db}
-        onSet={(v) => form.updateIdentity((s) => ({ ...s, pg: { ...s.pg, db: v } }))}
-      />
-      <PlainField
-        path="identity.pg.password"
-        label="Postgres password"
-        model={model}
-        secret
-        value={pg.password}
-        onSet={(v) => form.updateIdentity((s) => ({ ...s, pg: { ...s.pg, password: v } }))}
-      />
-      <PlainField
-        path="identity.orgId"
-        label="Org UUID"
-        model={model}
-        value={form.identity.orgId}
-        onSet={(v) => form.updateIdentity((s) => ({ ...s, orgId: v }))}
-      />
+      <PlainField path="identity.pg.user" label="Postgres user" form={form} />
+      <PlainField path="identity.pg.db" label="Postgres database" form={form} />
+      <PlainField path="identity.pg.password" label="Postgres password" form={form} secret />
+      <PlainField path="identity.orgId" label="Org UUID" form={form} />
       <PlainField
         path="identity.redis.password"
         label="Redis password"
-        model={model}
+        form={form}
         secret
         description="requirepass on the Redis default user, and the userinfo in every derived REDIS_URL. Keep it URL-safe. Only used under the direct mode with datastore credentials on."
-        value={form.identity.redis.password}
-        onSet={(v) => form.updateIdentity((s) => ({ ...s, redis: { password: v } }))}
       />
       <PlainField
         path="identity.mailpit.password"
         label="Mailpit UI password"
-        model={model}
+        form={form}
         secret
         description="HTTP basic auth for the Mailpit UI and API, user `brokkr`. The catcher holds real password-reset mail and its API returns message bodies. Only used under the direct mode with datastore credentials on."
-        value={form.identity.mailpit.password}
-        onSet={(v) => form.updateIdentity((s) => ({ ...s, mailpit: { password: v } }))}
       />
     </div>
   );
 }
 
-function PortFields({ form, model, catalog }: { form: Form; model: Model; catalog: Catalog }) {
+function PortFields({ form, catalog }: { form: Form; catalog: Catalog }) {
   const [showDerived, setShowDerived] = useState(false);
   const editable = catalog.servicePorts.filter((p) => !p.readOnly);
   const derived = catalog.servicePorts.filter((p) => p.readOnly);
+  // advisory only: the server refuses the save, and it also checks the bridge ports this page lacks
+  const clash = portCollisions(
+    editable
+      .map((p) => ({ key: p.key, label: p.label, port: Number(form.text(`ports.${p.key}`)) }))
+      // Number('') is 0, and a blank or zero port is the server's not-coercible refusal, not a clash
+      .filter((p) => Number.isInteger(p.port) && p.port > 0),
+    derived.map((p) => ({ key: p.key, label: p.label, port: p.value })),
+  );
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
         {editable.map((port) => {
           const path = `ports.${port.key}`;
+          const holder = clash[port.key];
           return (
-            <ConfigField
-              key={port.key}
-              prov={model.provenanceOf(path)}
-              path={path}
-              label={port.label}
-              tag={path}
-              description={port.info}
-              anchor={knobAnchor(path)}
-            >
+            <ConfigField key={port.key} path={path} label={port.label} tag={path} description={port.info}>
               {({ disabled, id }) => (
-                <input
-                  id={id}
-                  type="number"
-                  min={1}
-                  max={65535}
-                  disabled={disabled}
-                  value={form.portVals[port.key] ?? String(port.value)}
-                  onChange={(e) => form.setPort(port.key, e.target.value)}
-                  className={TEXT_INPUT}
-                />
+                <>
+                  <input
+                    id={id}
+                    type="number"
+                    min={1}
+                    max={65535}
+                    disabled={disabled}
+                    value={form.text(path)}
+                    onChange={(e) => form.set(path, e.target.value)}
+                    aria-invalid={holder ? true : undefined}
+                    aria-describedby={holder ? `${id}-collision` : undefined}
+                    className={TEXT_INPUT}
+                  />
+                  {holder && (
+                    <span id={`${id}-collision`} className="text-status-offline text-[10px]">
+                      also used by {holder.label}
+                    </span>
+                  )}
+                </>
               )}
             </ConfigField>
           );
@@ -461,12 +421,14 @@ function PortFields({ form, model, catalog }: { form: Form; model: Model; catalo
         <div className="space-y-2">
           <button
             onClick={() => setShowDerived((v) => !v)}
+            aria-expanded={showDerived}
+            aria-controls="derived-ports"
             className="text-text-dim hover:text-text-muted text-[10px] tracking-wide uppercase"
           >
             {showDerived ? '▾' : '▸'} derived ports ({derived.length})
           </button>
           {showDerived && (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            <div id="derived-ports" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
               {derived.map((port) => (
                 <div key={port.key} className="text-[11px]" title={port.info}>
                   <div className="text-text-dim truncate">{port.label}</div>
@@ -481,40 +443,27 @@ function PortFields({ form, model, catalog }: { form: Form; model: Model; catalo
   );
 }
 
-function StackFields({ form, model }: { form: Form; model: Model }) {
+function StackFields({ form }: { form: Form }) {
+  const mode = LanModeSchema.safeParse(form.text('lan.mode'));
   return (
     <div className="space-y-3">
-      <PlainField
-        path="osLayerCache.originHost"
-        label="OS-layer CDN origin"
-        model={model}
-        value={form.osLayer.originHost}
-        onSet={(v) => form.updateOsLayer((s) => ({ ...s, originHost: v }))}
-      />
-      <PlainField
-        path="osLayerCache.resolvers"
-        label="OS-layer DNS resolvers"
-        model={model}
-        value={form.osLayer.resolvers}
-        onSet={(v) => form.updateOsLayer((s) => ({ ...s, resolvers: v }))}
-      />
+      <PlainField path="osLayerCache.originHost" label="OS-layer CDN origin" form={form} />
+      <PlainField path="osLayerCache.resolvers" label="OS-layer DNS resolvers" form={form} />
       <ConfigField
-        prov={model.provenanceOf('lan.mode')}
         path="lan.mode"
         label="Network mode"
         tag="lan.mode"
-        description={LAN_MODE_HELP[form.lan.mode]}
+        description={mode.success ? LAN_MODE_HELP[mode.data] : undefined}
         danger
-        anchor={knobAnchor('lan.mode')}
       >
         {({ disabled, id }) => (
           <select
             id={id}
             disabled={disabled}
-            value={form.lan.mode}
+            value={form.text('lan.mode')}
             onChange={(e) => {
               const parsed = LanModeSchema.safeParse(e.target.value);
-              if (parsed.success) form.updateLan((s) => ({ ...s, mode: parsed.data }));
+              if (parsed.success) form.set('lan.mode', parsed.data);
             }}
             className={`${TEXT_INPUT} w-40`}
           >
@@ -529,86 +478,74 @@ function StackFields({ form, model }: { form: Form; model: Model }) {
       <PlainField
         path="lan.bindAddress"
         label="Bind address"
-        model={model}
+        form={form}
         description="direct: the single address the listeners bind instead of every interface; empty means 0.0.0.0. An IP literal only, because it reaches a socket — put a name in Public host. Nothing binds outward under fronted or loopback."
-        value={form.lan.bindAddress}
-        onSet={(v) => form.updateLan((s) => ({ ...s, bindAddress: v }))}
       />
       <PlainField
         path="lan.publicHost"
         label="Public host"
-        model={model}
+        form={form}
         description="The host a browser reaches this stack at under direct or fronted. It never reaches a socket, so unlike the bind address it takes a name: the one your front door serves, or the one a LAN client types. Empty falls back to the bind address, then to localhost."
-        value={form.lan.publicHost}
-        onSet={(v) => form.updateLan((s) => ({ ...s, publicHost: v }))}
       />
       <ConfigField
-        prov={model.provenanceOf('lan.datastoreAuth')}
         path="lan.datastoreAuth"
         label="Datastore credentials"
         tag="lan.datastoreAuth"
         description="Under direct, make off-loopback datastore clients present one: Postgres scram-sha-256, a Redis requirepass, Mailpit basic auth, and Thanos receive pinned back to loopback. Only Postgres keeps loopback trust, because pg_hba is per-source; a Redis requirepass is connection-global, so loopback tooling must present the password too."
-        anchor={knobAnchor('lan.datastoreAuth')}
       >
         {({ disabled, id }) => (
           <button
             id={id}
             type="button"
             disabled={disabled}
-            onClick={() => form.updateLan((s) => ({ ...s, datastoreAuth: !s.datastoreAuth }))}
+            onClick={() => form.set('lan.datastoreAuth', String(!form.flag('lan.datastoreAuth')))}
             className={`w-fit rounded border px-2 py-1 font-mono text-xs disabled:opacity-50 ${
-              form.lan.datastoreAuth
+              form.flag('lan.datastoreAuth')
                 ? 'border-accent/60 text-accent bg-accent/10'
                 : 'border-status-warning/60 text-status-warning/90 bg-status-warning/10'
             }`}
           >
-            {form.lan.datastoreAuth ? 'required off loopback' : 'no credential'}
+            {form.flag('lan.datastoreAuth') ? 'required off loopback' : 'no credential'}
           </button>
         )}
       </ConfigField>
       <ConfigField
-        prov={model.provenanceOf('lan.expose')}
         path="lan.expose"
         label="LAN access (deprecated)"
         tag="lan.expose"
         description="Kept so an overlay written before the mode existed still evaluates: true implies the direct mode. Set the mode instead — it also reaches fronted, which this boolean cannot express."
         danger
-        anchor={knobAnchor('lan.expose')}
       >
         {({ disabled, id }) => (
           <button
             id={id}
             type="button"
             disabled={disabled}
-            onClick={() => form.updateLan((s) => ({ ...s, expose: !s.expose }))}
+            onClick={() => form.set('lan.expose', String(!form.flag('lan.expose')))}
             className={`w-fit rounded border px-2 py-1 font-mono text-xs disabled:opacity-50 ${
-              form.lan.expose
+              form.flag('lan.expose')
                 ? 'border-status-warning/60 text-status-warning/90 bg-status-warning/10'
                 : 'border-border-dim text-text-dim'
             }`}
           >
-            {form.lan.expose ? 'implies direct' : 'off'}
+            {form.flag('lan.expose') ? 'implies direct' : 'off'}
           </button>
         )}
       </ConfigField>
-      <ConfigField
-        prov={model.provenanceOf('telemetry.enable')}
-        path="telemetry.enable"
-        label="Observability sink"
-        tag="telemetry.enable"
-        anchor={knobAnchor('telemetry.enable')}
-      >
+      <ConfigField path="telemetry.enable" label="Observability sink" tag="telemetry.enable">
         {({ disabled, id }) => (
           <button
             id={id}
             type="button"
             disabled={disabled}
-            onClick={() => form.updateTelemetry((s) => ({ enable: !s.enable }))}
+            onClick={() => form.set('telemetry.enable', String(!form.flag('telemetry.enable')))}
             className={`w-fit rounded border px-2 py-1 font-mono text-xs disabled:opacity-50 ${
-              form.telemetry.enable ? 'border-accent/60 text-accent bg-accent/10' : 'border-border-dim text-text-dim'
+              form.flag('telemetry.enable')
+                ? 'border-accent/60 text-accent bg-accent/10'
+                : 'border-border-dim text-text-dim'
             }`}
           >
-            {form.telemetry.enable ? 'sink enabled' : 'disabled'}
+            {form.flag('telemetry.enable') ? 'sink enabled' : 'disabled'}
           </button>
         )}
       </ConfigField>
@@ -632,10 +569,13 @@ function Measured({ label, tag, value }: { label: string; tag: string; value: nu
 
 function TopologyFields({ form, model, catalog }: { form: Form; model: Model; catalog: StackConfig }) {
   const slotProv = model.provenanceOf('stack.slot');
+  const slotAnchor = knobAnchor('stack.slot');
+  useScrollIntoViewOnMount(slotAnchor);
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start gap-4">
         <Stepper
+          id={slotAnchor}
           label="Stack slot"
           tag="stack.slot"
           value={form.slot}

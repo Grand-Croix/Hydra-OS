@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { z } from 'zod';
 import {
   COMMAND_END,
   COMMAND_START,
+  type CommandPayload,
+  CommandPayloadSchema,
   formatApiOutput,
   makeApiRequest,
   REQUEST_END,
   REQUEST_START,
   RESPONSE_END,
   RESPONSE_START,
+  writeCommandResult,
 } from './linux-api-bridge';
 import {
   BROKKR_BASHRC,
@@ -31,10 +33,6 @@ const CHEERPX_SCRIPT_URL = 'https://cxrtnc.leaningtech.com/1.2.6/cx.js';
 // the session. Recompute on upgrade: curl -s <url> | openssl dgst -sha384 -binary | openssl base64 -A
 const CHEERPX_SCRIPT_INTEGRITY = 'sha384-XrX8yxwHGOTrWBFQ2Trx3RhzbQtVAeVC2jOlRTM+dHaE4eg8lZUMGB8dlk76V0oF';
 const DEBIAN_IMAGE_URL = 'wss://disks.webvm.io/debian_large_20230522_5044875331_2.ext2';
-
-/** BROKKR_CMD marker payload from the guest shell wrapper; args are base64 per
- * element — bash can't JSON-escape arbitrary control characters portably. */
-const CommandPayloadSchema = z.object({ args64: z.array(z.string()) });
 
 function decodeBase64Utf8(value: string): string {
   return new TextDecoder().decode(Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
@@ -59,15 +57,21 @@ function loadCheerpXScript(): Promise<void> {
 }
 
 export interface BrokkrCommandHandle {
-  done: Promise<void>;
+  /** Resolves with the command's exit status. */
+  done: Promise<number>;
   sendInput: (data: string) => void;
   kill: () => void;
 }
 
+export interface BrokkrCommandIO {
+  stdout: (s: string) => void;
+  stderr: (s: string) => void;
+}
+
 export type BrokkrCommandHandler = (
   args: string[],
-  write: (s: string) => void,
-  options: { cols: number; rows: number },
+  io: BrokkrCommandIO,
+  options: { cols: number; rows: number; stdoutIsTTY: boolean; stderrIsTTY: boolean },
 ) => BrokkrCommandHandle;
 
 export interface UseLinuxVMOptions {
@@ -312,67 +316,109 @@ export function useLinuxVM(options?: UseLinuxVMOptions) {
       function processOutput(): void {
         if (
           tryHandleMarker(COMMAND_START, COMMAND_END, (json) => {
+            let id: string;
+            let args: string[];
+            let tty: CommandPayload['tty'];
             try {
               // Guest-VM payload — a trust boundary, so validate; atob throws on
               // malformed base64, landing in the catch below like bad JSON.
-              const args = CommandPayloadSchema.parse(JSON.parse(json)).args64.map(decodeBase64Utf8);
-              const handler = onCommandRef.current;
-              if (!handler) {
-                terminal.write('\x1b[31mError: CLI handler not available\x1b[0m\n');
-                stopSpinner();
-                return;
-              }
-
-              if (spinnerIntervalRef.current) {
-                clearInterval(spinnerIntervalRef.current);
-                spinnerIntervalRef.current = null;
-              }
-              terminal.write('\r\x1b[2K');
-              const isTui = args.length === 0 || (args.length === 1 && args[0] === 'tui');
-              const handle = handler(args, (s) => terminal.write(s), {
-                cols: terminal.cols,
-                rows: terminal.rows,
-              });
-              // Deferral makes dispatch-while-active unreachable, but an earlier handle
-              // must never keep running headless if that regresses: last one wins.
-              activeCommandRef.current?.kill();
-              activeCommandRef.current = handle;
-              activeCommandIsTuiRef.current = isTui;
-              // A stale settle (another command took over mid-kill) must touch nothing; a null
-              // ref (Ctrl+C, no successor) still needs the cleanup or output stays suppressed forever.
-              const settle = (onOwned: () => void) => {
-                if (activeCommandRef.current !== null && activeCommandRef.current !== handle) return;
-                activeCommandRef.current = null;
-                activeCommandIsTuiRef.current = false;
-                // Discard bash's buffered intermediate PS1
-                suppressedBuffer = '';
-                suppressOutput = false;
-                try {
-                  onOwned();
-                } finally {
-                  // Replay markers that arrived mid-command even if onOwned threw,
-                  // or the queued command would vanish.
-                  replayDeferred();
-                }
-              };
-              handle.done.then(
-                () =>
-                  settle(() => {
-                    if (isTui) {
-                      terminal.write('\x1b[2J\x1b[H');
-                    }
-                    // Nudge bash for a fresh prompt
-                    sendInput(10);
-                  }),
-                (err) =>
-                  settle(() => {
-                    terminal.write(`\x1b[31mError: ${err instanceof Error ? err.message : String(err)}\x1b[0m\n`);
-                  }),
-              );
+              const payload = CommandPayloadSchema.parse(JSON.parse(json));
+              ({ id, tty } = payload);
+              args = payload.args64.map(decodeBase64Utf8);
             } catch {
               terminal.write('\x1b[31mError: Invalid command payload\x1b[0m\n');
               stopSpinner();
+              return;
             }
+            // The guest wrapper blocks until its result files exist, so every path
+            // below must end in deliver() or the shell hangs.
+            const captured = { stdout: '', stderr: '' };
+            const deliver = (exitCode: number) => {
+              writeCommandResult(dataDevice, id, { ...captured, exitCode }).catch((err: unknown) => {
+                terminal.write(
+                  `\x1b[31mError: could not return the command result (${err instanceof Error ? err.message : String(err)}); press Ctrl+C\x1b[0m\n`,
+                );
+              });
+            };
+
+            const handler = onCommandRef.current;
+            if (!handler) {
+              captured.stderr = 'Error: CLI handler not available\n';
+              stopSpinner();
+              deliver(1);
+              return;
+            }
+
+            if (spinnerIntervalRef.current) {
+              clearInterval(spinnerIntervalRef.current);
+              spinnerIntervalRef.current = null;
+            }
+            terminal.write('\r\x1b[2K');
+            const isTui = args.length === 0 || (args.length === 1 && args[0] === 'tui');
+            // A redirected stream is captured and handed to the wrapper, which writes it
+            // to its own stdout/stderr; a terminal stream streams straight to the display.
+            const sink = (stream: 'stdout' | 'stderr') =>
+              tty[stream]
+                ? (s: string) => terminal.write(s)
+                : (s: string) => {
+                    captured[stream] += s;
+                  };
+            let handle: BrokkrCommandHandle;
+            try {
+              handle = handler(
+                args,
+                { stdout: sink('stdout'), stderr: sink('stderr') },
+                { cols: terminal.cols, rows: terminal.rows, stdoutIsTTY: tty.stdout, stderrIsTTY: tty.stderr },
+              );
+            } catch (err) {
+              captured.stderr += `Error: ${err instanceof Error ? err.message : String(err)}\n`;
+              stopSpinner();
+              deliver(1);
+              return;
+            }
+            // Deferral makes dispatch-while-active unreachable, but an earlier handle
+            // must never keep running headless if that regresses: last one wins.
+            activeCommandRef.current?.kill();
+            activeCommandRef.current = handle;
+            activeCommandIsTuiRef.current = isTui;
+            // A stale settle (another command took over mid-kill) must touch nothing; a null
+            // ref (Ctrl+C, no successor) still needs the cleanup or output stays suppressed forever.
+            const settle = (onOwned: () => void) => {
+              if (activeCommandRef.current !== null && activeCommandRef.current !== handle) return;
+              activeCommandRef.current = null;
+              activeCommandIsTuiRef.current = false;
+              suppressOutput = false;
+              if (suppressedBuffer) {
+                terminal.write(suppressedBuffer);
+                suppressedBuffer = '';
+              }
+              try {
+                onOwned();
+              } finally {
+                // Replay markers that arrived mid-command even if onOwned threw,
+                // or the queued command would vanish.
+                replayDeferred();
+              }
+            };
+            handle.done.then(
+              (exitCode) => {
+                settle(() => {
+                  if (isTui) {
+                    terminal.write('\x1b[2J\x1b[H');
+                  }
+                });
+                // Delivered even on a stale settle: that command's wrapper is still waiting.
+                deliver(exitCode);
+              },
+              (err) => {
+                const message = `Error: ${err instanceof Error ? err.message : String(err)}\n`;
+                settle(() => {
+                  if (tty.stderr) terminal.write(`\x1b[31m${message}\x1b[0m`);
+                });
+                if (!tty.stderr) captured.stderr += message;
+                deliver(1);
+              },
+            );
           })
         ) {
           return;

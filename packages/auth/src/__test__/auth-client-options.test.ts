@@ -1,5 +1,5 @@
-import type { PrismaClient } from '@repo/database';
-import { describe, expect, it } from 'vitest';
+import { createPrismaClient, type PrismaClient } from '@repo/database';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createAuthClient } from '../index';
@@ -61,7 +61,9 @@ describe('OAuth token encryption', () => {
   });
 
   it('drops idToken on account create and update, which encryptOAuthTokens never covers', async () => {
-    const hooks = createAuthClient({ prismaClient: {} as PrismaClient }).options.databaseHooks?.account;
+    const prismaClient = createPrismaClient({ connectionString: 'postgresql://test:test@127.0.0.1:5432/test' });
+    Object.defineProperty(prismaClient, 'ssoProvider', { value: { findUnique: vi.fn().mockResolvedValue(null) } });
+    const hooks = createAuthClient({ prismaClient }).options.databaseHooks?.account;
     const tokens = { accessToken: 'enc-access', refreshToken: 'enc-refresh', idToken: 'id.jwt.value' };
     const kept = { data: { accessToken: 'enc-access', refreshToken: 'enc-refresh', idToken: null } };
 
@@ -100,5 +102,36 @@ describe('email OTP hardening', () => {
   it('rate-limits the OTP endpoints', () => {
     const auth = createAuthClient({ prismaClient: {} as PrismaClient });
     expect(emailOtpOptions(auth).rateLimit).toEqual({ window: 60, max: 3 });
+  });
+});
+
+describe('verify-first sign-up wiring', () => {
+  const emailProbe = { isEmailDeliveryAvailable: () => true, sendSignUpCode: vi.fn(async () => {}) };
+
+  it.each([
+    { options: {}, required: true },
+    { options: { relaxEmailVerification: true }, required: false },
+    { options: { allowUnverifiedSignUp: true }, required: false },
+    { options: { allowUnverifiedSignUp: false, relaxEmailVerification: false }, required: true },
+  ])('requires verification is $required for $options', ({ options, required }) => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient, ...options });
+    expect(auth.options.emailAndPassword?.requireEmailVerification).toBe(required);
+    expect(emailOtpOptions(auth).sendVerificationOnSignUp).toBe(required);
+  });
+
+  it('mounts the sign-up endpoints only when the host supplies an email delivery probe', () => {
+    expect(hasPlugin(createAuthClient({ prismaClient: {} as PrismaClient }), 'sign-up-verification')).toBe(false);
+    expect(
+      hasPlugin(createAuthClient({ prismaClient: {} as PrismaClient, ...emailProbe }), 'sign-up-verification'),
+    ).toBe(true);
+  });
+
+  it('rate-limits the sign-up endpoints', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient, ...emailProbe });
+    expect(auth.options.rateLimit?.customRules).toMatchObject({
+      '/sign-up/request-code': { window: 60, max: 3 },
+      '/sign-up/complete': { window: 60, max: 5 },
+      '/sign-up/mode': { window: 60, max: 30 },
+    });
   });
 });

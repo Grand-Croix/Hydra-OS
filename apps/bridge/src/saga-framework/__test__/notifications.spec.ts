@@ -213,6 +213,47 @@ describe('NotificationsService', () => {
     });
   });
 
+  it('names the lock holder saga on a job_blocked payload', async () => {
+    const { producer, enqueueResult } = makeProducer();
+    const svc = new NotificationsService(producer);
+    const lockWait = {
+      lock_key: 'device:42',
+      first_blocked_at: 100,
+      attempts: 3,
+      holder_plan_id: 'plan-holder',
+      holder_saga_name: 'commission',
+    };
+
+    await svc.notifyStepTransition({
+      planId: 'plan-blocked',
+      stepName: LOCK_WAIT_STEP_NAME,
+      status: JobStatus.BLOCKED,
+      deviceId: 42,
+      result: { lock_wait: lockWait },
+      metadata: { saga_name: 'inventory_collection' },
+    });
+
+    const call = enqueueResult.mock.calls[0][0] as EnqueueResultCall;
+    expect(call.result).toEqual({ lock_wait: lockWait, holder_saga_name: 'commission' });
+  });
+
+  it('sends a null holder saga on a job_blocked payload whose lock wait names none', async () => {
+    const { producer, enqueueResult } = makeProducer();
+    const svc = new NotificationsService(producer);
+
+    await svc.notifyStepTransition({
+      planId: 'plan-blocked',
+      stepName: LOCK_WAIT_STEP_NAME,
+      status: JobStatus.BLOCKED,
+      deviceId: 42,
+      result: { lock_wait: { lock_key: 'device:42', attempts: 1 } },
+      metadata: { saga_name: 'inventory_collection' },
+    });
+
+    const call = enqueueResult.mock.calls[0][0] as EnqueueResultCall;
+    expect(call.result).toEqual({ lock_wait: { lock_key: 'device:42', attempts: 1 }, holder_saga_name: null });
+  });
+
   it('surfaces producer throws as NotificationDeliveryError instead of swallowing them', async () => {
     const enqueueResult = vi.fn(async () => {
       throw new Error('Redis down');

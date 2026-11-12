@@ -32,7 +32,7 @@ Examples:
   brokkr org update-member-role <id> --role Admin --json`,
     )
     .action(async (idArg: string | undefined, flags: { role?: string; json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('member:change-role');
       const client = getAuthenticatedClient();
       let memberId = idArg;
       let role = flags.role;

@@ -1,5 +1,6 @@
 import type { Device, Interface } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
+import { INTERFACE_PILL_FIELDS } from '@repo/device-domain';
 
 type InterfaceField = ModelFieldPaths<Interface, { device: Device }>;
 
@@ -34,4 +35,5 @@ export const interfacePaginationConfig = createPaginationConfig<InterfaceField>(
   },
   defaultSort: [{ field: 'name', direction: 'asc' }],
   defaultPageSize: 50,
+  advancedFilterFields: INTERFACE_PILL_FIELDS,
 });

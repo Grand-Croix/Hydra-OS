@@ -12,6 +12,7 @@ import type {
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { releasePrimaryIpSlots } from '@repo/device-domain';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { ContextService } from 'src/common/context/context.service';
 import { EventLogService } from 'src/event-log/event-log.service';
 import { IpAddressService } from './ip-address/ip-address.service';
@@ -29,6 +30,7 @@ export class HostPluginIpamProvisioning implements PluginIpamProvisioning {
     private readonly ipRangeService: IpRangeService,
     private readonly ipamRoleRepository: IpamRoleRepository,
     private readonly eventLog: EventLogService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
   async createPrefix(input: PluginCreatePrefixInput): Promise<PluginCreatedPrefix> {
@@ -79,7 +81,7 @@ export class HostPluginIpamProvisioning implements PluginIpamProvisioning {
       const now = new Date();
       // One transaction across three models plus the event row: a rollback that removed records but
       // left no trace is the case an auditor cannot recover from, so the row shares their fate.
-      await ActiveRecordRegistry.transaction(async (tx) => {
+      const releasedDeviceIds = await ActiveRecordRegistry.transaction(async (tx) => {
         const ipRanges =
           input.ipRangeIds.length > 0
             ? await tx.ipRange.updateMany({
@@ -102,7 +104,7 @@ export class HostPluginIpamProvisioning implements PluginIpamProvisioning {
                 data: { gatewayIpId: null, deletedAt: now },
               })
             : { count: 0 };
-        await releasePrimaryIpSlots(tx, input.ipAddressIds);
+        const released = await releasePrimaryIpSlots(tx, input.ipAddressIds);
         const ipAddresses =
           input.ipAddressIds.length > 0
             ? await tx.ipAddress.updateMany({
@@ -137,7 +139,10 @@ export class HostPluginIpamProvisioning implements PluginIpamProvisioning {
             ipRanges: ipRanges.count,
           },
         });
+        return released;
       });
+      await this.deviceTelemetrySync.markIpAddressesDirty(input.ipAddressIds);
+      this.deviceTelemetrySync.markDirty(releasedDeviceIds);
     });
   }
 

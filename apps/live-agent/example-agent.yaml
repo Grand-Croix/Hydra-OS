@@ -34,8 +34,12 @@ tls:
 # AgentTokenService and rendered into this file by the bootstrap or
 # initrd-build path. Local-dev fallback: mint one with
 # `task agent:mint-token DEVICE_ID=dev-device-001`.
+# Alternative: set `bootstrap_token_file` instead of `token` (exactly one is allowed);
+# the agent exchanges it once and keeps the result in `credential_path`.
 auth:
   token: 'REPLACE_WITH_DEVICE_TOKEN'
+  # bootstrap_token_file: /run/brokkr/bootstrap-token
+  # credential_path: /run/brokkr/agent-credential
 
 agent:
   heartbeat_interval_ms: 30000
@@ -50,6 +54,12 @@ agent:
   # TTL is 90d; renewing every hour gives 24x safety margin against
   # transient bridge/network blips.
   token_renew_interval_ms: 3600000
+  # HTTP/2 keepalive + per-RPC deadline: a link that black-holes (bad network apply) is
+  # noticed in ~20 s and result RPCs fail fast into the on-disk outbox instead of hanging.
+  keepalive_interval_ms: 15000
+  keepalive_timeout_ms: 5000
+  keepalive_without_calls: true
+  rpc_deadline_ms: 10000
   log_level: debug
 
 # Phone-home creds baked in by the bridge at agent.yaml render time.

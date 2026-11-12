@@ -4,18 +4,23 @@ import { BgpSessionStatus } from '@repo/database';
 import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
 import { countDistinctAcrossPairs } from '@repo/utils';
+import { conflictOnUniqueViolation } from 'src/common/errors/unique-violation';
 import {
   AsnSummaryRowSchema,
+  CircuitSummaryRowSchema,
   DeviceRoleSummaryRowSchema,
   IpAddressSummaryRowSchema,
   NameSummaryRowSchema,
   asnSummarySelect,
+  circuitSummarySelect,
   deviceRoleSummarySelect,
   ipAddressSummarySelect,
   nameSummarySelect,
 } from 'src/common/summary-select';
 import { z } from 'zod';
 import { bgpSessionPaginationConfig } from './bgp-session.pagination';
+
+const NAME_TAKEN = 'BGP session name must be unique per organization';
 
 export const bgpSessionInclude = {
   device: { select: deviceRoleSummarySelect },
@@ -26,6 +31,7 @@ export const bgpSessionInclude = {
   peerGroup: { select: nameSummarySelect },
   prefixListIn: { select: nameSummarySelect },
   prefixListOut: { select: nameSummarySelect },
+  circuit: { select: circuitSummarySelect },
   organization: { select: nameSummarySelect },
 };
 
@@ -42,6 +48,7 @@ export const BgpSessionPersistenceSchema = z.object({
   peerGroupId: z.string().nullable(),
   prefixListInId: z.string().nullable(),
   prefixListOutId: z.string().nullable(),
+  circuitId: z.string().nullable(),
   organizationId: z.string().nullable(),
   device: DeviceRoleSummaryRowSchema.nullable(),
   localAsn: AsnSummaryRowSchema.nullable(),
@@ -51,6 +58,7 @@ export const BgpSessionPersistenceSchema = z.object({
   peerGroup: NameSummaryRowSchema.nullable(),
   prefixListIn: NameSummaryRowSchema.nullable(),
   prefixListOut: NameSummaryRowSchema.nullable(),
+  circuit: CircuitSummaryRowSchema.nullable(),
   organization: NameSummaryRowSchema.nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -68,6 +76,7 @@ export interface CreateBgpSessionInput {
   peerGroupId?: string | null;
   prefixListInId?: string | null;
   prefixListOutId?: string | null;
+  circuitId?: string | null;
 }
 
 export interface UpdateBgpSessionInput {
@@ -82,6 +91,7 @@ export interface UpdateBgpSessionInput {
   peerGroupId?: string | null;
   prefixListInId?: string | null;
   prefixListOutId?: string | null;
+  circuitId?: string | null;
 }
 
 export class BgpSessionRecord extends createActiveRecord(BgpSessionPersistenceSchema, 'bgpSession', {
@@ -147,10 +157,14 @@ export class BgpSessionRecord extends createActiveRecord(BgpSessionPersistenceSc
     await assertSessionFkRefsAreReachable(input, ctx.organizationId);
 
     const delegate = this._unscopedDelegate();
-    const created = await delegate.create({
-      data: { ...buildBgpSessionCreateData(input), organizationId: ctx.organizationId },
-      include: bgpSessionInclude,
-    });
+    const created = await conflictOnUniqueViolation(
+      () =>
+        delegate.create({
+          data: { ...buildBgpSessionCreateData(input), organizationId: ctx.organizationId },
+          include: bgpSessionInclude,
+        }),
+      NAME_TAKEN,
+    );
     return new this(created, 'persisted');
   }
 
@@ -168,11 +182,15 @@ export class BgpSessionRecord extends createActiveRecord(BgpSessionPersistenceSc
     };
 
     const delegate = this._unscopedDelegate();
-    const updated = await delegate.update({
-      where: { id, organizationId: existing.data.organizationId },
-      data: { ...safeUpdates },
-      include: bgpSessionInclude,
-    });
+    const updated = await conflictOnUniqueViolation(
+      () =>
+        delegate.update({
+          where: { id, organizationId: existing.data.organizationId },
+          data: { ...safeUpdates },
+          include: bgpSessionInclude,
+        }),
+      NAME_TAKEN,
+    );
     return new this(updated, 'persisted');
   }
 
@@ -247,6 +265,13 @@ async function assertSessionFkRefsAreReachable(
     });
     if (!ok) throw new NotFoundException('IP address not found');
   }
+  if (input.circuitId !== undefined && input.circuitId !== null) {
+    const ok = await client.circuit.findUnique({
+      where: { id: input.circuitId, ...sameOrg },
+      select: { id: true },
+    });
+    if (!ok) throw new NotFoundException('Circuit not found');
+  }
 }
 
 export function buildBgpSessionCreateData(input: CreateBgpSessionInput) {
@@ -262,5 +287,6 @@ export function buildBgpSessionCreateData(input: CreateBgpSessionInput) {
     peerGroupId: input.peerGroupId ?? undefined,
     prefixListInId: input.prefixListInId ?? undefined,
     prefixListOutId: input.prefixListOutId ?? undefined,
+    circuitId: input.circuitId ?? undefined,
   };
 }

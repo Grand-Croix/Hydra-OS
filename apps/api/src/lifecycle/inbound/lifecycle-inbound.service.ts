@@ -9,7 +9,9 @@ import {
   ServerLifecycleStatus,
   ServerPowerStatus,
 } from '@repo/database';
+import type { JobResultEnvelope } from '@repo/hub-bridge-protocol';
 import {
+  DeviceTelemetrySync,
   LIFECYCLE_WATCHDOG_QUEUE,
   LifecycleJobRecord,
   PHONE_HOME_EVENT_TYPE,
@@ -25,8 +27,9 @@ import {
   type ScheduledJobData,
 } from '@repo/lifecycle';
 import { getTelemetryMeter } from '@repo/telemetry';
+import { SAGA_PLAN_STEP_NAME } from '@repo/utils';
 import { Queue } from 'bullmq';
-import { bridgeTimestampToDate, type JobCompletedData, type JobResultData } from 'src/brokkr-bridge/types/queue.types';
+import { bridgeTimestampToDate, jobBlockedDetail, type JobCompletedData } from 'src/brokkr-bridge/types/queue.types';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
@@ -79,6 +82,7 @@ export class LifecycleInboundService {
     private readonly deviceTokensService: DeviceTokensService,
     private readonly redisPubSub: RedisPubSubService,
     @Logger(LifecycleInboundService.name) private readonly logger: LoggerService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {
     // Pre-register at zero: increase()/rate() can't see a series' birth, so the first
     // engine-written FAILED transition post-restart would never fire the saga-failures alert.
@@ -100,9 +104,7 @@ export class LifecycleInboundService {
     return at;
   }
 
-  async applyStepResult(data: JobResultData): Promise<boolean> {
-    if (data.event_type === 'job_blocked') return false;
-
+  async applyStepResult(data: JobResultEnvelope): Promise<boolean> {
     const job = await this.loadJob(data.plan_id);
     if (!job) return false;
 
@@ -110,18 +112,20 @@ export class LifecycleInboundService {
       jobId: job.data.id,
       sagaName: data.action_type,
       stepName: data.step_name,
-      operation: data.operation ?? null,
+      // the lock wait step carries no bridge label, so its row names what the job waits on
+      operation: data.event_type === 'job_blocked' ? jobBlockedDetail(data.result) : (data.operation ?? null),
       eventType: data.event_type,
       status: data.status,
       result: this.toJson(data.result),
       error: data.error?.message ?? null,
       attempt: data.attempt,
       deadlineAt: data.deadline_at_ms != null ? new Date(data.deadline_at_ms) : null,
-      warning: data.warning ?? null,
+      // this app compiles the protocol schema without strictNullChecks, so it types code and message as optional
+      warning: data.warning ? { code: data.warning.code, message: data.warning.message } : null,
       occurredAt: this.bridgeStamp(data.timestamp, data.plan_id),
     });
 
-    const next = nextPhaseForBridge(job.data.jobType, job.data.phase, data.event_type, data.status);
+    const next = nextPhaseForBridge(job.data.jobType, job.data.phase, data.event_type, data.status, data.step_name);
     await this.transition(job, next, data.error?.message);
     await this.publishJobEvent(
       job.data.id,
@@ -147,7 +151,13 @@ export class LifecycleInboundService {
       occurredAt: this.bridgeStamp(data.timestamp, data.plan_id),
     });
 
-    const next = nextPhaseForBridge(job.data.jobType, job.data.phase, 'job_completed', data.status);
+    const next = nextPhaseForBridge(
+      job.data.jobType,
+      job.data.phase,
+      'job_completed',
+      data.status,
+      SAGA_PLAN_STEP_NAME,
+    );
     const applied = await this.transition(job, next, data.error?.message);
     if (
       !applied &&
@@ -658,6 +668,7 @@ export class LifecycleInboundService {
         data: { lastJobId: jobId, server: { upsert: { create: write, update: write } } },
       });
     });
+    if (write.powerStatus !== undefined) this.deviceTelemetrySync.markDirty([deviceId]);
   }
 
   private async chainLinkedJob(job: LifecycleJobRecord, phase: LifecycleJobPhase): Promise<void> {

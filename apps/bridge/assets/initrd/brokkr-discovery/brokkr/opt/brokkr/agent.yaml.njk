@@ -29,12 +29,18 @@ bridges:
 {%- endfor %}
 
 auth:
+{%- if agent_bootstrap_token_file %}
+  # Single-use bootstrap token the bridge appends to each download; the agent
+  # exchanges it via RenewToken for its working credential, then deletes it.
+  bootstrap_token_file: "{{ agent_bootstrap_token_file }}"
+{%- else %}
   # Per-device bearer token the agent attaches to every gRPC call as
   # ``authorization: Bearer <token>``.  For real device_ids this is a
   # long-lived device-scoped token; for the nil-UUID device (discovery
   # phase) it is a per-MAC 24h-TTL discovery token, minted until the device
   # is commissioned and its per-device initrd rebuilds.
   token: "{{ agent_token }}"
+{%- endif %}
 
 tls:
   # Point at the system CA bundle. The brokkr-live ISO bakes the

@@ -18,6 +18,7 @@ describe('CircuitTerminationRecord', () => {
   const mockZoneDelegate = { findUnique: vi.fn() };
   const mockProviderNetworkDelegate = { findUnique: vi.fn() };
   const mockTransaction = vi.fn();
+  const mockQueryRaw = vi.fn();
 
   const orgId = 'org-1';
 
@@ -56,7 +57,7 @@ describe('CircuitTerminationRecord', () => {
       }),
     );
     mockTransaction.mockImplementation((fn: (tx: unknown) => Promise<unknown>) =>
-      fn({ circuitTermination: mockDelegate }),
+      fn({ circuitTermination: mockDelegate, $queryRaw: mockQueryRaw }),
     );
   });
 
@@ -207,6 +208,17 @@ describe('CircuitTerminationRecord', () => {
       expect(mockDelegate.update.mock.calls[0][0].data).toMatchObject({ zoneId: 'zone-1', providerNetworkId: null });
     });
 
+    it('refuses to move a cabled side onto a provider network', async () => {
+      mockDelegate.findFirst.mockResolvedValue({ ...termination, zoneId: 'zone-1' });
+      mockProviderNetworkDelegate.findUnique.mockResolvedValue({ id: 'pn-1' });
+      mockCableTerminationDelegate.findFirst.mockResolvedValue({ id: 'end-1' });
+
+      await expect(
+        CircuitTerminationRecord.updateInCircuit('circuit-1', 'ct-1', { zoneId: null, providerNetworkId: 'pn-1' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockDelegate.update).not.toHaveBeenCalled();
+    });
+
     it('throws NotFoundException when the termination belongs to another circuit', async () => {
       mockDelegate.findFirst.mockResolvedValue(null);
       await expect(CircuitTerminationRecord.updateInCircuit('circuit-2', 'ct-1', { portSpeed: 1 })).rejects.toThrow(
@@ -232,7 +244,7 @@ describe('CircuitTerminationRecord', () => {
 
       await expect(CircuitTerminationRecord.deleteInCircuit('circuit-1', 'ct-1')).rejects.toThrow(ConflictException);
       expect(mockCableTerminationDelegate.findFirst).toHaveBeenCalledWith({
-        where: { terminationType: 'CIRCUIT_TERMINATION', terminationId: { in: ['ct-1'] } },
+        where: { terminationType: 'CIRCUIT_TERMINATION', terminationId: { in: ['ct-1'] }, cable: { deletedAt: null } },
         select: { id: true },
       });
       expect(mockDelegate.delete).not.toHaveBeenCalled();
@@ -253,6 +265,10 @@ describe('CircuitTerminationRecord', () => {
       providerNetworkId: 'pn-1',
       xconnectId: 'XC-9',
     };
+
+    beforeEach(() => {
+      mockQueryRaw.mockResolvedValue([{ id: 'circuit-1' }]);
+    });
 
     it('swaps both sides and keeps each termination id', async () => {
       mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'circuit-1' });

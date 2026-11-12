@@ -29,8 +29,16 @@ const upgrade = (path: string, peer: string, headers: IncomingHttpHeaders = {}) 
   attemptUpgrade(new AuditStore(), path, peer, headers);
 
 describe.each(TERMINALS)('ws upgrade capability — %s', (path) => {
-  it('upgrades a loopback peer', async () => {
-    await expect(upgrade(path, '127.0.0.1')).resolves.toBe('HTTP/1.1 101 Switching Protocols');
+  it('destroys a loopback peer that presents no token', async () => {
+    await expect(upgrade(path, '127.0.0.1')).resolves.toBe('destroyed');
+  });
+
+  it('upgrades a loopback peer presenting the host token as a subprotocol', async () => {
+    vi.stubEnv('LAB_HOST_TOKEN', 'host-token');
+
+    await expect(
+      upgrade(path, '127.0.0.1', { 'sec-websocket-protocol': `${WS_TOKEN_PROTOCOL}, host-token` }),
+    ).resolves.toBe('HTTP/1.1 101 Switching Protocols');
   });
 
   it('destroys a non-loopback peer holding the api token', async () => {

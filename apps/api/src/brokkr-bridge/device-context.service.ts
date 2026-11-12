@@ -87,18 +87,37 @@ export class DeviceContextService {
       throw new NotFoundException(`Device ${deviceId} not found`);
     }
 
-    if (!device.zoneId) {
-      throw new BadRequestException(`Device ${device.id} is not assigned to a zone`);
+    return this.zoneContextOf(device);
+  }
+
+  // The BMC address gate of resolve() without its credential lookup: inventory collection never dials the
+  // BMC, but it waits for Brokkr Live, and brokkr can only boot a device into Live through its BMC.
+  async resolveBmcZoneContext(deviceId: string): Promise<DeviceZoneContext> {
+    const device = await this.prisma.device.findUnique({
+      where: { id: deviceId, deletedAt: null },
+      select: {
+        id: true,
+        zoneId: true,
+        supplier: { select: { id: true } },
+        interfaces: deviceContextSelect.interfaces,
+      },
+    });
+
+    if (!device) {
+      throw new NotFoundException(`Device ${deviceId} not found`);
     }
 
-    if (!device.supplier) {
-      throw new BadRequestException(`Device ${device.id} has no supplier organization`);
-    }
+    const context = this.zoneContextOf(device);
+    this.requireBmcIp(device);
+    return context;
+  }
 
-    return {
-      device: { id: device.id },
-      zoneId: device.zoneId,
-    };
+  async getDeviceZoneId(deviceId: string): Promise<string | null> {
+    const device = await this.prisma.device.findUnique({
+      where: { id: deviceId, deletedAt: null },
+      select: { zoneId: true },
+    });
+    return device?.zoneId ?? null;
   }
 
   async resolveFromDevice(device: DeviceContextRow): Promise<DeviceContext> {
@@ -107,10 +126,7 @@ export class DeviceContextService {
       throw new BadRequestException(`Device ${device.id} is not assigned to a zone`);
     }
 
-    const bmcIp = DeviceSpecHelper.ipmiIp({ interfaces: device.interfaces });
-    if (!bmcIp) {
-      throw new BadRequestException(`Device ${device.id} has no IPv4 IPMI address on its management interface`);
-    }
+    const bmcIp = this.requireBmcIp(device);
 
     if (!device.supplier) {
       throw new BadRequestException(`Device ${device.id} has no supplier organization`);
@@ -137,5 +153,32 @@ export class DeviceContextService {
       bmcIp,
       bmcSecret,
     };
+  }
+
+  private zoneContextOf(device: {
+    id: string;
+    zoneId: string | null;
+    supplier: { id: string } | null;
+  }): DeviceZoneContext {
+    if (!device.zoneId) {
+      throw new BadRequestException(`Device ${device.id} is not assigned to a zone`);
+    }
+
+    if (!device.supplier) {
+      throw new BadRequestException(`Device ${device.id} has no supplier organization`);
+    }
+
+    return {
+      device: { id: device.id },
+      zoneId: device.zoneId,
+    };
+  }
+
+  private requireBmcIp(device: Pick<DeviceContextRow, 'id' | 'interfaces'>): string {
+    const bmcIp = DeviceSpecHelper.ipmiIp({ interfaces: device.interfaces });
+    if (!bmcIp) {
+      throw new BadRequestException(`Device ${device.id} has no IPv4 IPMI address on its management interface`);
+    }
+    return bmcIp;
   }
 }

@@ -1,6 +1,6 @@
 import { type Changelog, Prisma, type RequestSource } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
-import { type ChangelogSnapshot, diffChangelogSnapshots, type IpamChangelogTable } from '@repo/utils';
+import { type ChangelogSnapshot, type ChangelogTable, diffChangelogSnapshots } from '@repo/utils';
 
 export const changelogPaginationConfig = createPaginationConfig<ModelFieldPaths<Changelog>>({
   searchableFields: [],
@@ -19,7 +19,7 @@ export interface ChangelogAttribution {
 }
 
 export function changelogCreateData(
-  tableName: IpamChangelogTable,
+  tableName: ChangelogTable,
   pk: string,
   before: ChangelogSnapshot | null,
   after: ChangelogSnapshot | null,

@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { PortType } from '@repo/database';
+import { CableTerminationType, PortType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
+import { FRONT_PORT_TABLE } from '@repo/device-domain';
 import { DeviceRoleSummaryRowSchema, deviceRoleSummarySelect } from 'src/common/summary-select';
 import { z } from 'zod';
-import { FRONT_PORT_TABLE, listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
+import { deleteUncabledPorts } from '../cable/port-delete';
+import { listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
 import { RearPortRecord } from '../rear-port/rear-port.record';
 import { frontPortPaginationConfig } from './front-port.pagination';
@@ -118,7 +120,7 @@ export class FrontPortRecord extends createActiveRecord(FrontPortPersistenceSche
   static async deleteById(id: string): Promise<void> {
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
-    await record.delete();
+    await deleteUncabledPorts(CableTerminationType.FRONT_PORT, [id], (tx) => record.delete({ tx }));
   }
 
   private static async ensureNameUnique(deviceId: string, name: string, excludeId?: string) {

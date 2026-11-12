@@ -38,8 +38,8 @@ const isIdentitySplit = (findings: VerifyFinding[]) => findings.some((f) => f.co
 
 const BAKE_LABEL: Record<BakeState, string> = {
   ok: 'iPXE is baked for this uplink',
-  missing: 'Bake iPXE for this uplink (Build → iPXE)',
-  stale: 'Re-bake iPXE for this uplink — the baked chain URL is out of sync (Build → iPXE)',
+  missing: 'Bake iPXE for this uplink — a fleet apply bakes it',
+  stale: 'Re-bake iPXE for this uplink — the baked chain URL is out of sync, and a fleet apply re-bakes it',
 };
 
 const BMC_LABEL: Record<BmcProbe['reachable'], string> = {
@@ -104,11 +104,15 @@ export function groupFindingsByNode(findings: VerifyFinding[]): Map<string, Veri
 }
 
 // same host rule as the sidebar's app links: a loopback-only UI targets localhost, the rest the browser's host
+export function appLinkUrl(links: AppLink[], id: string): string | null {
+  const link = links.find((l) => l.id === id);
+  if (!link) return null;
+  const host = link.loopback ? 'localhost' : window.location.hostname;
+  return `http://${host}:${link.port}`;
+}
+
 export function hubWebUrl(links: AppLink[]): string | null {
-  const hub = links.find((l) => l.id === 'hub-web');
-  if (!hub) return null;
-  const host = hub.loopback ? 'localhost' : window.location.hostname;
-  return `http://${host}:${hub.port}`;
+  return appLinkUrl(links, 'hub-web');
 }
 
 const STEP_GLYPH: Record<NextStep['state'], string> = { done: '✓', todo: '○', unknown: '?' };

@@ -3,6 +3,7 @@ import { getErrorMessage } from '../common/error-utils';
 
 import { Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { isRecord } from '@repo/utils';
+import type { JobType } from 'bullmq';
 
 import { loadRedisConfig } from '../common/redis/redis-client';
 import { ContextLogger } from '../logger/logger.service';
@@ -12,7 +13,7 @@ import { ZoneCryptoService } from '../zone-crypto/zone-crypto.service';
 import { sealBridgeLocalJob } from './bridge-local-sig';
 import { getBullmqConfig } from './bullmq.config';
 import { EPHEMERAL_SAGAS, JOB_NAME, type CollectionJobData, type SagaJobData } from './bullmq.types';
-import { makeJobId } from './job-id';
+import { makeJobId, resolveSagaJobId } from './job-id';
 
 export interface JobAddOptions {
   jobId: string;
@@ -27,6 +28,7 @@ export interface BullmqQueue {
   remove?(jobId: string): Promise<void>;
   getJobState?(jobId: string): Promise<string | null>;
   getQueuedJobs?(): Promise<Array<{ id: string | null; data: unknown }>>;
+  getJobCounts?(...states: JobType[]): Promise<Record<string, number>>;
   close(): Promise<void>;
 }
 
@@ -66,10 +68,6 @@ function isConnectionError(error: unknown): boolean {
   if (error.name === 'ConnectionError') return true;
   const code = (error as { code?: string }).code;
   return code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'ETIMEDOUT';
-}
-
-function isNotFoundError(error: unknown): boolean {
-  return error instanceof Error && /not found|does not exist/i.test(error.message);
 }
 
 @Injectable()
@@ -222,13 +220,14 @@ export class BullmqQueueService implements OnModuleDestroy {
     deviceId: string | number;
     bridgeLocal?: boolean;
     removeExisting?: boolean;
+    jobId?: string;
   }): Promise<boolean> {
     const queue = await this.getLifecycleQueue();
     if (queue === null) return false;
     if (queue.getJobState === undefined || queue.remove === undefined) return false;
 
     const config = getBullmqConfig();
-    const jobId = makeJobId(args.deviceId, `${args.sagaName}-${args.planId}`);
+    const jobId = resolveSagaJobId(args);
 
     const ephemeral = EPHEMERAL_SAGAS.has(args.sagaName);
     const retainComplete = ephemeral ? 3 : 100;
@@ -243,7 +242,7 @@ export class BullmqQueueService implements OnModuleDestroy {
     if (args.bridgeLocal) {
       const zone = this.zoneCrypto?.get();
       if (zone !== undefined && zone !== null) {
-        data = sealBridgeLocalJob(zone.zonePriv, data, {
+        data = sealBridgeLocalJob(zone.bridgeLocalRoot, data, {
           job_id: jobId,
           job_name: JOB_NAME.SAGA_RUN,
           queue_name: config.bullmqQueueName,
@@ -257,11 +256,7 @@ export class BullmqQueueService implements OnModuleDestroy {
       const state = await queue.getJobState(jobId);
       if (state !== null && LIVE_JOB_STATES.has(state)) return true;
       if (state !== null || args.removeExisting) {
-        try {
-          await queue.remove(jobId);
-        } catch (error) {
-          if (!isNotFoundError(error)) throw error;
-        }
+        await queue.remove(jobId);
       }
       // A bridge-local saga's worker fails closed if its plan isn't already in Redis (it refuses to
       // rebuild device-mutating steps), so persist the plan before the job becomes consumable.

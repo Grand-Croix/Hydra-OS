@@ -1,0 +1,246 @@
+{
+  "version": "bridge-iface-classify-v1",
+  "comment": "Pattern A test-vector corpus locking the string output of `bridge.services.network.bridge_ip_resolution_service._classify_interface_type` across runtimes (bridge-api Python + TS bridge port). The function is a tiny pure prefix-classifier mapping a Linux interface name to one of three labels: 'physical', 'container', 'other'.\n\nClassification rule (locked):\n  startswith(('eth', 'ens', 'enp'))  -> 'physical'\n  startswith(('docker', 'br-'))      -> 'container'\n  otherwise                          -> 'other'\n\nSurprises locked here:\n  * 'eno*' is NOT in the physical set -- it falls to 'other'.\n  * 'enx*' (USB MAC-derived) is NOT in the physical set.\n  * 'br0' (kernel bridge) is 'other'; 'br-<id>' (docker) is 'container'.\n  * Case-sensitive: 'ETH0' -> 'other'.\n  * Empty string -> 'other'.\n  * Substring: 'ethanol0' classifies as 'physical' (prefix rule).\n\nEach vector is independent. Regenerate from PYTHONPATH=. via:\n    uv run python tests/fixtures/generators/bridge-iface-classify/generate.py",
+  "shape": {
+    "input_kind": "raw str interface name (Linux ifname)",
+    "output_kind": "str (one of 'physical'|'container'|'other')",
+    "fields": [
+      "name",
+      "comment",
+      "input",
+      "expected"
+    ]
+  },
+  "rules": {
+    "physical_prefixes": [
+      "eth",
+      "ens",
+      "enp"
+    ],
+    "container_prefixes": [
+      "docker",
+      "br-"
+    ],
+    "default": "other",
+    "known_types": [
+      "container",
+      "other",
+      "physical"
+    ],
+    "prefix_match": "startswith (case-sensitive); not a whole-word check",
+    "surprises": [
+      "'eno*' (on-board predictable Ethernet) does NOT classify as physical -- it falls to 'other'.",
+      "'enx*' (USB-MAC-derived) falls to 'other'.",
+      "Bare 'br0' (kernel bridge) is 'other'; only 'br-<id>' (docker user bridges) is 'container'.",
+      "Case-sensitive: 'ETH0' -> 'other'.",
+      "Empty string -> 'other'.",
+      "Substring match: 'ethanol0' classifies as physical because 'eth' is a literal prefix."
+    ]
+  },
+  "stats": {
+    "vectors_count": 33,
+    "physical_count": 11,
+    "container_count": 4,
+    "other_count": 18
+  },
+  "vectors": [
+    {
+      "name": "eth_classic_eth0",
+      "comment": "Classic Linux ethernet name.",
+      "input": "eth0",
+      "expected": "physical"
+    },
+    {
+      "name": "eth_classic_eth1",
+      "comment": "Second classic ethernet interface.",
+      "input": "eth1",
+      "expected": "physical"
+    },
+    {
+      "name": "eth_high_number",
+      "comment": "High-numbered eth interface.",
+      "input": "eth42",
+      "expected": "physical"
+    },
+    {
+      "name": "eth_only_prefix",
+      "comment": "Bare 'eth' with no index -- prefix matches so physical.",
+      "input": "eth",
+      "expected": "physical"
+    },
+    {
+      "name": "eth_dotted_vlan",
+      "comment": "VLAN sub-interface on eth0 -- prefix wins, still physical.",
+      "input": "eth0.100",
+      "expected": "physical"
+    },
+    {
+      "name": "ens_typical_ens3",
+      "comment": "QEMU/KVM-style slot-based predictable name.",
+      "input": "ens3",
+      "expected": "physical"
+    },
+    {
+      "name": "ens_long_ens160",
+      "comment": "VMware-style higher-index slot name.",
+      "input": "ens160",
+      "expected": "physical"
+    },
+    {
+      "name": "enp_pci_enp0s31f6",
+      "comment": "Intel desktop NIC predictable PCI bus naming.",
+      "input": "enp0s31f6",
+      "expected": "physical"
+    },
+    {
+      "name": "enp_pci_enp1s0",
+      "comment": "Short PCI-bus predictable name.",
+      "input": "enp1s0",
+      "expected": "physical"
+    },
+    {
+      "name": "eno_not_physical_eno1",
+      "comment": "eno* (on-board predictable name) is NOT in the physical set; falls to 'other'.",
+      "input": "eno1",
+      "expected": "other"
+    },
+    {
+      "name": "eno_not_physical_eno2",
+      "comment": "Second on-board NIC -- still 'other' (no eno prefix in classifier).",
+      "input": "eno2",
+      "expected": "other"
+    },
+    {
+      "name": "enx_usb_mac_form",
+      "comment": "USB ethernet with MAC-derived predictable name -- 'other' (no 'enx' prefix in set).",
+      "input": "enx00aabbccddee",
+      "expected": "other"
+    },
+    {
+      "name": "container_docker0",
+      "comment": "Default docker bridge.",
+      "input": "docker0",
+      "expected": "container"
+    },
+    {
+      "name": "container_docker_extra",
+      "comment": "Secondary docker daemon bridge.",
+      "input": "docker1",
+      "expected": "container"
+    },
+    {
+      "name": "container_br_hash",
+      "comment": "User-defined docker bridge ('br-' + 12-hex network id).",
+      "input": "br-1a2b3c4d5e6f",
+      "expected": "container"
+    },
+    {
+      "name": "container_br_short",
+      "comment": "Short br- name -- prefix match is just startswith.",
+      "input": "br-abc",
+      "expected": "container"
+    },
+    {
+      "name": "other_kernel_bridge_br0",
+      "comment": "Kernel bridge naming WITHOUT the dash -- not 'br-', so 'other'.",
+      "input": "br0",
+      "expected": "other"
+    },
+    {
+      "name": "other_bridge_word",
+      "comment": "Bridge interface using 'bridge' prefix -- 'other'.",
+      "input": "bridge0",
+      "expected": "other"
+    },
+    {
+      "name": "other_bond0",
+      "comment": "Linux bond interface -- 'other'.",
+      "input": "bond0",
+      "expected": "other"
+    },
+    {
+      "name": "other_bond_vlan",
+      "comment": "VLAN sub-interface on a bond -- 'other'.",
+      "input": "bond1.100",
+      "expected": "other"
+    },
+    {
+      "name": "other_vlan_named",
+      "comment": "Explicit 'vlan'-prefixed sub-interface -- 'other'.",
+      "input": "vlan100",
+      "expected": "other"
+    },
+    {
+      "name": "other_wlan0",
+      "comment": "Wireless interface -- 'other' (no wlan prefix in classifier).",
+      "input": "wlan0",
+      "expected": "other"
+    },
+    {
+      "name": "other_loopback",
+      "comment": "Loopback interface -- 'other'.",
+      "input": "lo",
+      "expected": "other"
+    },
+    {
+      "name": "other_tunnel_tun0",
+      "comment": "OpenVPN-style L3 tunnel -- 'other'.",
+      "input": "tun0",
+      "expected": "other"
+    },
+    {
+      "name": "other_tunnel_tap0",
+      "comment": "L2 tap tunnel -- 'other'.",
+      "input": "tap0",
+      "expected": "other"
+    },
+    {
+      "name": "other_tunnel_gre0",
+      "comment": "GRE tunnel -- 'other'.",
+      "input": "gre0",
+      "expected": "other"
+    },
+    {
+      "name": "other_tunnel_wg0",
+      "comment": "WireGuard tunnel -- 'other'.",
+      "input": "wg0",
+      "expected": "other"
+    },
+    {
+      "name": "edge_empty_string",
+      "comment": "Empty string -- no prefix matches; default 'other'.",
+      "input": "",
+      "expected": "other"
+    },
+    {
+      "name": "edge_single_char",
+      "comment": "Single non-prefix char -- 'other'.",
+      "input": "a",
+      "expected": "other"
+    },
+    {
+      "name": "edge_uppercase_eth",
+      "comment": "Uppercase 'ETH0' -- prefix match is case-sensitive, so 'other'.",
+      "input": "ETH0",
+      "expected": "other"
+    },
+    {
+      "name": "edge_unicode_cjk",
+      "comment": "Chinese 'network card' label -- 'other'.",
+      "input": "网卡0",
+      "expected": "other"
+    },
+    {
+      "name": "edge_emoji",
+      "comment": "Emoji-bearing name -- still 'physical' because 'eth' prefix wins.",
+      "input": "eth😀",
+      "expected": "physical"
+    },
+    {
+      "name": "prefix_substring_ethanol",
+      "comment": "Name starting with 'eth' but unrelated semantics -- still 'physical' by prefix rule.",
+      "input": "ethanol0",
+      "expected": "physical"
+    }
+  ]
+}

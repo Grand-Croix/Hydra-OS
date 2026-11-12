@@ -5,7 +5,6 @@ import { BridgeIpResolutionService, type NetworkInterface } from '../bridge-ip-r
 import {
   ACTIVE_BRIDGE_IPS_PROVIDER,
   BridgeNetworkModule,
-  DEFAULT_INTERFACE_CACHE_TTL_SECONDS,
   NETPLAN_KERNEL_PARAMS_FACTORY,
   type NetplanKernelParamsFactory,
 } from '../bridge-network.module';
@@ -61,35 +60,13 @@ function findProvider(providers: ReadonlyArray<unknown>, token: unknown): Factor
   throw new Error(`Provider not found for ${String(token)}`);
 }
 
-interface FakeRedisRecord {
-  value: string;
-  ttl: number | undefined;
-}
-
-class FakeRedis {
-  readonly store = new Map<string, FakeRedisRecord>();
-  readonly get = vi.fn(async (key: string) => this.store.get(key)?.value ?? null);
-  readonly set = vi.fn(async (key: string, value: string, ttl?: number) => {
-    this.store.set(key, { value, ttl });
-    return 'OK';
-  });
-}
-
-function resolveServiceFromModule(
-  providers: ReadonlyArray<unknown>,
-  redisStub: FakeRedis = new FakeRedis(),
-): BridgeIpResolutionService {
+function resolveServiceFromModule(providers: ReadonlyArray<unknown>): BridgeIpResolutionService {
   const fp = findProvider(providers, BridgeIpResolutionService);
   if (typeof fp.useFactory === 'function') {
-    const value = fp.useFactory(redisStub);
+    const value = fp.useFactory();
     if (value instanceof BridgeIpResolutionService) return value;
   }
   throw new Error('BridgeIpResolutionService factory did not produce an instance');
-}
-
-function stubInterfaces(service: BridgeIpResolutionService): void {
-  (service as unknown as { getBridgeInterfaces: () => Promise<NetworkInterface[]> }).getBridgeInterfaces = async () =>
-    multiHomedInterfaces();
 }
 
 describe('BridgeNetworkModule wiring', () => {
@@ -131,54 +108,39 @@ describe('BridgeNetworkModule BRIDGE_URL override', () => {
 
   it('threads BRIDGE_URL through forRoot default provider', async () => {
     process.env.BRIDGE_URL = 'https://operator-override.example';
-    const dynamic = BridgeNetworkModule.forRoot();
+    const hostnameResolver = vi.fn(() => '10.50.0.9');
+    const dynamic = BridgeNetworkModule.forRoot({
+      resolution: { interfaceDiscovery: multiHomedInterfaces, hostnameResolver },
+    });
     const service = resolveServiceFromModule(dynamic.providers ?? []);
 
-    const result = await service.getBridgeUrlForRequest();
+    expect(await service.resolveBridgeIpForDevice(null)).toEqual({ ip: '10.50.0.9', authoritative: false });
+    expect(await service.getBridgeIpForHostsFile()).toBe('10.50.0.9');
+    expect(hostnameResolver).toHaveBeenCalledWith('operator-override.example');
+  });
 
-    expect(result).toBe('https://operator-override.example');
+  it('uses an IP-literal BRIDGE_URL without hostname resolution', async () => {
+    process.env.BRIDGE_URL = 'https://10.50.0.9';
+    const hostnameResolver = vi.fn(() => '10.99.0.1');
+    const dynamic = BridgeNetworkModule.forRoot({
+      resolution: { interfaceDiscovery: multiHomedInterfaces, hostnameResolver },
+    });
+    const service = resolveServiceFromModule(dynamic.providers ?? []);
+
+    expect(await service.getBridgeIpForHostsFile()).toBe('10.50.0.9');
+    expect(hostnameResolver).not.toHaveBeenCalled();
   });
 
   it('omits the short-circuit when BRIDGE_URL is unset (default)', async () => {
     delete process.env.BRIDGE_URL;
-    const dynamic = BridgeNetworkModule.forRoot();
+    const hostnameResolver = vi.fn(() => '10.50.0.9');
+    const dynamic = BridgeNetworkModule.forRoot({
+      resolution: { interfaceDiscovery: multiHomedInterfaces, hostnameResolver },
+    });
     const service = resolveServiceFromModule(dynamic.providers ?? []);
-    stubInterfaces(service);
 
-    const result = await service.getBridgeUrlForRequest();
-
-    expect(result).toBe('https://10.10.0.1');
-  });
-});
-
-describe('BridgeNetworkModule ResolutionCache wiring', () => {
-  it('forRoot wires RedisService as the default ResolutionCache so repeated lookups hit cache', async () => {
-    const redis = new FakeRedis();
-    const dynamic = BridgeNetworkModule.forRoot();
-    const service = resolveServiceFromModule(dynamic.providers ?? [], redis);
-
-    const discoveryFn = vi.fn(() => multiHomedInterfaces());
-    Object.assign(service, { interfaceDiscovery: discoveryFn });
-
-    await service.getPrimaryBridgeUrl();
-    await service.getPrimaryBridgeUrl();
-
-    expect(discoveryFn).toHaveBeenCalledTimes(1);
-    expect(redis.set).toHaveBeenCalledTimes(1);
-    const [, , ttl] = redis.set.mock.calls[0];
-    expect(ttl).toBe(DEFAULT_INTERFACE_CACHE_TTL_SECONDS);
-  });
-
-  it('forRoot accepts cache: null override (composition-root opt-out)', async () => {
-    const dynamic = BridgeNetworkModule.forRoot({ resolution: { cache: null } });
-    const service = resolveServiceFromModule(dynamic.providers ?? []);
-    const discoveryFn = vi.fn(() => multiHomedInterfaces());
-    Object.assign(service, { interfaceDiscovery: discoveryFn });
-
-    await service.getPrimaryBridgeUrl();
-    await service.getPrimaryBridgeUrl();
-
-    expect(discoveryFn).toHaveBeenCalledTimes(2);
+    expect(await service.resolveBridgeIpForDevice(null)).toEqual({ ip: '10.10.0.1', authoritative: false });
+    expect(hostnameResolver).not.toHaveBeenCalled();
   });
 });
 

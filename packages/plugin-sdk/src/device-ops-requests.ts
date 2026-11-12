@@ -12,22 +12,24 @@ export interface PluginForceDiscoveryResult {
   jobId: string;
 }
 
-export interface PluginRunBenchmarksRequest {
-  /** Device to run GPU/NCCL benchmarks on. */
+// Same values as the agent protocol's GPUVAL_PROFILES and GPUVAL_TIERS; the SDK carries no workspace dependencies.
+export const GPU_VALIDATION_PROFILES = ['quick', 'standard', 'full'] as const;
+export type GpuValidationProfile = (typeof GPU_VALIDATION_PROFILES)[number];
+
+export const GPU_VALIDATION_TIERS = ['health', 'primitives', 'burnin', 'inference'] as const;
+export type GpuValidationTier = (typeof GPU_VALIDATION_TIERS)[number];
+
+export interface PluginRunGpuValidationRequest {
+  /** Device in inventory to validate. */
   deviceId: string;
+  /** gpuval profile: quick runs health and primitives, standard adds burn-in, full adds inference. */
+  profile: GpuValidationProfile;
+  /** Tiers to run instead of the whole profile. */
+  tiers?: GpuValidationTier[];
 }
 
-export type PluginRunBenchmarksResult =
-  | { enqueued: true; planId: string; gpuBurnRunId: string; ncclRunId: string }
-  | { enqueued: false; skipped: true };
-
-export interface PluginRunInferenceBenchmarksRequest {
-  deviceId: string;
-  suites?: string[];
-}
-
-export type PluginRunInferenceBenchmarksResult =
-  | { enqueued: true; planId: string; testRunIds: Record<string, string> }
+export type PluginRunGpuValidationResult =
+  | { enqueued: true; planId: string; testRunId: string }
   | { enqueued: false; skipped: true };
 
 export interface PluginActivateRescueModeRequest {
@@ -58,11 +60,8 @@ export interface PluginDeviceOpsRequests {
   /** Manually enqueue the `inventory_collection` saga (the same saga the hourly cron runs). */
   requestForceDiscovery(input: PluginForceDiscoveryRequest): Promise<PluginForceDiscoveryResult>;
 
-  /** Enqueue the `benchmarks` saga (GPU burn-in + NCCL) for the device's active deployment. */
-  requestRunBenchmarks(input: PluginRunBenchmarksRequest): Promise<PluginRunBenchmarksResult>;
-  requestRunInferenceBenchmarks(
-    input: PluginRunInferenceBenchmarksRequest,
-  ): Promise<PluginRunInferenceBenchmarksResult>;
+  /** Enqueue the `gpu_validation` saga, which runs gpuval on the device and stores its report. */
+  requestRunGpuValidation(input: PluginRunGpuValidationRequest): Promise<PluginRunGpuValidationResult>;
 
   /** Boot the device's active deployment into a rescue OS. Requires an active, unlocked deployment. */
   requestActivateRescueMode(input: PluginActivateRescueModeRequest): Promise<void>;

@@ -10,7 +10,12 @@ import {
   inventorySpecFields,
   inventoryStorageFields,
 } from '../../core/inventory/columns.js';
-import { getInventoryItem, listInventory, type InventoryDetail } from '../../core/inventory/inventory.js';
+import {
+  getInventoryItem,
+  INVENTORY_DEFAULT_PAGE_SIZE,
+  listInventory,
+  type InventoryDetail,
+} from '../../core/inventory/inventory.js';
 import { DetailContent } from '../../tui/components/detail-view.js';
 import { SectionFields } from '../../tui/components/section-fields.js';
 import { StaticTable } from '../../tui/components/static-table.js';
@@ -32,6 +37,7 @@ export function registerInventoryCommand(program: Command): void {
         .command('inventory')
         .description('Browse available servers for rent, or show one by ID')
         .argument('[id]', 'Device ID to show details for'),
+      INVENTORY_DEFAULT_PAGE_SIZE,
     ),
   )
     .addHelpText(

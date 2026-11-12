@@ -13,7 +13,8 @@ const bmNode = (over: Partial<BareMetalNode> & { name: string }): BareMetalNode 
   ...over,
 });
 
-const seeded = (...names: string[]): RosterVmNode[] => names.map((name) => ({ name, seed: 'server' }));
+const seeded = (...names: string[]): RosterVmNode[] =>
+  names.map((name, i) => ({ name, seed: 'server', data_mac: `52:54:00:da:00:0${i + 1}` }));
 
 describe('resolveRoster', () => {
   it('derives vm device ids from the flat node index', () => {
@@ -22,7 +23,7 @@ describe('resolveRoster', () => {
         name: 'node1',
         kind: 'vm',
         deviceId: simDeviceUuid(0),
-        pxeMac: null,
+        pxeMac: '52:54:00:da:00:01',
         bmcIp: null,
         zone: null,
         systemId: null,
@@ -32,7 +33,7 @@ describe('resolveRoster', () => {
         name: 'node2',
         kind: 'vm',
         deviceId: simDeviceUuid(1),
-        pxeMac: null,
+        pxeMac: '52:54:00:da:00:02',
         bmcIp: null,
         zone: null,
         systemId: null,
@@ -44,10 +45,10 @@ describe('resolveRoster', () => {
   it('marks a seed: none vm dormant with no device id while later positions keep their index-derived ids', () => {
     const roster = resolveRoster({
       vmNodes: () => [
-        { name: 'cpu-1', seed: 'server' },
-        { name: 'onb-1', seed: 'commissioning' },
-        { name: 'disc-1', seed: 'none' },
-        { name: 'cpu-4', seed: 'server' },
+        { name: 'cpu-1', seed: 'server', data_mac: '52:54:00:da:00:01' },
+        { name: 'onb-1', seed: 'commissioning', data_mac: '52:54:00:da:00:02' },
+        { name: 'disc-1', seed: 'none', data_mac: '52:54:00:da:00:03' },
+        { name: 'cpu-4', seed: 'server', data_mac: '52:54:00:da:00:04' },
       ],
       baremetalNodes: () => [],
     });
@@ -57,6 +58,23 @@ describe('resolveRoster', () => {
       ['onb-1', false, simDeviceUuid(1)],
       ['disc-1', true, null],
       ['cpu-4', false, simDeviceUuid(3)],
+    ]);
+  });
+
+  it('uses each vm data mac as its pxe mac and leaves a dormant vm without one', () => {
+    const roster = resolveRoster({
+      vmNodes: () => [
+        { name: 'cpu-1', seed: 'server', data_mac: '52:54:00:da:00:01' },
+        { name: 'onb-1', seed: 'commissioning', data_mac: '52:54:00:da:00:02' },
+        { name: 'disc-1', seed: 'none', data_mac: '52:54:00:da:00:03' },
+      ],
+      baremetalNodes: () => [],
+    });
+
+    expect(roster.map((n) => [n.name, n.pxeMac])).toEqual([
+      ['cpu-1', '52:54:00:da:00:01'],
+      ['onb-1', '52:54:00:da:00:02'],
+      ['disc-1', null],
     ]);
   });
 

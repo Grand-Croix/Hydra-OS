@@ -1,3 +1,4 @@
+import type { DcimCableTraceStopReason } from '@repo/api-client';
 import {
   type CableLengthUnit,
   type CableStatus,
@@ -9,6 +10,7 @@ import {
   type PrismaClient,
 } from '@repo/database';
 import { cableLengthMeters } from '@repo/utils';
+import { DEVICE_PORT_TABLES } from './port-tables';
 
 const MAX_TRACE_SEGMENTS = 32;
 
@@ -65,9 +67,14 @@ export interface CircuitHop {
 
 export type TraceHop = PatchPanelHop | CircuitHop;
 
+export type TraceStopReason = DcimCableTraceStopReason;
+
+const COMPLETE_STOPS: ReadonlySet<TraceStopReason> = new Set(['endpoint', 'providerNetwork']);
+
 /** `hops[i]` is the pass-through (patch panel or circuit) between `segments[i]` and `segments[i + 1]`. */
 export interface CablePath {
   complete: boolean;
+  stopReason: TraceStopReason;
   segments: TraceSegment[];
   hops: TraceHop[];
 }
@@ -84,18 +91,6 @@ export interface CableTrace extends CablePath {
   lengthDefinitive: boolean;
   relatedPaths: RelatedCablePath[];
 }
-
-// A closed set of table names keeps `Prisma.raw` away from caller input.
-// Each table needs `id`, `name` and a `deviceId` that joins `Device`: `findVisiblePort` reads all three.
-const PORT_TABLES: Record<Exclude<CableTerminationType, 'CIRCUIT_TERMINATION'>, Prisma.Sql> = {
-  INTERFACE: Prisma.raw('"Interface"'),
-  CONSOLE_PORT: Prisma.raw('"ConsolePort"'),
-  CONSOLE_SERVER_PORT: Prisma.raw('"ConsoleServerPort"'),
-  POWER_PORT: Prisma.raw('"PowerPort"'),
-  POWER_OUTLET: Prisma.raw('"PowerOutlet"'),
-  FRONT_PORT: Prisma.raw('"FrontPort"'),
-  REAR_PORT: Prisma.raw('"RearPort"'),
-};
 
 interface PortRow {
   id: string;
@@ -143,8 +138,8 @@ async function findVisiblePort(
   const live = type === 'INTERFACE' ? Prisma.sql`AND p."deletedAt" IS NULL` : Prisma.empty;
   const [row] = await client.$queryRaw<PortRow[]>`
     SELECT p.id, p.name, d.id AS "deviceId", d.name AS "deviceName", d.role AS "deviceRole", d."supplierId"
-    FROM ${PORT_TABLES[type]} p
-    JOIN "Device" d ON d.id = p."deviceId"
+    FROM ${DEVICE_PORT_TABLES[type]} p
+    JOIN "Device" d ON d.id = p."deviceId" AND d."deletedAt" IS NULL
     WHERE p.id = ${id} ${live}
   `;
   if (!row || (supplierId !== null && row.supplierId !== supplierId)) return null;
@@ -176,10 +171,12 @@ type Lookups = ReturnType<typeof createLookups>;
 function createLookups(client: TraceClient, supplierId: string | null) {
   const terminations = new Map<string, ReturnType<typeof loadTermination>>();
   const ports = new Map<string, Promise<TraceEnd | null>>();
+  // Two rows are enough to tell a single live cable from several.
   const loadTermination = ({ type, id }: TracePortRef) =>
-    client.cableTermination.findUnique({
-      where: { terminationType_terminationId: { terminationType: type, terminationId: id } },
+    client.cableTermination.findMany({
+      where: { terminationType: type, terminationId: id, cable: { deletedAt: null } },
       select: terminationSelect,
+      take: 2,
     });
   function cached<T>(cache: Map<string, Promise<T>>, ref: TracePortRef, load: () => Promise<T>): Promise<T> {
     const key = `${ref.type}:${ref.id}`;
@@ -206,18 +203,16 @@ const frontPortEnd = (device: TraceEnd['device'], port: { id: string; name: stri
   port: { ...port, type: 'FRONT_PORT' },
 });
 
-/**
- * Crosses a patch panel: a front port continues from its rear port, pushing its position; a rear port pops the
- * position to pick the front port (NetBox before 4.5). A multi-position rear port reached with no position is a split.
- */
-async function passThrough({ client }: Lookups, port: TraceEnd, positions: number[]): Promise<Step | null> {
+// Crosses a patch panel: a front port continues from its rear port, pushing its position; a rear port pops the
+// position to pick the front port (NetBox before 4.5).
+async function passThrough({ client }: Lookups, port: TraceEnd, positions: number[]): Promise<Step | TraceStopReason> {
   const { device } = port;
   if (port.port.type === 'FRONT_PORT') {
     const front = await client.frontPort.findUnique({
       where: { id: port.port.id },
       select: { rearPortPosition: true, rearPort: { select: { id: true, name: true } } },
     });
-    if (!front) return null;
+    if (!front) return 'farEndMissing';
     const position = front.rearPortPosition;
     return {
       hop: { frontPort: { id: port.port.id, name: port.port.name }, rearPort: front.rearPort, position },
@@ -229,14 +224,14 @@ async function passThrough({ client }: Lookups, port: TraceEnd, positions: numbe
   let position = positions.at(-1);
   if (position === undefined) {
     const found = await client.rearPort.findUnique({ where: { id: rear.id }, select: { positions: true } });
-    if (found?.positions !== 1) return null;
+    if (found?.positions !== 1) return 'split';
     position = 1;
   }
   const front = await client.frontPort.findUnique({
     where: { rearPortId_rearPortPosition: { rearPortId: rear.id, rearPortPosition: position } },
     select: { id: true, name: true },
   });
-  if (!front) return null;
+  if (!front) return 'noFrontPort';
   return {
     hop: { frontPort: front, rearPort: rear, position },
     next: frontPortEnd(device, front),
@@ -249,18 +244,18 @@ const isPassThrough = (type: CableTerminationType) =>
 
 const PEER_SIDE: Record<CircuitTerminationSide, CircuitTerminationSide> = { A: 'Z', Z: 'A' };
 
-type CircuitStep = { hop: CircuitHop; next: TraceEnd } | { endsOnProviderNetwork: true } | null;
+type CircuitStep = { hop: CircuitHop; next: TraceEnd } | 'providerNetwork' | 'noCircuitPeer';
 
 /** Crosses a circuit to its peer side; a peer on a provider network completes the path there, as in NetBox. */
 async function crossCircuit({ client }: Lookups, side: TraceEnd): Promise<CircuitStep> {
-  if (!side.circuit) return null;
+  if (!side.circuit) return 'noCircuitPeer';
   const toSide = PEER_SIDE[side.circuit.termSide];
   const peer = await client.circuitTermination.findUnique({
     where: { circuitId_termSide: { circuitId: side.circuit.id, termSide: toSide } },
     select: { id: true, providerNetworkId: true },
   });
-  if (!peer) return null;
-  if (peer.providerNetworkId) return { endsOnProviderNetwork: true };
+  if (!peer) return 'noCircuitPeer';
+  if (peer.providerNetworkId) return 'providerNetwork';
   const circuit = { id: side.circuit.id, cid: side.circuit.cid };
   return {
     hop: { circuit, fromSide: side.circuit.termSide, toSide },
@@ -272,39 +267,46 @@ async function crossCircuit({ client }: Lookups, side: TraceEnd): Promise<Circui
   };
 }
 
-/** Follows cables from `start` through patch panels until an endpoint port, a missing end, a loop or the segment cap. */
+/** Follows cables from `start` through patch panels and circuits until an endpoint or a `TraceStopReason`. */
 async function walkCablePath(lookups: Lookups, start: TraceEnd, stack: number[] = []): Promise<CablePath> {
   const segments: TraceSegment[] = [];
   const hops: TraceHop[] = [];
+  const stop = (stopReason: TraceStopReason): CablePath => ({
+    complete: COMPLETE_STOPS.has(stopReason),
+    stopReason,
+    segments,
+    hops,
+  });
   const seenCables = new Set<string>();
   let positions = stack;
   let near = start;
-  while (segments.length < MAX_TRACE_SEGMENTS) {
-    const termination = await lookups.termination(near.port);
-    if (!termination || seenCables.has(termination.cable.id)) break;
+  for (;;) {
+    const live = await lookups.termination(near.port);
+    if (live.length > 1) return stop('ambiguous');
+    const [termination] = live;
+    if (!termination) return stop('notCabled');
+    if (seenCables.has(termination.cable.id)) return stop('loop');
     const { terminations, length, ...cable } = termination.cable;
     seenCables.add(cable.id);
     const other = terminations.find((t) => t.cableSide !== termination.cableSide);
     const far = other ? await lookups.port({ type: other.terminationType, id: other.terminationId }) : null;
     segments.push({ near, cable: { ...cable, length: length?.toNumber() ?? null }, far });
-    if (!far) break;
-    if (!isPassThrough(far.port.type)) return { complete: true, segments, hops };
-    if (segments.length === MAX_TRACE_SEGMENTS) break;
+    if (!far) return stop('farEndMissing');
+    if (!isPassThrough(far.port.type)) return stop('endpoint');
+    if (segments.length === MAX_TRACE_SEGMENTS) return stop('maxSegments');
     if (far.port.type === 'CIRCUIT_TERMINATION') {
       const crossing = await crossCircuit(lookups, far);
-      if (!crossing) break;
-      if ('endsOnProviderNetwork' in crossing) return { complete: true, segments, hops };
+      if (typeof crossing === 'string') return stop(crossing);
       hops.push(crossing.hop);
       near = crossing.next;
       continue;
     }
     const step = await passThrough(lookups, far, positions);
-    if (!step) break;
+    if (typeof step === 'string') return stop(step);
     hops.push(step.hop);
     positions = step.positions;
     near = step.next;
   }
-  return { complete: false, segments, hops };
 }
 
 function pathLength(segments: TraceSegment[]): Pick<CableTrace, 'totalLengthM' | 'lengthDefinitive'> {
@@ -337,7 +339,8 @@ async function pathThroughFrontPort(
 async function relatedPaths(lookups: Lookups, origin: TraceEnd, path: CablePath): Promise<RelatedCablePath[]> {
   if (origin.port.type === 'FRONT_PORT') {
     const step = await passThrough(lookups, origin, []);
-    const related = step && (await pathThroughFrontPort(lookups, origin, step, path));
+    if (typeof step === 'string') return [];
+    const related = await pathThroughFrontPort(lookups, origin, step, path);
     return related ? [related] : [];
   }
   if (origin.port.type !== 'REAR_PORT') return [];

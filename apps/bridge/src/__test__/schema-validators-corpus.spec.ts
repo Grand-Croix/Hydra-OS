@@ -39,7 +39,7 @@ interface SchemaValidatorsCorpus {
 
 const corpus = loadCorpus<SchemaValidatorsCorpus>({
   name: 'schema-validators-v1',
-  sha256: '421d1e92163956276edf0c9cb38275db1576491cc2f5cbc11ee3bb9477e5d165',
+  sha256: '7a61dcdc60a25c19fa903eec98cabcb94bc4cddb3729cc97bb6b368c4c274b41',
   minVectors: { cidr_vectors: 20, path_traversal_vectors: 10, regex_vectors: 10 },
 });
 

@@ -25,8 +25,8 @@ import { FormNumberInput } from '@repo/ui/form/form-number-input';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { FormTimezoneSelect } from '@repo/ui/form/form-timezone-select';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { AddressAutocomplete } from '~/components/address-autocomplete';
 import { tsr } from '~/lib/api';
-import { PluginSlot } from '~/plugin-host';
 
 const formSchema = z.object({
   address: ZoneAddressInputSchema,
@@ -150,7 +150,7 @@ function PrimaryAddressForm({ zone, zoneId, onClose }: { zone: Zone; zoneId: str
               <DialogDescription>Update the primary address for {zone.name ?? 'this zone'}.</DialogDescription>
             </DialogHeader>
             <div className="space-y-4 py-4">
-              <PluginSlot name="address-autocomplete" onResolved={applyResolved} />
+              <AddressAutocomplete onResolved={applyResolved} />
               <FormInput
                 control={form.control}
                 name="address.addressLineOne"

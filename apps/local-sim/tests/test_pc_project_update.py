@@ -94,59 +94,66 @@ def _map_probe(p: dict | None) -> dict | None:
     if p is None:
         return None
     out: dict = {}
-    if p.get("Exec"):
-        out["exec"] = {"command": p["Exec"].get("Command", "")}
-        wd = p["Exec"].get("WorkingDir", "")
+    if p.get("exec"):
+        out["exec"] = {"command": p["exec"].get("command", "")}
+        wd = p["exec"].get("workingDir", "")
         if wd:
             out["exec"]["working_dir"] = wd
-    if p.get("HttpGet"):
-        h = p["HttpGet"]
+    if p.get("httpGet"):
+        h = p["httpGet"]
         out["http_get"] = {
-            "host": h.get("Host"),
-            "path": h.get("Path"),
-            "port": h.get("Port"),
-            "scheme": h.get("Scheme"),
+            "host": h.get("host"),
+            "path": h.get("path"),
+            "port": h.get("port"),
+            "scheme": h.get("scheme"),
         }
-    out["initial_delay_seconds"] = p.get("InitialDelay", 0)
-    out["period_seconds"] = p.get("PeriodSeconds", 0)
-    out["timeout_seconds"] = p.get("TimeoutSeconds", 0)
-    out["success_threshold"] = p.get("SuccessThreshold", 0)
-    out["failure_threshold"] = p.get("FailureThreshold", 0)
+    out["initial_delay_seconds"] = p.get("initialDelay", 0)
+    out["period_seconds"] = p.get("periodSeconds", 0)
+    out["timeout_seconds"] = p.get("timeoutSeconds", 0)
+    out["success_threshold"] = p.get("successThreshold", 0)
+    out["failure_threshold"] = p.get("failureThreshold", 0)
     return out
 
 
+# The loader fills SIGTERM for an unset shutdown.signal, as it fills replicas=1 (loader/mutators.go).
+_PC_DEFAULT_SIGNAL = 15
+
+
+# /process/info serializes the daemon's json struct tags (camelCase, omitempty), not the yaml keys.
 def _info_to_rendered(info: dict) -> dict:
-    rp = info.get("RestartPolicy") or {}
+    rp = info.get("restartPolicy") or {}
     availability = None
     if rp:
-        availability = {"restart": _RESTART_ENUM.get(rp.get("Restart")), "max_restarts": rp.get("MaxRestarts", 0)}
-    sd = info.get("ShutDownParams") or {}
+        availability = {"restart": _RESTART_ENUM.get(rp.get("restart", 0)), "max_restarts": rp.get("maxRestarts", 0)}
+    sd = dict(info.get("shutDownParams") or {})
+    if sd.get("signal") == _PC_DEFAULT_SIGNAL:
+        sd.pop("signal")
     shutdown = None
-    if any(sd.get(k) for k in ("ShutDownCommand", "ShutDownTimeout", "Signal", "ParentOnly")):
+    if any(sd.get(k) for k in ("shutDownCommand", "shutDownTimeout", "signal", "parentOnly")):
         shutdown = {}
-        if sd.get("Signal"):
-            shutdown["signal"] = sd["Signal"]
-        if sd.get("ShutDownTimeout"):
-            shutdown["timeout_seconds"] = sd["ShutDownTimeout"]
-        if sd.get("ShutDownCommand"):
-            shutdown["command"] = sd["ShutDownCommand"]
+        if sd.get("signal"):
+            shutdown["signal"] = sd["signal"]
+        if sd.get("shutDownTimeout"):
+            shutdown["timeout_seconds"] = sd["shutDownTimeout"]
+        if sd.get("shutDownCommand"):
+            shutdown["command"] = sd["shutDownCommand"]
     return {
-        "command": info.get("Command", ""),
-        "environment": info.get("Environment") or [],
-        "depends_on": info.get("DependsOn") or {},
-        "readiness_probe": _map_probe(info.get("ReadinessProbe")),
-        "liveness_probe": _map_probe(info.get("LivenessProbe")),
+        "command": info.get("command", ""),
+        "environment": info.get("environment") or [],
+        "depends_on": info.get("dependsOn") or {},
+        "readiness_probe": _map_probe(info.get("readinessProbe")),
+        "liveness_probe": _map_probe(info.get("livenessProbe")),
         "shutdown": shutdown,
         "availability": availability,
-        "namespace": info.get("Namespace") or None,
-        "description": info.get("Description") or None,
-        "working_dir": info.get("WorkingDir") or None,
-        "log_location": info.get("LogLocation") or None,
-        "replicas": info.get("Replicas") if info.get("Replicas") not in (0, 1) else None,
-        "disabled": info.get("Disabled") or None,
-        "is_elevated": info.get("IsElevated") or None,
-        "entrypoint": info.get("Entrypoint"),
-        "extensions": info.get("Extensions"),
+        "namespace": info.get("namespace") or None,
+        "description": info.get("description") or None,
+        "working_dir": info.get("workingDir") or None,
+        "log_location": info.get("logLocation") or None,
+        "replicas": info.get("replicas") if info.get("replicas") not in (0, 1) else None,
+        "disabled": info.get("disabled") or None,
+        "is_elevated": info.get("isElevated") or None,
+        "entrypoint": info.get("entrypoint"),
+        "extensions": info.get("extensions"),
     }
 
 
@@ -208,7 +215,7 @@ def test_identical_update_restarts_nothing(daemon):
     time.sleep(3)
     after = _pids(sock, cwd)
     changed = {n for n in before if before[n] != after.get(n)}
-    assert changed == set(), f"identical update restarted {changed} (stock 1.64.1 vars bug — needs the patched pc)"
+    assert changed == set(), f"identical update restarted {changed} (needs the patched pc, devenv/pkgs)"
     assert "no processes were updated" in out.stdout.lower(), out.stdout
 
 

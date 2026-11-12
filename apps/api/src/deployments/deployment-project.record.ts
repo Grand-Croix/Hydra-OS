@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { Prisma } from '@repo/database';
+import { isUniqueViolation, Prisma } from '@repo/database';
 import { z } from 'zod';
 import { deploymentAggregateInclude } from './types/deployments.types';
 
@@ -69,6 +69,25 @@ export class DeploymentProjectRecord extends createActiveRecord(
       where: { organizationId, isDefault: true, deletedAt: null },
       include: deploymentProjectAggregateInclude,
     }) as Promise<DeploymentProjectAggregate | null>;
+  }
+
+  static async findOrCreateDefaultUnscoped(organizationId: string): Promise<DeploymentProjectAggregate> {
+    const existing = await this.findActiveDefaultUnscoped(organizationId);
+    if (existing) {
+      return existing;
+    }
+
+    try {
+      return await this.createWithRelations({ name: 'Default Project', isDefault: true, organizationId });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        const winner = await this.findActiveDefaultUnscoped(organizationId);
+        if (winner) {
+          return winner;
+        }
+      }
+      throw error;
+    }
   }
 
   static async findActiveByIdUnscoped(id: string, organizationId: string): Promise<{ id: string } | null> {

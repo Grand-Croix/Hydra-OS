@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { InterfaceType, TagObjectType } from '@repo/database';
+import { CableTerminationType, InterfaceType, TagObjectType } from '@repo/database';
+import { INTERFACE_TABLE } from '@repo/device-domain';
+import { CABLED_PORT_DELETE_MESSAGE } from '@repo/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listPortRecords } from '../../connected-endpoint/port-page.query';
-import { INTERFACE_TABLE } from '../interface-list.query';
 import { assertValidInterfaceName, assertValidMacAddress, InterfaceRecord } from '../interface.record';
 
 vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
@@ -23,6 +24,7 @@ describe('InterfaceRecord', () => {
   };
   const mockIpAddress = { findMany: vi.fn(), updateMany: vi.fn() };
   const mockTagAssignment = { deleteMany: vi.fn() };
+  const mockCableTermination = { findFirst: vi.fn() };
   const mockQueryRaw = vi.fn();
   const mockDevice = { findUnique: vi.fn() };
 
@@ -41,7 +43,6 @@ describe('InterfaceRecord', () => {
     speed: null,
     mgmtOnly: false,
     markConnected: false,
-    untagged: false,
     mode: null,
     description: null,
     linkType: null,
@@ -76,6 +77,7 @@ describe('InterfaceRecord', () => {
             interface: mockDelegate,
             ipAddress: mockIpAddress,
             tagAssignment: mockTagAssignment,
+            cableTermination: mockCableTermination,
             $queryRaw: mockQueryRaw,
           }),
         ),
@@ -108,8 +110,9 @@ describe('InterfaceRecord', () => {
         query,
         expect.objectContaining({ searchableFields: expect.arrayContaining(['macAddress', 'guid', 'device.name']) }),
         expect.any(Function),
-        [expect.anything(), expect.anything()],
+        expect.any(Function),
       );
+      expect(list.mock.calls[0][4]?.([])).toHaveLength(2);
       expect(mockDelegate.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: { in: ['if-1'] }, device: { supplierId: supplierOrgId } },
@@ -491,6 +494,27 @@ describe('InterfaceRecord', () => {
       mockDelegate.findFirst.mockResolvedValue(null);
       await expect(InterfaceRecord.deleteById('missing')).rejects.toThrow(NotFoundException);
     });
+
+    it('refuses to delete a cabled interface before touching its IPs, tags or row', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullIface);
+      mockCableTermination.findFirst.mockResolvedValue({ id: 'ct-1' });
+
+      await expect(InterfaceRecord.deleteById('if-1')).rejects.toThrow(
+        new ConflictException(CABLED_PORT_DELETE_MESSAGE),
+      );
+
+      expect(mockCableTermination.findFirst).toHaveBeenCalledWith({
+        where: {
+          terminationType: CableTerminationType.INTERFACE,
+          terminationId: { in: ['if-1'] },
+          cable: { deletedAt: null },
+        },
+        select: { id: true },
+      });
+      expect(mockIpAddress.updateMany).not.toHaveBeenCalled();
+      expect(mockTagAssignment.deleteMany).not.toHaveBeenCalled();
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
   });
 
   describe('listForDevice', () => {
@@ -574,6 +598,18 @@ describe('InterfaceRecord', () => {
           data: expect.objectContaining({ name: 'eth1', lagId: 'lag-1', markConnected: expect.any(Boolean) }),
         }),
       );
+    });
+
+    it('refuses a bulk delete that includes a cabled interface', async () => {
+      mockDevice.findUnique.mockResolvedValue({ id: deviceId });
+      mockDelegate.findMany.mockResolvedValue([{ ...fullIface, id: 'if-gone' }]);
+      mockCableTermination.findFirst.mockResolvedValue({ id: 'ct-1' });
+
+      await expect(
+        InterfaceRecord.bulkApplyForDevice(deviceId, { creates: [], updates: [], deletes: ['if-gone'] }),
+      ).rejects.toThrow(new ConflictException(CABLED_PORT_DELETE_MESSAGE));
+
+      expect(mockDelegate.deleteMany).not.toHaveBeenCalled();
     });
 
     it('retires the assigned IPs before hard-deleting on the delete path', async () => {

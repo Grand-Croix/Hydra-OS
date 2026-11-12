@@ -494,6 +494,34 @@ export const prepareStorage = {
   }),
 } as const;
 
+export const ScratchDiskId = z
+  .object({
+    serial: z.string().nullable().describe('Disk serial number from the hub wipe report, or null.'),
+    wwn: z.string().nullable().describe('Disk WWN from the hub wipe report, or null.'),
+  })
+  .strict()
+  .refine((id) => id.serial !== null || id.wwn !== null, {
+    message: 'disk id must have a serial or a WWN; an entry with neither identifies no disk',
+  })
+  .describe('A disk the hub allows the agent to use as scratch.');
+
+export const prepareScratch = {
+  input: z.object({
+    allowlist: z
+      .array(ScratchDiskId)
+      .describe(
+        'Disks the latest passing wipe sanitized, each with a serial or WWN unique among them. Only these may become scratch.',
+      ),
+  }),
+  output: z.object({
+    device: DiskName.describe('Disk used as scratch, without /dev/.'),
+    serial: z.string().nullable().describe('Serial of the scratch disk, or null.'),
+    wwn: z.string().nullable().describe('WWN of the scratch disk, or null.'),
+    size_bytes: z.number().int().nonnegative().describe('Size of the scratch disk in bytes.'),
+    reused: z.boolean().describe('True when the disk already held brokkr-scr and was not formatted.'),
+  }),
+} as const;
+
 export const operations = {
   discoverDisks,
   resolveDisks,
@@ -511,4 +539,5 @@ export const operations = {
   applyStorageLayout,
   wipeDisks,
   prepareStorage,
+  prepareScratch,
 } as const;

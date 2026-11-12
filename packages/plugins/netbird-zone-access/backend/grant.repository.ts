@@ -58,7 +58,7 @@ export class GrantRepository {
       clauses.push(`g.zone_id = $${params.length}::uuid`);
     }
     const rows = await this.db.$queryRawUnsafe<unknown[]>(
-      `SELECT ${columns('g.')} FROM ${TABLE} g JOIN "Zone" z ON z.id = g.zone_id ` +
+      `SELECT ${columns('g.')} FROM ${TABLE} g JOIN "Zone" z ON z.id = g.zone_id::text ` +
         `WHERE ${clauses.join(' AND ')} ORDER BY g.created_at DESC`,
       ...params,
     );

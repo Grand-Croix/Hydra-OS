@@ -7,12 +7,14 @@
   # standalone build + CI target until then.
   #
   # This rev MUST equal devenv.yaml's nixpkgs pin — they're independent locks
-  # (`devenv update` moves only devenv.lock). To bump: edit BOTH this URL and
-  # devenv.yaml to the same rev, then run `nix flake update ./devenv`. CI fails
+  # (`devenv update` moves only devenv.lock). To bump: pick the nixpkgs-26.05-darwin
+  # head (nixos-26.05 contains it, so both channels tested the rev), edit BOTH this URL
+  # and devenv.yaml to it, then run `devenv update nixpkgs` and
+  # `nix flake update nixpkgs --flake ./devenv`. CI fails
   # fast on drift, and the toolchain image is content-addressed (tag = inputhash),
   # so the change rebuilds it automatically — no manual tag bump.
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/c69ae8fb8faeb3472fd11234ba55a70ac3601f9b";
+    nixpkgs.url = "github:NixOS/nixpkgs/36173dbc6ff2b383c4d03b002fd1ea58e2e4dbcd";
     flake-utils.url = "github:numtide/flake-utils";
     # same treefmt config as devenv (devenv/treefmt-module.nix), evaluated here so the
     # config-baked wrapper can be baked into the lean CI image — dev + CI run an identical set.

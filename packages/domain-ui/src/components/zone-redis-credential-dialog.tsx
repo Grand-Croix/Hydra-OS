@@ -12,6 +12,8 @@ import {
 import { useCopyToClipboard } from '@repo/ui/hooks/use-copy-to-clipboard';
 import { AlertTriangle, Check, Clipboard } from 'lucide-react';
 
+import { useGuardOneTimeSecret } from '../hooks/use-guard-one-time-secret';
+
 export function ZoneRedisCredentialDialog({
   credential,
   onClose,
@@ -20,18 +22,14 @@ export function ZoneRedisCredentialDialog({
   onClose: () => void;
 }) {
   const { copy, copiedKey, reset } = useCopyToClipboard();
+  const { dismiss, onOpenChange } = useGuardOneTimeSecret(credential !== null, () => {
+    reset();
+    onClose();
+  });
   const urlTemplate = credential ? `redis://${credential.username}:${credential.password}@YOUR_REDIS_HOST:6379` : '';
 
   return (
-    <Dialog
-      open={credential !== null}
-      onOpenChange={(open) => {
-        if (!open) {
-          reset();
-          onClose();
-        }
-      }}
-    >
+    <Dialog open={credential !== null} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Zone Redis credential</DialogTitle>
@@ -73,7 +71,7 @@ export function ZoneRedisCredentialDialog({
         )}
 
         <DialogFooter>
-          <Button size="sm" onClick={onClose}>
+          <Button size="sm" onClick={dismiss}>
             Done
           </Button>
         </DialogFooter>

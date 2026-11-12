@@ -28,6 +28,7 @@ const FleetNodeSchema = z.object({
   ip: z.string().nullable().default(null),
   bmc_ip: z.string().nullable().default(null),
   zone: z.string().optional(),
+  seed: z.enum(['server', 'commissioning', 'none']).default('server'),
 });
 
 const FleetNetworkSchema = z.object({
@@ -84,6 +85,11 @@ export function loadFleet(): Fleet {
   }
   const raw = readFileSync(fleetPath, 'utf8');
   return FleetSchema.parse(yamlLoad(raw));
+}
+
+/** Nodes the sim seed writes a hub row for (mirrors schema.py is_seeded_in_hub), each with its roster index. */
+export function hubSeededNodes(fleet: Fleet): { node: FleetNode; index: number }[] {
+  return fleet.nodes.map((node, index) => ({ node, index })).filter(({ node }) => node.seed !== 'none');
 }
 
 // ---------------------------------------------------------------------------
@@ -304,24 +310,6 @@ function sleep(ms: number): Promise<void> {
 // ---------------------------------------------------------------------------
 // Fleet-derived lookups
 // ---------------------------------------------------------------------------
-
-/** Compute data-plane IP from fleet config for a given node. */
-export function nodeIpFromFleet(node: FleetNode, fleet: Fleet): string {
-  const index = fleet.nodes.indexOf(node);
-  if (index === -1) {
-    throw new Error(`node ${node.name} not found in fleet`);
-  }
-  return effectiveNodeIp(node, fleet.network.cidr, index);
-}
-
-/** Compute deterministic device UUID from a node's fleet index. */
-export function deviceIdFor(node: FleetNode, fleet: Fleet): string {
-  const index = fleet.nodes.indexOf(node);
-  if (index === -1) {
-    throw new Error(`node ${node.name} not found in fleet`);
-  }
-  return simDeviceUuid(index);
-}
 
 /** Reverse lookup: device UUID -> data-plane IP. */
 export function dataIpForDevice(fleet: Fleet, deviceId: string): string {

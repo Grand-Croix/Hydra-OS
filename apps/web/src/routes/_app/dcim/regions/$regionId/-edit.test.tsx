@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { navigate, useRegionQuery, useUpdateMutation, useIsInstanceOperator } = vi.hoisted(() => ({
+const { navigate, routerInvalidate, useRegionQuery, useUpdateMutation, useIsInstanceOperator } = vi.hoisted(() => ({
   navigate: vi.fn(),
+  routerInvalidate: vi.fn(),
   useRegionQuery: vi.fn(),
   useUpdateMutation: vi.fn(),
   useIsInstanceOperator: vi.fn(),
@@ -12,6 +13,7 @@ const { navigate, useRegionQuery, useUpdateMutation, useIsInstanceOperator } = v
 vi.mock('@tanstack/react-router', () => ({
   createFileRoute: () => (options: object) => ({ ...options, useParams: () => ({ regionId: 'r-1' }) }),
   useNavigate: () => navigate,
+  useRouter: () => ({ invalidate: routerInvalidate }),
 }));
 
 vi.mock('~/lib/api', () => ({
@@ -105,5 +107,6 @@ describe('EditRegionPage', () => {
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['regions'] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['region', 'r-1'] });
+    expect(routerInvalidate).toHaveBeenCalled();
   });
 });

@@ -2,6 +2,9 @@ import { Reflector } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
+import { TagAssignmentRepository } from '@repo/tags';
 import { defer, from } from 'rxjs';
 import { AuthType, type IdentityContext } from 'src/auth/identity-context';
 import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
@@ -60,6 +63,10 @@ describe('device read capture', () => {
 
     const module = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         BaremetalService,
         { provide: ContextService, useValue: contextService },
         { provide: PrismaClient, useValue: {} },
@@ -76,6 +83,7 @@ describe('device read capture', () => {
         { provide: DeviceTokensService, useValue: {} },
         { provide: DhcpConfigPublisherService, useValue: {} },
         { provide: LiveOsRepublisher, useValue: {} },
+        { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn().mockResolvedValue(new Map()) } },
         { provide: 'LoggerServiceBaremetalService', useValue: logger },
       ],
     }).compile();

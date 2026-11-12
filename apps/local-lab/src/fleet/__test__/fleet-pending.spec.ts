@@ -49,7 +49,7 @@ function svc(source: string | null = '/repo/fleet.yml', planes: FleetPlanes = VM
   const rendered = {
     renderDesiredFleetYaml: vi.fn(() => Promise.resolve(source)),
   };
-  return new FleetTopologyService(runner as never, overlay as never, rendered as never);
+  return new FleetTopologyService(runner as never, overlay as never, rendered as never, { liveEnv: () => Promise.resolve(null) });
 }
 
 describe('FleetTopologyService.pending', () => {
@@ -94,6 +94,16 @@ describe('FleetTopologyService.pending', () => {
     const p = await svc().pending();
     expect(p.inSync).toBe(false);
     expect(p.note).toBeTruthy();
+  });
+
+  it('puts the reason the engine refused the desired fleet on the banner', async () => {
+    const reason = "node 'cpu 1': invalid node name 'cpu 1'";
+    execFileMock.mockImplementation((_c, _a, _o, cb) =>
+      cb(Object.assign(new Error('exit 4'), { code: 4, stdout: `${JSON.stringify({ error: reason })}\n`, stderr: '' })),
+    );
+    const p = await svc().pending();
+    expect(p.inSync).toBe(false);
+    expect(p.note).toBe(reason);
   });
 
   it('degrades (no diff spawn) when the fleet config cannot be refreshed', async () => {

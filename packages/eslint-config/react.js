@@ -2,6 +2,7 @@ import reactPlugin from 'eslint-plugin-react';
 import reactHooksPlugin from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import { config as baseConfig } from './base.js';
+import { pluginFrontendImports } from './plugin-frontend.js';
 
 export const reactConfig = [
   ...baseConfig,
@@ -34,4 +35,5 @@ export const reactConfig = [
       '@typescript-eslint/no-explicit-any': 'off',
     },
   },
+  pluginFrontendImports,
 ];

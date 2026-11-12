@@ -1,34 +1,41 @@
-import type { DcimCable, DcimCableEnd, EventLogEntry } from '@repo/api-client';
+import type { DcimCable, DcimCableEnd, DeviceCore, EventLogEntry } from '@repo/api-client';
 import { CableStatusBadge, NotTerminatedBadge } from '@repo/domain-ui/components/cable-badges';
 import { withFirstPageNote } from '@repo/domain-ui/components/device-views';
-import { RackElevationTables } from '@repo/domain-ui/components/rack-views';
+import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { DataTable } from '@repo/ui/components/data-table';
 import { MetadataFacts } from '@repo/ui/components/metadata-facts';
-import { cn } from '@repo/ui/utils';
 import { cableLabel, cableTypeLabel, formatShortDateTime } from '@repo/utils';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Cable, History, Rows3 } from 'lucide-react';
-import { useState } from 'react';
 import { cableEndChips } from '~/components/cables/cable-cells';
 import { DeviceInterfaces } from '~/components/device-interfaces';
 import { EmptyCell } from '~/components/empty-cell';
-import { EntityChip } from '~/components/entity-chip';
+import { EntityChip, type EntityKind } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
 import { OutcomeBadge } from '~/components/event-log-badges';
-import { DeviceChip } from '~/components/summary-chips';
+import { RackElevation } from '~/components/racks/rack-elevation';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { actionDisplay, actorDisplay } from '~/lib/event-log';
 import { DevicePortsCard } from './device-ports-card';
 import type { DeviceRoleConfig, RoleDevice } from './device-roles';
 
-interface DeviceTabProps<D extends RoleDevice> {
-  config: DeviceRoleConfig<D>;
+type TabDevice = Pick<DeviceCore, 'counts' | 'rackAssignment'>;
+
+/** What the shared tabs need from a device page; every role config is one, servers and bridges build their own. */
+export interface DeviceTabSource<D extends TabDevice = TabDevice> {
+  kind: EntityKind;
+  label: string;
+  useItem(deviceId: string): { item: D | null; isPending: boolean };
+}
+
+interface DeviceTabProps {
+  config: DeviceTabSource;
   deviceId: string;
 }
 
-export function DeviceInterfacesTab<D extends RoleDevice>({ config, deviceId }: DeviceTabProps<D>) {
+export function DeviceInterfacesTab({ config, deviceId }: DeviceTabProps) {
   return (
     <DeviceInterfaces
       deviceId={deviceId}
@@ -37,7 +44,7 @@ export function DeviceInterfacesTab<D extends RoleDevice>({ config, deviceId }: 
   );
 }
 
-export function DeviceConsoleTab<D extends RoleDevice>({ config, deviceId }: DeviceTabProps<D>) {
+export function DeviceConsoleTab({ config, deviceId }: DeviceTabProps) {
   const { item: device } = config.useItem(deviceId);
   if (!device) return null;
   return (
@@ -56,7 +63,7 @@ export function DeviceConsoleTab<D extends RoleDevice>({ config, deviceId }: Dev
   );
 }
 
-export function DevicePowerTab<D extends RoleDevice>({ config, deviceId }: DeviceTabProps<D>) {
+export function DevicePowerTab({ config, deviceId }: DeviceTabProps) {
   const { item: device } = config.useItem(deviceId);
   if (!device) return null;
   return (
@@ -76,7 +83,7 @@ export function DevicePowerTab<D extends RoleDevice>({ config, deviceId }: Devic
   );
 }
 
-export function DeviceFrontRearTab<D extends RoleDevice>({ config, deviceId }: DeviceTabProps<D>) {
+export function DeviceFrontRearTab({ config, deviceId }: DeviceTabProps) {
   const { item: device } = config.useItem(deviceId);
   if (!device) return null;
   return (
@@ -104,15 +111,14 @@ function orientEnds(cable: DcimCable, deviceId: string): [DcimCableEnd | null, D
 
 const endCell = (end: DcimCableEnd | null) => cableEndChips(end) ?? <NotTerminatedBadge />;
 
-export function DeviceCablesTab<D extends RoleDevice>({ deviceId }: DeviceTabProps<D>) {
-  const [panelId, setPanelId] = useState<string>();
+export function DeviceCablesTab({ deviceId }: DeviceTabProps) {
+  const panel = useUrlPanel();
   const { data, isPending } = tsr.listDcimCables.useQuery({
     queryKey: ['dcim-cables', 'device', deviceId],
     queryData: { query: { deviceId, pageSize: 100 } },
   });
   const body = data?.status === 200 ? data.body : undefined;
   const rows = body?.data ?? [];
-  const index = rows.findIndex((row) => row.id === panelId);
   const columns: ColumnDef<DcimCable>[] = [
     {
       id: 'label',
@@ -143,27 +149,22 @@ export function DeviceCablesTab<D extends RoleDevice>({ deviceId }: DeviceTabPro
           enablePagination
           defaultPageSize={25}
           emptyMessage={isPending ? 'Loading…' : 'No cables on this device'}
-          onRowClick={(row) => setPanelId(row.id)}
+          onRowClick={(row) => panel.openPanel(row.id)}
         />
       </CardContent>
       <EntityPanel
         kind="cable"
-        id={panelId}
-        onClose={() => setPanelId(undefined)}
-        onStep={(delta) => setPanelId(rows[index + delta]?.id ?? panelId)}
+        id={panel.panelId}
+        onClose={panel.closePanel}
+        onStep={(delta) => panel.stepPanel(rows, delta)}
       />
     </Card>
   );
 }
 
-export function DeviceRackTab<D extends RoleDevice>({ config, deviceId }: DeviceTabProps<D>) {
+export function DeviceRackTab({ config, deviceId }: DeviceTabProps) {
   const { item: device } = config.useItem(deviceId);
   const rack = device?.rackAssignment?.rack;
-  const { data, isPending } = tsr.getDcimRackElevation.useQuery({
-    queryKey: ['dcim-rack', rack?.id, 'elevation'],
-    queryData: { params: { id: rack?.id ?? '' }, query: {} },
-    enabled: Boolean(rack),
-  });
   if (!rack) return null;
 
   return (
@@ -173,21 +174,10 @@ export function DeviceRackTab<D extends RoleDevice>({ config, deviceId }: Device
           <Rows3 className="h-5 w-5" />
           Rack <EntityChip kind="rack" id={rack.id} label={rack.name} />
         </CardTitle>
-        <CardDescription>Which device takes each unit; this device is highlighted.</CardDescription>
+        <CardDescription>Which device takes each unit; this device is outlined.</CardDescription>
       </CardHeader>
       <CardContent>
-        <RackElevationTables
-          elevation={data?.status === 200 ? data.body : null}
-          isPending={isPending}
-          renderDevice={(unitDevice) => (
-            <span
-              key={unitDevice.id}
-              className={cn(unitDevice.id === deviceId && 'ring-primary rounded-md ring-2 ring-offset-1')}
-            >
-              <DeviceChip summary={unitDevice} />
-            </span>
-          )}
-        />
+        <RackElevation rackId={rack.id} highlightDeviceId={deviceId} />
       </CardContent>
     </Card>
   );
@@ -212,7 +202,7 @@ const changelogColumns: ColumnDef<EventLogEntry>[] = [
   { id: 'outcome', header: 'Outcome', cell: ({ row }) => <OutcomeBadge outcome={row.original.outcome} /> },
 ];
 
-export function DeviceChangelogTab<D extends RoleDevice>({ config, deviceId }: DeviceTabProps<D>) {
+export function DeviceChangelogTab({ config, deviceId }: DeviceTabProps) {
   const { can } = usePermissions();
   const allowed = can('event-log', 'access');
   const { data, isPending } = tsr.listEventLog.useQuery({
@@ -249,7 +239,13 @@ export function DeviceChangelogTab<D extends RoleDevice>({ config, deviceId }: D
   );
 }
 
-export function DeviceMetadataTab<D extends RoleDevice>({ config, deviceId }: DeviceTabProps<D>) {
+export function DeviceMetadataTab<D extends RoleDevice>({
+  config,
+  deviceId,
+}: {
+  config: DeviceRoleConfig<D>;
+  deviceId: string;
+}) {
   const { item: device } = config.useItem(deviceId);
   if (!device) return null;
   return (

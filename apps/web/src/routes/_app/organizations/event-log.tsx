@@ -1,14 +1,12 @@
-import type { EventLogEntry, EventLogQuery } from '@repo/api-client';
+import { EventOutcomeSchema, EventTierSchema, type EventLogEntry } from '@repo/api-client';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
+import { enumFilter, yesNoFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Label } from '@repo/ui/components/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@repo/ui/components/sheet';
-import { Switch } from '@repo/ui/components/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@repo/ui/components/tooltip';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { formatShortDateTime } from '@repo/utils';
@@ -23,17 +21,15 @@ import { tsr } from '~/lib/api';
 import { actionDisplay, actorDisplay } from '~/lib/event-log';
 
 export const Route = createFileRoute('/_app/organizations/event-log')({
-  staticData: { breadcrumb: 'Event Log', description: 'Review actions taken by members of your organization' },
+  staticData: { breadcrumb: 'Event Log' },
   component: EventLogPage,
 });
 
-const ANY = 'any';
-
-const OUTCOMES = ['SUCCEEDED', 'FAILED', 'DENIED'] as const;
-const TIERS = ['EVIDENCE', 'ACTIVITY'] as const;
-
-const toOutcome = (value: string) => OUTCOMES.find((outcome) => outcome === value);
-const toTier = (value: string) => TIERS.find((tier) => tier === value);
+const filterFields = [
+  enumFilter('outcome', 'Outcome', EventOutcomeSchema.options),
+  enumFilter('tier', 'Tier', EventTierSchema.options),
+  yesNoFilter('systemActivity', 'System activity'),
+];
 
 function RecordHeader() {
   return (
@@ -157,9 +153,6 @@ function EventLogPage() {
   const canAccess = can('event-log', 'access');
 
   const [selected, setSelected] = useState<EventLogEntry | null>(null);
-  const [includeSystemActors, setIncludeSystemActors] = useState(false);
-  const [outcome, setOutcome] = useState<EventLogEntry['outcome'] | undefined>(undefined);
-  const [tier, setTier] = useState<EventLogEntry['tier'] | undefined>(undefined);
 
   const tableColumns = useMemo(
     () => [
@@ -185,15 +178,10 @@ function EventLogPage() {
     [],
   );
 
-  const table = useServerTable<EventLogEntry>({ name: 'org-event-log', columns: tableColumns });
+  const table = useServerTable<EventLogEntry>({ name: 'org-event-log', columns: tableColumns, filterFields });
 
-  const query: EventLogQuery = {
-    ...table.query,
-    ...(includeSystemActors ? { includeSystemActors: true } : {}),
-    ...(outcome ? { outcome } : {}),
-    ...(tier ? { tier } : {}),
-  };
-  const hasFilters = includeSystemActors || !!outcome || !!tier || !!table.search;
+  const { query } = table;
+  const hasFilters = table.activeFilters.length > 0 || !!table.search;
 
   const {
     data: response,
@@ -209,68 +197,30 @@ function EventLogPage() {
   const entries = response?.status === 200 ? response.body.data : [];
   const meta = response?.status === 200 ? response.body.meta : undefined;
 
-  // Resetting to the first page keeps a narrowed result set from landing on a page that no longer exists.
-  const applyFilter = (apply: () => void) => {
-    apply();
-    table.setPage(1);
-  };
-
   if (isLoadingPermissions) return <BootScreen />;
 
   if (!canAccess) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Event Log</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <ScrollText className="h-5 w-5" />
+            Event Log
+          </CardTitle>
           <CardDescription>You do not have permission to view this organization&apos;s event log.</CardDescription>
         </CardHeader>
       </Card>
     );
   }
 
-  const toolbar = (
-    <div className="flex flex-wrap items-center gap-4">
-      <Select value={outcome ?? ANY} onValueChange={(value) => applyFilter(() => setOutcome(toOutcome(value)))}>
-        <SelectTrigger className="w-[150px]" aria-label="Filter by outcome">
-          <SelectValue placeholder="Outcome" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ANY}>Any outcome</SelectItem>
-          <SelectItem value="SUCCEEDED">Succeeded</SelectItem>
-          <SelectItem value="FAILED">Failed</SelectItem>
-          <SelectItem value="DENIED">Denied</SelectItem>
-        </SelectContent>
-      </Select>
-
-      <Select value={tier ?? ANY} onValueChange={(value) => applyFilter(() => setTier(toTier(value)))}>
-        <SelectTrigger className="w-[170px]" aria-label="Filter by record type">
-          <SelectValue placeholder="Record type" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ANY}>All records</SelectItem>
-          <SelectItem value="EVIDENCE">Governance actions</SelectItem>
-          <SelectItem value="ACTIVITY">Other activity</SelectItem>
-        </SelectContent>
-      </Select>
-
-      <div className="flex items-center gap-2">
-        <Switch
-          id="include-system-actors"
-          checked={includeSystemActors}
-          onCheckedChange={(checked) => applyFilter(() => setIncludeSystemActors(checked))}
-        />
-        <Label htmlFor="include-system-actors" className="text-muted-foreground text-sm font-normal">
-          Include system activity
-        </Label>
-      </div>
-    </div>
-  );
-
   return (
     <>
       <Card>
         <CardHeader>
-          <CardTitle>Event Log</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <ScrollText className="h-5 w-5" />
+            Event Log
+          </CardTitle>
           <CardDescription>
             Actions taken by members, API keys, and integrations in your organization. Automated device and system
             activity is hidden unless you ask for it.
@@ -294,7 +244,6 @@ function EventLogPage() {
               meta={meta}
               isPending={isPending}
               isFetching={isFetching && !isPending}
-              toolbar={toolbar}
               searchPlaceholder="Search actions, actors, targets..."
               searchLabel="Search the event log"
               emptyMessage="No events recorded yet"

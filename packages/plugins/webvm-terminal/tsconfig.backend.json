@@ -9,6 +9,6 @@
     "module": "commonjs",
     "moduleResolution": "node"
   },
-  "include": ["plugin.ts", "server-config.ts"],
+  "include": ["manifest.ts", "plugin.ts", "server-config.ts"],
   "exclude": ["node_modules", "dist"]
 }

@@ -1,4 +1,4 @@
-import type { AuthSubject } from '../auth-subject';
+import type { AuthSubject, BootstrapSubject } from '../auth-subject';
 import type { SessionHandle } from '../registry/connection-registry.types';
 import type {
   BridgeEndpoint,
@@ -65,6 +65,8 @@ export interface AgentRegistrationRequest {
   deviceId: string;
   agentVersion: string;
   readiness: number;
+  // proto3 optional: absent (not false) when the agent does not track it.
+  nomadCertsPresent?: boolean;
 }
 
 export interface OperationErrorWire {
@@ -139,6 +141,21 @@ export interface BundleChunkMsg {
   data: Uint8Array;
 }
 
+// One ConsoleFrameEnvelope; the bytes are a console-protocol frame, opaque to the channel.
+export interface ConsoleFrameEnvelopeMsg {
+  frame: Uint8Array;
+}
+
+// Hub-supplied relay for ConsoleStream. The servicer has already authenticated the bridge
+// subject; the port owns HELLO validation, session rendezvous and the lifetime of the duplex.
+export interface ConsoleStreamPort {
+  attach(args: {
+    bridgeId: string;
+    inbound: AsyncIterable<ConsoleFrameEnvelopeMsg>;
+    context: ServicerContextLike;
+  }): AsyncIterable<ConsoleFrameEnvelopeMsg>;
+}
+
 export interface ReportResultAck {
   _empty?: never;
 }
@@ -157,8 +174,14 @@ export interface ReportTracesAck {
 export interface PhoneHomeAck {
   _empty?: never;
 }
+export interface DeviceCredentialMsg {
+  token: string;
+  expiresInS: number;
+}
+
 export interface RenewTokenAck {
   newExpiresInS: number;
+  credential?: DeviceCredentialMsg;
 }
 
 export interface AuthContextPort {
@@ -180,9 +203,17 @@ export interface ResultPublisherPort {
   publishPartial(workId: string, partialBytes: Buffer | Uint8Array): Promise<void>;
 }
 
+export interface BootstrapExchangePort {
+  consumeBootstrapHash(tokenHash: string): Promise<BootstrapSubject | null>;
+  rotate(kind: BootstrapSubject['grants'], subjectId: string): Promise<DeviceCredentialMsg>;
+  isTransientRotateError(error: unknown): boolean;
+}
+
 export interface AgentTokenServicePort {
   slideDeviceTtl(deviceId: string): Promise<boolean>;
   readonly deviceTtlS: number;
+  // Hosts that never mint bootstrap tokens omit this; RenewToken then refuses bootstrap subjects.
+  readonly bootstrapExchange?: BootstrapExchangePort;
 }
 
 export { AgentUpgradeRateLimited } from './upgrade-errors';
@@ -219,6 +250,8 @@ export interface SessionLiveEvent {
   deviceId: string;
   subjectKind: AuthSubject['kind'];
   agentVersion: string;
+  /** Agent-reported presence of its Nomad mTLS files; undefined when the agent did not say. */
+  nomadCertsPresent?: boolean;
 }
 
 export type OnSessionLiveFn = (event: SessionLiveEvent) => Promise<void>;
@@ -298,6 +331,9 @@ export interface AgentServicerDeps {
   readFile: ReadFileFn;
   logger: AgentServicerLogger;
   traceRelay: TraceRelayPort;
+  // Optional: hosts without a console relay (the per-zone bridge app) omit it; ConsoleStream then
+  // answers UNIMPLEMENTED after the bearer check.
+  consoleStream?: ConsoleStreamPort;
   buildSessionAcceptedMessage(args: {
     bridgeId: string;
     topology: readonly BridgeEndpoint[];

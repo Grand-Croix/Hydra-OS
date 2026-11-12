@@ -45,7 +45,6 @@ function PrefixOverview() {
               className="w-72"
             />
           </SummaryRow>
-          <SummaryRow label="Enable VLAN tag">{prefix.enableVlanTag ? 'Yes' : 'No'}</SummaryRow>
           <SummaryRow label="Description">{prefix.description}</SummaryRow>
         </FactCard>
         <FactCard icon={Network} title="Placement" description="Where the prefix routes and what it nests under.">

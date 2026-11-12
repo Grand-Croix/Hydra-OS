@@ -1,8 +1,7 @@
+import type { OrgTypePolicy } from '@hydrahost/plugin-sdk';
 import { TenantType } from '@repo/database';
 
-export interface AllowedOrgTypesProvider {
-  getAllowedOrgTypes(): TenantType[];
-}
+export type AllowedOrgTypesProvider = OrgTypePolicy;
 
 export class DefaultAllowedOrgTypesProvider implements AllowedOrgTypesProvider {
   getAllowedOrgTypes(): TenantType[] {

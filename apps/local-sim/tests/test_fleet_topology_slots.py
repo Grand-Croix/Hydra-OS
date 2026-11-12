@@ -1,35 +1,31 @@
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pc_config import REPO_ROOT, isolated_overlays
+
 pytestmark = pytest.mark.requires_host
 
-ROOT = Path(__file__).resolve().parents[3]
-LOCAL_NIX = ROOT / "devenv.local.nix"
+LOCAL_NIX = REPO_ROOT / "devenv.local.nix"
 
 
 @pytest.fixture
 def fleet_for():
     def _render(slot: int, nodes: int | None = None) -> dict:
         count = f"stack.fleetNodeCount = {nodes};" if nodes else ""
-        backup = LOCAL_NIX.read_text() if LOCAL_NIX.exists() else None
-        LOCAL_NIX.write_text(f"{{ stack.slot = {slot}; {count} }}\n")
-        try:
+        with isolated_overlays({LOCAL_NIX: f"{{ stack.slot = {slot}; {count} }}\n"}):
             out = subprocess.run(
                 ["devenv", "eval", "fleet"],
-                cwd=ROOT,
+                cwd=REPO_ROOT,
                 capture_output=True,
                 text=True,
                 check=True,
             )
-            return json.loads(out.stdout)["fleet"]
-        finally:
-            if backup is None:
-                LOCAL_NIX.unlink(missing_ok=True)
-            else:
-                LOCAL_NIX.write_text(backup)
+        return json.loads(out.stdout)["fleet"]
 
     return _render
 

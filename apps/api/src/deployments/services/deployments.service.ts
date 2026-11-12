@@ -1,21 +1,8 @@
-import {
-  BadRequestException,
-  ConflictException,
-  forwardRef,
-  HttpException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
-import { InterruptibleClaimStatus, Prisma, WebhookEventType } from '@repo/database';
+import { BadRequestException, forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { InterruptibleClaimStatus, WebhookEventType } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
 import { serverPowerStatusToLegacy, ServerSpecHelper } from '@repo/device-domain';
-import {
-  buildCustomizationCatalog,
-  type CustomizationCatalog,
-  emptyCustomizationCatalog,
-  resolveZoneBuildId,
-} from '@repo/layers';
+import { type CustomizationCatalog, resolveZoneBuildId } from '@repo/layers';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { normalizeArchForArtifact, TRANSITIONAL_POWER_STATUSES } from '@repo/utils';
 import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
@@ -25,6 +12,7 @@ import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { ensureError, getErrorMessage } from 'src/common/error-utils';
 import { BaremetalRecord } from 'src/devices/baremetal.record';
+import { loadCustomizationCatalog } from 'src/devices/device-customization-catalog';
 import { LifecycleService } from 'src/lifecycle/lifecycle.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -73,27 +61,8 @@ export class DeploymentsService {
   public async getDeploymentById(deploymentId: string) {
     const aggregate = await this.getDeploymentAggregate(deploymentId);
     const device = { ...aggregate.server.device, server: aggregate.server };
-    const hw = ServerSpecHelper.hardwareSummary(device);
-    let catalog: CustomizationCatalog;
-    try {
-      const buildId = await resolveZoneBuildId(this.prisma, aggregate.server.device.zoneId, {
-        Exception: ConflictException,
-      });
-      catalog = await buildCustomizationCatalog(hw.gpuModel, ServerSpecHelper.teeCapable(device), hw.architecture, {
-        onComponentError: (error) =>
-          this.logger.error(
-            `Failed to hydrate customization components for deployment ${deploymentId}: ${getErrorMessage(error)}`,
-          ),
-        buildId: buildId ?? undefined,
-      });
-    } catch (error) {
-      if (error instanceof HttpException) throw error;
-      this.logger.error(
-        `Failed to hydrate customization catalog for deployment ${deploymentId}: ${getErrorMessage(error)}`,
-      );
-      catalog = emptyCustomizationCatalog();
-    }
-    return DeploymentPresenter.toResponse(aggregate, catalog);
+    const catalog = await loadCustomizationCatalog(this.prisma, device, this.logger, `deployment ${deploymentId}`);
+    return this.presentOrNotFound(aggregate, catalog);
   }
 
   public async getDeploymentAggregate(deploymentId: string): Promise<DeploymentAggregate> {
@@ -113,18 +82,26 @@ export class DeploymentsService {
   }
 
   public async getDeploymentsForOrganizations(query: PaginationQuery) {
-    const deployments = await DeploymentRecord.findActiveAggregatesForCaller();
+    const deployments = (await DeploymentRecord.findActiveAggregatesForCaller()).filter((deployment) =>
+      this.isPresentable(deployment),
+    );
     const catalogs = await hydrateDeploymentCatalogs(deployments, this.logger);
     const responses = deployments.map((deployment) =>
       DeploymentPresenter.toResponse(deployment, catalogs.get(deployment.id)),
     );
-    return paginateArray(responses, query, { searchableFields: [] });
+    // The presenter carries the deployment name as customer.deviceName.
+    return paginateArray(responses, query, { searchableFields: ['customer.deviceName'] });
   }
 
   async updateDeploymentNickname(deploymentId: string, body: UpdateDeploymentRecordDTO) {
     this.contextService.requirePermission('deployment', 'update');
     const record = await DeploymentRecord.findActiveById(deploymentId);
     if (!record) {
+      throw new NotFoundException('Deployment not found');
+    }
+    // The FK shape, because the aggregate isn't loaded yet.
+    if (!DeploymentPresenter.isPresentable({ deploymentProjectId: record.data.deploymentProjectId })) {
+      this.warnNotPresentable(record.data.id);
       throw new NotFoundException('Deployment not found');
     }
     record.rename(body.name);
@@ -134,7 +111,7 @@ export class DeploymentsService {
     if (!aggregate) {
       throw new NotFoundException('Deployment not found');
     }
-    return DeploymentPresenter.toResponse(aggregate);
+    return this.presentOrNotFound(aggregate);
   }
 
   async reprovisionDirectProvisionDeployment(deploymentId: string, data: ReprovisionDeploymentInput) {
@@ -358,6 +335,9 @@ export class DeploymentsService {
   }
 
   async triggerDeploymentEvent(eventType: WebhookEventType, aggregate: DeploymentAggregate): Promise<void> {
+    if (!this.isPresentable(aggregate)) {
+      return;
+    }
     const organizationId = aggregate.customerId;
 
     const webhooks = await this.webhookRepo.findMany({
@@ -393,28 +373,26 @@ export class DeploymentsService {
       return data.projectId;
     }
 
-    const defaultProject = await DeploymentProjectRecord.findActiveDefaultUnscoped(data.customerId);
+    const defaultProject = await DeploymentProjectRecord.findOrCreateDefaultUnscoped(data.customerId);
+    return defaultProject.id;
+  }
 
-    if (defaultProject) {
-      return defaultProject.id;
-    }
+  // Every deployment is supposed to have a project; a NULL one is repaired by backfill, never presented.
+  private isPresentable(aggregate: DeploymentAggregate): boolean {
+    if (DeploymentPresenter.isPresentable(aggregate)) return true;
+    this.warnNotPresentable(aggregate.id);
+    return false;
+  }
 
-    try {
-      const newProject = await DeploymentProjectRecord.createWithRelations({
-        name: 'Default Project',
-        isDefault: true,
-        organizationId: data.customerId,
-      });
-      return newProject.id;
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        const winner = await DeploymentProjectRecord.findActiveDefaultUnscoped(data.customerId);
-        if (winner) {
-          return winner.id;
-        }
-      }
-      throw error;
+  private warnNotPresentable(deploymentId: string): void {
+    this.logger.warn(`Skipping deployment ${deploymentId}: deploymentProject is missing`);
+  }
+
+  private presentOrNotFound(aggregate: DeploymentAggregate, catalog?: CustomizationCatalog) {
+    if (!this.isPresentable(aggregate)) {
+      throw new NotFoundException('Deployment not found');
     }
+    return DeploymentPresenter.toResponse(aggregate, catalog);
   }
 
   async getInterruptibleClaims(status: InterruptibleClaimStatus | undefined, query: PaginationQuery) {

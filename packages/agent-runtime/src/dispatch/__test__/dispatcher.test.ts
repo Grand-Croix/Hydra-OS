@@ -8,6 +8,7 @@ import type { CollectionResult, WorkProgress, WorkRequest, WorkResponse } from '
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { dispatch } from '../dispatcher';
+import { CodedOperationError } from '../operation-error';
 import { createOperationRegistry, type HandlerContext } from '../registry';
 
 const registry = createOperationRegistry({});
@@ -251,5 +252,38 @@ describe('dispatcher tracing', () => {
     const span = exporter.getFinishedSpans()[0]!;
     expect(outcome?.trace_id).toBe('0af7651916cd43dd8448eb211c80319c');
     expect(outcome?.span_id).toBe(span.spanContext().spanId);
+  });
+});
+
+describe('dispatcher error codes', () => {
+  async function failureFor(err: unknown): Promise<WorkResponse> {
+    const op = `test.coded-${Math.random()}`;
+    registerPluginOperation(op, z.any(), z.any(), () => {
+      throw err;
+    });
+    const sent: AnyOutMsg[] = [];
+    await dispatch(
+      makeReq(op),
+      async (msg) => {
+        sent.push(msg);
+      },
+      { registry },
+    );
+    const response = sent.find((m): m is WorkResponse => m.type === 'work.response');
+    if (!response) throw new Error('no work.response sent');
+    return response;
+  }
+
+  it('carries the code of a CodedOperationError without details', async () => {
+    const response = await failureFor(new CodedOperationError('STACKS_DISABLED', 'stacks are disabled'));
+    expect(response.status).toBe('failure');
+    expect(response.error).toEqual({ code: 'STACKS_DISABLED', message: 'stacks are disabled' });
+  });
+
+  it('still maps a plain Error to OPERATION_FAILED with stderr details', async () => {
+    const err = Object.assign(new Error('boom'), { stderr: 'bad things' });
+    const response = await failureFor(err);
+    expect(response.error?.code).toBe('OPERATION_FAILED');
+    expect(response.error?.details).toEqual({ stderr: 'bad things' });
   });
 });

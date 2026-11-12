@@ -34,6 +34,13 @@ interface DnsNameIpRow {
   address: string;
 }
 
+interface ZonePrefixRow {
+  network: string;
+  prefixLength: number;
+  isNat: boolean;
+  isDeleted: boolean;
+}
+
 interface DerivedRecord {
   domainId: string;
   name: string;
@@ -55,7 +62,13 @@ export class DnsRecordDerivationService {
     const zoneIdsWithIps = await this.loadZonesWithDeviceIps();
     const zoneIdsWithDnsNameIps = await this.loadZonesWithDnsNameIps();
     const zoneIdsWithAutoRecords = await this.loadZonesWithAutoRecords();
-    const allZoneIds = new Set([...zoneIdsWithIps, ...zoneIdsWithDnsNameIps, ...zoneIdsWithAutoRecords]);
+    const zoneIdsWithReverseDomains = await this.loadZonesWithReverseDomains();
+    const allZoneIds = new Set([
+      ...zoneIdsWithIps,
+      ...zoneIdsWithDnsNameIps,
+      ...zoneIdsWithAutoRecords,
+      ...zoneIdsWithReverseDomains,
+    ]);
     for (const zoneId of allZoneIds) {
       await this.deriveForZone(zoneId);
     }
@@ -112,9 +125,11 @@ export class DnsRecordDerivationService {
       }
 
       const prefixRows = await this.loadPrefixesForReverse(zoneId);
+      const zonePrefixes = prefixRows.filter((p) => !p.isDeleted);
+      const reversePrefixes = zonePrefixes.filter((p) => !p.isNat);
       const reverseDomains = new Map<string, { id: string }>();
 
-      for (const pRow of prefixRows) {
+      for (const pRow of reversePrefixes) {
         const reverseName = ipToReverseDomainName(pRow.network, pRow.prefixLength);
         if (!reverseDomains.has(reverseName)) {
           const domain = await this.ensureReverseDomain(zoneId, reverseName);
@@ -122,9 +137,14 @@ export class DnsRecordDerivationService {
         }
       }
 
+      const prefixReverseNames = Array.from(
+        new Set(prefixRows.map((p) => ipToReverseDomainName(p.network, p.prefixLength))),
+      );
+
       const orphanedReverseDomainIds = await this.loadOrphanedReverseDomainIds(
         zoneId,
         Array.from(reverseDomains.values()).map((d) => d.id),
+        prefixReverseNames,
       );
 
       const allDomainIds = [
@@ -140,7 +160,7 @@ export class DnsRecordDerivationService {
       for (const rec of forwardFiltered) {
         if (rec.type !== 'A' && rec.type !== 'AAAA') continue;
 
-        const matchingPrefix = prefixRows.find((p) => ipInPrefix(rec.value, p.network, p.prefixLength));
+        const matchingPrefix = reversePrefixes.find((p) => ipInPrefix(rec.value, p.network, p.prefixLength));
         if (!matchingPrefix) continue;
 
         const reverseName = ipToReverseDomainName(matchingPrefix.network, matchingPrefix.prefixLength);
@@ -260,6 +280,17 @@ export class DnsRecordDerivationService {
     });
   }
 
+  private async loadZonesWithReverseDomains(): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ zoneId: string }>>`
+      SELECT DISTINCT d."zoneId"
+      FROM "DnsDomain" d
+      WHERE d.type = 'REVERSE'
+        AND d."deletedAt" IS NULL
+        AND EXISTS (SELECT 1 FROM "Prefix" p WHERE p."zoneId" = d."zoneId")
+    `;
+    return rows.map((r) => r.zoneId);
+  }
+
   private async loadZonesWithAutoRecords(): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<Array<{ zoneId: string }>>`
       SELECT DISTINCT d."zoneId"
@@ -330,26 +361,33 @@ export class DnsRecordDerivationService {
     `;
   }
 
-  private async loadPrefixesForReverse(zoneId: string): Promise<Array<{ network: string; prefixLength: number }>> {
-    return this.prisma.$queryRaw<Array<{ network: string; prefixLength: number }>>`
+  private async loadPrefixesForReverse(zoneId: string): Promise<ZonePrefixRow[]> {
+    return this.prisma.$queryRaw<ZonePrefixRow[]>`
       SELECT
         host(network(p.prefix)) AS network,
-        masklen(p.prefix) AS "prefixLength"
+        masklen(p.prefix) AS "prefixLength",
+        (pr.slug IS NOT NULL AND lower(pr.slug) = 'nat') AS "isNat",
+        (p."deletedAt" IS NOT NULL) AS "isDeleted"
       FROM "Prefix" p
+      LEFT JOIN "IpamPrefixVlanRole" pr ON pr.id = p."prefixRoleId"
       WHERE p."zoneId" = ${zoneId}
-        AND p."deletedAt" IS NULL
       ORDER BY masklen(p.prefix) DESC, network(p.prefix) ASC
     `;
   }
 
-  private async loadOrphanedReverseDomainIds(zoneId: string, currentReverseDomainIds: string[]): Promise<string[]> {
+  // DnsDomain has no ownership column; derivation owns live-AUTO-record domains and any prefix's (incl. deleted/NAT) reverse zone.
+  private async loadOrphanedReverseDomainIds(
+    zoneId: string,
+    currentReverseDomainIds: string[],
+    prefixReverseNames: string[],
+  ): Promise<string[]> {
     const rows = await this.prisma.dnsDomain.findMany({
       where: {
         zoneId,
         type: 'REVERSE',
         deletedAt: null,
         id: { notIn: currentReverseDomainIds },
-        records: { some: { source: 'AUTO', deletedAt: null } },
+        OR: [{ records: { some: { source: 'AUTO', deletedAt: null } } }, { name: { in: prefixReverseNames } }],
       },
       select: { id: true },
     });

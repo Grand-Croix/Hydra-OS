@@ -1,0 +1,32 @@
+{
+  "version": "wire-recorded-facts-v1",
+  "comment": "Two hub/bridge differences on master that are kept on purpose. ipxe_url: the same plain, non-enveloped string key is written by the hub when a custom-iPXE provision or rental is set up (TTL 3600) and by the bridge's arm_custom_ipxe_boot step (TTL 21600). owned_domain: the hub's ownedDomainSchema allows one trailing dot and publishes the value unchanged in the config:dns atom, while the bridge's DNS atom schema rejects a trailing dot, so a zone saved as 'lan.' yields a config:dns atom the bridge refuses. Changing either fact is a wire change and must update this corpus deliberately.",
+  "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+  "ipxe_url": {
+    "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+    "key": "device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:config:ipxe_url",
+    "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:config:ipxe_url",
+    "value": "https://boot.example.test/menu.ipxe",
+    "hub_ttl_seconds": 3600,
+    "bridge_ttl_seconds": 21600,
+    "bridge_platform_slug": "ipxe-custom",
+    "bridge_job_id": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12"
+  },
+  "owned_domain": {
+    "dns_config_base": {
+      "enabled": true,
+      "upstreamResolvers": ["1.1.1.1"],
+      "ttlSeconds": 60,
+      "cacheSize": 1000,
+      "ownedDomain": "lan",
+      "hostnames": ["bridge-a"],
+      "tcpEnabled": true
+    },
+    "vectors": [
+      { "value": "lan", "hub_accepts": true, "bridge_accepts": true },
+      { "value": "brokkr.internal", "hub_accepts": true, "bridge_accepts": true },
+      { "value": "lan.", "hub_accepts": true, "bridge_accepts": false },
+      { "value": "brokkr.internal.", "hub_accepts": true, "bridge_accepts": false }
+    ]
+  }
+}

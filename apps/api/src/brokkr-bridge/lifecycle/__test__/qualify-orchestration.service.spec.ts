@@ -1,9 +1,11 @@
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
-import { ServerLifecycleStatus, TeeCapability } from '@repo/database';
-import { PHONE_HOME_OPERATION } from '@repo/lifecycle';
+import { JobStatus, JobType, ServerLifecycleStatus, TeeCapability } from '@repo/database';
+import { DeviceTelemetrySync, PHONE_HOME_OPERATION } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { BridgeCommissioningService } from '../commissioning.service';
 import { BridgeDeprovisionService } from '../deprovision.service';
@@ -29,7 +31,9 @@ describe('QualifyOrchestrationService', () => {
   let prepareForDeprovision: Mock;
   let deprovisionDevice: Mock;
   let jobFindUnique: Mock;
+  let jobCreate: Mock;
   let configGet: Mock;
+  let persistPending: Mock;
 
   beforeEach(async () => {
     qualifyLookup = vi.fn();
@@ -45,7 +49,9 @@ describe('QualifyOrchestrationService', () => {
     prepareForDeprovision = vi.fn().mockResolvedValue(undefined);
     deprovisionDevice = vi.fn().mockResolvedValue({ success: true });
     jobFindUnique = vi.fn().mockResolvedValue(null);
+    jobCreate = vi.fn().mockResolvedValue({});
     configGet = vi.fn().mockReturnValue(undefined);
+    persistPending = vi.fn().mockResolvedValue(undefined);
 
     const prisma = {
       device: {
@@ -57,16 +63,21 @@ describe('QualifyOrchestrationService', () => {
       },
       server: { createMany: serverCreateMany, updateMany: serverUpdateMany },
       deployment: { updateMany: deploymentUpdateMany },
-      job: { findUnique: jobFindUnique },
+      job: { findUnique: jobFindUnique, create: jobCreate },
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         QualifyOrchestrationService,
         { provide: PrismaClient, useValue: prisma as unknown as PrismaClient },
         { provide: BridgeDeprovisionService, useValue: { deprovisionDevice } },
         { provide: BridgeCommissioningService, useValue: { enqueueQualifyProvision } },
         { provide: LifecyclePreparationService, useValue: { prepareForDeprovision } },
+        { provide: SanitizationReportService, useValue: { persistPending } },
         { provide: ConfigService, useValue: { get: configGet } },
         { provide: REDIS_CLIENT, useValue: { eval: redisEval, get: redisGet } },
         {
@@ -142,6 +153,32 @@ describe('QualifyOrchestrationService', () => {
       });
     });
 
+    it('keeps the boot options that got the box through commissioning on the server row it creates', async () => {
+      qualifyLookup.mockResolvedValueOnce({ id: DEVICE_ID });
+      jobFindUnique.mockResolvedValueOnce({
+        job: {
+          zoneId: ZONE_PREFIX,
+          bmcMacAddress: 'aa:bb:cc:dd:ee:ff',
+          bmcIp: null,
+          liveLayerId: null,
+          ipxeBuildTarget: 'SNP',
+          purgeTtys: true,
+        },
+      });
+
+      await service.handleDiscoveryCompleteForCommission(DEVICE_ID, ZONE_PREFIX, JOB_ID, null);
+
+      expect(serverCreateMany).toHaveBeenCalledWith({
+        data: {
+          deviceId: DEVICE_ID,
+          lifecycleStatus: ServerLifecycleStatus.PROVISIONING,
+          ipxeBuildTarget: 'SNP',
+          purgeTtys: true,
+        },
+        skipDuplicates: true,
+      });
+    });
+
     it('writes the discovered server fields in the create claim', async () => {
       qualifyLookup.mockResolvedValueOnce({ id: DEVICE_ID });
       serverUpdateMany.mockResolvedValueOnce({ count: 0 });
@@ -204,6 +241,27 @@ describe('QualifyOrchestrationService', () => {
       await service.handleDiscoveryCompleteForCommission(DEVICE_ID, ZONE_PREFIX, JOB_ID, null);
 
       expect(enqueueQualifyProvision).not.toHaveBeenCalled();
+      expect(persistPending).not.toHaveBeenCalled();
+    });
+
+    it('persists the commission wipe report held for the device once its Server row is created', async () => {
+      qualifyLookup.mockResolvedValueOnce({ id: DEVICE_ID });
+      serverCreateMany.mockResolvedValueOnce({ count: 1 });
+
+      await service.handleDiscoveryCompleteForCommission(DEVICE_ID, ZONE_PREFIX, JOB_ID, null);
+
+      expect(persistPending).toHaveBeenCalledWith(DEVICE_ID);
+      expect(serverCreateMany.mock.invocationCallOrder[0]).toBeLessThan(persistPending.mock.invocationCallOrder[0]);
+    });
+
+    it('still enqueues qualify when persisting the held reports fails', async () => {
+      qualifyLookup.mockResolvedValueOnce({ id: DEVICE_ID });
+      serverCreateMany.mockResolvedValueOnce({ count: 1 });
+      persistPending.mockRejectedValueOnce(new Error('redis down'));
+
+      await service.handleDiscoveryCompleteForCommission(DEVICE_ID, ZONE_PREFIX, JOB_ID, null);
+
+      expect(enqueueQualifyProvision).toHaveBeenCalledOnce();
     });
   });
 
@@ -247,6 +305,80 @@ describe('QualifyOrchestrationService', () => {
       expect(deprovisionDevice).toHaveBeenCalledWith(DEVICE_ID, expect.any(String));
     });
 
+    it('records a Deprovision job under the plan id before the wipe is prepared and enqueued', async () => {
+      qualifyLookup.mockResolvedValue({ id: DEVICE_ID });
+      findUnique
+        .mockResolvedValueOnce({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONED } })
+        .mockResolvedValue({ lastJobId: JOB_ID, zoneId: ZONE_PREFIX });
+
+      await service.handleDeviceProvisioned(DEVICE_ID);
+
+      expect(jobCreate).toHaveBeenCalledExactlyOnceWith({
+        data: {
+          id: expect.any(String),
+          jobType: JobType.Deprovision,
+          device: { connect: { id: DEVICE_ID } },
+          job: {},
+          status: JobStatus.Completed,
+        },
+      });
+      const planId = jobCreate.mock.calls[0][0].data.id;
+      expect(prepareForDeprovision).toHaveBeenCalledWith(DEVICE_ID, planId);
+      expect(deprovisionDevice).toHaveBeenCalledWith(DEVICE_ID, planId);
+      expect(jobCreate.mock.invocationCallOrder[0]).toBeLessThan(prepareForDeprovision.mock.invocationCallOrder[0]);
+      expect(jobCreate.mock.invocationCallOrder[0]).toBeLessThan(deprovisionDevice.mock.invocationCallOrder[0]);
+    });
+
+    it('fails the qualify without enqueuing the wipe when its job row cannot be written', async () => {
+      qualifyLookup.mockResolvedValue({ id: DEVICE_ID });
+      findUnique
+        .mockResolvedValueOnce({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONED } })
+        .mockResolvedValue({ lastJobId: JOB_ID, zoneId: ZONE_PREFIX });
+      jobCreate.mockRejectedValueOnce(new Error('db down'));
+
+      await service.handleDeviceProvisioned(DEVICE_ID);
+
+      expect(prepareForDeprovision).not.toHaveBeenCalled();
+      expect(deprovisionDevice).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledWith({
+        where: { id: DEVICE_ID, deletedAt: null },
+        data: {
+          server: {
+            upsert: {
+              create: { lifecycleStatus: ServerLifecycleStatus.FAILED },
+              update: { lifecycleStatus: ServerLifecycleStatus.FAILED },
+            },
+          },
+        },
+      });
+    });
+
+    it('fails the qualify when the wipe saga cannot be enqueued after its job row is written', async () => {
+      qualifyLookup.mockResolvedValue({ id: DEVICE_ID });
+      findUnique
+        .mockResolvedValueOnce({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONED } })
+        .mockResolvedValue({ lastJobId: JOB_ID, zoneId: ZONE_PREFIX });
+      deprovisionDevice.mockRejectedValueOnce(new Error('zone not enrolled'));
+
+      await expect(service.handleDeviceProvisioned(DEVICE_ID)).resolves.toBeUndefined();
+
+      expect(jobCreate).toHaveBeenCalledOnce();
+      const planId = jobCreate.mock.calls[0][0].data.id;
+      expect(prepareForDeprovision).toHaveBeenCalledWith(DEVICE_ID, planId);
+      expect(deprovisionDevice).toHaveBeenCalledWith(DEVICE_ID, planId);
+      expect(update).toHaveBeenCalledWith({
+        where: { id: DEVICE_ID, deletedAt: null },
+        data: {
+          server: {
+            upsert: {
+              create: { lifecycleStatus: ServerLifecycleStatus.FAILED },
+              update: { lifecycleStatus: ServerLifecycleStatus.FAILED },
+            },
+          },
+        },
+      });
+    });
+
     it('completes the phone_home step only from running and does NOT deprovision when the sweep already failed it', async () => {
       qualifyLookup.mockResolvedValue({ id: DEVICE_ID });
       findUnique
@@ -260,6 +392,7 @@ describe('QualifyOrchestrationService', () => {
       expect(stepName).toBe('phone_home');
       expect(status).toBe('complete');
       expect(onlyFrom).toBe('running');
+      expect(jobCreate).not.toHaveBeenCalled();
       expect(prepareForDeprovision).not.toHaveBeenCalled();
       expect(deprovisionDevice).not.toHaveBeenCalled();
     });
@@ -282,6 +415,7 @@ describe('QualifyOrchestrationService', () => {
 
       await service.handleDeviceProvisioned(DEVICE_ID);
 
+      expect(jobCreate).not.toHaveBeenCalled();
       expect(prepareForDeprovision).not.toHaveBeenCalled();
       expect(deprovisionDevice).not.toHaveBeenCalled();
     });
@@ -292,6 +426,7 @@ describe('QualifyOrchestrationService', () => {
       await service.handleDeviceProvisioned(DEVICE_ID);
 
       expect(findUnique).not.toHaveBeenCalled();
+      expect(jobCreate).not.toHaveBeenCalled();
       expect(deprovisionDevice).not.toHaveBeenCalled();
     });
   });
@@ -332,6 +467,8 @@ describe('QualifyOrchestrationService', () => {
 
       await service.handleQualifyFailure(DEVICE_ID, 'enqueue failed');
 
+      expect(persistPending).toHaveBeenCalledWith(DEVICE_ID);
+      expect(update.mock.invocationCallOrder[0]).toBeLessThan(persistPending.mock.invocationCallOrder[0]);
       expect(update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: {

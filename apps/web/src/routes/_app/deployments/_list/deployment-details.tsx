@@ -120,9 +120,14 @@ function DeploymentDetailContent({ deployment, projectId }: { deployment: Deploy
             highlight={!!deployment.specs?.current_rescue_operating_system_name}
           />
           <StatItem label="CPU Cores" value={deployment.specs?.cpu?.totalCores ?? '-'} />
-          {deployment.specs?.gpu?.count > 0 && (
-            <StatItem label="GPU" value={`${deployment.specs.gpu.count}x ${deployment.specs.gpu.model || ''}`} />
-          )}
+          <StatItem
+            label="GPU"
+            value={
+              (deployment.specs?.gpu?.count ?? 0) > 0
+                ? `${deployment.specs?.gpu?.count ?? 0}x ${deployment.specs?.gpu?.model || ''}`
+                : '-'
+            }
+          />
           <StatItem label="RAM" value={formatSize(deployment.specs?.memory?.total, 'GB', 2) || '-'} />
           <StatItem label="Storage" value={formatSize(deployment.specs?.storage?.total, 'GB', 2) || '-'} />
         </div>

@@ -1,4 +1,7 @@
 import { existsSync } from 'node:fs';
+import * as path from 'node:path';
+
+import * as protoLoader from '@grpc/proto-loader';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -14,15 +17,18 @@ import {
   AGENT_SERVICE_RPC_TO_HANDLER,
   buildServiceImplementation,
   composeInterceptors,
+  createDefaultGrpcRuntimeBindings,
   DEFAULT_AGENT_PROTO_PATH,
   GrpcTransportFactoryImpl,
   metadataToIterable,
   renderGrpcServerNativeOptions,
   type AgentServicerHandlersLike,
+  type GrpcBidiStreamHandler,
   type GrpcMetadataLike,
   type GrpcRuntimeBindings,
   type GrpcSendUnaryData,
   type GrpcServerCredentialsLike,
+  type GrpcServerDuplexStreamLike,
   type GrpcServerErrorLike,
   type GrpcServerLike,
   type GrpcServerStreamHandler,
@@ -145,8 +151,8 @@ function makeStubBindings(): GrpcRuntimeBindings & {
   for (const route of AGENT_SERVICE_RPC_TO_HANDLER) {
     fakeServiceDef[route.rpc] = {
       path: `/brokkr.agent.v1.AgentService/${route.rpc}`,
-      requestStream: false,
-      responseStream: route.type === 'serverStream',
+      requestStream: route.type === 'bidi',
+      responseStream: route.type !== 'unary',
       requestSerialize: (v) => Buffer.from(JSON.stringify(v ?? null)),
       requestDeserialize: (b) => JSON.parse(b.toString('utf-8')) as unknown,
       responseSerialize: (v) => Buffer.from(JSON.stringify(v ?? null)),
@@ -220,7 +226,73 @@ function makeServicerStub(): AgentServicerHandlersLike & {
       log('PhoneHome', req);
       return {};
     },
+    async *ConsoleStream(requests) {
+      log('ConsoleStream', undefined);
+      for await (const msg of requests) yield msg;
+    },
   };
+}
+
+interface FakeDuplex extends GrpcServerDuplexStreamLike<unknown, unknown> {
+  readonly writes: unknown[];
+  readonly emittedErrors: GrpcServerErrorLike[];
+  ended: boolean;
+  pushInbound(msg: unknown): void;
+  endInbound(): void;
+  failInbound(err: Error): void;
+  fireCancelled(): void;
+}
+
+function makeFakeDuplex(options: { metadata?: GrpcMetadataLike; peer?: string } = {}): FakeDuplex {
+  const listeners: Record<string, Array<(arg?: unknown) => void>> = {};
+  // Simulates Node.js Readable paused mode: buffer 'data'/'end'/'error' until a listener attaches,
+  // then drain immediately (matches grpc-js stream behavior with lazy listener attachment).
+  const preListenerBuffer: Record<string, unknown[]> = {};
+  const fire = (event: string, arg?: unknown): void => {
+    const cbs = listeners[event] ?? [];
+    if (cbs.length === 0 && (event === 'data' || event === 'end' || event === 'error')) {
+      (preListenerBuffer[event] ??= []).push(arg);
+      return;
+    }
+    for (const cb of cbs) cb(arg);
+  };
+  const writes: unknown[] = [];
+  const emittedErrors: GrpcServerErrorLike[] = [];
+  const duplex: FakeDuplex = {
+    writes,
+    emittedErrors,
+    ended: false,
+    metadata: options.metadata ?? makeMetadata(),
+    getPeer: () => options.peer ?? 'ipv4:127.0.0.1:5050',
+    write: (msg) => {
+      writes.push(msg);
+      return true;
+    },
+    end: () => {
+      duplex.ended = true;
+    },
+    on: ((event: string, cb: (arg?: unknown) => void): void => {
+      (listeners[event] ??= []).push(cb);
+      // Drain buffered events when the first listener for that type is attached.
+      if ((listeners[event] ?? []).length === 1 && preListenerBuffer[event]?.length) {
+        for (const arg of preListenerBuffer[event]!) cb(arg as never);
+        preListenerBuffer[event] = [];
+      }
+    }) as FakeDuplex['on'],
+    emit: (event, err) => {
+      if (event === 'error') emittedErrors.push(err);
+      return true;
+    },
+    pushInbound: (msg) => fire('data', msg),
+    endInbound: () => fire('end'),
+    failInbound: (err) => fire('error', err),
+    fireCancelled: () => fire('cancelled'),
+  };
+  return duplex;
+}
+
+async function settle(ticks = 3): Promise<void> {
+  for (let i = 0; i < ticks; i++) await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 describe('renderGrpcServerNativeOptions', () => {
@@ -510,6 +582,144 @@ describe('buildServiceImplementation', () => {
   });
 });
 
+describe('buildServiceImplementation (bidi)', () => {
+  it('the RPC table serves ConsoleStream as a bidi route', () => {
+    const route = AGENT_SERVICE_RPC_TO_HANDLER.find((r) => r.rpc === 'ConsoleStream');
+    expect(route).toEqual({ rpc: 'ConsoleStream', type: 'bidi', servicerMethod: 'ConsoleStream' });
+  });
+
+  it('feeds inbound data events to the servicer in order and writes each yielded message back', async () => {
+    const servicer = makeServicerStub();
+    const bindings = makeStubBindings();
+    const impl = buildServiceImplementation({ servicer, interceptors: [], bindings });
+    const handler = impl.ConsoleStream as GrpcBidiStreamHandler;
+    const duplex = makeFakeDuplex();
+    handler(duplex);
+    duplex.pushInbound({ frame: new Uint8Array([1]) });
+    duplex.pushInbound({ frame: new Uint8Array([2]) });
+    await settle();
+    duplex.pushInbound({ frame: new Uint8Array([3]) });
+    duplex.endInbound();
+    await settle();
+    expect(duplex.writes).toEqual([
+      { frame: new Uint8Array([1]) },
+      { frame: new Uint8Array([2]) },
+      { frame: new Uint8Array([3]) },
+    ]);
+    expect(duplex.ended).toBe(true);
+    expect(duplex.emittedErrors).toHaveLength(0);
+    expect(servicer.calls.filter((c) => c.method === 'ConsoleStream')).toHaveLength(1);
+  });
+
+  it('does not lose a data event that arrives before the interceptor chain settles', async () => {
+    const servicer = makeServicerStub();
+    const bindings = makeStubBindings();
+    let release: (() => void) | null = null;
+    const slow = {
+      intercept: async <T>(_call: InterceptableCall, next: () => Promise<T>): Promise<T> => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return next();
+      },
+    };
+    const impl = buildServiceImplementation({ servicer, interceptors: [slow], bindings });
+    const handler = impl.ConsoleStream as GrpcBidiStreamHandler;
+    const duplex = makeFakeDuplex();
+    handler(duplex);
+    duplex.pushInbound({ frame: new Uint8Array([7]) });
+    duplex.endInbound();
+    await settle();
+    expect(duplex.writes).toEqual([]);
+    release!();
+    await settle();
+    expect(duplex.writes).toEqual([{ frame: new Uint8Array([7]) }]);
+    expect(duplex.ended).toBe(true);
+  });
+
+  it('supplies peer and metadata to the servicer context', async () => {
+    const bindings = makeStubBindings();
+    let observed: { peer: unknown; realIp: readonly unknown[] } | null = null;
+    const servicer: AgentServicerHandlersLike = {
+      ...makeServicerStub(),
+      async *ConsoleStream(_requests, ctx) {
+        const c = ctx as { peer: () => string; metadata: (k: string) => readonly unknown[] };
+        observed = { peer: c.peer(), realIp: c.metadata('x-real-ip') };
+        yield { frame: new Uint8Array() };
+      },
+    };
+    const impl = buildServiceImplementation({ servicer, interceptors: [], bindings });
+    const handler = impl.ConsoleStream as GrpcBidiStreamHandler;
+    handler(makeFakeDuplex({ metadata: makeMetadata([['x-real-ip', '10.0.0.9']]), peer: 'ipv4:10.0.0.9:1' }));
+    await settle();
+    expect(observed).toEqual({ peer: 'ipv4:10.0.0.9:1', realIp: ['10.0.0.9'] });
+  });
+
+  it('emits `error` with the interceptor status and never reaches the servicer when auth aborts', async () => {
+    const servicer = makeServicerStub();
+    const bindings = makeStubBindings();
+    const impl = buildServiceImplementation({ servicer, interceptors: [makeAuthInterceptor()], bindings });
+    const handler = impl.ConsoleStream as GrpcBidiStreamHandler;
+    const duplex = makeFakeDuplex();
+    handler(duplex);
+    duplex.pushInbound({ frame: new Uint8Array([1]) });
+    await settle();
+    expect(duplex.emittedErrors).toHaveLength(1);
+    expect(duplex.emittedErrors[0].code).toBe(16);
+    expect(duplex.emittedErrors[0].message).toBe('invalid or missing agent token');
+    expect(servicer.calls.find((c) => c.method === 'ConsoleStream')).toBeUndefined();
+    expect(duplex.writes).toEqual([]);
+    expect(duplex.ended).toBe(false);
+  });
+
+  it('surfaces an inbound stream error to the servicer as a thrown iteration error', async () => {
+    const bindings = makeStubBindings();
+    let seen: unknown = null;
+    const servicer: AgentServicerHandlersLike = {
+      ...makeServicerStub(),
+      async *ConsoleStream(requests) {
+        try {
+          for await (const msg of requests) yield msg;
+        } catch (err) {
+          seen = err;
+        }
+      },
+    };
+    const impl = buildServiceImplementation({ servicer, interceptors: [], bindings });
+    const handler = impl.ConsoleStream as GrpcBidiStreamHandler;
+    const duplex = makeFakeDuplex();
+    handler(duplex);
+    duplex.failInbound(new Error('peer reset'));
+    await settle();
+    expect((seen as Error | null)?.message).toBe('peer reset');
+    expect(duplex.ended).toBe(true);
+  });
+
+  it('runs the servicer generator cleanup on client cancellation', async () => {
+    const bindings = makeStubBindings();
+    let cleanupRan = false;
+    const servicer: AgentServicerHandlersLike = {
+      ...makeServicerStub(),
+      async *ConsoleStream(requests) {
+        try {
+          for await (const msg of requests) yield msg;
+        } finally {
+          cleanupRan = true;
+        }
+      },
+    };
+    const impl = buildServiceImplementation({ servicer, interceptors: [], bindings });
+    const handler = impl.ConsoleStream as GrpcBidiStreamHandler;
+    const duplex = makeFakeDuplex();
+    handler(duplex);
+    await settle();
+    duplex.fireCancelled();
+    await settle();
+    expect(cleanupRan).toBe(true);
+    expect(duplex.ended).toBe(false);
+  });
+});
+
 describe('GrpcTransportFactoryImpl.startServer', () => {
   it('renders native options, loads the service def, registers handlers, binds the listener', async () => {
     const bindings = makeStubBindings();
@@ -642,4 +852,151 @@ describe('DEFAULT_AGENT_PROTO_PATH', () => {
   it('resolves to a real agent.proto in the workspace layout', () => {
     expect(existsSync(DEFAULT_AGENT_PROTO_PATH)).toBe(true);
   });
+});
+
+describe('RenewTokenAck wire encoding', () => {
+  function renewTokenMethod() {
+    const packageDef = protoLoader.loadSync(DEFAULT_AGENT_PROTO_PATH, {
+      keepCase: false,
+      longs: String,
+      enums: Number,
+      defaults: true,
+      oneofs: true,
+      includeDirs: [path.resolve(DEFAULT_AGENT_PROTO_PATH, '..', '..', '..', '..')],
+    });
+    const method = Object.values(packageDef)
+      .flatMap((entry) => Object.entries(entry))
+      .find(([name]) => name === 'RenewToken');
+    if (!method) throw new Error('RenewToken not found in agent.proto');
+    const [, definition] = method;
+    return definition;
+  }
+
+  it('round-trips the nested device credential through the real proto encoding', () => {
+    const method = renewTokenMethod();
+    if (!('responseSerialize' in method) || !('responseDeserialize' in method)) throw new Error('not a method');
+    const bytes = method.responseSerialize({ newExpiresInS: 0, credential: { token: 'tok', expiresInS: 86400 } });
+    expect(method.responseDeserialize(bytes)).toEqual({
+      newExpiresInS: 0,
+      credential: { token: 'tok', expiresInS: 86400 },
+    });
+  });
+
+  it('leaves the credential unset for a plain renewal', () => {
+    const method = renewTokenMethod();
+    if (!('responseSerialize' in method) || !('responseDeserialize' in method)) throw new Error('not a method');
+    const decoded = method.responseDeserialize(method.responseSerialize({ newExpiresInS: 86400 }));
+    expect(decoded).toEqual({ newExpiresInS: 86400, credential: null });
+  });
+});
+
+// Integration test against real @grpc/grpc-js: verifies that the lazy 'data'/'end'/'error' listener
+// attachment in inboundMessages does not lose frames that arrive before the interceptor chain settles.
+// This pins the Node.js stream paused-mode contract (data buffered until a 'data' listener attaches)
+// against the actual grpc-js ServerDuplexStream, which the fake-based suite cannot exercise.
+describe('inboundMessages lazy-attach — real grpc-js', () => {
+  it('no ConsoleStream frame is lost when request frames arrive before the interceptor chain settles', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const grpcJs = require('@grpc/grpc-js') as {
+      credentials: { createInsecure: () => unknown };
+      loadPackageDefinition: (def: unknown) => Record<string, unknown>;
+    };
+
+    let release: (() => void) | null = null;
+    const gate = {
+      intercept: async <T>(_call: InterceptableCall, next: () => Promise<T>): Promise<T> => {
+        await new Promise<void>((r) => {
+          release = r;
+        });
+        return next();
+      },
+    };
+
+    const received: Uint8Array[] = [];
+    const servicer: AgentServicerHandlersLike = {
+      ...makeServicerStub(),
+      async *ConsoleStream(requests: AsyncIterable<unknown>) {
+        for await (const req of requests as AsyncIterable<{ frame: Buffer }>) {
+          received.push(new Uint8Array(req.frame));
+          yield {}; // client consumes via .on('data', () => {})
+        }
+      },
+    };
+
+    const bindings = createDefaultGrpcRuntimeBindings();
+    const protoDir = path.dirname(DEFAULT_AGENT_PROTO_PATH);
+    const protoRoot = path.resolve(protoDir, '..', '..', '..');
+    const includeDirs = [protoDir, protoRoot];
+
+    const server = bindings.buildServer({});
+    server.addService(
+      bindings.loadServiceDefinition({
+        protoPath: DEFAULT_AGENT_PROTO_PATH,
+        includeDirs,
+        packageName: 'brokkr.agent.v1',
+        serviceName: 'AgentService',
+      }),
+      buildServiceImplementation({ servicer, interceptors: [gate], bindings }),
+    );
+
+    const port = await new Promise<number>((resolve, reject) => {
+      server.bindAsync(
+        '127.0.0.1:0',
+        bindings.insecureCreds() as Parameters<typeof server.bindAsync>[1],
+        (err: Error | null, p: number) => {
+          if (err) reject(err);
+          else resolve(p);
+        },
+      );
+    });
+
+    const packageDef = protoLoader.loadSync(DEFAULT_AGENT_PROTO_PATH, {
+      keepCase: false,
+      longs: String,
+      enums: Number,
+      defaults: true,
+      oneofs: true,
+      includeDirs,
+    });
+    const loaded = grpcJs.loadPackageDefinition(packageDef);
+    const AgentServiceClient = (loaded['brokkr'] as Record<string, Record<string, Record<string, unknown>>>)?.[
+      'agent'
+    ]?.['v1']?.['AgentService'] as new (
+      addr: string,
+      creds: unknown,
+    ) => {
+      consoleStream: () => {
+        write: (msg: unknown) => void;
+        end: () => void;
+      };
+      close: () => void;
+    };
+
+    const client = new AgentServiceClient(`127.0.0.1:${port}`, grpcJs.credentials.createInsecure());
+    try {
+      const call = client.consoleStream();
+      // Consume response side so server-side writes don't backpressure the stream.
+      (call as unknown as { on: (e: string, cb: () => void) => void }).on('data', () => {});
+      (call as unknown as { on: (e: string, cb: () => void) => void }).on('error', () => {});
+      call.write({ frame: Buffer.from([0x0a]) });
+      call.write({ frame: Buffer.from([0x0b]) });
+      call.write({ frame: Buffer.from([0x0c]) });
+      call.end();
+
+      // Allow frames to travel over loopback and queue in the server-side Readable buffer.
+      await new Promise<void>((r) => setTimeout(r, 100));
+      expect(received).toHaveLength(0); // gate still held; servicer hasn't started iterating yet
+
+      release!();
+      await new Promise<void>((r) => setTimeout(r, 100));
+
+      expect(received).toHaveLength(3);
+      expect(Array.from(received[0]!)).toEqual([0x0a]);
+      expect(Array.from(received[1]!)).toEqual([0x0b]);
+      expect(Array.from(received[2]!)).toEqual([0x0c]);
+    } finally {
+      client.close();
+      await new Promise<void>((r) => server.tryShutdown(() => r()));
+    }
+  }, 15_000);
 });

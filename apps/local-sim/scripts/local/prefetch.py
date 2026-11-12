@@ -1,11 +1,10 @@
-"""Bridge cache warm-up: pre-builds per-device ``brokkr-discovery-{device_id}.img`` so iPXE's first
-GET at power-on hits the cache instead of stalling on the on-demand build."""
+"""Bridge cache warm-up: pre-builds per-device ``brokkr-discovery-{device_id}.img`` on the spoke so
+iPXE's first GET at power-on hits the cache instead of stalling on the on-demand build."""
 
 from __future__ import annotations
 
 import json
 import time
-from pathlib import Path
 from subprocess import CalledProcessError
 from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
@@ -70,59 +69,35 @@ def _raise_if_unreached(returncode: int, url: str) -> None:
         raise SpokeUnreachableError(returncode, f"curl {url}")
 
 
-def remote_size(url: str) -> int | None:
-    """HEAD the URL and return Content-Length, or None on any failure — except an unreachable spoke,
-    which raises :class:`SpokeUnreachableError` so ``fetch_if_missing`` can bail out before it unlinks."""
-    res = run(*curl_cmd(), "-I", url, check=False, capture=True)
+def warm_spoke_cache(url: str) -> None:
+    """HEAD ``url`` so the spoke builds and caches the image. HEAD, not GET: a GET of a per-device
+    image mints a single-use agent bootstrap token and supersedes the one the VM's own boot GET needs."""
+    res = run(*curl_cmd(), "-I", "-o", "/dev/null", url, check=False, capture=True)
     _raise_if_unreached(res.returncode, url)
     if res.returncode != 0:
-        return None
-    for line in res.stdout.splitlines():
-        if line.lower().startswith("content-length:"):
-            try:
-                return int(line.split(":", 1)[1].strip())
-            except ValueError:
-                return None
-    return None
+        raise CalledProcessError(res.returncode, f"curl -I {url}")
 
 
-def fetch_if_missing(url: str, dest: Path) -> None:
-    """Download ``url`` to ``dest`` unless the local size is VERIFIED to match. A ``None`` from
-    ``remote_size`` (HEAD failed) forces a re-download, not a stale keep (the discovery-initrd-deadlock
-    incident). ``remote_size`` raises on an unreachable spoke, which is what keeps the unlink below from
-    destroying a good cached image just because the spoke happens to be down."""
-    if dest.is_file():
-        expected = remote_size(url)
-        if expected is not None and dest.stat().st_size == expected:
-            return
-        dest.unlink(missing_ok=True)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    res = run(*curl_cmd(), "-o", str(dest), url, check=False)
-    _raise_if_unreached(res.returncode, url)
-    if res.returncode != 0:
-        raise CalledProcessError(res.returncode, f"curl {url}")
-
-
-def prefetch_node_discovery_initrd(node: PrefetchNode, device_id: str, port_ordinal: int = 0) -> Path:
-    """Fetch ``brokkr-discovery-{device_id}.img`` into the node's arch dir, targeting the node's own
-    zone spoke via ``port_ordinal`` (the device record lives in that spoke's zone-prefixed Redis namespace)."""
-    s = get_settings()
-    boot_dir = s.state.boot_artifact_root / node.arch
-    target = boot_dir / f"brokkr-discovery-{device_id}.img"
-    url = f"{zone_endpoint(port_ordinal)}/api/initrd/brokkr-discovery-{device_id}.img"
+def prefetch_node_discovery_initrd(node: PrefetchNode, device_id: str, port_ordinal: int = 0) -> None:
+    """Warm ``brokkr-discovery-{device_id}.img`` in the node's own zone spoke via ``port_ordinal`` (the
+    device record lives in that spoke's zone-prefixed Redis namespace). VMs fetch it from the spoke at
+    iPXE boot, so nothing is kept on the host; a copy left by an older prefetch is removed because it
+    may embed an agent credential."""
+    name = f"brokkr-discovery-{device_id}.img"
+    (get_settings().state.boot_artifact_root / node.arch / name).unlink(missing_ok=True)
+    url = f"{zone_endpoint(port_ordinal)}/api/initrd/{name}"
     try:
-        fetch_if_missing(url, target)
+        warm_spoke_cache(url)
     except SpokeUnreachableError:
         log.warn(
-            f"spoke unreachable at {url} — skipped the {target.name} cache warm for {node.name}. "
+            f"spoke unreachable at {url} — skipped the {name} cache warm for {node.name}. "
             "Bring-up continues: the VM fetches this image itself at iPXE boot. Start/health-check the "
             "spoke for that zone, then re-run fleet:init to warm the cache and avoid a first-boot stall."
         )
     except CalledProcessError as e:
         raise RuntimeError(
-            f"spoke could not serve {target.name} for {node.name} at {url} — is the spoke building it? ({e})"
+            f"spoke could not serve {name} for {node.name} at {url} — is the spoke building it? ({e})"
         ) from e
-    return target
 
 
 REQUIRED_DISCOVERY_FILES = ("vmlinuz", "initrd.img", "brokkr-discovery.iso")

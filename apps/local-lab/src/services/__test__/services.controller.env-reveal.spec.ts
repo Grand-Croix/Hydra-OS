@@ -58,8 +58,13 @@ describe('ServicesController.getProcessEnv reveal gate', () => {
     return getProcessEnv.mock.calls[0][1];
   }
 
-  it('reveals for a loopback peer with no forwarded hop', async () => {
-    expect(await revealedFor('127.0.0.1', undefined, true)).toBe(true);
+  it('masks for a loopback peer that presents no token', async () => {
+    expect(await revealedFor('127.0.0.1', undefined, true)).toBe(false);
+  });
+
+  it('reveals for a loopback peer holding the host token', async () => {
+    vi.stubEnv('LAB_HOST_TOKEN', 'host-token');
+    expect(await revealedFor('127.0.0.1', undefined, true, 'host-token')).toBe(true);
   });
 
   it('masks for a loopback peer whose forwarded hop is not loopback', async () => {

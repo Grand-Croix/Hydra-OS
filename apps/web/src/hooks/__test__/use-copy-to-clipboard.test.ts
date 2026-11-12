@@ -89,4 +89,29 @@ describe('useCopyToClipboard', () => {
     expect(result.current.copied).toBe(false);
     consoleError.mockRestore();
   });
+
+  it('resolves true when the write succeeds so callers can confirm the copy', async () => {
+    const { result } = renderHook(() => useCopyToClipboard());
+
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await result.current.copy('x');
+    });
+
+    expect(ok).toBe(true);
+  });
+
+  it('resolves false when the write rejects so callers never claim a failed copy succeeded', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    writeText.mockRejectedValue(new Error('denied'));
+    const { result } = renderHook(() => useCopyToClipboard());
+
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await result.current.copy('x');
+    });
+
+    expect(ok).toBe(false);
+    consoleError.mockRestore();
+  });
 });

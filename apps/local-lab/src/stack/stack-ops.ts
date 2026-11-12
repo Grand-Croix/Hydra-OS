@@ -1,6 +1,7 @@
 import type { StackOp } from '../contract';
+import { ADDABLE_NODE_KINDS, appendedNodeName, type AddableNodeSeed } from '../fleet/fleet-topology.service';
 
-export interface StackOpDef extends StackOp {
+export interface StackOpDef extends Omit<StackOp, 'lanes'> {
   sections?: StackOp['section'][];
 }
 
@@ -10,6 +11,11 @@ export const ZONE_SEED_TASKS = ['sim:seed', 'redis-acl:seed', 'zone-crypto:mint-
 
 // the boot-readiness findings tell the operator to run this op by name, so the catalog owns the label
 export const UPLINK_PREFIX_OP_LABEL = 'Configure uplink prefix in hub';
+
+const appendedNamesCopy = (seed: AddableNodeSeed): string => {
+  const { prefix } = ADDABLE_NODE_KINDS[seed];
+  return `named ${appendedNodeName(prefix, 0, 1)} and ${appendedNodeName(prefix, 0, 2)} on slot 0, s<slot>-${prefix}-1 and s<slot>-${prefix}-2 on any other slot`;
+};
 
 export const STACK_OPS: StackOpDef[] = [
   {
@@ -205,7 +211,7 @@ export const STACK_OPS: StackOpDef[] = [
     label: 'Fleet apply (incremental)',
     task: 'diff → minimal per-node ops',
     description:
-      'Apply the saved fleet builder config the cheap way: diff desired vs applied topology and run only the minimal ops (hot power-cycle a resized node, recreate one disk, add/remove a tail node), falling back to a full rebuild only when a change shifts node identity. Needs the control plane running.',
+      "Apply the saved fleet builder config the cheap way: diff desired vs applied topology and run only the minimal ops (hot power-cycle a resized node, recreate one disk, add/remove a tail node), or a full rebuild when the engine's apply plan calls for one. The plan names its reason and time before the run starts. Needs the control plane running.",
     section: 'fleet',
     group: 'bringup',
     destructive: false,
@@ -227,8 +233,7 @@ export const STACK_OPS: StackOpDef[] = [
     id: 'fleet-add-commissioning',
     label: 'Add commissioning nodes (+2)',
     task: 'append 2 commissioning nodes → apply (seed + boot)',
-    description:
-      'Add 2 commissioning-candidate VMs (role=NULL, IPMI-only/DHCP — no seeded OS or server row) to the fleet and apply incrementally: the existing VMs are untouched; the 2 new ones are seeded as commissioning devices in the hub and powered on so you can exercise commissioning. The nodes PXE-boot at once and the bridge starts a hardware collection for each on its own, so they never need a scan or an enrich. Idempotent — a no-op once 2 already exist. Needs the control plane running.',
+    description: `Add 2 commissioning-candidate VMs (role=NULL, IPMI-only/DHCP — no seeded OS or server row), ${appendedNamesCopy('commissioning')}, to the fleet and apply incrementally: the existing VMs are untouched; the 2 new ones are seeded as commissioning devices in the hub and powered on so you can exercise commissioning. The nodes PXE-boot at once and the bridge starts a hardware collection for each on its own, so they never need a scan or an enrich. Idempotent — a no-op once 2 already exist. Needs the control plane running.`,
     section: 'fleet',
     group: 'bringup',
     destructive: false,
@@ -238,8 +243,7 @@ export const STACK_OPS: StackOpDef[] = [
     id: 'fleet-add-discoverable',
     label: 'Add discoverable nodes (+2)',
     task: 'append 2 unseeded nodes → apply (define, powered off)',
-    description:
-      'Add 2 VMs the hub knows nothing about (seed: none — no Device row of any kind) to the fleet and apply incrementally: the existing VMs are untouched; the 2 new ones get their libvirt domain and BMC simulators but stay powered off, so the only way to find them is a scan of the BMC subnet, and enrich is what boots one. Idempotent — a no-op once 2 already exist. Needs the control plane running.',
+    description: `Add 2 VMs the hub knows nothing about (seed: none — no Device row of any kind), ${appendedNamesCopy('none')}, to the fleet and apply incrementally: the existing VMs are untouched; the 2 new ones get their libvirt domain and BMC simulators but stay powered off, so the only way to find them is a scan of the BMC subnet, and enrich is what boots one. Idempotent — a no-op once 2 already exist. Needs the control plane running.`,
     section: 'fleet',
     group: 'bringup',
     destructive: false,

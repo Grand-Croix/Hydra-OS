@@ -6,12 +6,10 @@ import {
   type FlatLeaf,
   type NavLeaf,
   type NavSection,
-  getSectionForPathname,
-  hasGroups,
+  getNavSectionForPathname,
   isLeafActive,
   resolveLeaves,
   safeExternalHref,
-  sectionLeaves,
   usePinnedLeaves,
   useRecentLeaves,
 } from '../lib/nav';
@@ -24,7 +22,6 @@ import {
   NavEmptyHint,
   NavPinButton,
   NavRow,
-  NavSectionLabel,
   NavTab,
   NavTabList,
   NavTabPanel,
@@ -61,20 +58,15 @@ export function AppSidebar({
   LeafLink = DefaultLeafLink,
 }: AppSidebarProps) {
   const pathname = useLocation({ select: (location) => location.pathname });
-  const routeSectionTitle = useMemo(
-    () => getSectionForPathname(sections, pathname)?.title ?? null,
-    [sections, pathname],
-  );
-  const footerSections = sections.filter((section) => section.footer);
-  const accordionSections = sections.filter((section) => !section.footer);
+  const routeKeys = useMemo(() => {
+    const section = getNavSectionForPathname(sections, pathname);
+    return section ? [section.title] : [];
+  }, [sections, pathname]);
 
-  const [openTitles, setOpenTitles] = useState<ReadonlySet<string>>(
-    () => new Set(routeSectionTitle ? [routeSectionTitle] : []),
-  );
+  const [openTitles, setOpenTitles] = useState<ReadonlySet<string>>(() => new Set(routeKeys));
   useEffect(() => {
-    if (!routeSectionTitle) return;
-    setOpenTitles((prev) => (prev.has(routeSectionTitle) ? prev : new Set(prev).add(routeSectionTitle)));
-  }, [routeSectionTitle]);
+    setOpenTitles((prev) => (routeKeys.every((key) => prev.has(key)) ? prev : new Set([...prev, ...routeKeys])));
+  }, [routeKeys]);
 
   const toggle = (title: string) =>
     setOpenTitles((prev) => {
@@ -91,15 +83,13 @@ export function AppSidebar({
 
   const renderLeaves = (leaves: NavLeaf[], className: string) => (
     <ul className="flex flex-col">
-      {leaves
-        .filter((leaf) => !leaf.hidden || isLeafActive(pathname, leaf.url))
-        .map((leaf) => (
-          <LeafRow key={leaf.url} leaf={leaf} className={className} {...rowProps} />
-        ))}
+      {leaves.map((leaf) => (
+        <LeafRow key={leaf.url} leaf={leaf} className={className} {...rowProps} />
+      ))}
     </ul>
   );
 
-  const dashboardActive = dashboard ? isLeafActive(pathname, dashboard.url) : false;
+  const dashboardActive = dashboard ? isLeafActive(pathname, dashboard) : false;
 
   return (
     <Sidebar collapsible="offcanvas">
@@ -132,7 +122,7 @@ export function AppSidebar({
           <Favorites pinned={pinnedLeaves} recent={recentLeaves} onReorderPin={reorderPin} {...rowProps} />
         </NavAccordion>
 
-        {accordionSections.map((section) => (
+        {sections.map((section) => (
           <NavAccordion
             key={section.title}
             icon={section.icon}
@@ -140,24 +130,11 @@ export function AppSidebar({
             open={openTitles.has(section.title)}
             onToggle={() => toggle(section.title)}
           >
-            {hasGroups(section)
-              ? section.groups.map((group) => (
-                  <div key={group.title}>
-                    <NavSectionLabel>{group.title}</NavSectionLabel>
-                    {renderLeaves(group.items, 'pl-10')}
-                  </div>
-                ))
-              : renderLeaves(section.items, 'pl-10')}
+            {renderLeaves(section.items, 'pl-10')}
           </NavAccordion>
         ))}
       </div>
 
-      {footerSections.map((section) => (
-        <nav key={section.title} aria-label={section.title} className="border-sidebar-border shrink-0 border-t pb-1">
-          <NavSectionLabel>{section.title}</NavSectionLabel>
-          {renderLeaves(sectionLeaves(section), 'pl-4')}
-        </nav>
-      ))}
       <SidebarRail />
     </Sidebar>
   );
@@ -298,7 +275,7 @@ function LeafRow({
   leading,
   drag,
 }: RowProps & { leaf: NavLeaf; className: string; leading?: ReactNode; drag?: DragState }) {
-  const active = isLeafActive(pathname, leaf.url);
+  const active = isLeafActive(pathname, leaf);
 
   return (
     <NavRow

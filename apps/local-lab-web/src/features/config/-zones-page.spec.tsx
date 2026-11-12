@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ConfigDraftProvider } from '@/lib/config-draft';
 
 import type { ZonesConfig } from '@/contract';
 
@@ -39,6 +42,8 @@ vi.mock('@/lib/api', () => ({
     getFleetConfig: { useQuery: () => ({ data: lab.fleet, isPending: false }) },
     listMachines: { useQuery: () => ({ data: undefined, isPending: false }) },
     listZoneRuntimes: { useQuery: () => ({ data: undefined, isPending: false }) },
+    putStackConfig: { useMutation: () => ({ isPending: false, mutate: () => {} }) },
+    getConfigTree: { useQuery: () => ({ data: { status: 200, body: { seeded: true, entries: [] } } }) },
     putZonesConfig: {
       useMutation: () => ({
         isPending: false,
@@ -50,6 +55,7 @@ vi.mock('@/lib/api', () => ({
     },
   },
 }));
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ ok: () => {}, error: () => {}, info: () => {} }) }));
 vi.mock('@/features/runtime', () => ({
   useZoneRuntime: () => ({ zones: [], error: null, isPending: false }),
   ZoneRuntimeCard: () => null,
@@ -60,6 +66,12 @@ vi.mock('@/components/config/section-rail', () => ({
 }));
 
 import { ConfigZonesPage } from './zones-page';
+
+const Providers = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>
+    <ConfigDraftProvider>{children}</ConfigDraftProvider>
+  </QueryClientProvider>
+);
 
 const zone = (over: Record<string, unknown> = {}) => ({
   name: 'sim-zone',
@@ -88,7 +100,7 @@ const config = (over: Partial<ZonesConfig> = {}): ZonesConfig =>
 
 const open = (over: Partial<ZonesConfig> = {}) => {
   lab.cfg = { status: 200, body: config(over) };
-  render(<ConfigZonesPage />);
+  render(<ConfigZonesPage />, { wrapper: Providers });
 };
 
 beforeEach(() => {
@@ -187,13 +199,24 @@ describe('ConfigZonesPage — saving', () => {
   it('offers no removal for the last zone', () => {
     open();
 
-    expect(screen.getByRole('button', { name: 'remove' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Remove zone sim-zone' })).toHaveProperty('disabled', true);
   });
 
   it('allows removing one of two', () => {
     open({ zones: [zone(), zone({ name: 'edge', index: 1, bridges: 1 })] });
 
-    expect(screen.getAllByRole('button', { name: 'remove' })[0]).toHaveProperty('disabled', false);
+    expect(screen.getByRole('button', { name: 'Remove zone sim-zone' })).toHaveProperty('disabled', false);
+  });
+
+  it('names each zone remove button after its zone', () => {
+    open({ zones: [zone(), zone({ name: 'edge', index: 1, bridges: 1 })] });
+
+    expect(screen.getByRole('button', { name: 'Remove zone sim-zone' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove zone edge' })).toBeTruthy();
+
+    fireEvent.change(screen.getByDisplayValue('edge'), { target: { value: '' } });
+
+    expect(screen.getByRole('button', { name: 'Remove zone edge' })).toBeTruthy();
   });
 });
 
@@ -372,7 +395,7 @@ describe('ConfigZonesPage — the apply bar header', () => {
   it('counts a removed zone, which is work the save still has to write', () => {
     open({ zones: [zone(), zone({ name: 'edge', index: 1, bridges: 1 })] });
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'remove' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove zone edge' }));
 
     expect(screen.getByText(/1 unsaved/)).toBeTruthy();
   });

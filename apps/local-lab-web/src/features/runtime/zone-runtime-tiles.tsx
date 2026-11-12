@@ -2,7 +2,7 @@ import { Tile } from '@/components/ui/tile';
 import { fmtAgo } from '@/lib/format';
 
 import { useZoneRuntime } from './use-zone-runtime';
-import { summarizeZoneRuntime, undeterminedNote } from './zone-runtime-health';
+import { bridgelessNote, summarizeZoneRuntime, undeterminedNote } from './zone-runtime-health';
 
 export function ZoneRuntimeTiles({ nowMs = Date.now() }: { nowMs?: number }) {
   const { zones, error } = useZoneRuntime();
@@ -11,8 +11,11 @@ export function ZoneRuntimeTiles({ nowMs = Date.now() }: { nowMs?: number }) {
   const totals = summarizeZoneRuntime(zones);
   // every denominator counts only the zones actually measured, so an undetermined zone is never
   // folded in as a zone that failed the check it could not be asked.
-  const ledMeasured = totals.zones - totals.leaderUndetermined;
-  const cryptoMeasured = totals.zones - totals.cryptoUndetermined;
+  const ledMeasured = totals.zones - totals.leaderUndetermined - totals.zonesWithoutBridges;
+  const cryptoMeasured = totals.zones - totals.cryptoUndetermined - totals.zonesWithoutBridges;
+  const bridgeless = bridgelessNote(totals.zonesWithoutBridges);
+  const notes = (...parts: (string | null)[]): string | undefined =>
+    parts.filter((part): part is string => part !== null).join(' · ') || undefined;
   const vipNotes = [
     totals.vipsUnobserved > 0 ? `${totals.vipsUnobserved} unobserved` : null,
     totals.vipsUnreadable > 0 ? `${totals.vipsUnreadable} unreadable` : null,
@@ -26,14 +29,15 @@ export function ZoneRuntimeTiles({ nowMs = Date.now() }: { nowMs?: number }) {
       <Tile
         label="Zones led"
         value={`${totals.zonesWithLeader}/${ledMeasured}`}
-        sub={
+        sub={notes(
           undeterminedNote(totals.leaderUndetermined) ??
-          (ledMeasured === 0
-            ? 'no zone measured'
-            : totals.zonesWithLeader === ledMeasured
-              ? 'every zone holds a lease'
-              : `${ledMeasured - totals.zonesWithLeader} unheld`)
-        }
+            (ledMeasured === 0
+              ? 'no zone measured'
+              : totals.zonesWithLeader === ledMeasured
+                ? 'every zone holds a lease'
+                : `${ledMeasured - totals.zonesWithLeader} unheld`),
+          bridgeless,
+        )}
       />
       <Tile
         label="VIPs"
@@ -61,7 +65,7 @@ export function ZoneRuntimeTiles({ nowMs = Date.now() }: { nowMs?: number }) {
             'enrolled'
           )
         }
-        sub={undeterminedNote(totals.cryptoUndetermined) ?? undefined}
+        sub={notes(undeterminedNote(totals.cryptoUndetermined), bridgeless)}
       />
       <Tile
         label="Agent work"

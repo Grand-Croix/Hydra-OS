@@ -72,10 +72,10 @@ network:
         macaddress: 0c:c4:7a:ab:f6:65
       dhcp4: false
       addresses:
-        - 66.226.79.197/24
+        - 198.51.100.197/24
       routes:
         - to: 0.0.0.0/0
-          via: 66.226.79.1
+          via: 198.51.100.1
           metric: 100
       nameservers:
         addresses:

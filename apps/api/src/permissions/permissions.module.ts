@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { RbacModule } from '@repo/auth/rbac';
 import { OrganizationRolesController } from 'src/organizations/organization-roles.controller';
 import { OrganizationRolesService } from 'src/organizations/organization-roles.service';
+import { OrganizationSsoRepositoryModule } from 'src/organizations/sso/organization-sso-repository.module';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { MAIN_APP_PERMISSIONS, MAIN_APP_SYSTEM_ROLES } from './permissions.constants';
 
@@ -14,6 +15,7 @@ import { MAIN_APP_PERMISSIONS, MAIN_APP_SYSTEM_ROLES } from './permissions.const
       },
       prismaClient: { useExisting: PrismaClient },
     }),
+    OrganizationSsoRepositoryModule,
   ],
   controllers: [OrganizationRolesController],
   providers: [OrganizationRolesService],

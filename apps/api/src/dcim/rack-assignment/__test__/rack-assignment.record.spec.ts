@@ -18,6 +18,14 @@ describe('RackAssignmentRecord', () => {
     delete: vi.fn(),
   };
   const deviceDelegate = { findUnique: vi.fn() };
+  const $queryRaw = vi.fn();
+  const client = {
+    rack: rackDelegate,
+    deviceRackAssignment: assignmentDelegate,
+    device: deviceDelegate,
+    $queryRaw,
+    $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(client),
+  };
 
   const rack = {
     id: 'rack-1',
@@ -54,12 +62,13 @@ describe('RackAssignmentRecord', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    ActiveRecordRegistry.configureForTest(
-      { rack: rackDelegate, deviceRackAssignment: assignmentDelegate, device: deviceDelegate },
-      () => ({ organizationId: orgId, permissions: new Set(['dcim:read', 'dcim:update']) }),
-    );
+    ActiveRecordRegistry.configureForTest(client, () => ({
+      organizationId: orgId,
+      permissions: new Set(['dcim:read', 'dcim:update']),
+    }));
     rackDelegate.findFirst.mockResolvedValue(rack);
     assignmentDelegate.findMany.mockResolvedValue([]);
+    $queryRaw.mockResolvedValue([{ id: 'rack-1', heightU: 42, startingUnit: 1, zoneId }]);
   });
 
   describe('assign', () => {
@@ -103,6 +112,16 @@ describe('RackAssignmentRecord', () => {
       await expect(
         RackAssignmentRecord.assign({ rackId: 'rack-1', deviceId: 'dev-1', position: 11, heightU: 1 }),
       ).rejects.toThrow(new BadRequestException('U11 on the front face overlaps sw-01'));
+      expect(assignmentDelegate.create).not.toHaveBeenCalled();
+    });
+
+    it('assign checks fit against the geometry read under the rack lock', async () => {
+      deviceDelegate.findUnique.mockResolvedValue({ ...unrackedPdu, deviceModel: { heightU: 1 } });
+      $queryRaw.mockResolvedValue([{ id: 'rack-1', heightU: 10, startingUnit: 1, zoneId }]);
+
+      await expect(RackAssignmentRecord.assign({ rackId: 'rack-1', deviceId: 'dev-1', position: 20 })).rejects.toThrow(
+        BadRequestException,
+      );
       expect(assignmentDelegate.create).not.toHaveBeenCalled();
     });
 
@@ -156,6 +175,14 @@ describe('RackAssignmentRecord', () => {
         face: RackFace.FRONT,
         heightU: 2,
       });
+    });
+
+    it('updateById checks fit against the geometry read under the rack lock', async () => {
+      assignmentDelegate.findFirst.mockResolvedValue({ ...assignmentRow, position: 2, heightU: 1 });
+      $queryRaw.mockResolvedValue([{ id: 'rack-1', heightU: 10, startingUnit: 1, zoneId }]);
+
+      await expect(RackAssignmentRecord.updateById('assign-1', { position: 20 })).rejects.toThrow(BadRequestException);
+      expect(assignmentDelegate.update).not.toHaveBeenCalled();
     });
 
     it('clears the position to turn a device into a 0U device', async () => {

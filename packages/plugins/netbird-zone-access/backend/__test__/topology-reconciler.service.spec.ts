@@ -1,5 +1,5 @@
-import { NotFoundException } from '@nestjs/common';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Logger, NotFoundException } from '@nestjs/common';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NetbirdZoneAccessConfig } from '../../schemas';
 import type { BrokkrStateReader } from '../brokkr-state.reader';
@@ -36,6 +36,7 @@ const SHARED_GROUPS = [
 
 function makeNetbird() {
   return {
+    listAccounts: vi.fn().mockResolvedValue([]),
     listGroups: vi.fn().mockResolvedValue(SHARED_GROUPS),
     listNetworks: vi.fn().mockResolvedValue([]),
     listPolicies: vi.fn().mockResolvedValue([]),
@@ -48,7 +49,19 @@ function makeNetbird() {
     deleteNetwork: vi.fn().mockResolvedValue(undefined),
     createRouter: vi.fn().mockResolvedValue({ id: 'router-1' }),
     deleteRouter: vi.fn().mockResolvedValue(undefined),
-    createNetworkResource: vi.fn(async (_networkId: string, _name: string, address: string, _groups: string[]) => ({ id: `res-${address}`, address })),
+    createNetworkResource: vi.fn(async (_networkId: string, _name: string, address: string, _groups: string[]) => ({
+      id: `res-${address}`,
+      address,
+    })),
+    listNetworkResources: vi.fn().mockResolvedValue([]),
+    updateNetworkResource: vi.fn(
+      async (_networkId: string, id: string, name: string, address: string, _groups: string[]) => ({
+        id,
+        name,
+        address,
+        groups: [],
+      }),
+    ),
     deleteNetworkResource: vi.fn().mockResolvedValue(undefined),
     createPolicy: vi.fn(
       async (spec: { name: string; rules: Array<{ sources: string[]; destinations: string[] }> }) => ({
@@ -138,13 +151,14 @@ function build(
   state: ReturnType<typeof makeState>,
   ledger: ReturnType<typeof makeLedger>,
   resources: ReturnType<typeof makeNetworkResources> = makeNetworkResources(),
+  config: NetbirdZoneAccessConfig = CONFIG,
 ) {
   return new TopologyReconcilerService(
     netbird as unknown as NetbirdApiClient,
     state as unknown as BrokkrStateReader,
     ledger as unknown as LedgerRepository,
     resources as unknown as NetworkResourceRepository,
-    CONFIG,
+    config,
   );
 }
 
@@ -153,6 +167,10 @@ describe('TopologyReconcilerService', () => {
 
   beforeEach(() => {
     netbird = makeNetbird();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('creates the full per-zone object set from an empty ledger', async () => {
@@ -167,6 +185,7 @@ describe('TopologyReconcilerService', () => {
     expect(netbird.createRouter).toHaveBeenCalledWith('net-1', 'new-Brokkr Zone Bridges (a1b2c3) - zone-a');
     expect(netbird.createNetworkResource).toHaveBeenCalledWith('net-1', '(a1b2c3) Management', '10.0.0.0/24', [
       'new-Brokkr Zone Hosts (a1b2c3) - zone-a',
+      'grp-support',
     ]);
     expect(netbird.createPolicy).toHaveBeenCalledTimes(2);
     expect(result.tornDown).toBe(false);
@@ -194,7 +213,33 @@ describe('TopologyReconcilerService', () => {
       .map((call) => call[0])
       .find((spec) => spec.name === 'Brokkr Zone Support (a1b2c3) - zone-a');
     expect(supportSpec?.rules[0]?.sources).toEqual(['grp-support']);
-    expect(supportSpec?.rules[0]?.destinations).toEqual(['new-Brokkr Zone Bridges (a1b2c3) - zone-a', 'new-Brokkr Zone Hosts (a1b2c3) - zone-a']);
+    expect(supportSpec?.rules[0]?.destinations).toEqual([
+      'new-Brokkr Zone Bridges (a1b2c3) - zone-a',
+      'new-Brokkr Zone Hosts (a1b2c3) - zone-a',
+    ]);
+  });
+
+  it('takes every listed support group as a source and skips a name NetBird does not have', async () => {
+    const twoSources = { ...CONFIG, sharedGroupSupport: 'Support Agents, support, absent, support' };
+    netbird.listGroups.mockResolvedValue([...SHARED_GROUPS, { id: 'grp-support-people', name: 'support' }]);
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const service = build(netbird, makeState(), makeLedger(), undefined, twoSources);
+
+    await service.reconcileZone(ZONE.id);
+
+    const supportSpec = netbird.createPolicy.mock.calls
+      .map((call) => call[0])
+      .find((spec) => spec.name === 'Brokkr Zone Support (a1b2c3) - zone-a');
+    expect(supportSpec?.rules[0]?.sources).toEqual(['grp-support', 'grp-support-people']);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('absent'));
+  });
+
+  it('throws and creates nothing when no listed support group exists', async () => {
+    netbird.listGroups.mockResolvedValue(SHARED_GROUPS.filter((g) => g.name !== 'Support Agents'));
+    const service = build(netbird, makeState(), makeLedger());
+
+    await expect(service.reconcileZone(ZONE.id)).rejects.toThrow("No shared NetBird group found for 'Support Agents'");
+    expect(netbird.createPolicy).not.toHaveBeenCalled();
   });
 
   it('creates the Hydra-Admins policy into the zone group only for VPC zones', async () => {
@@ -276,12 +321,15 @@ describe('TopologyReconcilerService', () => {
     expect(state.getZoneVpcSubnets).toHaveBeenCalledWith(ZONE.id);
     expect(netbird.createNetworkResource).toHaveBeenCalledWith('net-1', '(a1b2c3) Management', '10.0.0.0/24', [
       'new-Brokkr Zone Hosts (a1b2c3) - zone-a',
+      'grp-support',
     ]);
     expect(netbird.createNetworkResource).toHaveBeenCalledWith('net-1', '(a1b2c3) Common', '192.168.0.0/24', [
       'new-Brokkr Zone (a1b2c3) - zone-a',
+      'grp-support',
     ]);
     expect(netbird.createNetworkResource).toHaveBeenCalledWith('net-1', '(a1b2c3) Common', '172.16.0.0/24', [
       'new-Brokkr Zone (a1b2c3) - zone-a',
+      'grp-support',
     ]);
     expect(netbird.createNetworkResource).toHaveBeenCalledTimes(3);
   });
@@ -430,8 +478,8 @@ describe('TopologyReconcilerService', () => {
       netbird.createNetworkResource.mock.calls.map((call) => [call[2], call[3]]),
     );
     expect(groupsByAddress).toEqual({
-      '10.0.0.0/24': ['new-Brokkr Zone Hosts (a1b2c3) - zone-a'],
-      '192.168.0.0/24': ['new-Brokkr Zone (a1b2c3) - zone-a'],
+      '10.0.0.0/24': ['new-Brokkr Zone Hosts (a1b2c3) - zone-a', 'grp-support'],
+      '192.168.0.0/24': ['new-Brokkr Zone (a1b2c3) - zone-a', 'grp-support'],
     });
   });
 
@@ -523,19 +571,23 @@ describe('TopologyReconcilerService', () => {
     const state = makeState({ management: ['10.0.0.0/24', '10.0.1.0/24', '10.0.2.0/24'], vpc: [] });
     const ledger = makeLedger();
     const resources = makeNetworkResources();
-    netbird.createNetworkResource.mockImplementation(async (_networkId: string, _name: string, address: string, _groups: string[]) => {
-      if (address === '10.0.1.0/24') throw new Error('boom');
-      return { id: `res-${address}`, address };
-    });
+    netbird.createNetworkResource.mockImplementation(
+      async (_networkId: string, _name: string, address: string, _groups: string[]) => {
+        if (address === '10.0.1.0/24') throw new Error('boom');
+        return { id: `res-${address}`, address };
+      },
+    );
     const service = build(netbird, state, ledger, resources);
 
     await expect(service.reconcileZone(ZONE.id)).rejects.toThrow('boom');
     expect([...resources.store.entries()]).toEqual([['10.0.0.0/24', 'res-10.0.0.0/24']]);
 
-    netbird.createNetworkResource.mockImplementation(async (_networkId: string, _name: string, address: string, _groups: string[]) => ({
-      id: `res-${address}`,
-      address,
-    }));
+    netbird.createNetworkResource.mockImplementation(
+      async (_networkId: string, _name: string, address: string, _groups: string[]) => ({
+        id: `res-${address}`,
+        address,
+      }),
+    );
     const retry = build(netbird, state, ledger, resources);
     await retry.reconcileZone(ZONE.id);
 
@@ -595,6 +647,58 @@ describe('TopologyReconcilerService', () => {
     expect(netbird.deleteNetworkResource).toHaveBeenCalledExactlyOnceWith('net-1', 'res-stale');
     expect([...resources.store.entries()]).toEqual([['10.0.0.0/24', 'res-keep']]);
     expect(result.deletedKinds).toContain('networkResource');
+  });
+
+  it('adds the support groups to a ledgered resource whose access groups are stale', async () => {
+    const converged = makeLedger({
+      zoneGroup: 'g-zone',
+      bridgeGroup: 'g-bridge',
+      hostsGroup: 'g-hosts',
+      network: 'net-1',
+      router: 'router-1',
+    });
+    const resources = makeNetworkResources([{ address: '10.0.0.0/24', externalId: 'res-keep' }]);
+    netbird.listNetworkResources.mockResolvedValue([
+      { id: 'res-keep', name: '(a1b2c3) Management', address: '10.0.0.0/24', groups: [{ id: 'g-hosts' }] },
+    ]);
+    const service = build(netbird, makeState(), converged, resources);
+
+    const result = await service.reconcileZone(ZONE.id);
+
+    expect(netbird.createNetworkResource).not.toHaveBeenCalled();
+    expect(netbird.updateNetworkResource).toHaveBeenCalledExactlyOnceWith(
+      'net-1',
+      'res-keep',
+      '(a1b2c3) Management',
+      '10.0.0.0/24',
+      ['g-hosts', 'grp-support'],
+    );
+    expect(result.updatedKinds).toContain('networkResource');
+  });
+
+  it('leaves a ledgered resource alone when its access groups already match', async () => {
+    const converged = makeLedger({
+      zoneGroup: 'g-zone',
+      bridgeGroup: 'g-bridge',
+      hostsGroup: 'g-hosts',
+      network: 'net-1',
+      router: 'router-1',
+    });
+    const resources = makeNetworkResources([{ address: '10.0.0.0/24', externalId: 'res-keep' }]);
+    netbird.listNetworkResources.mockResolvedValue([
+      {
+        id: 'res-keep',
+        name: '(a1b2c3) Management',
+        address: '10.0.0.0/24',
+        groups: [{ id: 'grp-support' }, { id: 'g-hosts' }],
+      },
+    ]);
+    const service = build(netbird, makeState(), converged, resources);
+
+    const result = await service.reconcileZone(ZONE.id);
+
+    expect(netbird.updateNetworkResource).not.toHaveBeenCalled();
+    expect(result.updatedKinds).not.toContain('networkResource');
   });
 
   it('leaves converged network resources untouched with no create or delete', async () => {

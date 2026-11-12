@@ -135,17 +135,34 @@ cwd_owned_by() { # <cwd> <root> → 0 if cwd belongs to root's checkout
   [ "$cwd_top" = "$root_top" ]
 }
 
-# 1. orphaned prod hub/spoke builds. Match ONLY the node runtime by comm (node | MainThread) to
-# exclude shells/greps whose command line merely contains the pattern and the `/bin/sh -c node …`
-# wrapper. `apps/(api|bridge)/dist/main` is ordinary NestJS layout that a sibling repo hits too, so
-# containment to this checkout's hub/spoke roots applies in every mode. Default/--check additionally
-# exempts anything under a live process-compose; --post-down drops that exemption.
+# Match ONLY the node runtime by comm (node | MainThread) to exclude shells/greps whose command line
+# merely contains the pattern and the `/bin/sh -c node …` wrapper. `pnpm start:prod` runs a relative
+# `node dist/main` from apps/<app>, so that orphan's argv names no app: its cwd does, and a cwd only
+# counts inside one of the given roots' checkouts.
+hub_spoke_build() { # <pid> <root>... → 0 if pid is a node apps/{api,bridge} prod build
+  local pid="$1" cmd cwd root
+  shift
+  case "$(proc_binary "$pid")" in node | MainThread) ;; *) return 1 ;; esac
+  cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
+  printf '%s' "$cmd" | grep -qE 'apps/(api|bridge)/dist/main' && return 0
+  printf '%s' "$cmd" | grep -qE '(^|[[:space:]])(\./)?dist/main(\.js)?([[:space:]]|$)' || return 1
+  cwd="$(proc_cwd "$pid")"
+  case "$cwd" in */apps/api | */apps/bridge) ;; *) return 1 ;; esac
+  for root in "$@"; do
+    [ -n "$root" ] && cwd_owned_by "$cwd" "$root" && return 0
+  done
+  return 1
+}
+
+# 1. orphaned prod hub/spoke builds. `apps/(api|bridge)/dist/main` is ordinary NestJS layout that a
+# sibling repo hits too, so containment to this checkout's hub/spoke roots applies in every mode.
+# Default/--check additionally exempts anything under a live process-compose; --post-down drops
+# that exemption.
 reap_orphan_builds() { # <post-down> <hub-root> <spoke-root>
   local post_down="$1" hub_root="$2" spoke_root="$3" pid cmd cwd
-  for pid in $(pgrep -f 'apps/.*/dist/main' 2>/dev/null); do
-    case "$(proc_binary "$pid")" in node | MainThread) ;; *) continue ;; esac
+  for pid in $(pgrep -f 'dist/main' 2>/dev/null); do
+    hub_spoke_build "$pid" "$hub_root" "$spoke_root" || continue
     cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
-    printf '%s' "$cmd" | grep -qE 'apps/(api|bridge)/dist/main' || continue
     # an unreadable cwd fails containment: skipping a stranger beats killing one
     cwd="$(proc_cwd "$pid")"
     cwd_owned_by "$cwd" "$hub_root" || cwd_owned_by "$cwd" "$spoke_root" || continue

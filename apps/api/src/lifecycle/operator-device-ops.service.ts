@@ -1,32 +1,28 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { BenchmarkService } from 'src/brokkr-bridge/benchmarks/benchmarks.service';
+import { GpuValidationService, type GpuValidationOptions } from 'src/brokkr-bridge/benchmarks/gpu-validation.service';
 import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { RescueModeService } from 'src/deployments/rescue-mode.service';
 
-// Operator equivalents of `DeploymentsService`'s customer-facing discovery/benchmarks/rescue
+// Operator equivalents of `DeploymentsService`'s customer-facing discovery/GPU validation/rescue
 // actions, keyed by deviceId and unscoped by tenant — the caller (operator-lifecycle plugin) gates on instance-operator identity.
 @Injectable()
 export class OperatorDeviceOpsService {
   constructor(
     private readonly bridgeInventoryCollectionService: BridgeInventoryCollectionService,
-    private readonly benchmarkService: BenchmarkService,
+    private readonly gpuValidationService: GpuValidationService,
     private readonly deviceContextService: DeviceContextService,
     private readonly rescueModeService: RescueModeService,
   ) {}
 
   async forceDiscovery(deviceId: string): Promise<{ jobId: string }> {
-    const { zoneId } = await this.deviceContextService.resolveZoneContext(deviceId);
+    const { zoneId } = await this.deviceContextService.resolveBmcZoneContext(deviceId);
     return this.bridgeInventoryCollectionService.startInventoryCollection(deviceId, zoneId, 'manual');
   }
 
-  async runBenchmarks(deviceId: string) {
-    return this.benchmarkService.runBenchmarks(deviceId);
-  }
-
-  async runInferenceBenchmarks(deviceId: string, suites?: string[]) {
-    return this.benchmarkService.runInferenceBenchmarks(deviceId, suites);
+  async runGpuValidation(deviceId: string, options: GpuValidationOptions) {
+    return this.gpuValidationService.runGpuValidation(deviceId, options);
   }
 
   async activateRescueMode(deviceId: string, rescueOsSlug?: string): Promise<void> {

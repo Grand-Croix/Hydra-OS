@@ -184,6 +184,45 @@ def test_diff_dhcp_toggle_flagged():
     assert "dhcp" in d.network.fields
 
 
+@pytest.mark.parametrize(
+    ("field", "value"), [("domain", "lab.local"), ("name", "other-net"), ("rendered_netplan", True)]
+)
+def test_diff_network_identity_change_needs_full_rebuild(field, value):
+    changed = _fleet({**VALID_FLEET, "network": {**VALID_FLEET["network"], field: value}})
+    d = applied.diff(changed, applied.manifest(_fleet()))
+    assert d.in_sync is False
+    assert d.network.fields == [field]
+    assert d.severity == "needs-full-rebuild"
+    assert applied.fleet_digest(changed) != applied.fleet_digest(_fleet())
+
+
+def test_manifest_records_the_network_identity():
+    assert applied.manifest(_fleet()).network == {
+        "cidr": "192.168.200.0/24",
+        "bmc_cidr": "192.168.105.0/24",
+        "dhcp": False,
+        "name": "brokkr-net",
+        "domain": "sim.local",
+        "rendered_netplan": False,
+    }
+
+
+def test_diff_manifest_without_the_network_identity_has_no_false_drift():
+    m = applied.manifest(_fleet())
+    for key in ("name", "domain", "rendered_netplan"):
+        m.network.pop(key)
+    d = applied.diff(_fleet(), m)
+    assert d.in_sync is True
+    assert d.network.fields == []
+
+
+def test_diff_manifest_without_rendered_netplan_flags_a_real_enable():
+    m = applied.manifest(_fleet())
+    m.network.pop("rendered_netplan")
+    d = applied.diff(_fleet({**VALID_FLEET, "network": {**VALID_FLEET["network"], "rendered_netplan": True}}), m)
+    assert d.network.fields == ["rendered_netplan"]
+
+
 def test_diff_nics_change_ignored_on_macos():
     f0 = _fleet()
     with_nics = {

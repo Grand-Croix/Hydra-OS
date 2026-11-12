@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ServerPowerStatus } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
@@ -8,6 +9,7 @@ export class RebootOperation {
   constructor(
     private readonly bridgePowerControl: BridgePowerControlService,
     private readonly prisma: PrismaClient,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
   async dispatch(deviceId: string, jobId: string): Promise<void> {
@@ -23,6 +25,7 @@ export class RebootOperation {
         },
       },
     });
+    this.deviceTelemetrySync.markDirty([deviceId]);
     await this.bridgePowerControl.rebootDevice(deviceId, jobId);
   }
 }

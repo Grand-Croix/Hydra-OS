@@ -7,7 +7,7 @@ import os
 import types
 
 import pytest
-from local import apply_exec, node_ops
+from local import apply_exec, node_ops, process_utils
 from local import fleet as fleet_mod
 from local.schema import Fleet
 
@@ -110,6 +110,7 @@ def test_down_runs_teardown_in_order(monkeypatch):
         return types.SimpleNamespace(stdout="running\n", returncode=0)
 
     monkeypatch.setattr(node_ops, "virsh", fake_virsh)
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: "brokkr-local")
     monkeypatch.setattr(node_ops, "stop_sushy_emulator", lambda name: order.append(("stop_sushy", name)))
     monkeypatch.setattr(node_ops, "purge_ipmi_sim", lambda name: order.append(("purge_ipmi", name)))
     monkeypatch.setattr(node_ops, "remove_lo_alias", lambda ip: order.append(("remove_lo", ip)))
@@ -134,6 +135,7 @@ def test_down_skips_destroy_when_not_running(monkeypatch):
         return types.SimpleNamespace(stdout="shut off\n", returncode=0)
 
     monkeypatch.setattr(node_ops, "virsh", fake_virsh)
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: "brokkr-local")
     monkeypatch.setattr(node_ops, "stop_sushy_emulator", lambda name: order.append(("stop_sushy", name)))
     monkeypatch.setattr(node_ops, "purge_ipmi_sim", lambda name: order.append(("purge_ipmi", name)))
     monkeypatch.setattr(node_ops, "remove_lo_alias", lambda ip: order.append(("remove_lo", ip)))
@@ -149,6 +151,44 @@ def test_down_skips_destroy_when_not_running(monkeypatch):
     ]
 
 
+def _stub_down_calls(monkeypatch, owner: str) -> list:
+    order: list = []
+
+    def fake_virsh(*a, **k):
+        order.append(("virsh", a))
+        return types.SimpleNamespace(stdout="running\n", returncode=0)
+
+    monkeypatch.setattr(node_ops, "virsh", fake_virsh)
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: owner)
+    monkeypatch.setattr(node_ops, "stop_sushy_emulator", lambda name: order.append(("stop_sushy", name)))
+    monkeypatch.setattr(node_ops, "purge_ipmi_sim", lambda name: order.append(("purge_ipmi", name)))
+    monkeypatch.setattr(node_ops, "remove_lo_alias", lambda ip: order.append(("remove_lo", ip)))
+    monkeypatch.setattr(fleet_mod, "_prepare_console_logs", lambda fleet: order.append("console_prep"))
+    monkeypatch.setattr(fleet_mod, "_setup_one_node", lambda fleet, node, idx: order.append(("setup", node.name)))
+    monkeypatch.setattr(fleet_mod, "_make_console_logs_readable", lambda fleet: order.append("console_readable"))
+    return order
+
+
+@pytest.mark.parametrize("owner", ["brokkr-local-s1", ""])
+def test_down_leaves_a_running_domain_this_slot_does_not_own(monkeypatch, owner):
+    order = _stub_down_calls(monkeypatch, owner)
+
+    fleet = _vm_fleet()
+    node_ops._down_one_node(fleet, fleet.nodes[0], 0)
+
+    assert order == [("stop_sushy", "gpu-1"), ("purge_ipmi", "gpu-1"), ("remove_lo", "192.168.105.10")]
+
+
+@pytest.mark.parametrize("owner", ["brokkr-local-s1", ""])
+def test_restart_refuses_a_running_domain_this_slot_does_not_own(monkeypatch, owner):
+    order = _stub_down_calls(monkeypatch, owner)
+
+    fleet = _vm_fleet()
+    with pytest.raises(process_utils.SlotConflictError, match="gpu-2"):
+        node_ops._restart_one_node(fleet, fleet.nodes[1], 1)
+    assert order == []
+
+
 def test_restart_destroys_preps_console_then_sets_up(monkeypatch):
     order: list = []
 
@@ -157,6 +197,7 @@ def test_restart_destroys_preps_console_then_sets_up(monkeypatch):
         return types.SimpleNamespace(stdout="running\n", returncode=0)
 
     monkeypatch.setattr(node_ops, "virsh", fake_virsh)
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: "brokkr-local")
     monkeypatch.setattr(fleet_mod, "_prepare_console_logs", lambda fleet: order.append("console_prep"))
     monkeypatch.setattr(fleet_mod, "_setup_one_node", lambda fleet, node, idx: order.append(("setup", node.name, idx)))
     monkeypatch.setattr(fleet_mod, "_make_console_logs_readable", lambda fleet: order.append("console_readable"))
@@ -317,6 +358,7 @@ def _stub_teardown_calls(monkeypatch) -> list[tuple]:
     monkeypatch.setattr(apply_exec, "purge_ipmi_sim", lambda name: calls.append(("purge_ipmi", name)))
     monkeypatch.setattr(apply_exec, "remove_lo_alias", lambda ip: calls.append(("remove_lo", ip)))
     monkeypatch.setattr(apply_exec, "host_os", lambda: "linux")
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: "brokkr-local")
     return calls
 
 
@@ -352,6 +394,20 @@ def test_teardown_one_node_keeps_disk_and_nvram_without_purge_bugbot_10d32ee7(tm
 
     assert calls == _expected_teardown_calls("--keep-nvram")
     assert all(f.exists() for f in files)
+
+
+def test_teardown_one_node_leaves_a_domain_another_slot_tags(tmp_path, monkeypatch):
+    s = _teardown_settings(tmp_path)
+    monkeypatch.setattr(apply_exec, "get_settings", lambda: s)
+    calls = _stub_teardown_calls(monkeypatch)
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: "brokkr-local-s1")
+    _touch_node_state(s)
+
+    apply_exec._teardown_one_node("gpu-1", "192.168.105.10")
+
+    assert not [c for c in calls if c[0] == "virsh"]
+    assert ("stop_sushy", "gpu-1") in calls
+    assert ("purge_ipmi", "gpu-1") in calls
 
 
 def test_json_mode_prints_camelcase_envelope(monkeypatch, capsys):
@@ -443,6 +499,55 @@ def test_failure_error_detail_includes_subprocess_stderr(monkeypatch, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert rc == 1
     assert "domain is locked" in payload["error"]
+
+
+def _unusable_virsh(monkeypatch):
+    import subprocess
+
+    from local import process_utils
+
+    def fake(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            ["virsh", *args], 1, "", "error: failed to connect socket: Permission denied"
+        )
+
+    monkeypatch.setattr(process_utils, "virsh", fake)
+    monkeypatch.setattr(node_ops, "ipmi_sim_running", lambda name: False)
+    monkeypatch.setattr(node_ops, "sushy_running", lambda name: False)
+    monkeypatch.setattr(node_ops, "ensure_sudo_cached", lambda: None)
+
+
+def test_json_mode_keeps_the_envelope_when_virsh_is_unusable(monkeypatch, capsys):
+    _pin_log_streams(monkeypatch)
+    monkeypatch.setattr(node_ops, "_down_one_node", lambda fleet, node, idx: None)
+    _unusable_virsh(monkeypatch)
+
+    rc = node_ops.run_node_verb(_vm_fleet(), 0, "down", as_json=True)
+
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert payload["ok"] is False
+    assert payload["domain"] == "virsh-unusable"
+    assert "virsh is unusable" in payload["error"]
+    assert "Permission denied" in payload["error"]
+
+
+def test_unusable_virsh_after_a_failed_verb_keeps_both_errors(monkeypatch, capsys):
+    _pin_log_streams(monkeypatch)
+
+    def boom(fleet, node, idx):
+        raise RuntimeError("destroy blew up")
+
+    monkeypatch.setattr(node_ops, "_down_one_node", boom)
+    _unusable_virsh(monkeypatch)
+
+    rc = node_ops.run_node_verb(_vm_fleet(), 0, "down", as_json=True)
+
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert payload["domain"] == "virsh-unusable"
+    assert "destroy blew up" in payload["error"]
+    assert "virsh is unusable" in payload["error"]
 
 
 def test_human_mode_success_logs_and_returns_zero(monkeypatch):

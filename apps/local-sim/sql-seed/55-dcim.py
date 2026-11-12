@@ -17,7 +17,7 @@ from local.schema import require_fleet
 from local.seed.interfaces import data_nic_ref, data_nic_where
 from local.seed.tags import emit_tag, emit_tag_assign
 from local.sqlemit import emit_upsert, header, logs_to_stderr, q, qe, wrap_list
-from local.zones import zone_uuid
+from local.zones import bridge_device_uuid, bridge_ordinal, zone_uuid
 
 # Fixed namespace so uuid5 ids are stable across re-runs (no randomness — see module docstring).
 _NS = uuid.UUID("5e0d1c00-0000-4000-8000-000000000000")
@@ -184,8 +184,12 @@ _BGP_SESSION_COLS = "id name status deviceId localAsnId remoteAsnId peerGroupId 
 _BGP_SESSION_UPDATE = "status deviceId localAsnId remoteAsnId peerGroupId prefixListOutId"
 
 
+def _manufacturer_ref(name: str) -> str:
+    return f'(SELECT id FROM "Manufacturer" WHERE name = {q(name)})'
+
+
 def _model_ref(mfr: str, model: str) -> str:
-    return f'(SELECT id FROM "DeviceModel" WHERE manufacturer = {q(mfr)} AND model = {q(model)})'
+    return f'(SELECT id FROM "DeviceModel" WHERE "manufacturerId" = {_manufacturer_ref(mfr)} AND model = {q(model)})'
 
 
 def _nic_ref(i: int, name: str) -> str:
@@ -249,12 +253,14 @@ def _extension(out: list[str], table: str, name: str, cols: str, values: list) -
     out.append(emit_upsert(table, f"id {cols} deviceId", row, "deviceId"))
 
 
-def _rack_assign(out: list[str], device_sql: str, label: str, pos: int, face: str, height_u: int) -> None:
+def _rack_assign(out: list[str], device_sql: str, label: str, pos: int | None, face: str, height_u: int) -> None:
+    """`pos=None` racks a 0U device: no unit, which the DB CHECK requires when `height_u` is 0."""
+    position = "NULL" if pos is None else pos
     out.append(
         emit_upsert(
             "DeviceRackAssignment",
             "id position face heightU deviceId rackId",
-            [q(did(f"rackassign:{label}")), pos, qe(face, "RackFace"), height_u, device_sql, q(RACK_ID)],
+            [q(did(f"rackassign:{label}")), position, qe(face, "RackFace"), height_u, device_sql, q(RACK_ID)],
             "deviceId",
         )
     )
@@ -383,12 +389,17 @@ def _release_switch_ports(switch_ref: str, cable_ids: list[str]) -> str:
     )
 
 
+def _tag_id(name: str, org_id: str) -> str:
+    # Tag is unique on (organizationId, name), so an org-blind id collides with the old org's row
+    return did(f"tag:{org_id}:{name}")
+
+
 def _tag(name: str, color: str, org_id: str) -> str:
-    return emit_tag(did(f"tag:{name}"), name, slugify(name), "#" + color, org_id)
+    return emit_tag(_tag_id(name, org_id), name, slugify(name), "#" + color, org_id)
 
 
-def _tag_assign(tag_name: str, obj_type: str, object_sql: str) -> str:
-    return emit_tag_assign(did(f"tag:{tag_name}"), obj_type, object_sql)
+def _tag_assign(tag_name: str, obj_type: str, object_sql: str, org_id: str) -> str:
+    return emit_tag_assign(_tag_id(tag_name, org_id), obj_type, object_sql)
 
 
 def generate() -> str:
@@ -425,7 +436,7 @@ def generate() -> str:
 VALUES (
     {q(contact_id)}, {q(name)}, {q(title)}, {q(email)}, {q(phone)}, {q(notes)},
     {q(ticketing_portal)}, {q(website)},
-    (SELECT id FROM "Manufacturer" WHERE name = {q(mfr)}), NOW(), NOW()
+    {_manufacturer_ref(mfr)}, NOW(), NOW()
 )
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, title = EXCLUDED.title, email = EXCLUDED.email,
@@ -440,10 +451,10 @@ ON CONFLICT (id) DO UPDATE SET
         out.append(
             emit_upsert(
                 "DeviceModel",
-                "id manufacturer model slug formFactor heightU maxPowerW isFullDepth description",
+                "id manufacturerId model slug formFactor heightU maxPowerW isFullDepth description",
                 [
                     q(did(f"model:{mfr}|{model}")),
-                    q(mfr),
+                    _manufacturer_ref(mfr),
                     q(model),
                     q(slugify(f"{mfr}-{model}")),
                     q(ff),
@@ -452,7 +463,7 @@ ON CONFLICT (id) DO UPDATE SET
                     "true",
                     q(desc),
                 ],
-                "manufacturer model",
+                "manufacturerId model",
                 update="formFactor heightU maxPowerW description",
             )
         )
@@ -503,7 +514,7 @@ WHERE id IN ({server_ids});"""
         return q(did(f"device:{name}"))
 
     # Per-role facility devices (own DeviceRole + MTI child row): render on the per-role DCIM pages,
-    # supplier-scoped. Not rack-mounted — avoids REAR-position collisions with the peers above.
+    # supplier-scoped. The PDUs and CDUs hang in the rack as 0U devices (see "Rack elevation" below).
     out.append("\n-- PDU-role devices (Device.role=PDU + Pdu child row) for /dcim/pdus")
     for name, mfr, model, outlets, amps, voltage, power in ROLE_PDUS:
         _role_device(out, name, "PDU", mfr, model, zone_id, org_id)
@@ -565,6 +576,8 @@ WHERE id IN ({server_ids});"""
     _rack_assign(out, peer_ref(PATCH), "patch", RACK_HEIGHT_U - 3, "REAR", 1)
     for name, unit in PASSIVE_RACK_UNITS.items():
         _rack_assign(out, peer_ref(name), name, unit, "REAR", 1)
+    for name, *_ in ROLE_PDUS + ROLE_CDUS:
+        _rack_assign(out, peer_ref(name), name, None, "REAR", 0)
 
     # ── Ports: servers (console + power), then each peer's ports ────────────────
     out.append("\n-- Server console + power ports")
@@ -776,14 +789,17 @@ WHERE id IN ({server_ids});"""
     for name, color in TAGS:
         out.append(_tag(name, color, org_id))
     for i, _ in servers:
-        out.append(_tag_assign("Compute", "DEVICE", q(sim_device_uuid(i))))
-        out.append(_tag_assign("Managed", "DEVICE", q(sim_device_uuid(i))))
-    out.append(_tag_assign("Networking", "DEVICE", peer_ref(SWITCH)))
-    out.append(_tag_assign("Power", "DEVICE", peer_ref(PDU)))
-    out.append(_tag_assign("OOB", "DEVICE", peer_ref(CONSERVER)))
+        out.append(_tag_assign("Compute", "DEVICE", q(sim_device_uuid(i)), org_id))
+        out.append(_tag_assign("Managed", "DEVICE", q(sim_device_uuid(i)), org_id))
+    out.append(_tag_assign("Networking", "DEVICE", peer_ref(SWITCH), org_id))
+    out.append(_tag_assign("Power", "DEVICE", peer_ref(PDU), org_id))
+    out.append(_tag_assign("OOB", "DEVICE", peer_ref(CONSERVER), org_id))
+    zone_bridge = q(bridge_device_uuid(bridge_ordinal(0)))
+    out.append(_tag_assign("Managed", "DEVICE", zone_bridge, org_id))
+    out.append(_tag_assign("Networking", "DEVICE", zone_bridge, org_id))
     for name, *_ in [*ROLE_PATCH_PANELS, *ROLE_RACK_BRUSHES]:
-        out.append(_tag_assign("Cabling", "DEVICE", peer_ref(name)))
-    out.append(_tag_assign("Managed", "ZONE", q(zone_id)))
+        out.append(_tag_assign("Cabling", "DEVICE", peer_ref(name), org_id))
+    out.append(_tag_assign("Managed", "ZONE", q(zone_id), org_id))
 
     # ── BGP: ASNs, peer group, prefix list + rules, sessions ────────────────────
     out.append("\n-- BGP")
@@ -937,6 +953,10 @@ WHERE id IN ({server_ids});"""
             "circuitId termSide",
             update="portSpeed upstreamSpeed zoneId",
         )
+    )
+    out.append(
+        f'UPDATE "BgpSession" SET "circuitId" = {q(did("circ:001"))}, "updatedAt" = NOW() '
+        f"WHERE id = {q(did('bgp:tor'))};"
     )
 
     out.append("\nCOMMIT;")

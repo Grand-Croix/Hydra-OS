@@ -1,0 +1,1158 @@
+{
+  "version": "topology-endpoints-build-v1",
+  "comment": "Pattern A test-vector corpus locking the byte-identical output of bridge.servicers.topology_broadcaster.build_endpoints. The function is a pure mapping over (hostnames, port): each hostname becomes a BridgeEndpoint with address=f'{host}:{port}' and bridge_id=host, with no validation or normalization. This corpus enumerates the input cross-product a TS port must reproduce verbatim.\n\n  1. host_shape   - single-host vectors across host shapes the\n                    bridge registry plausibly carries: ipv4,\n                    ipv6 (raw and bracketed — neither is\n                    special-cased), hostnames, FQDNs, mixed/\n                    upper case, hyphens, empty string, even\n                    inner colons (which break parseability but\n                    the function emits anyway).\n  2. port_shape   - canonical FQDN host across well-known (443,\n                    80, 8443, 50051), ephemeral (32768, 49152,\n                    65535) and edge values (0, -1, 65536,\n                    70000, 2**31-1, 2**31). Bigger/negative\n                    ints are NOT rejected. Replayed against\n                    a bare ipv6 literal too.\n  3. multi_host   - lists of length 0, 2, 3, 10 across host\n                    shapes, locking iteration order preservation\n                    and duplicate-host pass-through.\n  4. iterable     - non-list iterables (tuple, generator,\n                    frozenset via sorted — the exact shape\n                    TopologyBroadcaster._poll_once passes).\n\nThe TS port must accept the same iterable shapes and emit the\nsame address strings byte-for-byte.",
+  "stats": {
+    "host_shape_single": 20,
+    "port_shape_single": 26,
+    "multi_host": 7,
+    "iterable_kind": 3,
+    "empty_list": 1,
+    "vectors_generated": 57
+  },
+  "vectors": [
+    {
+      "name": "host_shape_ipv4_loopback_port_https",
+      "input": {
+        "hostnames": [
+          "127.0.0.1"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "127.0.0.1:443",
+            "bridge_id": "127.0.0.1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_ipv4_private_port_https",
+      "input": {
+        "hostnames": [
+          "10.0.0.1"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "10.0.0.1:443",
+            "bridge_id": "10.0.0.1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_ipv4_public_port_https",
+      "input": {
+        "hostnames": [
+          "8.8.8.8"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "8.8.8.8:443",
+            "bridge_id": "8.8.8.8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_ipv6_loopback_port_https",
+      "input": {
+        "hostnames": [
+          "::1"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "::1:443",
+            "bridge_id": "::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_ipv6_global_port_https",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:443",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_ipv6_full_port_https",
+      "input": {
+        "hostnames": [
+          "fe80:0000:0000:0000:0202:b3ff:fe1e:8329"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "fe80:0000:0000:0000:0202:b3ff:fe1e:8329:443",
+            "bridge_id": "fe80:0000:0000:0000:0202:b3ff:fe1e:8329"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_ipv6_bracketed_port_https",
+      "input": {
+        "hostnames": [
+          "[2001:db8::1]"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "[2001:db8::1]:443",
+            "bridge_id": "[2001:db8::1]"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_hostname_short_port_https",
+      "input": {
+        "hostnames": [
+          "bridge-a"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_hostname_underscore_port_https",
+      "input": {
+        "hostnames": [
+          "bridge_a"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge_a:443",
+            "bridge_id": "bridge_a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_hostname_numeric_prefix_port_https",
+      "input": {
+        "hostnames": [
+          "1bridge"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "1bridge:443",
+            "bridge_id": "1bridge"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_hostname_mixed_case_port_https",
+      "input": {
+        "hostnames": [
+          "Bridge-A"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "Bridge-A:443",
+            "bridge_id": "Bridge-A"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_hostname_uppercase_port_https",
+      "input": {
+        "hostnames": [
+          "BRIDGE-A"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "BRIDGE-A:443",
+            "bridge_id": "BRIDGE-A"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_fqdn_dotted_port_https",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:443",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_fqdn_trailing_dot_port_https",
+      "input": {
+        "hostnames": [
+          "bridge.example.com."
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com.:443",
+            "bridge_id": "bridge.example.com."
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_fqdn_subdomain_port_https",
+      "input": {
+        "hostnames": [
+          "bridge-a.zone-9-57-16.brokkr.internal"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-a.zone-9-57-16.brokkr.internal:443",
+            "bridge_id": "bridge-a.zone-9-57-16.brokkr.internal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_empty_string_port_https",
+      "input": {
+        "hostnames": [
+          ""
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": ":443",
+            "bridge_id": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_single_char_port_https",
+      "input": {
+        "hostnames": [
+          "a"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "a:443",
+            "bridge_id": "a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_whitespace_inner_port_https",
+      "input": {
+        "hostnames": [
+          "bridge a"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge a:443",
+            "bridge_id": "bridge a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_dot_only_port_https",
+      "input": {
+        "hostnames": [
+          "."
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": ".:443",
+            "bridge_id": "."
+          }
+        ]
+      }
+    },
+    {
+      "name": "host_shape_colon_inner_port_https",
+      "input": {
+        "hostnames": [
+          "bridge:weird"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge:weird:443",
+            "bridge_id": "bridge:weird"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_https_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:443",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_http_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 80,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:80",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_alt_https_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 8443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:8443",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_grpc_default_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 50051,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:50051",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_ephemeral_low_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 32768,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:32768",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_ephemeral_iana_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 49152,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:49152",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_max_valid_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 65535,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:65535",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_zero_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 0,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:0",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_negative_one_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": -1,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:-1",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_above_max_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 65536,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:65536",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_well_above_max_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 70000,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:70000",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_int_max_31_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 2147483647,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:2147483647",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_int_overflow_31_host_fqdn",
+      "input": {
+        "hostnames": [
+          "bridge.example.com"
+        ],
+        "port": 2147483648,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge.example.com:2147483648",
+            "bridge_id": "bridge.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_https_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:443",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_http_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 80,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:80",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_alt_https_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 8443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:8443",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_grpc_default_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 50051,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:50051",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_ephemeral_low_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 32768,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:32768",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_ephemeral_iana_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 49152,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:49152",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_max_valid_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 65535,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:65535",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_zero_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 0,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:0",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_negative_one_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": -1,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:-1",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_above_max_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 65536,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:65536",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_well_above_max_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 70000,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:70000",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_int_max_31_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 2147483647,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:2147483647",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "port_shape_port_int_overflow_31_host_ipv6_literal",
+      "input": {
+        "hostnames": [
+          "2001:db8::1"
+        ],
+        "port": 2147483648,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "2001:db8::1:2147483648",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi_host_empty_port_https",
+      "input": {
+        "hostnames": [],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": []
+      }
+    },
+    {
+      "name": "multi_host_two_hostnames_port_https",
+      "input": {
+        "hostnames": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          },
+          {
+            "address": "bridge-b:443",
+            "bridge_id": "bridge-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi_host_three_mixed_port_https",
+      "input": {
+        "hostnames": [
+          "bridge-a",
+          "127.0.0.1",
+          "2001:db8::1"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          },
+          {
+            "address": "127.0.0.1:443",
+            "bridge_id": "127.0.0.1"
+          },
+          {
+            "address": "2001:db8::1:443",
+            "bridge_id": "2001:db8::1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi_host_three_fqdn_alpha_port_https",
+      "input": {
+        "hostnames": [
+          "a.example.com",
+          "b.example.com",
+          "c.example.com"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "a.example.com:443",
+            "bridge_id": "a.example.com"
+          },
+          {
+            "address": "b.example.com:443",
+            "bridge_id": "b.example.com"
+          },
+          {
+            "address": "c.example.com:443",
+            "bridge_id": "c.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi_host_three_fqdn_reverse_port_https",
+      "input": {
+        "hostnames": [
+          "c.example.com",
+          "b.example.com",
+          "a.example.com"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "c.example.com:443",
+            "bridge_id": "c.example.com"
+          },
+          {
+            "address": "b.example.com:443",
+            "bridge_id": "b.example.com"
+          },
+          {
+            "address": "a.example.com:443",
+            "bridge_id": "a.example.com"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi_host_ten_zone_hosts_port_https",
+      "input": {
+        "hostnames": [
+          "bridge-00.zone.brokkr.internal",
+          "bridge-01.zone.brokkr.internal",
+          "bridge-02.zone.brokkr.internal",
+          "bridge-03.zone.brokkr.internal",
+          "bridge-04.zone.brokkr.internal",
+          "bridge-05.zone.brokkr.internal",
+          "bridge-06.zone.brokkr.internal",
+          "bridge-07.zone.brokkr.internal",
+          "bridge-08.zone.brokkr.internal",
+          "bridge-09.zone.brokkr.internal"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-00.zone.brokkr.internal:443",
+            "bridge_id": "bridge-00.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-01.zone.brokkr.internal:443",
+            "bridge_id": "bridge-01.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-02.zone.brokkr.internal:443",
+            "bridge_id": "bridge-02.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-03.zone.brokkr.internal:443",
+            "bridge_id": "bridge-03.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-04.zone.brokkr.internal:443",
+            "bridge_id": "bridge-04.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-05.zone.brokkr.internal:443",
+            "bridge_id": "bridge-05.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-06.zone.brokkr.internal:443",
+            "bridge_id": "bridge-06.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-07.zone.brokkr.internal:443",
+            "bridge_id": "bridge-07.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-08.zone.brokkr.internal:443",
+            "bridge_id": "bridge-08.zone.brokkr.internal"
+          },
+          {
+            "address": "bridge-09.zone.brokkr.internal:443",
+            "bridge_id": "bridge-09.zone.brokkr.internal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi_host_duplicate_hosts_port_https",
+      "input": {
+        "hostnames": [
+          "bridge-a",
+          "bridge-a",
+          "bridge-a"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          },
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          },
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multi_host_empty_and_real_port_https",
+      "input": {
+        "hostnames": [
+          "",
+          "bridge-a"
+        ],
+        "port": 443,
+        "iterable_kind": "list"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": ":443",
+            "bridge_id": ""
+          },
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "iterable_tuple_three_hosts",
+      "input": {
+        "hostnames": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "port": 443,
+        "iterable_kind": "tuple"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          },
+          {
+            "address": "bridge-b:443",
+            "bridge_id": "bridge-b"
+          },
+          {
+            "address": "bridge-c:443",
+            "bridge_id": "bridge-c"
+          }
+        ]
+      }
+    },
+    {
+      "name": "iterable_generator_three_hosts",
+      "input": {
+        "hostnames": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "port": 443,
+        "iterable_kind": "generator"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          },
+          {
+            "address": "bridge-b:443",
+            "bridge_id": "bridge-b"
+          },
+          {
+            "address": "bridge-c:443",
+            "bridge_id": "bridge-c"
+          }
+        ]
+      }
+    },
+    {
+      "name": "iterable_frozenset_sorted_three_hosts",
+      "input": {
+        "hostnames": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "port": 443,
+        "iterable_kind": "frozenset_sorted"
+      },
+      "expected": {
+        "endpoints": [
+          {
+            "address": "bridge-a:443",
+            "bridge_id": "bridge-a"
+          },
+          {
+            "address": "bridge-b:443",
+            "bridge_id": "bridge-b"
+          },
+          {
+            "address": "bridge-c:443",
+            "bridge_id": "bridge-c"
+          }
+        ]
+      }
+    }
+  ]
+}

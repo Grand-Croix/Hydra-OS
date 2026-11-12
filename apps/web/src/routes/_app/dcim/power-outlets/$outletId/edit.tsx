@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { DcimFeedLegPhaseSchema, DcimPowerOutletTypeSchema } from '@repo/api-client';
+import { DcimFeedLegPhaseSchema, DcimPowerOutletNameSchema, DcimPowerOutletTypeSchema } from '@repo/api-client';
 import { FEED_LEG_PHASE_OPTIONS, POWER_OUTLET_TYPE_OPTIONS } from '@repo/domain-ui/components/power';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
@@ -16,7 +16,7 @@ import { PowerPortCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const editSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: DcimPowerOutletNameSchema,
   type: DcimPowerOutletTypeSchema.or(z.literal('')),
   feedLegPhase: DcimFeedLegPhaseSchema.or(z.literal('')),
   description: z.string(),

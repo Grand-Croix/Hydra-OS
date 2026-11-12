@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DeviceTokenRevocationReason, TeeCapability } from '@repo/database';
 import { LAYER_SLUGS, LayerRecord, resolveEffectiveBuild } from '@repo/layers';
-import { normalizeArchForArtifact } from '@repo/utils';
+import { isRamParams, normalizeArchForArtifact, type RamParams } from '@repo/utils';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { isLocalSimulationEnabled } from 'src/common/local-simulation';
@@ -250,6 +250,7 @@ export class BridgeProvisionService {
     const base = {
       gpu_model: deviceFacts.gpuModel,
       purge_ttys: deviceFacts.purgeTtys ?? false,
+      ram_params: deviceFacts.ramParams,
       serial_port: deviceFacts.serialPort,
       serial_baud: deviceFacts.serialBaud,
       device_type: deviceFacts.deviceModelSlug,
@@ -279,7 +280,7 @@ export class BridgeProvisionService {
       where: { id: deviceId, deletedAt: null },
       select: {
         gpus: { select: { model: true }, orderBy: { index: 'asc' }, take: 1 },
-        server: { select: { purgeTtys: true } },
+        server: { select: { purgeTtys: true, ramParams: true } },
         deviceModel: { select: { slug: true } },
         solConfig: { select: { optimalPort: true, baudRate: true, resolvedPort: true, resolvedBaud: true } },
       },
@@ -288,9 +289,11 @@ export class BridgeProvisionService {
       throw new NotFoundException(`Device ${deviceId} not found`);
     }
     const sol = row.solConfig;
+    const ramParams = row.server?.ramParams;
     return {
       gpuModel: row.gpus[0]?.model ?? null,
       purgeTtys: row.server?.purgeTtys ?? null,
+      ramParams: isRamParams(ramParams) ? ramParams : null,
       deviceModelSlug: row.deviceModel?.slug ?? null,
       serialPort: sol?.resolvedPort ?? sol?.optimalPort ?? null,
       serialBaud: sol?.resolvedBaud ?? sol?.baudRate ?? null,
@@ -301,6 +304,7 @@ export class BridgeProvisionService {
 interface ProvisionDeviceFacts {
   gpuModel: string | null;
   purgeTtys: boolean | null;
+  ramParams: RamParams | null;
   serialPort: string | null;
   serialBaud: number | null;
   deviceModelSlug: string | null;

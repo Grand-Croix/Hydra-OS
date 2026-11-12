@@ -80,7 +80,7 @@ export const hubRoutes = {
     path: '/api/hub/device-tokens',
     query: z.object({
       deviceId: z.string().optional().describe('Restrict to one device'),
-      status: DeviceTokenStatusSchema.optional().describe('Restrict to active or revoked tokens'),
+      status: DeviceTokenStatusSchema.optional().describe('Restrict to active, pending or revoked tokens'),
       ...PageQuery,
     }),
     responses: { 200: DeviceTokenPageSchema, 500: ErrorBodySchema },

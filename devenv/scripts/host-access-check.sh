@@ -122,13 +122,32 @@ check_groups() {
   [ -z "$stale" ] || _block_stale_groups "$stale"
 }
 
+_libvirt_socket_group() {
+  local sock group
+  for sock in ${BROKK_LIBVIRT_SOCKETS:-/var/run/libvirt/libvirt-sock /run/libvirt/virtqemud-sock}; do
+    if [ -e "$sock" ] && group="$(stat -c %G "$sock" 2>/dev/null)"; then
+      printf '%s\n' "$group"
+      return 0
+    fi
+  done
+  printf 'libvirt\n'
+}
+
 check_libvirt() {
-  local err rc=0
+  local err rc=0 group user
   err="$(_bounded virsh --connect qemu:///system list 2>&1 >/dev/null)" || rc=$?
   if [ "$rc" = 0 ]; then
     _pass "libvirt reachable at qemu:///system"
   elif printf '%s' "$err" | grep -qi 'permission denied'; then
-    _skip libvirt "libvirt: permission denied on qemu:///system — the 'libvirt' group is the fix, not a daemon restart."
+    group="$(_libvirt_socket_group)"
+    user="$(id -un 2>/dev/null || printf '%s\n' "${USER:-}")"
+    if _in_live "$user" "$group"; then
+      _skip libvirt "libvirt: permission denied on qemu:///system — this login already holds the '$group' group; check the socket's owner and mode."
+    elif _in_db "$user" "$group"; then
+      _skip libvirt "libvirt: permission denied on qemu:///system — the '$group' group is not active in this login. Start a new login, then restart the stack from it (task down && task up); a control-center recreate keeps the old groups."
+    else
+      _skip libvirt "libvirt: permission denied on qemu:///system — the '$group' group is the fix, not a daemon restart."
+    fi
   elif ! _bounded systemctl is-active --quiet libvirtd 2>/dev/null &&
     ! _bounded systemctl is-active --quiet virtqemud.socket 2>/dev/null; then
     _warn libvirt "libvirtd is not running" "sudo systemctl enable --now libvirtd"

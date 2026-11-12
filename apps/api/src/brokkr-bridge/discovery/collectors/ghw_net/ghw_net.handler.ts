@@ -80,6 +80,10 @@ function speedToInterfaceType(mbps: number | null): InterfaceUpsert['type'] {
   if (mbps >= 40_000) return 'ETHERNET_40G';
   if (mbps >= 25_000) return 'ETHERNET_25G';
   if (mbps >= 10_000) return 'ETHERNET_10G';
+  if (mbps === 5_000) return 'ETHERNET_5G';
+  if (mbps === 2_500) return 'ETHERNET_2_5G';
   if (mbps >= 1_000) return 'ETHERNET_1G';
+  if (mbps === 100) return 'ETHERNET_100M';
+  if (mbps === 10) return 'ETHERNET_10M';
   return null;
 }

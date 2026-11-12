@@ -3,18 +3,18 @@ import { hardwareEligibleLayerSlugs } from '../device-layer-rules.utils';
 
 describe('hardwareEligibleLayerSlugs', () => {
   describe('guard rails', () => {
-    it('returns [] when gpuModel is unrecognized', () => {
-      expect(hardwareEligibleLayerSlugs('Some Random GPU', false)).toEqual([]);
+    it('returns only rke2 when gpuModel is unrecognized — orchestrators are not GPU-keyed', () => {
+      expect(hardwareEligibleLayerSlugs('Some Random GPU', false)).toEqual(['rke2-1.36']);
     });
   });
 
   describe('CPU-only (gpuModel is null)', () => {
-    it('returns mellanox-ofed and docker only — nvidia-container-toolkit is excluded', () => {
-      expect(hardwareEligibleLayerSlugs(null, false)).toEqual(['mellanox-ofed', 'docker']);
+    it('returns mellanox-ofed, docker and rke2 — nvidia-container-toolkit is excluded', () => {
+      expect(hardwareEligibleLayerSlugs(null, false)).toEqual(['mellanox-ofed', 'docker', 'rke2-1.36']);
     });
 
     it('adds tee-setup when teeCapable=true (CPU-only Intel TDX host)', () => {
-      expect(hardwareEligibleLayerSlugs(null, true)).toEqual(['mellanox-ofed', 'docker', 'tee-setup']);
+      expect(hardwareEligibleLayerSlugs(null, true)).toEqual(['mellanox-ofed', 'docker', 'tee-setup', 'rke2-1.36']);
     });
   });
 
@@ -30,6 +30,7 @@ describe('hardwareEligibleLayerSlugs', () => {
         'mellanox-ofed',
         'nvidia-container-toolkit',
         'docker',
+        'rke2-1.36',
       ]);
     });
 
@@ -54,6 +55,7 @@ describe('hardwareEligibleLayerSlugs', () => {
         'mellanox-ofed',
         'nvidia-container-toolkit',
         'docker',
+        'rke2-1.36',
       ]);
     });
 
@@ -76,6 +78,7 @@ describe('hardwareEligibleLayerSlugs', () => {
         'mellanox-ofed',
         'nvidia-container-toolkit',
         'docker',
+        'rke2-1.36',
       ]);
     });
   });
@@ -118,6 +121,7 @@ describe('hardwareEligibleLayerSlugs', () => {
         'mellanox-ofed',
         'nvidia-container-toolkit',
         'docker',
+        'rke2-1.36',
       ]);
     });
   });

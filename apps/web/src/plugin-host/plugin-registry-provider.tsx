@@ -1,5 +1,8 @@
+import type { SlotContributionEntry, SlotContributionsReader, SlotId } from '@hydrahost/plugin-sdk';
+import { SlotContributionsContext } from '@hydrahost/plugin-sdk/react';
 import { useSession } from '@repo/auth/client';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { isRecord } from '@repo/utils';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useActiveOrganizationId } from '~/hooks/use-active-organization-id';
 
@@ -15,6 +18,16 @@ interface Props {
 }
 
 const EMPTY_REGISTRY = EMPTY_PLUGIN_REGISTRY;
+
+// the registry accepted each entry for its slot id, so the reader checks only that the contribution is an object
+function slotContributionsReader(registry: PluginRegistry): SlotContributionsReader {
+  return {
+    read: <K extends SlotId>(slot: K): readonly SlotContributionEntry<K>[] =>
+      (registry.slots.get(slot) ?? []).filter((entry): entry is SlotContributionEntry<K> =>
+        isRecord(entry.contribution),
+      ),
+  };
+}
 
 export function PluginRegistryProvider({ children, fallback, isCorePath }: Props) {
   const [loaded, setLoaded] = useState<{ identityKey: string; registry: PluginRegistry } | null>(null);
@@ -38,12 +51,18 @@ export function PluginRegistryProvider({ children, fallback, isCorePath }: Props
     };
   }, [identityKey, isCorePath]);
 
+  // On identity change serve EMPTY (stale registry could leak operator-only slots/routes) but stay mounted (unmounting drops in-flight navigation, e.g. the 2FA post-verify redirect).
+  const registry = loaded !== null && loaded.identityKey === identityKey ? loaded.registry : EMPTY_REGISTRY;
+  const slotReader = useMemo(() => slotContributionsReader(registry), [registry]);
+
   if (loaded === null) {
     return <>{fallback ?? null}</>;
   }
-  // On identity change serve EMPTY (stale registry could leak operator-only slots/routes) but stay mounted (unmounting drops in-flight navigation, e.g. the 2FA post-verify redirect).
-  const registry = loaded.identityKey === identityKey ? loaded.registry : EMPTY_REGISTRY;
-  return <PluginRegistryContext.Provider value={registry}>{children}</PluginRegistryContext.Provider>;
+  return (
+    <PluginRegistryContext.Provider value={registry}>
+      <SlotContributionsContext.Provider value={slotReader}>{children}</SlotContributionsContext.Provider>
+    </PluginRegistryContext.Provider>
+  );
 }
 
 export function usePluginRegistry(): PluginRegistry {

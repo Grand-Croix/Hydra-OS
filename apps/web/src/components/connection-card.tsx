@@ -27,6 +27,7 @@ import { CABLE_PORT_SLUGS, cableLabel } from '@repo/utils';
 import { Link, linkOptions } from '@tanstack/react-router';
 import { MoreHorizontal, Route } from 'lucide-react';
 import { useState } from 'react';
+import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { EmptyCell } from './empty-cell';
 import { EntityChip, type EntityKind } from './entity-chip';
@@ -92,6 +93,13 @@ export function ConnectionActions({ port, connection, onChanged, withTrace }: Co
     },
   });
   const { cable } = connection;
+  const { gate } = usePermissions();
+  const connect = gate('dcim', 'create');
+  const mark = gate('dcim', 'update');
+  const disconnect = gate('dcim', 'delete');
+  const trace = withTrace && cable;
+  const hasActions = trace || (cable ? mark.visible || disconnect.visible : connect.visible);
+  if (!hasActions) return null;
 
   return (
     <>
@@ -108,35 +116,44 @@ export function ConnectionActions({ port, connection, onChanged, withTrace }: Co
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {withTrace && cable ? (
+          {trace ? (
             <>
               <DropdownMenuItem asChild>
                 <Link {...traceLink(port)} className="w-full">
                   Trace
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
+              {mark.visible || disconnect.visible ? <DropdownMenuSeparator /> : null}
             </>
           ) : null}
           {cable ? (
             <>
-              {(['PLANNED', 'CONNECTED'] as const)
-                .filter((status) => status !== cable.status)
-                .map((status) => (
-                  <DropdownMenuItem
-                    key={status}
-                    onClick={() => updateCable.mutate({ params: { id: cable.id }, body: { status } })}
-                  >
-                    Mark {status.toLowerCase()}
-                  </DropdownMenuItem>
-                ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive" onClick={() => setConfirmDisconnect(true)}>
-                Disconnect
-              </DropdownMenuItem>
+              {mark.visible
+                ? (['PLANNED', 'CONNECTED'] as const)
+                    .filter((status) => status !== cable.status)
+                    .map((status) => (
+                      <DropdownMenuItem
+                        key={status}
+                        disabled={mark.disabled}
+                        onClick={() => updateCable.mutate({ params: { id: cable.id }, body: { status } })}
+                      >
+                        Mark {status.toLowerCase()}
+                      </DropdownMenuItem>
+                    ))
+                : null}
+              {mark.visible && disconnect.visible ? <DropdownMenuSeparator /> : null}
+              {disconnect.visible ? (
+                <DropdownMenuItem
+                  className="text-destructive"
+                  disabled={disconnect.disabled}
+                  onClick={() => setConfirmDisconnect(true)}
+                >
+                  Disconnect
+                </DropdownMenuItem>
+              ) : null}
             </>
           ) : (
-            <DropdownMenuItem asChild>
+            <DropdownMenuItem asChild disabled={connect.disabled}>
               <Link
                 to="/dcim/cables/create"
                 search={{ aDeviceId: port.deviceId, aCircuitId: port.circuitId, aType: port.type, aPortId: port.id }}
@@ -189,6 +206,7 @@ export function ConnectionCard({ port, connection, markConnected, onChanged }: C
     meta: { successMessage: 'Interface updated' },
     onSuccess: onChanged,
   });
+  const { can } = usePermissions();
 
   return (
     <ConnectionCardView
@@ -200,7 +218,7 @@ export function ConnectionCard({ port, connection, markConnected, onChanged }: C
           ? undefined
           : {
               checked: markConnected,
-              disabled: updateInterface.isPending,
+              disabled: updateInterface.isPending || !can('dcim', 'update'),
               onCheckedChange: (checked) =>
                 updateInterface.mutate({ params: { id: port.id }, body: { markConnected: checked } }),
             }

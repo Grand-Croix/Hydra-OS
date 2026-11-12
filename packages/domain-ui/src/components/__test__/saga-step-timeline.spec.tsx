@@ -1,10 +1,11 @@
 import type { LifecycleJobEvent } from '@repo/api-client';
-import { BOOT_CODES, type SagaJobState } from '@repo/utils';
+import { aggregateStatus, BOOT_CODES, type SagaJobState } from '@repo/utils';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { foldJobTimeline } from '../../hooks/saga-timeline';
 import { DeadlineCountdown, SagaStepTimeline, type SagaStepTimelineProps } from '../saga-step-timeline';
+import { stepStatusLabel } from '../step-icon';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 9, 3, 12, 0, seconds)).toISOString();
 
@@ -50,6 +51,12 @@ function renderTimeline(
 ) {
   return render(<SagaStepTimeline timeline={foldJobTimeline(events, jobState)} {...props} />);
 }
+
+const hover = (element: HTMLElement) => {
+  fireEvent.pointerEnter(element);
+  fireEvent.mouseEnter(element);
+  fireEvent.mouseMove(element);
+};
 
 afterEach(() => vi.useRealTimers());
 
@@ -108,6 +115,54 @@ describe('SagaStepTimeline', () => {
     expect(done).toHaveClass('bg-status-online');
     expect(running).toHaveClass('bg-status-info');
     expect(upcoming).toHaveClass('border', 'border-text-dim');
+  });
+
+  it('folds a skipped group closed, counts its skips and draws its pips hollow', () => {
+    // the fold never emits skipped; a producer with a skip semantic sets it on the steps of a group
+    const timeline = foldJobTimeline(
+      [
+        plan(['power_off', 'power_cycle'], ['enroll', 'network_boot'], ['register', 'network_boot']),
+        ...ran('power_off', 1, 2),
+      ],
+      'completed',
+    );
+    for (const run of timeline.runs) {
+      for (const group of run.groups) {
+        if (group.id !== 'network_boot') continue;
+        group.steps.forEach((step) => (step.status = 'skipped'));
+        group.status = aggregateStatus(group.steps);
+      }
+    }
+    render(<SagaStepTimeline timeline={timeline} />);
+    const header = screen.getByRole('button', { name: /Network boot/ });
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(header).toHaveTextContent('2 skipped');
+    expect(within(header).getByText(/^Skipped — /)).toHaveClass('sr-only');
+    header.querySelectorAll('[data-step-pip]').forEach((pip) => {
+      expect(pip).toHaveAttribute('data-step-pip', 'skipped');
+      expect(pip).toHaveClass('border', 'border-text-muted');
+    });
+  });
+
+  it('names the step and explains its status when a pip is hovered', async () => {
+    renderTimeline([
+      plan(['power_off', 'power_cycle'], ['wait_for_dhcp_offer', 'network_boot']),
+      ...ran('power_off', 1, 2),
+    ]);
+    const [pip] = screen.getByRole('button', { name: /Network boot/ }).querySelectorAll('[data-step-pip]');
+    if (!(pip instanceof HTMLElement)) throw new Error('no pip');
+    hover(pip);
+    expect(
+      await screen.findByText('wait_for_dhcp_offer · Upcoming — not started yet; waits for the earlier steps'),
+    ).toBeVisible();
+  });
+
+  it('explains the run status when its badge is hovered or focused', async () => {
+    renderTimeline([plan(['power_off', 'power_cycle']), ...ran('power_off', 1, 2)], 'ended');
+    const badge = screen.getByText('Stopped', { selector: 'div' });
+    expect(badge).toHaveAttribute('tabindex', '0');
+    hover(badge);
+    expect(await screen.findByText(stepStatusLabel('stopped'))).toBeVisible();
   });
 
   it('keeps a group it opened open after its steps finish and opens the next one', () => {

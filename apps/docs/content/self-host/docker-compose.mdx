@@ -8,7 +8,7 @@ slug: self-host/docker-compose
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The production footprint is two Compose units: one hub unit on a central machine, and one bridge unit in each zone, next to the bare metal. Both come up with `docker compose up -d`. The stacks use real authentication and terminate TLS at the edge, and Bridges enroll with registration tokens. This is the same posture {BRAND_NAME} runs at scale.
+The production footprint is two Compose units: one hub unit on a central machine, and one bridge unit in each zone, next to the bare metal. Both come up with `docker compose up -d`. The stacks use real authentication and terminate TLS at the edge, and Bridges enroll with registration tokens.
 
 This page is self-contained. Every file each unit needs — `compose.yaml`, `.env`, `nginx.conf` — is printed in full under [Complete example files](#complete-example-files); the walkthrough below assumes you save them from there. Check [system requirements](/self-host/system-requirements) first.
 
@@ -239,7 +239,7 @@ services:
       retries: 30
 
   brokkr-hub:
-    image: ${BROKKR_APP_IMAGE:-hydrahost/brokkr-hub:latest}
+    image: ${BROKKR_APP_IMAGE:-hydrahost/hydra-os-hub:latest}
     restart: unless-stopped
     env_file: .env
     environment:
@@ -306,7 +306,7 @@ volumes:
 # BETTER_AUTH_SECRET all sessions, BROKKR_HUB_PRIVATE_KEY all zone enrollments.
 
 # ---- image (published at release; override with your locally built image) ----
-BROKKR_APP_IMAGE=hydrahost/brokkr-hub:latest
+BROKKR_APP_IMAGE=hydrahost/hydra-os-hub:latest
 
 # ---- core posture ----
 # NODE_ENV=production turns auth ON (sim bypass is refused) and serves the web UI.
@@ -441,7 +441,7 @@ name: brokkr-bridge
 
 services:
   brokkr-bridge:
-    image: ${BROKKR_BRIDGE_IMAGE:-hydrahost/brokkr-bridge:latest}
+    image: ${BROKKR_BRIDGE_IMAGE:-hydrahost/hydra-os-bridge:latest}
     restart: unless-stopped
     # Host networking: PXE/DHCP/TFTP and the VRRP floating IP must live on the
     # host's real NICs, because an isolated container netns can't serve the site L2.
@@ -502,7 +502,7 @@ volumes:
 ### Bridge: .env
 
 ```bash
-BROKKR_BRIDGE_IMAGE=hydrahost/brokkr-bridge:latest
+BROKKR_BRIDGE_IMAGE=hydrahost/hydra-os-bridge:latest
 REDIS_URL=redis://brokkr-spoke-<zoneId>:CHANGE_ME@10.10.0.10:6379
 BROKKR_HUB_URL=https://hub.example.com
 BROKKR_ZONE_ID=00000000-0000-0000-0000-000000000000

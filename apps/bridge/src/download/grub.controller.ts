@@ -4,12 +4,22 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { FileServeService, FileServeServiceError } from '../common/file-serve.service.js';
 import { JobIdService } from '../common/job-id.service.js';
 import { sendFileAttachmentReply } from '../common/send-file.js';
+import { apiDoc } from '../docs/api-doc.js';
 import { logError, logInfo } from './download-logger.js';
 import { grubDownloadParamsSchema } from './download.schema.js';
 import { errorResponse } from './error-response.js';
 import { extractJobIdFromRequest } from './extract-job-id.js';
 
 const APP_CLASS_NAME = 'routes-grub';
+
+apiDoc({
+  method: 'get',
+  path: '/api/grub',
+  summary: 'Download the GRUB bootloader',
+  query: { name: 'GrubDownloadParams', schema: grubDownloadParamsSchema },
+  contentType: 'application/octet-stream',
+  responses: { 200: 'GRUB bootloader file' },
+});
 
 @Controller()
 export class GrubController {

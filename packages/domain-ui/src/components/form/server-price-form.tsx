@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { formatPriceFromCentsToDollars, HOURS_IN_WEEK } from '@repo/utils';
 import { AlertTriangle } from 'lucide-react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useId, useMemo } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
@@ -142,6 +142,8 @@ export function ServerPriceForm<T extends ServerPriceFormServer>({
   });
 
   const { control, setValue } = form;
+  const listedId = useId();
+  const interruptibleId = useId();
   const watchedOnDemandPrice = useWatch({ control, name: 'onDemandWeeklyPrice' });
   const watchedFloorPrice = useWatch({ control, name: 'floorWeeklyPrice' });
 
@@ -225,11 +227,12 @@ export function ServerPriceForm<T extends ServerPriceFormServer>({
       <div className="flex flex-col gap-4">
         <div className="flex items-center space-x-2">
           <Switch
+            id={listedId}
             checked={form.watch('isListed')}
             onCheckedChange={(checked) => form.setValue('isListed', checked)}
             disabled={resolvedIsNotAvailableToList}
           />
-          <Label>List in {getUiBrandName()} Inventory</Label>
+          <Label htmlFor={listedId}>List in {getUiBrandName()} Inventory</Label>
         </div>
         {resolvedIsNotAvailableToList && (
           <p className="text-sm text-amber-500">
@@ -239,10 +242,11 @@ export function ServerPriceForm<T extends ServerPriceFormServer>({
 
         <div className="flex items-center space-x-2">
           <Switch
+            id={interruptibleId}
             checked={form.watch('isInterruptibleOnly')}
             onCheckedChange={(checked) => form.setValue('isInterruptibleOnly', checked)}
           />
-          <Label>List as Interruptible Only</Label>
+          <Label htmlFor={interruptibleId}>List as Interruptible Only</Label>
         </div>
         {bulkDerived?.hasMixedInterruptibleDevices && (
           <div className="flex items-center gap-2">

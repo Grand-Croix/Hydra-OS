@@ -1,5 +1,4 @@
 import type { Manufacturer } from '@repo/api-client';
-import { ButtonLink } from '@repo/ui/components/button-link';
 import { DetailSection, SummaryRow } from '@repo/ui/components/detail-section';
 import { formatShortDateTime } from '@repo/utils';
 import { linkOptions } from '@tanstack/react-router';
@@ -7,6 +6,7 @@ import { Clock, Info } from 'lucide-react';
 
 import { definePanel } from '@repo/ui/components/entity-panel';
 import { entityIcon } from '~/components/entity-chip';
+import { PermissionButtonLink } from '~/components/permission-button-link';
 import { tsr } from '~/lib/api';
 
 function useManufacturer(id: string) {
@@ -34,9 +34,15 @@ export const manufacturerPanel = definePanel<Manufacturer>(entityIcon('manufactu
     </>
   ),
   actions: (manufacturer) => (
-    <ButtonLink variant="outline" to="/manufacturers/$manufacturerId/edit" params={{ manufacturerId: manufacturer.id }}>
+    <PermissionButtonLink
+      resource="manufacturer"
+      action="update"
+      variant="outline"
+      to="/manufacturers/$manufacturerId/edit"
+      params={{ manufacturerId: manufacturer.id }}
+    >
       Edit
-    </ButtonLink>
+    </PermissionButtonLink>
   ),
   fullPage: (manufacturer) =>
     linkOptions({ to: '/manufacturers/$manufacturerId', params: { manufacturerId: manufacturer.id } }),

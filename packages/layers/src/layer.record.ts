@@ -35,9 +35,9 @@ export class LayerRecord extends createActiveRecord(LayerPersistenceSchema, 'lay
     return new Map(rows.map((r) => [r.slug, r.kind]));
   }
 
-  static async findBaseLayerSummaries(): Promise<BaseLayerSummary[]> {
+  static async findLayerSummaries(kind: LayerKind): Promise<BaseLayerSummary[]> {
     return this._delegate().findMany({
-      where: { kind: LayerKind.BASE },
+      where: { kind },
       select: { id: true, slug: true, name: true, family: true },
       orderBy: { slug: 'asc' },
     });

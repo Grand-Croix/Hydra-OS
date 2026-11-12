@@ -23,8 +23,9 @@ export class LifecycleJobRecord extends createActiveRecord(LifecycleJobPersisten
     return this.transition(LifecycleJobPhase.DISPATCHED);
   }
 
-  defer(): this {
-    return this.transition(LifecycleJobPhase.DEFERRED);
+  defer(deferredBy: string | null): this {
+    this.assertPhase(LifecycleJobPhase.DEFERRED);
+    return this.set({ phase: LifecycleJobPhase.DEFERRED, deferredBy });
   }
 
   reschedule(): this {
@@ -70,10 +71,23 @@ export class LifecycleJobRecord extends createActiveRecord(LifecycleJobPersisten
     to: LifecycleJobPhase,
     error?: string,
   ): Promise<boolean> {
+    // DEFERRED must record who holds the job, so only claimDeferral enters it
+    if (to === LifecycleJobPhase.DEFERRED) {
+      throw new Error(`claimTransition cannot enter DEFERRED for job ${jobId}: use claimDeferral`);
+    }
     assertTransition(from, to);
     const { count } = await ActiveRecordRegistry.client.lifecycleJob.updateMany({
       where: { id: jobId, phase: from },
       data: { phase: to, ...(error !== undefined ? { error } : {}) },
+    });
+    return count === 1;
+  }
+
+  static async claimDeferral(jobId: string, from: LifecycleJobPhase, deferredBy: string | null): Promise<boolean> {
+    assertTransition(from, LifecycleJobPhase.DEFERRED);
+    const { count } = await ActiveRecordRegistry.client.lifecycleJob.updateMany({
+      where: { id: jobId, phase: from },
+      data: { phase: LifecycleJobPhase.DEFERRED, deferredBy },
     });
     return count === 1;
   }

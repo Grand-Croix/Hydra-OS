@@ -502,6 +502,21 @@ describe('transitionPlanStep: unknown step is a no-op', () => {
   });
 });
 
+describe('transitionPlanStep: a hub-cancelled plan stays cancelled', () => {
+  it('keeps the plan status and completed_at when the step in flight completes', () => {
+    const plan = buildPlan(
+      [buildStep('power_off', { status: JobStatus.RUNNING, started_at: 10 }), buildStep('power_on')],
+      { status: JobStatus.CANCELLED, started_at: 10, completed_at: 30 },
+    );
+
+    const result = transitionPlanStep(plan, { stepName: 'power_off', status: JobStatus.COMPLETED, now: 40 });
+
+    expect(result.status).toBe(JobStatus.CANCELLED);
+    expect(result.completed_at).toBe(30);
+    expect(result.steps.map((s) => s.status)).toEqual([JobStatus.COMPLETED, JobStatus.PENDING]);
+  });
+});
+
 describe('plan-manager Pattern B: serialize round-trip', () => {
   it('serialize -> JSON -> deserialize -> serialize is stable', () => {
     const plan = buildPlan(

@@ -11,6 +11,7 @@ import {
   deviceListPaginationConfig,
   deviceListWhere,
   DeviceSpecColumnsSchema,
+  softDeleteDeviceCables,
 } from '@repo/device-domain';
 import { taggedWhereClause } from '@repo/tags';
 import { buildDeviceCorePatch } from 'src/common/device-core-patch.util';
@@ -100,6 +101,7 @@ export class PatchPanelRecord extends createActiveRecord(PatchPanelPersistenceSc
           `Patch panel has ${connected} connected front/rear port cable(s); disconnect them before decommissioning`,
         );
       }
+      await softDeleteDeviceCables(tx, [deviceId]);
     });
   }
 

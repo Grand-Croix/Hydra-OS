@@ -1,24 +1,23 @@
-import type { IpAddress } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { IP_ADDRESS_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { getIpamStatusBadgeVariant } from '@repo/utils';
+import { isRecord } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { useIpAddress } from '~/components/ip-addresses/use-ip-address';
+import { PermittedAction } from '~/components/permitted-action';
+import { SummaryChip } from '~/components/summary-chips';
+import { TagsEditor } from '~/components/tags-editor';
+import { IpamStatusBadge } from '~/components/vlans/vlan-cells';
 import { tsr } from '~/lib/api';
 import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
 export const Route = createFileRoute('/_app/ipam/ip-addresses/$ipAddressId')({
   staticData: {
-    breadcrumb: (data) => {
-      const ipAddress = data as IpAddress | null;
-      return ipAddress ? ipAddress.address : 'IP Address';
-    },
+    breadcrumb: (data) => (isRecord(data) && typeof data.address === 'string' ? data.address : 'IP Address'),
   },
   loader: async ({ context: { queryClient }, params }) => {
     const response = await queryClient.fetchQuery({
@@ -33,52 +32,62 @@ export const Route = createFileRoute('/_app/ipam/ip-addresses/$ipAddressId')({
 
 function IpAddressLayout() {
   const { ipAddressId } = Route.useParams();
+  const { item: ipAddress, isPending } = useIpAddress(ipAddressId);
 
-  const { data, isPending } = tsr.getIpAddress.useQuery({
-    queryKey: ['ip-address', ipAddressId],
-    queryData: { params: { id: ipAddressId } },
-  });
-
-  useDocumentTitle(data?.status === 200 ? data.body.address : 'IP Address Detail');
-
-  if (isPending) return <IpamDetailLayoutSkeleton />;
-
-  if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">IP address not found.</p>;
-  }
-
-  const ipAddress = data.body;
+  useDocumentTitle(ipAddress?.address ?? 'IP Address Detail');
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={<TypewriterText text={ipAddress.address} />}
-        meta={
-          <>
-            <ClickToCopyString value={ipAddress.id} />
-            <Badge variant={getIpamStatusBadgeVariant(ipAddress.status)}>{ipAddress.status}</Badge>
-          </>
-        }
-        actions={
-          <>
-            <ButtonLink variant="outline" size="sm" to="/ipam/ip-addresses/$ipAddressId/edit" params={{ ipAddressId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink
-              variant="destructive"
-              size="sm"
-              to="/ipam/ip-addresses/$ipAddressId/delete"
-              params={{ ipAddressId }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </ButtonLink>
-          </>
-        }
-      >
-        <DetailTabs basePath={`/ipam/ip-addresses/${ipAddressId}`} tabs={IP_ADDRESS_TABS} />
-      </PageHeader>
+      {isPending && <IpamDetailLayoutSkeleton />}
+      {!isPending && !ipAddress && <p className="text-text-muted py-8 text-center">IP address not found.</p>}
+      {ipAddress && (
+        <PageHeader
+          title={<TypewriterText text={ipAddress.address} />}
+          meta={
+            <>
+              <IpamStatusBadge status={ipAddress.status} />
+              <SummaryChip kind="vrf" summary={ipAddress.vrf} empty={null} />
+              <SummaryChip kind="zone" summary={ipAddress.interface?.device.zone ?? null} empty={null} />
+            </>
+          }
+          tags={<TagsEditor key={ipAddressId} objectType="IP_ADDRESS" objectId={ipAddressId} />}
+          actions={
+            <>
+              <PermittedAction resource="ipam" action="update">
+                {(pending) => (
+                  <ButtonLink
+                    disabled={pending}
+                    variant="outline"
+                    size="sm"
+                    to="/ipam/ip-addresses/$ipAddressId/edit"
+                    params={{ ipAddressId }}
+                  >
+                    <Pencil className="mr-2 h-4 w-4" />
+                    Edit
+                  </ButtonLink>
+                )}
+              </PermittedAction>
+              <PermittedAction resource="ipam" action="delete">
+                {(pending) => (
+                  <ButtonLink
+                    disabled={pending}
+                    variant="destructive"
+                    size="sm"
+                    to="/ipam/ip-addresses/$ipAddressId/delete"
+                    params={{ ipAddressId }}
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Delete
+                  </ButtonLink>
+                )}
+              </PermittedAction>
+            </>
+          }
+        >
+          <DetailTabs basePath={`/ipam/ip-addresses/${ipAddressId}`} tabs={IP_ADDRESS_TABS} />
+        </PageHeader>
+      )}
+      {/* Stays mounted in every state: children own their not-found UI, and a remount refetches the shared query. */}
       <Outlet />
     </div>
   );

@@ -174,6 +174,17 @@ describe('deploy.configureMdadm', () => {
     expect(written).not.toContain('brokkr-discovery');
   });
 
+  it('binds arrays whose set name carries no placeholder to the deployment host without altering their ARRAY lines', async () => {
+    const array = 'ARRAY /dev/md0 metadata=1.2 name=0 UUID=48b4a3e0:b517174a:ef3c15f3:8a73475a';
+    runMock.mockResolvedValue({ ...OK, stdout: `${array}\n` });
+    const handler = getHandler('deploy.configureMdadm')!.handler;
+    const result = await handler({ target_path: tmpRoot, hostname: 'ac337-raid' }, ctx);
+    expect(result).toEqual({ configured: true });
+
+    const written = await readFile(join(tmpRoot, 'etc/mdadm/mdadm.conf'), 'utf-8');
+    expect(written.split('\n')).toEqual(['HOMEHOST ac337-raid', array, '']);
+  });
+
   it('runs `chroot target_path mdadm --detail --scan`', async () => {
     runMock.mockResolvedValue({ ...OK, stdout: '' });
     const handler = getHandler('deploy.configureMdadm')!.handler;

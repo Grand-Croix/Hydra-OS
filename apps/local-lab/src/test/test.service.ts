@@ -42,12 +42,13 @@ import {
   type TestScenario,
 } from '../contract';
 import { PgService } from '../datastore/pg.service';
+import { RedisConnectionsService } from '../datastore/redis-connections.service';
 import * as db from '../db/db';
 import { FleetExecService } from '../fleet/fleet-exec.service';
 import { resolveRoster, seededDeviceId, type RosterNode } from '../fleet/fleet-roster';
 import { FleetTopologyService } from '../fleet/fleet-topology.service';
 import { RunLedgerService } from '../ledger/run-ledger.service';
-import { PORTS, URLS } from '../ports';
+import { PORTS, stackEnv, URLS } from '../ports';
 import { listResultsDirs, RESULTS_ROOT, resultsDir } from '../results-root';
 import { runBacklog, RunnerService, type RunState } from '../runner/runner.service';
 import { RunsService } from '../runs/runs.service';
@@ -305,6 +306,7 @@ export class TestService {
     private readonly pg: PgService,
     private readonly ledger: RunLedgerService,
     private readonly runs: RunsService,
+    private readonly connections: RedisConnectionsService,
   ) {
     mkdirSync(RESULTS_ROOT, { recursive: true });
   }
@@ -331,16 +333,23 @@ export class TestService {
     this.completeEventSubject(run.runId);
   }
 
-  purge(runId?: string): number {
+  purge(runId?: string): { purged: number; skipped: string[] } {
     // the targeted path is built by resultsDir, never rejoined here: an unsafe id must be rejected by
     // the one shared rule rather than reach a recursive delete
     const targets = runId ? [{ runId, path: resultsDir(runId) }] : listResultsDirs();
     // Never delete a running run's state: its PTY child still drives destructive sagas, and freeing
     const running = new Set(this.runs.active('test').map((r) => r.runId));
+    if (runId && running.has(runId)) {
+      throw new ConflictException(`test run '${runId}' is still running — cancel it before purging its results`);
+    }
     const undeleted = new Set<string>();
+    const skipped: string[] = [];
     let n = 0;
     for (const target of targets) {
-      if (running.has(target.runId)) continue;
+      if (running.has(target.runId)) {
+        skipped.push(target.runId);
+        continue;
+      }
       try {
         rmSync(target.path, { recursive: true, force: true });
         this.evict(target.runId);
@@ -362,7 +371,7 @@ export class TestService {
       }
     }
     this.log.log(`purged ${n} test result dir(s)${runId ? ` (${runId})` : ''}`);
-    return n;
+    return { purged: n, skipped };
   }
 
   /** A dir name is not proof of ownership: an id it derives can collide with a live run of another
@@ -592,12 +601,15 @@ export class TestService {
 
     const labPort = PORTS.lab;
     const env: Record<string, string> = {
+      ...stackEnv(),
+      // the spoke's redis, never the re-pointable view, with its password when redis listens off loopback
+      REDIS_URL: this.connections.url('bridge'),
       TEST_RUN_ID: run.runId,
       TEST_EVENTS_URL: `http://localhost:${labPort}/api/tests/runs/${run.runId}/events`,
     };
     if (pinned) {
       env.SIM_LC_DEVICE_INDEX = String(target);
-      if (pinnedNode?.pxeMac) {
+      if (pinnedNode?.kind === 'baremetal' && pinnedNode.pxeMac) {
         env.SIM_LC_DEVICE_ID = pinnedNode.deviceId;
         env.SIM_LC_BOOT_MAC = pinnedNode.pxeMac;
       }

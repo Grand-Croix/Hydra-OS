@@ -50,4 +50,9 @@ describe('PaginationQuerySchema', () => {
     expect(PaginationQuerySchema.safeParse({ search: 'x'.repeat(201) }).success).toBe(false);
     expect(PaginationQuerySchema.safeParse({ search: 'x'.repeat(200) }).success).toBe(true);
   });
+
+  it('rejects a search string with a NUL character, which Postgres text cannot store', () => {
+    expect(PaginationQuerySchema.safeParse({ search: 'a\0b' }).success).toBe(false);
+    expect(PaginationQuerySchema.safeParse({ search: 'ab' }).success).toBe(true);
+  });
 });

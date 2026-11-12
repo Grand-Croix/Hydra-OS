@@ -78,6 +78,11 @@ ON CONFLICT (id) DO UPDATE SET
     architecture = EXCLUDED.architecture, "netplanOverride" = NULL,
     "deletedAt" = NULL, "updatedAt" = NOW();"""
         )
+        # Deployment.serverId is RESTRICT, so the history 61 seeds on this device goes before its Server row
+        server_ids = f'SELECT id FROM "Server" WHERE "deviceId" = {q(device_id)}'
+        deployment_ids = f'SELECT id FROM "Deployment" WHERE "serverId" IN ({server_ids})'
+        out.append(f'DELETE FROM "DeviceDiagnostics" WHERE "deploymentId" IN ({deployment_ids});')
+        out.append(f'DELETE FROM "Deployment" WHERE "serverId" IN ({server_ids});')
         out.append(f'DELETE FROM "StorageDrive" WHERE "deviceId" = {q(device_id)};')
         out.append(f'DELETE FROM "Server" WHERE "deviceId" = {q(device_id)};')
         out.append(

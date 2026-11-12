@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { RedisConnectionError, RedisEncryptionError, RedisOperationError } from '../../common/redis/redis-client';
 import { ContextLogger } from '../../logger/logger.service';
 import {
   AgentTokenMintContentionError,
   AgentTokenService,
   type AgentTokenCache,
   type AuthSubject,
+  type BootstrapSubject,
   type DeviceSubject,
   type DiscoverySubject,
 } from '../agent-token.service';
@@ -40,6 +42,14 @@ class FakeCache implements AgentTokenCache {
 
   async secretGet(key: string): Promise<string | null> {
     return this.secret.has(key) ? this.secret.get(key)! : null;
+  }
+
+  async secretGetDel(key: string): Promise<string | null> {
+    const value = this.secret.get(key);
+    if (value === undefined) return null;
+    this.secret.delete(key);
+    this.secretTtl.delete(key);
+    return value;
   }
 
   async acquireLock(lockKey: string): Promise<string | null> {
@@ -98,6 +108,18 @@ function parseJsonRecord(raw: string | undefined): Record<string, unknown> {
 
 function isDevice(subject: AuthSubject | null): subject is DeviceSubject {
   return subject !== null && subject.kind === 'device';
+}
+
+function isBootstrap(subject: AuthSubject | null): subject is BootstrapSubject {
+  return subject !== null && subject.kind === 'bootstrap';
+}
+
+function bootstrapKeyOf(grants: string, id: string): string {
+  return `agent-token:bootstrap:${grants}:${id}`;
+}
+
+function hashKeysIn(cache: FakeCache): string[] {
+  return [...cache.secret.keys()].filter((k) => k.startsWith('agent-token:hash:'));
 }
 
 function isDiscovery(subject: AuthSubject | null): subject is DiscoverySubject {
@@ -385,5 +407,494 @@ describe('AgentTokenService — discovery flow', () => {
     expect(new Set(results).size).toBe(1);
     const hashKeys = [...cache.secret.keys()].filter((k) => k.startsWith('agent-token:hash:'));
     expect(hashKeys).toHaveLength(1);
+  });
+});
+
+describe('AgentTokenService — discovery reuse', () => {
+  it('slides the discovery expiry and TTL on reuse', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger(), { discoveryTtlS: 3600 });
+    const token = await svc.mintOrReuseDiscovery('aa:bb:cc:dd:ee:ff');
+    const firstExpiry = parseJsonRecord(cache.secret.get(hashKeyOf(token)))['expires_at'];
+
+    vi.setSystemTime(new Date('2026-01-01T00:10:00Z'));
+    const reused = await svc.mintOrReuseDiscovery('aa:bb:cc:dd:ee:ff');
+
+    expect(reused).toBe(token);
+    const hashRecord = parseJsonRecord(cache.secret.get(hashKeyOf(token)));
+    expect(hashRecord['expires_at']).toBe(Number(firstExpiry) + 600);
+    expect(parseJsonRecord(cache.secret.get(discoveryKeyOf('aa:bb:cc:dd:ee:ff')))['expires_at']).toBe(
+      hashRecord['expires_at'],
+    );
+    expect(cache.secretTtl.get(hashKeyOf(token))).toBe(3600);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+});
+
+describe('AgentTokenService.rotate', () => {
+  it('replaces the device token and revokes the old hash and index', async () => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger(), { deviceTtlS: 7200 });
+    const old = await svc.mintOrReuseDevice('1610');
+
+    const rotated = await svc.rotate('device', '1610');
+
+    expect(rotated.token).not.toBe(old);
+    expect(rotated.expiresInS).toBe(7200);
+    expect(await svc.verify(old)).toBeNull();
+    expect(cache.secret.has(hashKeyOf(old))).toBe(false);
+    expect(parseJsonRecord(cache.secret.get(deviceKeyOf('1610')))['token']).toBe(rotated.token);
+    expect(hashKeysIn(cache)).toEqual([hashKeyOf(rotated.token)]);
+    const subject = await svc.verify(rotated.token);
+    expect(isDevice(subject) && subject.deviceId).toBe('1610');
+    expect(await svc.mintOrReuseDevice('1610')).toBe(rotated.token);
+  });
+
+  it('replaces the discovery token and revokes the old hash and index', async () => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger(), { discoveryTtlS: 600 });
+    const old = await svc.mintOrReuseDiscovery('aa:bb:cc:dd:ee:ff');
+
+    const rotated = await svc.rotate('discovery', 'aa:bb:cc:dd:ee:ff');
+
+    expect(rotated.expiresInS).toBe(600);
+    expect(await svc.verify(old)).toBeNull();
+    expect(hashKeysIn(cache)).toEqual([hashKeyOf(rotated.token)]);
+    expect(isDiscovery(await svc.verify(rotated.token))).toBe(true);
+  });
+
+  it('mints a fresh token when no prior token exists', async () => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger());
+
+    const rotated = await svc.rotate('device', '1610');
+
+    expect(isDevice(await svc.verify(rotated.token))).toBe(true);
+  });
+
+  it('a contended mintOrReuse during a rotate returns the replacement, never the revoked token', async () => {
+    class SlowRevokeCache extends FakeCache {
+      async delete(key: string): Promise<number> {
+        const removed = await super.delete(key);
+        if (key.startsWith('agent-token:hash:')) await new Promise((resolve) => setTimeout(resolve, 20));
+        return removed;
+      }
+    }
+    const cache = new SlowRevokeCache();
+    const svc = new AgentTokenService(cache, makeLogger(), {
+      mintLockTimeoutS: 0.05,
+      mintPollIntervalS: 0.005,
+      mintPollIterations: 3,
+    });
+    const old = await svc.mintDevice('1610');
+
+    const rotating = svc.rotate('device', '1610');
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    const reused = await svc.mintOrReuseDevice('1610');
+    const { token: replacement } = await rotating;
+
+    expect(reused).not.toBe(old);
+    expect(reused).toBe(replacement);
+    expect(await svc.verify(reused)).not.toBeNull();
+  });
+
+  it('raises AgentTokenMintContentionError and keeps the old token when the lock stays contended', async () => {
+    const cache = new ScriptedLockCache(['lock-token', null, null]);
+    const svc = new AgentTokenService(cache, makeLogger(), {
+      mintLockTimeoutS: 0.05,
+      mintPollIntervalS: 0.005,
+      mintPollIterations: 3,
+    });
+    const old = await svc.mintOrReuseDevice('1610');
+
+    await expect(svc.rotate('device', '1610')).rejects.toBeInstanceOf(AgentTokenMintContentionError);
+
+    expect(isDevice(await svc.verify(old))).toBe(true);
+    expect(hashKeysIn(cache)).toEqual([hashKeyOf(old)]);
+  });
+});
+
+describe('AgentTokenService.revoke', () => {
+  it('deletes both the hash record and the index', async () => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger());
+    const token = await svc.mintOrReuseDevice('1610');
+
+    await svc.revoke('device', '1610');
+
+    expect(await svc.verify(token)).toBeNull();
+    expect(cache.secret.has(deviceKeyOf('1610'))).toBe(false);
+  });
+
+  it('a revoke issued while mintOrReuse is sliding the token still revokes it', async () => {
+    class InterleavingCache extends FakeCache {
+      onIndexRead: (() => Promise<void>) | null = null;
+      async secretGet(key: string): Promise<string | null> {
+        const value = await super.secretGet(key);
+        const hook = this.onIndexRead;
+        if (hook && key === deviceKeyOf('1610')) {
+          this.onIndexRead = null;
+          await hook();
+        }
+        return value;
+      }
+    }
+    const cache = new InterleavingCache();
+    const svc = new AgentTokenService(cache, makeLogger(), {
+      mintLockTimeoutS: 0.05,
+      mintPollIntervalS: 0.005,
+      mintPollIterations: 3,
+    });
+    const token = await svc.mintOrReuseDevice('1610');
+    let revoking: Promise<void> = Promise.resolve();
+    cache.onIndexRead = async () => {
+      revoking = svc.revoke('device', '1610');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+
+    expect(await svc.mintOrReuseDevice('1610')).toBe(token);
+    await revoking;
+
+    expect(await svc.verify(token)).toBeNull();
+    expect(cache.secret.has(deviceKeyOf('1610'))).toBe(false);
+    expect(hashKeysIn(cache)).toHaveLength(0);
+  });
+
+  it('a dangling index left by a failed revoke never restores the deleted hash', async () => {
+    class FailIndexDeleteCache extends FakeCache {
+      failIndexDelete = false;
+      async delete(key: string): Promise<number> {
+        if (this.failIndexDelete && key === deviceKeyOf('1610')) throw new Error('redis down');
+        return super.delete(key);
+      }
+    }
+    const cache = new FailIndexDeleteCache();
+    const svc = new AgentTokenService(cache, makeLogger());
+    const token = await svc.mintOrReuseDevice('1610');
+    cache.failIndexDelete = true;
+
+    await expect(svc.revoke('device', '1610')).rejects.toThrow('redis down');
+    cache.failIndexDelete = false;
+
+    expect(await svc.slideDeviceTtl('1610')).toBe(false);
+    const next = await svc.mintOrReuseDevice('1610');
+    expect(next).not.toBe(token);
+    expect(await svc.verify(token)).toBeNull();
+    expect(await svc.verify(next)).not.toBeNull();
+  });
+
+  it('slideDeviceTtl waits for a contended lock and then extends the TTL', async () => {
+    const cache = new ScriptedLockCache(['lock-token', null, 'lock-token']);
+    const svc = new AgentTokenService(cache, makeLogger(), {
+      mintLockTimeoutS: 0.05,
+      mintPollIntervalS: 0.005,
+      mintPollIterations: 3,
+    });
+    const token = await svc.mintOrReuseDevice('1610');
+    cache.secretTtl.set(hashKeyOf(token), 1);
+    cache.secretTtl.set(deviceKeyOf('1610'), 1);
+
+    expect(await svc.slideDeviceTtl('1610')).toBe(true);
+
+    expect(cache.acquireCalls).toBe(3);
+    expect(cache.secretTtl.get(hashKeyOf(token))).toBe(svc.deviceTtlS);
+    expect(cache.secretTtl.get(deviceKeyOf('1610'))).toBe(svc.deviceTtlS);
+  });
+
+  it('concurrent slideDeviceTtl calls all succeed without waiting for the lock TTL', async () => {
+    class SlowSlideCache extends FakeCache {
+      async secretSet(key: string, value: string, ttl?: number | null): Promise<unknown> {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return super.secretSet(key, value, ttl);
+      }
+    }
+    const cache = new SlowSlideCache();
+    const svc = new AgentTokenService(cache, makeLogger(), {
+      mintLockTimeoutS: 5,
+      mintPollIntervalS: 0.005,
+      mintPollIterations: 200,
+    });
+    const token = await svc.mintOrReuseDevice('1610');
+    cache.secretTtl.set(hashKeyOf(token), 1);
+    cache.secretTtl.set(deviceKeyOf('1610'), 1);
+
+    const start = Date.now();
+    const results = await Promise.all([
+      svc.slideDeviceTtl('1610'),
+      svc.slideDeviceTtl('1610'),
+      svc.slideDeviceTtl('1610'),
+    ]);
+    const elapsed = Date.now() - start;
+
+    expect(results).toEqual([true, true, true]);
+    expect(elapsed).toBeLessThan(1000);
+    expect(cache.secretTtl.get(hashKeyOf(token))).toBe(svc.deviceTtlS);
+    expect(cache.secretTtl.get(deviceKeyOf('1610'))).toBe(svc.deviceTtlS);
+    expect(cache.locks.size).toBe(0);
+  });
+
+  it('a loser that gets the lock on an in-loop retry runs critical and does not throw', async () => {
+    const cache = new ScriptedLockCache(['lock-token', null, null, 'lock-token']);
+    const svc = new AgentTokenService(cache, makeLogger(), {
+      mintLockTimeoutS: 0.05,
+      mintPollIntervalS: 0.005,
+      mintPollIterations: 3,
+    });
+    const token = await svc.mintOrReuseDevice('1610');
+    cache.secretTtl.set(hashKeyOf(token), 1);
+    cache.secretTtl.set(deviceKeyOf('1610'), 1);
+
+    expect(await svc.slideDeviceTtl('1610')).toBe(true);
+
+    expect(cache.acquireCalls).toBe(4);
+    expect(cache.secretTtl.get(hashKeyOf(token))).toBe(svc.deviceTtlS);
+    expect(cache.secretTtl.get(deviceKeyOf('1610'))).toBe(svc.deviceTtlS);
+  });
+
+  it('a revoke racing a reuse slide leaves the revoked token unverifiable', async () => {
+    class SlowSlideCache extends FakeCache {
+      async secretSet(key: string, value: string, ttl?: number | null): Promise<unknown> {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return super.secretSet(key, value, ttl);
+      }
+    }
+    const cache = new SlowSlideCache();
+    const svc = new AgentTokenService(cache, makeLogger(), {
+      mintLockTimeoutS: 0.05,
+      mintPollIntervalS: 0.005,
+      mintPollIterations: 3,
+    });
+    const token = await svc.mintOrReuseDevice('1610');
+
+    const [, revoked] = await Promise.allSettled([
+      svc.mintOrReuseDevice('1610'),
+      svc.revoke('device', '1610'),
+      svc.slideDeviceTtl('1610'),
+    ]);
+
+    expect(revoked.status).toBe('fulfilled');
+    expect(await svc.verify(token)).toBeNull();
+  });
+});
+
+describe('AgentTokenService — bootstrap tokens', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('writes a bootstrap hash record and index with the absolute TTL', async () => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger(), { bootstrapTtlS: 900 });
+
+    const token = await svc.mintBootstrap('device', '1610');
+
+    expect(token).toHaveLength(64);
+    const hashRecord = parseJsonRecord(cache.secret.get(hashKeyOf(token)));
+    expect(hashRecord['kind']).toBe('bootstrap');
+    expect(hashRecord['grants']).toBe('device');
+    expect(hashRecord['subject_id']).toBe('1610');
+    expect(Number(hashRecord['expires_at']) - Number(hashRecord['issued_at'])).toBe(900);
+    expect(cache.secretTtl.get(hashKeyOf(token))).toBe(900);
+    const index = parseJsonRecord(cache.secret.get(bootstrapKeyOf('device', '1610')));
+    expect(index['hash']).toBe(sha256Hex(token));
+    expect(index['token']).toBeUndefined();
+  });
+
+  it('verify returns a bootstrap subject distinct from device and discovery', async () => {
+    const svc = new AgentTokenService(new FakeCache(), makeLogger());
+    const token = await svc.mintBootstrap('discovery', 'aa:bb:cc:dd:ee:ff');
+
+    const subject = await svc.verify(token);
+
+    expect(isBootstrap(subject)).toBe(true);
+    expect(isDevice(subject)).toBe(false);
+    expect(isDiscovery(subject)).toBe(false);
+    if (isBootstrap(subject)) {
+      expect(subject.grants).toBe('discovery');
+      expect(subject.subjectId).toBe('aa:bb:cc:dd:ee:ff');
+      expect(subject.tokenHash).toBe(sha256Hex(token));
+    }
+  });
+
+  it('consumeBootstrap succeeds once and a second consume returns null', async () => {
+    const svc = new AgentTokenService(new FakeCache(), makeLogger());
+    const token = await svc.mintBootstrap('device', '1610');
+
+    const first = await svc.consumeBootstrap(token);
+    const second = await svc.consumeBootstrap(token);
+
+    expect(first).toMatchObject({ kind: 'bootstrap', grants: 'device', subjectId: '1610' });
+    expect(second).toBeNull();
+    expect(await svc.verify(token)).toBeNull();
+  });
+
+  it('lets only one of many concurrent consumers win', async () => {
+    const svc = new AgentTokenService(new FakeCache(), makeLogger());
+    const token = await svc.mintBootstrap('device', '1610');
+
+    const results = await Promise.all(Array.from({ length: 8 }, () => svc.consumeBootstrap(token)));
+
+    expect(results.filter((r) => r !== null)).toHaveLength(1);
+  });
+
+  it('a new bootstrap supersedes the previous one for the same subject', async () => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger());
+    const first = await svc.mintBootstrap('device', '1610');
+
+    const second = await svc.mintBootstrap('device', '1610');
+
+    expect(second).not.toBe(first);
+    expect(await svc.verify(first)).toBeNull();
+    expect(await svc.consumeBootstrap(first)).toBeNull();
+    expect(isBootstrap(await svc.verify(second))).toBe(true);
+    expect(hashKeysIn(cache)).toEqual([hashKeyOf(second)]);
+  });
+
+  it('does not supersede bootstraps of another subject or grant', async () => {
+    const svc = new AgentTokenService(new FakeCache(), makeLogger());
+    const a = await svc.mintBootstrap('device', '1610');
+    await svc.mintBootstrap('device', '1611');
+    await svc.mintBootstrap('discovery', '1610');
+
+    expect(isBootstrap(await svc.verify(a))).toBe(true);
+  });
+
+  it('rejects the token once the absolute expiry passes', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const svc = new AgentTokenService(new FakeCache(), makeLogger(), { bootstrapTtlS: 900 });
+    const token = await svc.mintBootstrap('device', '1610');
+
+    vi.setSystemTime(new Date('2026-01-01T00:15:01Z'));
+
+    expect(await svc.verify(token)).toBeNull();
+    expect(await svc.consumeBootstrap(token)).toBeNull();
+  });
+
+  it('never slides the bootstrap expiry', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger(), { bootstrapTtlS: 900 });
+    const token = await svc.mintBootstrap('device', '1610');
+    const before = cache.secret.get(hashKeyOf(token));
+
+    vi.setSystemTime(new Date('2026-01-01T00:10:00Z'));
+    await svc.verify(token);
+    await svc.mintOrReuseDevice('1610');
+    await svc.slideDeviceTtl('1610');
+
+    expect(cache.secret.get(hashKeyOf(token))).toBe(before);
+    expect(cache.secretTtl.get(hashKeyOf(token))).toBe(900);
+  });
+
+  it('consumeBootstrap ignores non-bootstrap tokens and leaves them valid', async () => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger());
+    const token = await svc.mintOrReuseDevice('1610');
+
+    expect(await svc.consumeBootstrap(token)).toBeNull();
+    expect(await svc.consumeBootstrap('')).toBeNull();
+    expect(isDevice(await svc.verify(token))).toBe(true);
+    expect(cache.secret.has(hashKeyOf(token))).toBe(true);
+  });
+
+  it('consumeBootstrap returns null for a corrupted payload', async () => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger());
+    const token = await svc.mintBootstrap('device', '1610');
+    cache.secret.set(hashKeyOf(token), 'not-json');
+
+    expect(await svc.consumeBootstrap(token)).toBeNull();
+  });
+
+  it('consumeBootstrap returns null when the cache read fails', async () => {
+    class FailingReadCache extends FakeCache {
+      failReads = false;
+      async secretGet(key: string): Promise<string | null> {
+        if (this.failReads) throw new Error('decrypt failed');
+        return super.secretGet(key);
+      }
+    }
+    const cache = new FailingReadCache();
+    const svc = new AgentTokenService(cache, makeLogger());
+    const token = await svc.mintBootstrap('device', '1610');
+    cache.failReads = true;
+
+    expect(await svc.consumeBootstrap(token)).toBeNull();
+    expect(cache.secret.has(hashKeyOf(token))).toBe(true);
+  });
+
+  it('consumeBootstrap returns null when a concurrent consumer wins the GETDEL', async () => {
+    class LostRaceCache extends FakeCache {
+      async secretGetDel(key: string): Promise<string | null> {
+        await super.secretGetDel(key);
+        return null;
+      }
+    }
+    const svc = new AgentTokenService(new LostRaceCache(), makeLogger());
+    const token = await svc.mintBootstrap('device', '1610');
+
+    expect(await svc.consumeBootstrap(token)).toBeNull();
+  });
+
+  it('mintBootstrap raises AgentTokenMintContentionError when the lock stays contended', async () => {
+    const cache = new ScriptedLockCache([null, null]);
+    const svc = new AgentTokenService(cache, makeLogger(), {
+      mintLockTimeoutS: 0.05,
+      mintPollIntervalS: 0.005,
+      mintPollIterations: 3,
+    });
+
+    await expect(svc.mintBootstrap('device', '1610')).rejects.toBeInstanceOf(AgentTokenMintContentionError);
+
+    expect(hashKeysIn(cache)).toHaveLength(0);
+    expect(cache.secret.has(bootstrapKeyOf('device', '1610'))).toBe(false);
+  });
+
+  it.each([
+    { name: 'bad_grants', patch: { grants: 'bridge' } },
+    { name: 'missing_expiry', patch: { expires_at: undefined } },
+    { name: 'empty_subject', patch: { subject_id: '' } },
+  ])('verify rejects a malformed bootstrap payload: $name', async ({ patch }) => {
+    const cache = new FakeCache();
+    const svc = new AgentTokenService(cache, makeLogger());
+    const token = await svc.mintBootstrap('device', '1610');
+    const key = hashKeyOf(token);
+    cache.secret.set(key, JSON.stringify({ ...parseJsonRecord(cache.secret.get(key)), ...patch }));
+
+    expect(await svc.verify(token)).toBeNull();
+  });
+});
+
+describe('AgentTokenService.bootstrapExchange', () => {
+  it('consumes a bootstrap and rotates the granted class through the exchange port', async () => {
+    const svc = new AgentTokenService(new FakeCache(), makeLogger(), { deviceTtlS: 7200 });
+    const token = await svc.mintBootstrap('device', '1610');
+
+    const consumed = await svc.bootstrapExchange.consumeBootstrapHash(sha256Hex(token));
+    const credential = await svc.bootstrapExchange.rotate('device', '1610');
+
+    expect(consumed).toMatchObject({ kind: 'bootstrap', grants: 'device', subjectId: '1610' });
+    expect(credential.expiresInS).toBe(7200);
+    expect(isDevice(await svc.verify(credential.token))).toBe(true);
+  });
+
+  it.each([
+    { name: 'mint contention', error: new AgentTokenMintContentionError('contended'), transient: true },
+    { name: 'redis connection', error: new RedisConnectionError('down'), transient: true },
+    { name: 'redis operation', error: new RedisOperationError('timeout'), transient: true },
+    { name: 'redis encryption', error: new RedisEncryptionError('bad key'), transient: false },
+    { name: 'plain error', error: new Error('boom'), transient: false },
+  ])('classifies a $name rotate failure as transient=$transient', ({ error, transient }) => {
+    const svc = new AgentTokenService(new FakeCache(), makeLogger());
+
+    expect(svc.bootstrapExchange.isTransientRotateError(error)).toBe(transient);
   });
 });

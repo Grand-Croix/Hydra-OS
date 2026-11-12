@@ -13,14 +13,17 @@ interface StubControl {
   port: number;
   accepted: number;
   refused: number;
+  stalled: number;
   refuseRate: number;
   setRefuseRate(rate: number): void;
   setRefuseFirstN(n: number): void;
+  /** Black-hole mode: accept the stream, read the request, never answer (a half-open link). */
+  setStall(on: boolean): void;
   close(): Promise<void>;
 }
 
 async function startStub(): Promise<StubControl> {
-  const state = { refuseRate: 0, refuseFirstN: 0, refusedSoFar: 0, accepted: 0, refused: 0 };
+  const state = { refuseRate: 0, refuseFirstN: 0, refusedSoFar: 0, accepted: 0, refused: 0, stalled: 0, stall: false };
   const server = http2.createServer();
   const sessions = new Set<http2.Http2Session>();
   server.on('session', (session) => {
@@ -31,6 +34,11 @@ async function startStub(): Promise<StubControl> {
   server.on('stream', (stream) => {
     stream.on('error', () => {});
 
+    if (state.stall) {
+      state.stalled += 1;
+      stream.on('data', () => {});
+      return;
+    }
     const shouldRefuse =
       (state.refuseFirstN > 0 && state.refusedSoFar < state.refuseFirstN) ||
       (state.refuseRate > 0 && Math.random() < state.refuseRate);
@@ -63,6 +71,9 @@ async function startStub(): Promise<StubControl> {
     get refused() {
       return state.refused;
     },
+    get stalled() {
+      return state.stalled;
+    },
     get refuseRate() {
       return state.refuseRate;
     },
@@ -72,6 +83,9 @@ async function startStub(): Promise<StubControl> {
     setRefuseFirstN(n) {
       state.refuseFirstN = n;
       state.refusedSoFar = 0;
+    },
+    setStall(on) {
+      state.stall = on;
     },
     close: () =>
       new Promise<void>((resolve) => {
@@ -132,6 +146,21 @@ describe('result-reporter e2e against real RST_STREAM', () => {
     expect(stub.accepted).toBe(0);
     expect(stub.refused).toBeGreaterThan(0);
   }, 60_000);
+
+  it('fails within the per-RPC deadline when the server accepts the stream but never answers', async () => {
+    stub.setStall(true);
+    const pool = makeRealPool(`http://127.0.0.1:${stub.port}`);
+    const reporter = createResultReporter(pool, { deadlineMs: 500 });
+    const started = Date.now();
+    await expect(reporter.reportPartialResult(makePartial('w-stall'), FAST_BACKOFF)).rejects.toThrow(
+      /all 1 bridges failed.*deadline/i,
+    );
+    const elapsed = Date.now() - started;
+    // One deadline, no per-bridge retries: a dead link must not multiply the wait.
+    expect(elapsed).toBeLessThan(2_000);
+    expect(stub.stalled).toBe(1);
+    expect(stub.accepted).toBe(0);
+  });
 
   it('24 concurrent emits under transient pressure: zero data loss vs zero lies', async () => {
     stub.setRefuseRate(0.2);

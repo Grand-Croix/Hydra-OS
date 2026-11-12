@@ -1,5 +1,6 @@
 import type { Device } from '@repo/database';
 import { TeeCapability, ZoneEastWestNetworkType } from '@repo/database';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import type { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -110,6 +111,7 @@ const makeHarness = ({
     events,
     recorder,
     fakeLogger,
+    createDeviceTelemetrySyncMock(),
   );
 
   return { orchestrator, prisma, s3, events, eventEmit, recorder, recorderRecord, registry, composerRegistry };

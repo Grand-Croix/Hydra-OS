@@ -16,7 +16,6 @@ function makeConfig(): AgentConfig {
   return {
     device_id: 'dev-test',
     zone_id: '00000000-0000-4000-8000-000000000001',
-    role: 'device',
     insecure: false,
     bridges: [{ address: 'test-bridge:443' }],
     auth: { token: 'test-token' },
@@ -29,6 +28,10 @@ function makeConfig(): AgentConfig {
       work_timeout_default_ms: 300_000,
       max_concurrent_dispatches: 96,
       token_renew_interval_ms: 3_600_000,
+      keepalive_interval_ms: 15_000,
+      keepalive_timeout_ms: 5_000,
+      keepalive_without_calls: true,
+      rpc_deadline_ms: 10_000,
       log_level: 'info',
       collection_snapshot_path: '/tmp/brokkr-test-snapshots',
     },

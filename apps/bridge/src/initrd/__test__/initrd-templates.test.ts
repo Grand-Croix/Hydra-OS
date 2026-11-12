@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 import { createTemplateEnvironment, renderTemplateKeepTrailingNewline } from '../brokkr-discovery-initrd.service.js';
 import { getInitrdConfig, resetInitrdConfigForTests } from '../initrd.config.js';
@@ -33,6 +34,31 @@ describe('brokkr-discovery templates', () => {
     expect(out).not.toContain('grpc_address:');
     expect(out).toContain('token: "brk_agent_tok"');
     expect(out).toContain('log_level: info');
+  });
+
+  it('renders auth.bootstrap_token_file instead of auth.token for a bootstrap image', async () => {
+    const out = await render('brokkr-discovery/brokkr/opt/brokkr/agent.yaml.njk', {
+      device_id: 'dev-1',
+      zone_id: 'zone-1',
+      bridges: ['bridge-zone-0:443'],
+      insecure: false,
+      agent_bootstrap_token_file: '/opt/brokkr/bootstrap.token',
+    });
+
+    expect(parse(out).auth).toEqual({ bootstrap_token_file: '/opt/brokkr/bootstrap.token' });
+    expect(out).not.toContain('token: "');
+  });
+
+  it('renders only auth.token for an embedded-token image', async () => {
+    const out = await render('brokkr-discovery/brokkr/opt/brokkr/agent.yaml.njk', {
+      device_id: 'dev-1',
+      zone_id: 'zone-1',
+      bridges: ['bridge-zone-0:443'],
+      insecure: false,
+      agent_token: 'brk_agent_tok',
+    });
+
+    expect(parse(out).auth).toEqual({ token: 'brk_agent_tok' });
   });
 
   it('sets insecure: true and emits no grpc_address without a dialback override', async () => {

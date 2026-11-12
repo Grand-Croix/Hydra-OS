@@ -15,3 +15,8 @@ export function toDiagnosticDevice(device: DiagnosticServer): DiagnosticDevice {
     status: device.status?.label ?? null,
   };
 }
+
+// mirrors the hub, which refuses device-scoped power outside inventory and while a deployment is active
+export function showsPowerMenu(device: Pick<Server, 'status' | 'deployment'>): boolean {
+  return device.status?.value?.toLowerCase() === 'inventory' && !device.deployment;
+}

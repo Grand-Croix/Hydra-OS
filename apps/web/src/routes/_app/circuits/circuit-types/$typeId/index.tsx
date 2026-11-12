@@ -3,6 +3,7 @@ import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import { SummaryRow } from '@repo/ui/components/detail-section';
 import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { entityIcon } from '~/components/entity-chip';
+import { useCircuitType } from '../-panel';
 
 const parentRoute = getRouteApi('/_app/circuits/circuit-types/$typeId');
 
@@ -13,7 +14,9 @@ export const Route = createFileRoute('/_app/circuits/circuit-types/$typeId/')({
 });
 
 function CircuitTypeOverview() {
-  const circuitType = parentRoute.useLoaderData();
+  const { typeId } = parentRoute.useParams();
+  const { item: circuitType } = useCircuitType(typeId);
+  if (!circuitType) return null;
 
   return (
     <Card>

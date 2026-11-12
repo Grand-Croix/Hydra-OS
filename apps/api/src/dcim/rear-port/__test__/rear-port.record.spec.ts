@@ -1,8 +1,10 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { PortType } from '@repo/database';
+import { CableTerminationType, PortType } from '@repo/database';
+import { REAR_PORT_TABLE } from '@repo/device-domain';
+import { CABLED_PORT_DELETE_MESSAGE, MAPPED_REAR_PORT_DELETE_MESSAGE } from '@repo/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listPortRecords, REAR_PORT_TABLE } from '../../connected-endpoint/port-page.query';
+import { listPortRecords } from '../../connected-endpoint/port-page.query';
 import { RearPortRecord } from '../rear-port.record';
 
 vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
@@ -220,6 +222,54 @@ describe('RearPortRecord', () => {
   });
 
   describe('deleteById', () => {
+    const cableTermination = { findFirst: vi.fn() };
+
+    beforeEach(() => {
+      const client = {
+        rearPort: mockDelegate,
+        frontPort: mockFrontPort,
+        device: mockDevice,
+        cableTermination,
+        $transaction: vi.fn(),
+      };
+      client.$transaction.mockImplementation((run: (tx: typeof client) => Promise<unknown>) => run(client));
+      ActiveRecordRegistry.configureForTest(client, () => ({
+        organizationId: supplierOrgId,
+        permissions: new Set(['dcim:read', 'dcim:create', 'dcim:update', 'dcim:delete']),
+      }));
+    });
+
+    it('refuses to delete a cabled rear port and leaves it in place', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullRearPort);
+      cableTermination.findFirst.mockResolvedValue({ id: 'ct-1' });
+
+      await expect(RearPortRecord.deleteById('rp-1')).rejects.toThrow(
+        new ConflictException(CABLED_PORT_DELETE_MESSAGE),
+      );
+
+      expect(cableTermination.findFirst).toHaveBeenCalledWith({
+        where: {
+          terminationType: CableTerminationType.REAR_PORT,
+          terminationId: { in: ['rp-1'] },
+          cable: { deletedAt: null },
+        },
+        select: { id: true },
+      });
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
+    it('refuses to delete a rear port that front ports are mapped to and leaves it in place', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullRearPort);
+      cableTermination.findFirst.mockResolvedValue(null);
+      mockFrontPort.count.mockResolvedValue(2);
+
+      await expect(RearPortRecord.deleteById('rp-1')).rejects.toThrow(
+        new ConflictException(MAPPED_REAR_PORT_DELETE_MESSAGE),
+      );
+
+      expect(mockFrontPort.count).toHaveBeenCalledWith({ where: { rearPortId: 'rp-1' } });
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
+
     it('deletes when the rear port is visible to the caller (relation filter lands in delete WHERE)', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullRearPort);
 

@@ -8,7 +8,7 @@ slug: extend/plugins-overview
 
 import { BRAND_NAME } from '~/lib/branding';
 
-A plugin is a single npm package that adds features to a {BRAND_NAME} installation without a fork. One package can extend all four tiers: the hub backend, the hub UI, the Bridge, and the Brokkr Live Agent. The extension points on this page are exercised in production. {BRAND_NAME}'s own admin panel, the Operator Hub, is a plugin. It is built on the SDK surface documented on this page and is enabled in the default registry.
+A plugin is a single npm package that adds features to a {BRAND_NAME} installation without a fork. One package can extend all four tiers: the hub backend, the hub UI, the Bridge, and the Brokkr Live Agent. The extension points on this page are exercised in production. The open-source tree ships a reference plugin, `hello-world`, built on the SDK surface documented on this page. It is not in the default registry. Add it as [Installing plugins](/extend/installing-plugins) describes to run it.
 
 ## One package, four tiers
 
@@ -31,17 +31,17 @@ Bridge and agent extensions are enabled with a per-plugin `BRIDGE_PLUGIN_<NAME>_
 
 Plugin authors depend on one package, `@hydrahost/plugin-sdk`. The SDK provides:
 
-- **Per-plugin Postgres schemas.** Declare `schemaName` and ship numbered SQL migrations. The host creates the schema and applies the migrations at boot. Migrations are forward-only, and each carries a sha256 checksum, so editing applied history is a fatal error. Stateless plugins omit both fields.
+- **Per-plugin Postgres schemas.** Declare `schemaName` and ship numbered SQL migrations. The name must be `plugin_` plus the plugin id with each `-` changed to `_`, or boot fails. The host creates the schema and applies the migrations at boot. Migrations are forward-only, and each carries a sha256 checksum, so editing applied history is a fatal error. Stateless plugins omit both fields.
 - **Typed HTTP contracts.** Endpoints are ts-rest routes under `/plugins/<id>/`. The host validates them at boot and publishes them in its OpenAPI output. The plugin's UI calls them through a typed client generated from the same contract object.
 - **Typed configuration.** The manifest declares a Zod `configSchema`. The host validates installer-supplied settings at boot and injects the parsed value into your services. A validation failure aborts boot with a per-field error list.
-- **UI slots.** Named extension points (`dashboard-widget`, `sidebar-nav`, `address-autocomplete`, `inventory-page-extras`, `inventory-item-cta`, `app-banner`, `deployment-header-actions`, `deployment-overview-cards`, `organization-settings-extras`). Each slot has a compile-time-checked contribution shape. Widgets render inside an error boundary, so a broken plugin cannot crash the host UI.
+- **UI slots.** Named extension points: `dashboard-widget`, `sidebar-nav`, `public-navbar`, `inventory-page-extras`, `inventory-item-cta`, `inventory-device-provision`, `app-banner`, `deployment-header-actions`, `deployment-overview-cards`, `organization-settings-extras`. Each slot has a compile-time-checked contribution shape. A plugin can also define its own slots, with ids of the form `<plugin-id>/<name>`, for other plugins to fill. Widgets render inside an error boundary, so a broken plugin cannot crash the host UI.
 - **The event bus.** Typed, fire-and-forget notifications of core activity (organization created, device failed, Bridge saga completed). Handlers are observers. They cannot intercept the action, and one handler's failure never reaches its siblings.
 - **Lifecycle gates.** The blocking counterpart to events. The host awaits gate handlers, in priority order, before an irreversible action. A handler can reject the job or defer it until the plugin resumes it. A plugin may only register for gates declared in its manifest's `allowedGates` field. The host denies undeclared registrations.
 - **Host services.** Injection tokens for the database client, request identity (`requirePermission`, `requireOperator`, `requireInstanceOperator`, `requireSessionAuth`), lifecycle requests (provision, reprovision, deprovision, power control), device operations, IPAM provisioning, and email. Operator HTTP handlers should use `PluginOperatorGuard` rather than a plugin-local copy. See [Events, gates, and host services](/extend/events-gates-and-host-services).
 
 ## Anatomy of a manifest
 
-The following is the Operator Hub's backend manifest in full:
+The following is the backend manifest of `hello-world` in full:
 
 ```typescript
 import { join } from 'path';
@@ -49,41 +49,33 @@ import { join } from 'path';
 import { definePlugin } from '@hydrahost/plugin-sdk';
 
 import { contractFragment } from './contract';
-import { OperatorHubConfigSchema } from './schemas';
+import { pluginManifest } from './manifest';
+import { HelloWorldConfigSchema } from './schemas';
 
-// TS module augmentations don't cross project boundaries, so pull them in
-// explicitly for consumers that import only plugin.ts (e.g. plugins-config).
-// Type-only; never in the web bundle.
-import './backend/brokkr-events.types';
-import './backend/brokkr-gates.types';
-
-// migrationsDir resolves from the CJS build output (dist/cjs/plugin.js) up to
-// package-root database/migrations; plugin.ts is CJS-only so __dirname is
-// valid. Must never reference frontend code.
-export const operatorHubManifest = definePlugin({
-  id: 'operator-hub',
-  version: '0.1.0',
-  schemaName: 'plugin_operator_hub',
+// Never references frontend code — that lives behind the `./frontend-manifest` subpath so apps/web doesn't pull NestJS.
+export const helloWorldManifest = definePlugin({
+  ...pluginManifest,
+  schemaName: 'plugin_hello_world',
   migrationsDir: join(__dirname, '..', '..', 'database', 'migrations'),
-  allowedGates: ['provision.authorize'],
   backendModule: () => import('./backend'),
   contract: contractFragment,
-  configSchema: OperatorHubConfigSchema,
+  configSchema: HelloWorldConfigSchema,
 });
 
-export default operatorHubManifest;
+export default helloWorldManifest;
 ```
 
-Every field is declarative. An installer can read a plugin's manifest and see what the plugin claims: its schema, its endpoints, its settings, and the gates it may hold.
+Every field is declarative. An installer can read a plugin's manifest and see what the plugin claims: its schema, its endpoints, and its settings. A plugin that holds gates also lists them in `allowedGates`. `hello-world` holds none.
 
-## The Operator Hub
+## The reference plugin
 
-The Operator Hub provides user management and cross-tenant deployment views. It also handles provisioning approvals. It is not privileged host code. It uses the same SDK surface available to third-party plugins. It is a plugin package that:
+`hello-world` (`packages/plugins/hello-world/`) ships in the open-source tree as a starting point for new plugins. It uses the same SDK surface available to third-party plugins. It is a plugin package that:
 
-- contributes `sidebar-nav` entries and a root route at `/plugins/operator-hub`, dispatching its own sub-pages from the URL splat
-- owns the `plugin_operator_hub` Postgres schema
-- registers a `provision.authorize` gate handler that parks [provisioning jobs](/deployments/lifecycle) for operator approval before dispatch
-- gates every backend handler with `PluginOperatorGuard` (instance-operator only — it does not provide `PLUGIN_OPERATOR_ADMIN_ORG`), with an `operatorOnly` frontend flag as defense in depth
+- owns the `plugin_hello_world` Postgres schema, with one SQL migration that creates a `greetings` table and inserts two rows
+- serves `GET /plugins/hello-world/greetings` from a ts-rest contract with `public` visibility
+- reads a `messagePrefix` setting through its `configSchema` and prepends it to each greeting
+- contributes a `dashboard-widget` entry and two `sidebar-nav` entries
+- mounts a root route at `/plugins/hello-world`
 
 ## Trust model
 
@@ -103,12 +95,15 @@ Before you install a third-party plugin:
 
 ## Stability promises
 
-`@hydrahost/plugin-sdk` follows semver. Within the current `0.x` line:
+`@hydrahost/plugin-sdk` follows semver from 1.0.0. Within a major version:
 
-- The documented manifest fields and patterns are stable. Adding optional fields is non-breaking. Removing or repurposing a field is breaking and happens only in a `0.x+1.0` jump.
-- UI slots are never removed or renamed in a minor release.
+- The documented manifest fields and patterns are stable. Adding optional fields is non-breaking. Removing or repurposing a field is breaking and happens only in a major release.
+- From SDK 1.0, a minor release marks a surface deprecated, and only a later major release removes it. This covers the SDK surface only, not operator-facing names such as environment variables.
+- Exports tagged `@experimental` are the exception. A minor release can change or remove them, and the changelog lists each such change under Experimental. The SDK README lists these exports.
+- UI slots are never removed or renamed in a minor release. A minor release can add slots, so the `ExtensionSlot` union can gain members.
 - The `/api/v1` contract prefix changes only with a major bump.
 - `@hydrahost/plugin-runtime` is host-internal. Do not depend on it. Its API may change without notice.
+- The SDK's root entry point names types from `@nestjs/common` and `react`. A plugin that type-checks with `skipLibCheck: false` needs `@nestjs/common`, `react` and `@types/react` installed.
 
 <Note>
   The event and gate payload maps are TypeScript augmentations that plugins currently mirror locally. Revalidate your

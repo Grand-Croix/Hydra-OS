@@ -53,14 +53,21 @@ export const API_KEY_MAX_EXPIRES_IN_DAYS = 365;
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 export const API_KEY_MIN_EXPIRES_IN_MILLISECONDS = API_KEY_MIN_EXPIRES_IN_DAYS * DAY_MILLISECONDS;
 export const API_KEY_MAX_EXPIRES_IN_MILLISECONDS = API_KEY_MAX_EXPIRES_IN_DAYS * DAY_MILLISECONDS;
-const API_KEY_EXPIRES_IN_MESSAGE = `Expiration must be between ${API_KEY_MIN_EXPIRES_IN_DAYS} and ${API_KEY_MAX_EXPIRES_IN_DAYS} days`;
+export const API_KEY_EXPIRES_IN_MESSAGE = `Expiration must be between ${API_KEY_MIN_EXPIRES_IN_DAYS} and ${API_KEY_MAX_EXPIRES_IN_DAYS} days`;
+export const API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE =
+  'Select at least one permission, or omit the field to inherit the owner’s permissions';
+export const API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE =
+  'Select at least one permission, or send null to inherit the owner’s permissions';
+
+export const ApiKeyNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'API key name is required')
+  .max(32, 'Name must be 32 characters or less')
+  .describe('Human-readable API-key name, 1–32 characters once surrounding whitespace is trimmed');
 
 export const CreateApiKeyRequestSchema = z.object({
-  name: z
-    .string()
-    .min(1, 'API key name is required')
-    .max(32, 'Name must be 32 characters or less')
-    .describe('Human-readable API-key name, limited to 32 characters'),
+  name: ApiKeyNameSchema,
   expiresIn: z
     .number()
     .int()
@@ -72,9 +79,10 @@ export const CreateApiKeyRequestSchema = z.object({
     ),
   permissions: z
     .array(z.string())
+    .min(1, API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE)
     .optional()
     .describe(
-      'Permission keys (resource:action) that explicitly restrict this key. Omit or submit an empty array to inherit the owner’s live delegable permissions.',
+      'Permission keys (resource:action) that explicitly restrict this key. Omit the field to inherit the owner’s live delegable permissions; an empty array is rejected, so a key cannot be flagged as restricted and still inherit everything.',
     ),
 });
 
@@ -83,9 +91,10 @@ export type CreateApiKeyRequest = z.infer<typeof CreateApiKeyRequestSchema>;
 export const UpdateApiKeyRequestSchema = z.object({
   permissions: z
     .array(z.string())
+    .min(1, API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE)
     .nullable()
     .describe(
-      'New explicit permission restriction for the key (resource:action keys). Null or an empty array restores inheritance from the owner’s live delegable permissions.',
+      'New explicit permission restriction for the key (resource:action keys). Null restores inheritance from the owner’s live delegable permissions; an empty array is rejected, so a key cannot be flagged as restricted and still inherit everything.',
     ),
 });
 

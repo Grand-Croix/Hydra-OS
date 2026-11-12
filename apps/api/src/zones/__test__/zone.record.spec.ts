@@ -51,19 +51,28 @@ describe('ZoneRecord', () => {
       );
     });
 
-    it('pushes region and colocation filters into the where and counts live devices and racks', async () => {
-      mockDelegate.findMany.mockResolvedValue([{ ...fullZone, _count: { contacts: 1, devices: 3, racks: 2 } }]);
+    it("pushes region and colocation filters into the where and counts the caller's live devices and racks", async () => {
+      mockDelegate.findMany.mockResolvedValue([
+        { ...fullZone, region: { id: 'r-1', name: 'US East' }, _count: { contacts: 1, devices: 3, racks: 2 } },
+      ]);
       const [zone] = await ZoneRecord.findAllActive({ regionId: 'r-1', colocationId: 'c-1' });
 
       expect(mockDelegate.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { deletedAt: null, regionId: 'r-1', colocationId: 'c-1', organizationId: orgId },
           include: expect.objectContaining({
-            _count: { select: { contacts: { where: { deletedAt: null } }, devices: { where: { deletedAt: null } }, racks: true } },
+            region: { select: { id: true, name: true } },
+            _count: {
+              select: {
+                contacts: { where: { deletedAt: null } },
+                devices: { where: { deletedAt: null, supplierId: orgId } },
+                racks: { where: { organizationId: orgId } },
+              },
+            },
           }),
         }),
       );
-      expect(zone.toListItem()).toMatchObject({ deviceCount: 3, rackCount: 2 });
+      expect(zone.toListItem()).toMatchObject({ region: { id: 'r-1', name: 'US East' }, deviceCount: 3, rackCount: 2 });
     });
   });
 
@@ -160,9 +169,29 @@ describe('ZoneRecord', () => {
       expect(mockDelegate.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'zone-1', deletedAt: null, organizationId: orgId },
-          include: expect.any(Object),
+          include: expect.objectContaining({
+            region: { select: { id: true, name: true } },
+            organization: { select: { id: true, name: true } },
+            colocation: { select: { id: true, name: true, facility: { select: { id: true, name: true } } } },
+          }),
         }),
       );
+    });
+
+    it('presents the region, organization and colocation with its facility', async () => {
+      mockDelegate.findFirst.mockResolvedValue({
+        ...fullZone,
+        organization: { id: orgId, name: 'Hydra' },
+        region: null,
+        colocation: { id: 'c-1', name: 'Cage 4', facility: { id: 'f-1', name: 'PHX1' } },
+      });
+      const zone = await ZoneRecord.findFullActiveById('zone-1');
+
+      expect(zone?.toResponse()).toMatchObject({
+        organization: { id: orgId, name: 'Hydra' },
+        region: null,
+        colocation: { id: 'c-1', name: 'Cage 4', facility: { id: 'f-1', name: 'PHX1' } },
+      });
     });
   });
 

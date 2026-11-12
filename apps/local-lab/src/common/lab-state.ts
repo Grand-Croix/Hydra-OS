@@ -9,3 +9,9 @@ export function labStateDir(): string {
 export function labRunLogDir(): string {
   return join(labStateDir(), 'lab', 'runs');
 }
+
+/** Host-wide, shared by every checkout and slot; stack:release never removes it. */
+export function userScenarioLibraryDir(): string {
+  const data = process.env.XDG_DATA_HOME || join(process.env.HOME || '/tmp', '.local/share');
+  return join(data, 'brokkr-local', 'scenarios');
+}

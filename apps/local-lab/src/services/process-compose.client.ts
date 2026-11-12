@@ -13,6 +13,7 @@ import { parseBoundary, ProcessesResponseSchema } from '../common/pc-schemas';
 import {
   classifyProc,
   depsReady,
+  procIsActive,
   procIsDepReady,
   procIsUp,
   type PcProcess,
@@ -20,7 +21,7 @@ import {
   type ProcHealth,
 } from './proc-health';
 
-export { classifyProc, depsReady, procIsDepReady, procIsUp };
+export { classifyProc, depsReady, procIsActive, procIsDepReady, procIsUp };
 export type { PcProcess, ProcDiag, ProcHealth };
 
 // /process/info serializes the daemon's own struct tags, which are camelCase and do not all match
@@ -48,6 +49,9 @@ export const PcProcessConfigSchema = z
   .passthrough();
 export type PcProcessConfig = z.infer<typeof PcProcessConfigSchema>;
 
+// fileNames is undocumented upstream; v1.110.0 reports the --config paths the daemon was started with.
+const ProjectStateSchema = z.object({ fileNames: z.array(z.string()).optional() }).passthrough();
+
 // A control verb runs the stop and the start synchronously, and modules/spoke.nix budgets the spoke
 // 45s to shut down — a poll's short leash would report every slow-but-healthy restart as a failure.
 export const POLL_TIMEOUT_MS = 5_000;
@@ -56,6 +60,28 @@ export const CONTROL_TIMEOUT_MS = 60_000;
 export const DEP_READY_TIMEOUT_MS = 180_000;
 // pc assigns the pid on spawn, so this bounds the roster poll, not the process start-up.
 export const PID_CHANGE_TIMEOUT_MS = 15_000;
+
+export interface ProjectUpdate {
+  updated: string[];
+  added: string[];
+  removed: string[];
+}
+
+/** `project update -v` prints one `<icon> <name>  <status>` row per process the daemon touched; without
+ *  -v that verdict reaches only the daemon's debug log. An `error` row is a failed update. */
+export function parseProjectUpdate(stdout: string): ProjectUpdate {
+  const update: ProjectUpdate = { updated: [], added: [], removed: [] };
+  const failed: string[] = [];
+  for (const line of stdout.split('\n')) {
+    const cols = line.trim().split(/\s+/);
+    if (cols.length !== 3) continue;
+    const [, name, status] = cols;
+    if (status === 'updated' || status === 'added' || status === 'removed') update[status].push(name);
+    else if (status === 'error') failed.push(name);
+  }
+  if (failed.length > 0) throw new Error(`process-compose project update could not update ${failed.join(', ')}`);
+  return update;
+}
 
 const LOG_BACKLOG_LINES = 2000;
 const FOLLOW_READ_CHUNK = 256 * 1024;
@@ -148,6 +174,10 @@ export class ProcessComposeClient {
     return this.getJson(`/process/info/${encodeURIComponent(name)}`, PcProcessConfigSchema);
   }
 
+  async projectConfigFiles(): Promise<string[]> {
+    return (await this.getJson('/project/state', ProjectStateSchema)).fileNames ?? [];
+  }
+
   start(name: string): Promise<void> {
     return this.control('POST', `/process/start/${encodeURIComponent(name)}`, `start ${name}`);
   }
@@ -190,21 +220,25 @@ export class ProcessComposeClient {
   }
 
   private async pidOf(name: string): Promise<number | null> {
-    try {
-      return (await this.listAll()).find((p) => p.name === name)?.pid ?? null;
-    } catch (error) {
-      this.log.debug(`pid poll failed for ${name}: ${getErrorMessage(error)}`);
-      return null;
-    }
+    return (await this.findProcess(name))?.pid ?? null;
   }
 
-  // Inherits the /process/restart defect above: a 200 with no start never reaches the catch, so the
-  // stop is explicit here too.
+  // Start-if-not-running, never a restart: bouncing the fleet supervisor runs its SIGTERM teardown of
+  // a fleet that was already up.
   async ensureRunning(name: string): Promise<void> {
-    if (await this.restartAndWait(name)) return;
+    if (procIsActive(await this.findProcess(name))) return;
     await this.start(name).catch((error: unknown) => {
       this.log.warn(`ensureRunning: start ${name} failed: ${getErrorMessage(error)}`);
     });
+  }
+
+  private async findProcess(name: string): Promise<PcProcess | undefined> {
+    try {
+      return (await this.listAll()).find((p) => p.name === name);
+    } catch (error) {
+      this.log.debug(`process read failed for ${name}: ${getErrorMessage(error)}`);
+      return undefined;
+    }
   }
 
   async ensureStopped(name: string): Promise<void> {
@@ -426,18 +460,14 @@ export class ProcessComposeClient {
     return this.followFile(path);
   }
 
-  tailTaskLog(name: string, maxLen = 240): string | undefined {
-    try {
-      return this.tailFileLast(this.taskLogFile(name), maxLen);
-    } catch {
-      return undefined;
-    }
-  }
-
-  async projectUpdate(configPath: string): Promise<void> {
-    const { code, stderr } = await this.run(['project', 'update', '-f', configPath]);
+  async projectUpdate(configPath: string): Promise<ProjectUpdate> {
+    const { code, stdout, stderr } = await this.run(['project', 'update', '-v', '-f', configPath]);
     if (code !== 0) throw new Error(`process-compose project update failed (exit ${code}): ${stderr.trim()}`);
-    this.log.log(`project update (${configPath})`);
+    const update = parseProjectUpdate(stdout);
+    this.log.log(
+      `project update (${configPath}): updated [${update.updated.join(', ')}], added [${update.added.join(', ')}], removed [${update.removed.join(', ')}]`,
+    );
+    return update;
   }
 
   private run(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {

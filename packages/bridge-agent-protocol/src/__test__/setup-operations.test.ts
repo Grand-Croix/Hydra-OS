@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   bootstrapHost,
+  collectNetworkPath,
   deliverNetbirdSetupKey,
+  deliverNetworkConfig,
+  deliverNomadCerts,
   deliverStaticSecrets,
-  deliverVaultCredentials,
   deliverZoneFacts,
+  NETWORK_CONFIG_TRIAL_TIMEOUT_DEFAULT_S,
   rotateSecret,
 } from '../operations/setup';
 
@@ -39,7 +42,7 @@ describe('setup.rotateSecret input schema', () => {
   });
 
   it('accepts every non-keypair kind without a public half', () => {
-    for (const secret of ['user_password', 'ipmi_password', 'netbird_setup_key', 'vault_secret_id']) {
+    for (const secret of ['user_password', 'ipmi_password', 'netbird_setup_key']) {
       const result = rotateSecret.input.safeParse({ secret, new_value: 'new-secret' });
       expect(result.success).toBe(true);
     }
@@ -73,23 +76,8 @@ describe('setup delivery operation input constraints', () => {
     expect(deliverZoneFacts.input.safeParse({ ...ZONE_FACTS_OK, zone_uuid: 'not-a-uuid' }).success).toBe(false);
   });
 
-  it('accepts deliverZoneFacts with a vault_addr URL and rejects a non-URL value', () => {
-    expect(
-      deliverZoneFacts.input.safeParse({ ...ZONE_FACTS_OK, vault_addr: 'https://vault.example.test' }).success,
-    ).toBe(true);
-    expect(deliverZoneFacts.input.safeParse({ ...ZONE_FACTS_OK, vault_addr: 'not-a-url' }).success).toBe(false);
-  });
-
-  it('rejects a cleartext http:// vault_addr (credentials and tokens ride this URL)', () => {
-    expect(deliverZoneFacts.input.safeParse({ ...ZONE_FACTS_OK, vault_addr: 'http://vault.example.test' }).success).toBe(
-      false,
-    );
-  });
-
   it('rejects deliverNetbirdSetupKey with a non-URL management_url', () => {
-    expect(deliverNetbirdSetupKey.input.safeParse({ setup_key: 'k', management_url: 'not-a-url' }).success).toBe(
-      false,
-    );
+    expect(deliverNetbirdSetupKey.input.safeParse({ setup_key: 'k', management_url: 'not-a-url' }).success).toBe(false);
   });
 
   it('rejects deliverStaticSecrets with an empty string field', () => {
@@ -103,10 +91,97 @@ describe('setup delivery operation input constraints', () => {
     ).toBe(false);
   });
 
-  it('rejects deliverVaultCredentials with an empty role_id', () => {
+  const CERT_PEM = '-----BEGIN CERTIFICATE-----\nleaf\n-----END CERTIFICATE-----\n';
+  const NOMAD_CERTS_OK = {
+    certificate: CERT_PEM,
+    private_key: '-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n',
+    ca_chain: [CERT_PEM],
+    expires_at: '2027-01-01T00:00:00.000Z',
+  };
+
+  it('accepts well-formed deliverNomadCerts input', () => {
+    expect(deliverNomadCerts.input.safeParse(NOMAD_CERTS_OK).success).toBe(true);
+  });
+
+  it('rejects deliverNomadCerts when the certificate or a chain entry is not PEM', () => {
+    expect(deliverNomadCerts.input.safeParse({ ...NOMAD_CERTS_OK, certificate: 'not-pem' }).success).toBe(false);
+    expect(deliverNomadCerts.input.safeParse({ ...NOMAD_CERTS_OK, ca_chain: ['not-pem'] }).success).toBe(false);
+  });
+
+  it('rejects deliverNomadCerts with an empty chain or a non-datetime expiry', () => {
+    expect(deliverNomadCerts.input.safeParse({ ...NOMAD_CERTS_OK, ca_chain: [] }).success).toBe(false);
+    expect(deliverNomadCerts.input.safeParse({ ...NOMAD_CERTS_OK, expires_at: 'soon' }).success).toBe(false);
+  });
+});
+
+// The two-stage fields are additive: a single-file payload parses to the same shape as before
+// plus the defaults, so an unchanged hub keeps working against the widened schema.
+describe('setup.deliverNetworkConfig two-stage input', () => {
+  const SINGLE_FILE = { netplan_yaml: 'network:\n  version: 2\n', hosts_entries: [] };
+
+  it('fills protected_netplan_yaml, protected_interface and trial_timeout_s with defaults', () => {
+    const parsed = deliverNetworkConfig.input.parse(SINGLE_FILE);
+    expect(parsed).toEqual({
+      ...SINGLE_FILE,
+      apply: false,
+      protected_netplan_yaml: '',
+      protected_interface: '',
+      trial_timeout_s: NETWORK_CONFIG_TRIAL_TIMEOUT_DEFAULT_S,
+    });
+  });
+
+  it('accepts a two-stage payload', () => {
+    const result = deliverNetworkConfig.input.safeParse({
+      ...SINGLE_FILE,
+      apply: true,
+      protected_netplan_yaml: 'network:\n  version: 2\n  ethernets:\n    eno8: {}\n',
+      protected_interface: 'eno8',
+      trial_timeout_s: 60,
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a protected_interface that is not a plausible Linux interface name', () => {
+    for (const protected_interface of ['eth0:1', 'a'.repeat(16), 'en o1', 'eno1/2']) {
+      expect(deliverNetworkConfig.input.safeParse({ ...SINGLE_FILE, protected_interface }).success).toBe(false);
+    }
+  });
+
+  it('rejects a non-integer, zero, or oversized trial_timeout_s', () => {
+    for (const trial_timeout_s of [0, 1.5, 3601, -1]) {
+      expect(deliverNetworkConfig.input.safeParse({ ...SINGLE_FILE, trial_timeout_s }).success).toBe(false);
+    }
+  });
+
+  it('accepts every documented step status on the output side', () => {
+    for (const status of ['changed', 'unchanged', 'pending', 'confirmed', 'reverted', 'unknown']) {
+      const result = deliverNetworkConfig.output.safeParse({
+        applied: true,
+        steps: [{ step: 'stage_b', status, detail: 'pending confirmation until 2026-01-01T00:00:00.000Z' }],
+      });
+      expect(result.success, status).toBe(true);
+    }
     expect(
-      deliverVaultCredentials.input.safeParse({ role_id: '', secret_id: 's', approle_mount_path: 'approle' }).success,
+      deliverNetworkConfig.output.safeParse({ applied: true, steps: [{ step: 'stage_b', status: 'failed' }] }).success,
     ).toBe(false);
+  });
+});
+
+describe('setup.collectNetworkPath schemas', () => {
+  it('requires a non-empty hub_address', () => {
+    expect(collectNetworkPath.input.safeParse({ hub_address: '' }).success).toBe(false);
+    expect(collectNetworkPath.input.safeParse({ hub_address: 'hub.example.com' }).success).toBe(true);
+    expect(collectNetworkPath.input.safeParse({ hub_address: '203.0.113.10' }).success).toBe(true);
+  });
+
+  it('accepts an on-link path (empty via) and requires a plausible interface name', () => {
+    expect(
+      collectNetworkPath.output.safeParse({ interface: 'eno8', via: '', source_address: '10.0.0.2' }).success,
+    ).toBe(true);
+    expect(
+      collectNetworkPath.output.safeParse({ interface: 'bond0.121', via: '10.0.0.1', source_address: '' }).success,
+    ).toBe(true);
+    expect(collectNetworkPath.output.safeParse({ interface: '', via: '', source_address: '' }).success).toBe(false);
   });
 });
 
@@ -128,9 +203,7 @@ describe('setup.bootstrapHost input constraints', () => {
     vault_address: 'https://vault.example.com',
     nomad_hosts: ['nomad.example.com'],
     shared_volumes: [{ vol_name: 'shared', path: '/opt/nomad/volumes/shared', read_only: false }],
-    ca_certificates: [
-      { name: 'hydra.prod', pem: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n' },
-    ],
+    ca_certificates: [{ name: 'hydra.prod', pem: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n' }],
     client_meta: { zone_uuid: '7f6e9d3c-1b2a-4c5d-8e9f-0a1b2c3d4e5f' },
   };
 

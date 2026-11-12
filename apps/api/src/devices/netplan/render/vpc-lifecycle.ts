@@ -2,13 +2,24 @@ import { ServerLifecycleStatus } from '@repo/database';
 import type { DeviceContext } from '../../device-context/device-context.types';
 import type { NetplanPhase } from '../netplan.service';
 
-// These booleans flip default-route metrics on customer traffic. `isDiscovery`
-// derives from the render `phase` (`live` IS the in-rescue/discovery render) — no live platform column.
+/**
+ * The three lifecycle booleans VPC rendering branches on. They flip
+ * default-route metrics on customer traffic, so they are modelled explicitly
+ * rather than being re-derived inline at each of the eleven metric sites.
+ *
+ *   isDiscovery      = the render is for the live (rescue/discovery) OS
+ *   isDeprovisioning = lifecycle is DEPROVISIONING or INVENTORY, or isDiscovery
+ *
+ * Brokkr has no live "current platform" column, so `isDiscovery` comes from the
+ * render `phase`: `live` IS the in-rescue/discovery render.
+ */
 export interface VpcLifecycle {
   /** Rendering the in-rescue/discovery config. Gates north-south config and bonding. */
   isDiscovery: boolean;
-  // OR'd with `isDiscovery`, matching the Jinja — a discovery render is always
-  // treated as deprovisioning for metric purposes.
+  /**
+   * Includes `isDiscovery`: a discovery render is always treated as
+   * deprovisioning for metric purposes.
+   */
   isDeprovisioning: boolean;
   isFailed: boolean;
 }

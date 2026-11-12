@@ -1,3 +1,4 @@
+import { isRamParams } from '@repo/utils';
 import { z } from 'zod';
 
 import { Sha256Hex } from './agent.js';
@@ -126,6 +127,11 @@ export const GrubVars = z.object({
     .boolean()
     .default(false)
     .describe('Runtime flag for an in-chroot sed against 50-cloudimg-settings.cfg.'),
+  ram_params: z
+    .record(z.string(), z.string())
+    .refine(isRamParams, 'unsupported kernel param or value')
+    .optional()
+    .describe('Allowlisted kernel args (e.g. mem) appended to GRUB_CMDLINE_LINUX as key=value.'),
 });
 export type GrubVars = z.infer<typeof GrubVars>;
 
@@ -376,7 +382,11 @@ export const applyRoceChrootConfig = {
   output: z.object({
     success: z
       .boolean()
-      .describe('True iff the edit path completed (or was a no-op because the target file was absent).'),
+      .describe(
+        'True iff the PCIe ACS-disable and RoCE ECMP units and their files (incl. the networkd ' +
+          'ManageForeignRoutes=no drop-in) were installed and enabled, and the nvidia-persistenced edit ' +
+          'completed (or was not needed because the unit was absent).',
+      ),
   }),
 } as const;
 
@@ -425,7 +435,8 @@ export const deployOS = {
       .boolean()
       .default(false)
       .describe(
-        'When true, applyRoceChrootConfig is run for nvidia-persistenced compatibility on RoCE east-west devices.',
+        'When true, applyRoceChrootConfig is run for nvidia-persistenced compatibility on RoCE east-west devices; ' +
+          'it also installs and enables the PCIe ACS-disable and RoCE ECMP units.',
       ),
     cloud_init_vars: CloudInitVars.describe('Cloud-init renderer inputs.'),
     grub_vars: GrubVars.describe('GRUB renderer inputs.'),

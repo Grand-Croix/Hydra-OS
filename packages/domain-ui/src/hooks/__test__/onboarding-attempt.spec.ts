@@ -1,5 +1,5 @@
 import type { BootReadinessFinding, LifecycleJobEvent, LifecycleJobSummary } from '@repo/api-client';
-import { ENRICH_CLIENT_TIMEOUT_MS } from '@repo/utils';
+import { ENRICH_CLIENT_TIMEOUT_MS, SAGA_PLAN_STEP_NAME } from '@repo/utils';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -344,7 +344,7 @@ describe('jobFromEvents', () => {
     });
   });
 
-  it('fails the job with the failed event error, and on a completion row that did not complete', () => {
+  it('keeps the job running through a step failure the saga may still retry', () => {
     const failed = event({
       id: 'e-2',
       status: 'failed',
@@ -352,9 +352,28 @@ describe('jobFromEvents', () => {
       error: 'PXE-110 (chain): refused',
       occurredAt: '2026-09-22T14:02:49.000Z',
     });
-    expect(jobFromEvents(JOB_ID, [event(), failed])).toMatchObject({
+    expect(jobFromEvents(JOB_ID, [event(), failed])).toMatchObject({ phase: 'RUNNING', completedAt: null });
+  });
+
+  it('fails the job with the plan-level failed event error, and on a completion row that did not complete', () => {
+    const failed = event({
+      id: 'e-2',
+      status: 'failed',
+      eventType: 'job_failed',
+      error: 'PXE-110 (chain): refused',
+      occurredAt: '2026-09-22T14:02:49.000Z',
+    });
+    const planFailed = event({
+      id: 'e-3',
+      stepName: SAGA_PLAN_STEP_NAME,
+      status: 'failed',
+      eventType: 'job_failed',
+      error: 'PXE-110 (chain): refused',
+      occurredAt: '2026-09-22T14:02:50.000Z',
+    });
+    expect(jobFromEvents(JOB_ID, [event(), failed, planFailed])).toMatchObject({
       phase: 'FAILED',
-      completedAt: '2026-09-22T14:02:49.000Z',
+      completedAt: '2026-09-22T14:02:50.000Z',
       error: 'PXE-110 (chain): refused',
     });
     const abandoned = event({ stepName: '(saga)', eventType: 'job_completed', status: 'failed', error: 'disk not found' });

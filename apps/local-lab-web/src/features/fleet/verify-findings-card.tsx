@@ -6,13 +6,18 @@ export const VERIFY_CARD_ID = 'fleet-verify';
 const REMEDY_SUFFIX: Record<VerifyFindingKind, string> = {
   'no-manifest': '',
   'domain-undefined': ' (needs apply)',
+  'virsh-unusable': ' (check LOCAL_VIRSH_BIN)',
   'domain-not-running': '',
   'ipmi-sim-down': '',
   'sushy-down': '',
   'lo-alias-missing': '',
   'vmnet-socket-missing': '',
   'bootptab-missing': '',
+  'data-bridge-missing': '',
+  'data-bridge-nat-missing': '',
+  'data-bridge-tap-detached': '',
   'orphan-domain': ' (needs apply)',
+  'stale-host-state': ' (task sim:host:sweep)',
   'bmc-unreachable': ' (check cabling and credentials)',
   'bmc-auth-failed': ' (check credentials)',
   'no-hub-device': ' (re-seed the hub device)',
@@ -26,7 +31,7 @@ function FindingLine({ f }: { f: VerifyFinding }) {
     <li className="text-text-dim text-[11px]">
       {showCode && <span className="text-text-label mr-1 font-mono">{f.code}</span>}
       {f.detail}
-      {REMEDY_SUFFIX[f.kind] && <span className="text-status-warning/70">{REMEDY_SUFFIX[f.kind]}</span>}
+      {!f.healable && REMEDY_SUFFIX[f.kind] && <span className="text-status-warning/70">{REMEDY_SUFFIX[f.kind]}</span>}
     </li>
   );
 }

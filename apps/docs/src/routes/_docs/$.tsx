@@ -3,6 +3,7 @@ import { MDXProvider } from '@mdx-js/react';
 import { Button } from '@repo/ui/components/button';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import React, { Suspense, useMemo } from 'react';
+import { ProviderGuide } from './_components/-accordion';
 import { Note, Warning } from './_components/-callout';
 import { DocPage } from './_components/-docs-page';
 import { CodeBlock, MdxTable } from './_components/-mdx-blocks';
@@ -28,8 +29,8 @@ function MdxLink({ href = '', children, ...rest }: React.AnchorHTMLAttributes<HT
   );
 }
 
-// Note and Warning are in scope for every docs page; MDX needs no import.
-const mdxComponents = { a: MdxLink, pre: CodeBlock, table: MdxTable, Note, Warning };
+// Note, Warning, and ProviderGuide are in scope for every docs page; MDX needs no import.
+const mdxComponents = { a: MdxLink, pre: CodeBlock, table: MdxTable, Note, Warning, ProviderGuide };
 
 function DocContentPage() {
   const { _splat } = Route.useParams();

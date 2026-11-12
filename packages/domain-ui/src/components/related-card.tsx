@@ -59,3 +59,37 @@ export function RelatedCard<T>({
     </Card>
   );
 }
+
+interface ReferenceCardProps<T> {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  emptyMessage: string;
+  columns: ColumnDef<T>[];
+  rows: T[];
+}
+
+/** Detail-page card listing related rows that arrived with the record itself, so it needs no paging. */
+export function ReferenceCard<T>({
+  icon: Icon,
+  title,
+  description,
+  emptyMessage,
+  columns,
+  rows,
+}: ReferenceCardProps<T>) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Icon className="h-5 w-5" />
+          {title}
+        </CardTitle>
+        <CardDescription>{description}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <DataTable columns={columns} data={rows} emptyMessage={emptyMessage} />
+      </CardContent>
+    </Card>
+  );
+}

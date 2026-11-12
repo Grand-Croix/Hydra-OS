@@ -4,6 +4,7 @@ import os
 
 import local.config as cfg
 import pytest
+from local import host_ledger
 
 _VALID_ZONE_ID = "00000000-0000-0000-0000-aaaaaaaa0001"
 
@@ -47,3 +48,13 @@ def isolate_config(monkeypatch):
     cfg.get_settings.cache_clear()
     yield
     cfg.get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def isolate_host_ledger(monkeypatch, tmp_path):
+    slot_ledger = host_ledger.ledger_path
+    monkeypatch.setattr(
+        host_ledger,
+        "ledger_path",
+        lambda state=None: slot_ledger(state) if state else tmp_path / "host-ledger" / "host-state.json",
+    )

@@ -117,7 +117,7 @@ function EditCduPage() {
       body: {
         nickname: formData.nickname.trim() || null,
         description: formData.description,
-        coolantType: formData.coolantType === '' ? null : formData.coolantType,
+        coolantType: formData.coolantType.trim() || null,
         ratedFlowRateLpm: toNum(formData.ratedFlowRateLpm),
         ratedThermalCapacityKw: toNum(formData.ratedThermalCapacityKw),
         airflow: formData.airflow,

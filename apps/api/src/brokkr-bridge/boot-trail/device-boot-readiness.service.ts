@@ -8,12 +8,9 @@ import { REDIS_CLIENT } from 'src/common/redis';
 import { readZoneDhcpHealth } from 'src/dcim-bridges/zone-dhcp-health.reader';
 import { BaremetalRecord } from 'src/devices/baremetal.record';
 import { DeviceContextBuilder } from 'src/devices/device-context/device-context.builder';
-import {
-  addressesReachNoNic,
-  buildFallbackDhcpYaml,
-  misattributedAddresses,
-} from 'src/devices/netplan/netplan-builders';
-import { derivePopulation, renderNetplanYaml } from 'src/devices/netplan/netplan-consolidated';
+import { addressesReachNoNic, misattributedAddresses } from 'src/devices/netplan/netplan-builders';
+import { withoutDeprecatedIps } from 'src/devices/netplan/network-plan';
+import { planNetplan, WILDCARD_DHCP } from 'src/devices/netplan/render/netplan';
 import { PrefixBootReadinessService } from 'src/ipam/prefix/prefix-boot-readiness.service';
 import { PrefixRepository } from 'src/ipam/prefix/prefix.repository';
 import { LoggerService } from 'src/logger/logger.service';
@@ -37,15 +34,16 @@ export class DeviceBootReadinessService {
     const bmcAddress = ServerSpecHelper.ipmiIp(record.data);
     const trail = await this.bootTrail.readForRecord(record);
 
-    const selected =
-      trail.zoneId === null ? null : await this.prefixRepository.findBootPrefixForDevice(deviceId, trail.zoneId);
+    // the device's own zone: the trail names one only after it found a data MAC, and neither the prefix nor the dry-run needs a MAC
+    const zoneId = record.data.zoneId;
+    const selected = zoneId === null ? null : await this.prefixRepository.findBootPrefixForDevice(deviceId, zoneId);
     const prefixFindings =
       selected !== null && trail.pxeMac !== null
         ? (await this.prefixReadiness.check(selected.id, { mac: trail.pxeMac, bmcAddress: bmcAddress ?? undefined }))
             .findings
         : null;
     const gateway =
-      selected === null || trail.zoneId === null ? null : await this.gatewayDryRun(deviceId, selected.id, trail.zoneId);
+      selected === null || zoneId === null ? null : await this.gatewayDryRun(deviceId, selected.id, zoneId);
 
     return deviceBootReadiness({
       deviceId,
@@ -61,18 +59,17 @@ export class DeviceBootReadinessService {
   // renders the live netplan the bridge would and asks whether it is the wildcard DHCP fallback; a render that cannot run is reported as not evaluated, never as a pass
   private async gatewayDryRun(deviceId: string, prefixId: string, zoneId: string): Promise<GatewayDryRun | null> {
     try {
-      const ctx = await this.contextBuilder.build(deviceId);
-      const yaml = renderNetplanYaml(ctx, { phase: 'live' });
-      // only the flat family matches every NIC by MAC; the bridge and vpc families place interfaces their own way
-      const flat = derivePopulation(ctx) === 'flat';
+      // the address checks read the same deprecated-filtered view the plan does
+      const ctx = withoutDeprecatedIps(await this.contextBuilder.build(deviceId));
+      const plan = planNetplan(ctx, 'live');
       const [config, bridges] = await Promise.all([
         this.prefixRepository.getDhcpConfig(prefixId),
         readZoneDhcpHealth(this.redis, zoneId),
       ]);
       return {
-        wouldFallBackToDhcp: yaml === buildFallbackDhcpYaml(),
-        misattributedInterfaces: flat ? misattributedAddresses(ctx.device.interfaces) : [],
-        addressesReachNoNic: flat && addressesReachNoNic(ctx.device.interfaces),
+        wouldFallBackToDhcp: plan === WILDCARD_DHCP,
+        misattributedInterfaces: misattributedAddresses(ctx.device.interfaces),
+        addressesReachNoNic: addressesReachNoNic(ctx.device.interfaces),
         prefixDhcpMode: config.dhcpMode,
         zoneServesDhcp: zoneServesDhcp(bridges),
       };

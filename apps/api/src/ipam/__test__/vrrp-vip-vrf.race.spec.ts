@@ -46,6 +46,7 @@ function ipAddressRow(vrfId: string | null): IpAddress {
     interfaceId: null,
     assignedObjectType: null,
     assignedObjectId: null,
+    natInsideId: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
     deletedAt: null,
@@ -76,7 +77,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         gatewayIpId: null,
         vrrpVipId: null,
         prefixRoleId: null,
-        enableVlanTag: false,
         description: null,
         associatedPrefixId: null,
         bondParameters: null,
@@ -114,7 +114,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
             gatewayIpId: null,
             vrrpVipId: IP_ID,
             prefixRoleId: null,
-            enableVlanTag: false,
             description: null,
             associatedPrefixId: null,
             bondParameters: null,
@@ -185,7 +184,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         gatewayIpId: null,
         vrrpVipId: IP_ID,
         prefixRoleId: null,
-        enableVlanTag: false,
         description: null,
         associatedPrefixId: null,
         bondParameters: null,
@@ -207,7 +205,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         gatewayIpId: null,
         vrrpVipId: null,
         prefixRoleId: null,
-        enableVlanTag: false,
         description: null,
         associatedPrefixId: null,
         bondParameters: null,
@@ -235,7 +232,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         gatewayIpId: null,
         vrrpVipId: IP_ID,
         prefixRoleId: null,
-        enableVlanTag: false,
         description: null,
         associatedPrefixId: null,
         bondParameters: null,
@@ -264,7 +260,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         gatewayIpId: null,
         vrrpVipId: IP_ID,
         prefixRoleId: null,
-        enableVlanTag: false,
         description: null,
         associatedPrefixId: null,
         bondParameters: null,
@@ -275,6 +270,7 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
       });
       entity.applyUpdate({ vrfId: 'vrf-b' });
       const { tx } = makeTx([
+        [],
         [{ vrrpVipId: IP_ID }],
         [{ vrfId: 'vrf-a', role: 'PRIMARY' }],
         [{ id: IP_ID, vrfId: 'vrf-a', address: '10.0.1.5' }],
@@ -299,7 +295,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         gatewayIpId: null,
         vrrpVipId: null,
         prefixRoleId: null,
-        enableVlanTag: false,
         description: null,
         associatedPrefixId: null,
         bondParameters: null,
@@ -310,6 +305,7 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
       });
       entity.applyUpdate({ vrfId: 'vrf-b' });
       const { tx } = makeTx([
+        [],
         [{ vrrpVipId: IP_ID }],
         [{ vrfId: 'vrf-a', role: 'PRIMARY' }],
         [{ id: IP_ID, vrfId: 'vrf-a', address: '10.0.1.5' }],
@@ -334,7 +330,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
         gatewayIpId: null,
         vrrpVipId: null,
         prefixRoleId: null,
-        enableVlanTag: false,
         description: null,
         associatedPrefixId: null,
         bondParameters: null,
@@ -345,6 +340,7 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
       });
       entity.applyUpdate({ vrfId: 'vrf-b' });
       const { tx, lockKeys } = makeTx([
+        [],
         [{ vrrpVipId: null }],
         [
           {
@@ -358,7 +354,6 @@ describe('VRRP VIP / IP-VRF cross-aggregate lock', () => {
             gatewayIpId: null,
             vrrpVipId: null,
             prefixRoleId: null,
-            enableVlanTag: false,
             description: null,
             associatedPrefixId: null,
             bondParameters: null,

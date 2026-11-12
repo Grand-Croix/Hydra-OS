@@ -8,11 +8,13 @@ import type {
 } from '@repo/api-client';
 import { CableTerminationType, TagObjectType } from '@repo/database';
 import { describeReleasedSlots } from '@repo/device-domain';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { TagAssignmentRepository } from '@repo/tags';
 import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
+import { PortCascadeService } from '../cable/port-cascade.service';
 import { ConnectedEndpointService } from '../connected-endpoint/connected-endpoint.service';
 import { InterfacePresenter } from './interface.presenter';
 import { CreateInterfaceInput, InterfaceRecord, UpdateInterfaceInput } from './interface.record';
@@ -23,8 +25,10 @@ export class InterfaceService {
     private readonly netplanLive: NetplanLiveInvalidatorService,
     private readonly tagAssignments: TagAssignmentRepository,
     private readonly connectedEndpoints: ConnectedEndpointService,
+    private readonly cascade: PortCascadeService,
     private readonly contextService: ContextService,
     @Logger(InterfaceService.name) private readonly logger: LoggerService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
   async list(query: DcimInterfaceListQuery): Promise<DcimInterfaceListResponse> {
@@ -43,19 +47,24 @@ export class InterfaceService {
 
   async create(deviceId: string, input: CreateInterfaceInput): Promise<DcimInterfaceDetail> {
     const record = await InterfaceRecord.createForDevice(deviceId, input);
+    this.deviceTelemetrySync.markDirty([deviceId]);
     await this.netplanLive.forDevice(deviceId);
     return this.findById(record.data.id);
   }
 
   async update(id: string, input: UpdateInterfaceInput): Promise<DcimInterfaceDetail> {
     const record = await InterfaceRecord.updateById(id, input);
+    this.deviceTelemetrySync.markDirty([record.data.deviceId]);
     await this.netplanLive.forDevice(record.data.deviceId);
     return this.findById(id);
   }
 
-  async delete(id: string) {
-    const { deviceId, releasedDeviceIds } = await InterfaceRecord.deleteById(id);
+  async delete(id: string, force = false) {
+    const { deviceId, releasedDeviceIds } = force
+      ? await this.cascade.forceDelete(CableTerminationType.INTERFACE, id)
+      : await InterfaceRecord.deleteById(id);
     this.logReleasedSlots(`Interface ${id} deleted`, releasedDeviceIds);
+    this.deviceTelemetrySync.markDirty([deviceId, ...releasedDeviceIds]);
     await this.netplanLive.forDevice(deviceId);
   }
 
@@ -70,6 +79,7 @@ export class InterfaceService {
       creates: input.creates,
     });
     this.logReleasedSlots(`Interfaces ${input.deletes.join(', ')} of device ${deviceId} deleted`, releasedDeviceIds);
+    this.deviceTelemetrySync.markDirty([deviceId, ...releasedDeviceIds]);
     await this.netplanLive.forDevice(deviceId);
   }
 

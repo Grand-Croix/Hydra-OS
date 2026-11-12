@@ -1,9 +1,10 @@
-import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router';
-import { MapPin, Power, ScanSearch } from 'lucide-react';
+import { createFileRoute, Link, Outlet, useLocation } from '@tanstack/react-router';
+import { Power, ScanSearch } from 'lucide-react';
 import { useState } from 'react';
 
-import type { Server } from '@repo/api-client';
+import { PowerServerRequestSchema, type PowerServerRequest, type Server } from '@repo/api-client';
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
+import { DeviceRoleBadge, MetaFact, withSharedDeviceTabs } from '@repo/domain-ui/components/device-views';
 import {
   BootHeaderLine,
   HeaderLines,
@@ -12,23 +13,39 @@ import {
 } from '@repo/domain-ui/components/diagnostic-header-lines';
 import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tabs';
 import { activeTab, tabHref, visibleTabs } from '@repo/domain-ui/hooks/server-tabs';
-import { Badge } from '@repo/ui/components/badge';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@repo/ui/components/alert-dialog';
 import { Button } from '@repo/ui/components/button';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@repo/ui/components/dropdown-menu';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
+import { isPowerActionDisabled, type PowerAction } from '@repo/utils';
+import { ActiveDeploymentDiagnosticsIndicator } from '~/components/active-deployment-diagnostics';
+import { DeviceLocationPath, DeviceModelChip } from '~/components/devices/device-chips';
+import { serverQueryKey } from '~/components/devices/device-tab-sources';
 import { useCanViewJobHistory } from '~/components/job-history-table';
 import { RecentJobChip, type RecentJob } from '~/components/recent-job-chip';
 import { TagsEditor } from '~/components/tags-editor';
+import { useCanAccessDeviceSecrets } from '~/hooks/use-can-access-device-secrets';
 import { useDcimDeviceEvents } from '~/hooks/use-device-events';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { HubDiagnosticsProvider } from '~/lib/diagnostics-api';
-import { toDiagnosticDevice } from './-header-lines';
+import { showsPowerMenu, toDiagnosticDevice } from './-header-lines';
 import { GATE_PASSES, SERVER_TABS } from './-server-tabs';
-
-const serverQueryKey = (deviceId: string) => ['server', deviceId] as const;
 
 export const Route = createFileRoute('/_app/dcim/servers/$deviceId')({
   staticData: {
@@ -83,9 +100,98 @@ function ServerLayout() {
   );
 }
 
+type ServerPowerAction = PowerServerRequest['action'];
+
+const POWER_ACTIONS: Record<ServerPowerAction, { label: string; guard: PowerAction; description: string }> = {
+  on: { label: 'Power on', guard: 'on', description: 'The bridge powers the server on through its BMC.' },
+  off: {
+    label: 'Power off',
+    guard: 'off',
+    description: 'The bridge powers the server off through its BMC. Running processes stop immediately.',
+  },
+  cycle: {
+    label: 'Power cycle',
+    guard: 'power-cycle',
+    description:
+      'The bridge performs a hard reset, equivalent to unplugging and re-plugging the server. Running processes stop immediately.',
+  },
+};
+
+function ServerPowerMenu({
+  device,
+  disabled,
+  onStarted,
+}: {
+  device: Server;
+  disabled: boolean;
+  onStarted: (job: RecentJob) => void;
+}) {
+  const [confirming, setConfirming] = useState<ServerPowerAction | null>(null);
+  const { mutate: powerServer, isPending } = tsr.powerServer.useMutation({
+    meta: { successMessage: 'Power action started' },
+    onSuccess: (response) => {
+      if (response.status === 200) onStarted({ jobId: response.body.jobId, label: 'power', startedAt: Date.now() });
+      setConfirming(null);
+    },
+  });
+  const pending = confirming ? POWER_ACTIONS[confirming] : null;
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm" disabled={disabled || isPending}>
+            <Power className="mr-2 h-4 w-4" />
+            Power
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {PowerServerRequestSchema.shape.action.options.map((action) => (
+            <DropdownMenuItem
+              key={action}
+              disabled={isPowerActionDisabled(
+                { status: device.status, powerStatus: device.powerStatus },
+                POWER_ACTIONS[action].guard,
+              )}
+              onClick={() => setConfirming(action)}
+            >
+              {POWER_ACTIONS[action].label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AlertDialog
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{pending?.label}</AlertDialogTitle>
+            <AlertDialogDescription>{pending?.description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
+            <Button
+              disabled={isPending || confirming === null}
+              onClick={() => {
+                if (confirming) powerServer({ params: { deviceId: device.id }, body: { action: confirming } });
+              }}
+            >
+              {pending?.label}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
 function ServerHeader({ device }: { device: Server }) {
-  const { can } = usePermissions();
+  const { can, gate } = usePermissions();
   const { canView: canViewJobs } = useCanViewJobHistory();
+  const { canAccess: canAccessSecrets } = useCanAccessDeviceSecrets();
   const diagnosticDevice = toDiagnosticDevice(device);
   const displayName = diagnosticDevice.displayName;
   const deviceId = device.id;
@@ -99,24 +205,38 @@ function ServerHeader({ device }: { device: Server }) {
   });
   const pathname = useLocation({ select: (location) => location.pathname });
   const basePath = `/dcim/servers/${deviceId}`;
-  const tabs = visibleTabs(SERVER_TABS, { canAccessJobLogs: can('job-log', 'access'), canViewJobs }, GATE_PASSES);
+  const tabs = withSharedDeviceTabs(
+    visibleTabs(
+      SERVER_TABS,
+      { canAccessJobLogs: can('job-log', 'access'), canViewJobs, canAccessSecrets },
+      GATE_PASSES,
+    ),
+    device,
+    'networking',
+  );
   const active = activeTab(pathname, basePath, tabs) ?? tabs[0];
+  const power = gate('device', 'power-control');
 
   return (
     <PageHeader
       title={<TypewriterText text={displayName} />}
       meta={
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <ClickToCopyString value={deviceId} />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             {device.status?.label && <DeviceStatusBadge status={device.status.label} />}
             {device.powerStatus?.label && <DeviceStatusBadge status={device.powerStatus.label} icon={Power} />}
-            <Badge variant="secondary" className="h-6 px-2">
-              <MapPin className="mr-1.5 h-3 w-3" />
-              {device.zoneName || 'Unknown zone'}
-            </Badge>
+            {device.deployment?.id && (
+              <Link to="/dcim/servers/$deviceId/diagnostics" params={{ deviceId }}>
+                <ActiveDeploymentDiagnosticsIndicator deploymentId={device.deployment.id} />
+              </Link>
+            )}
+            <DeviceRoleBadge label="Server" summary={null} />
+            {device.deviceModel && <DeviceModelChip model={device.deviceModel} />}
+            <DeviceLocationPath device={device} />
+            {device.dcim?.nickname && <MetaFact label="Name">{device.name}</MetaFact>}
+            {device.serial && <MetaFact label="Serial">{device.serial}</MetaFact>}
+            {device.assetTag && <MetaFact label="Asset tag">{device.assetTag}</MetaFact>}
           </div>
-          {device.dcim?.nickname && <p className="text-muted-foreground text-sm">{device.name}</p>}
           <HeaderLines
             device={diagnosticDevice}
             extra={
@@ -132,15 +252,20 @@ function ServerHeader({ device }: { device: Server }) {
       tags={<TagsEditor key={deviceId} objectType="DEVICE" objectId={deviceId} />}
       actions={
         <div className="flex flex-col items-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={isCollecting}
-            onClick={() => collectInventory({ params: { deviceId }, body: {} })}
-          >
-            <ScanSearch className="mr-2 h-4 w-4" />
-            {isCollecting ? 'Collecting…' : 'Collect'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isCollecting}
+              onClick={() => collectInventory({ params: { deviceId }, body: {} })}
+            >
+              <ScanSearch className="mr-2 h-4 w-4" />
+              {isCollecting ? 'Collecting…' : 'Collect'}
+            </Button>
+            {showsPowerMenu(device) && power.visible && (
+              <ServerPowerMenu device={device} disabled={power.disabled} onStarted={setRecentJob} />
+            )}
+          </div>
           {recentJob && <RecentJobChip deviceId={deviceId} job={recentJob} />}
         </div>
       }

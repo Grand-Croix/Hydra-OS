@@ -60,7 +60,8 @@ The **fleet** (the sim VMs) is a single supervised process named `fleet` — it 
 ```bash
 process-compose -U -u "$PC_SOCKET_PATH" process start fleet   # build artifacts + render XMLs + start daemons + auto-power-on the VMs
 process-compose -U -u "$PC_SOCKET_PATH" process stop fleet    # tear the fleet down (ipmi_sim/sushy + undefine)
-curl -s localhost:3002/api/status | jq   # per-node libvirt + ipmi_sim + sushy state (or use the lab-web Status tab)
+eval "$(stack-env)"                      # this slot's LAB_PORT and the rest of its port block
+curl -s "localhost:$LAB_PORT/api/status" | jq   # per-node libvirt + ipmi_sim + sushy state (or the control center's Fleet page)
 ```
 
 Power a node (three equivalent ways) and SSH in (data-plane IP is deterministic per `fleet.yml` index — `cpu-1`=.10, `cpu-2`=.11, …):
@@ -76,11 +77,13 @@ ssh ubuntu@192.168.200.10                       # provisioned customer OS
 
 ## Control center (the web cockpit)
 
-The **web cockpit** that drives the stack — power/console the VMs, run the lifecycle tests, review results — runs as **devenv processes** (`lab` :3002, `lab-web` :5175). It comes up with everything else under `task up`; you don't bring it up separately. It drives the stack over the process-compose REST API + direct sim-engine calls (not by shelling out to `task`).
+The **web cockpit** that drives the stack — power/console the VMs, run the lifecycle tests, review results — runs as **devenv processes** (`lab` and `lab-web`, on :3002 and :5175 at slot 0). It comes up with everything else under `task up`; you don't bring it up separately. It drives the stack over the process-compose REST API + direct sim-engine calls (not by shelling out to `task`).
 
-The web and the API bind loopback (`127.0.0.1`) by default, so the cockpit answers at `http://localhost:5175` and nowhere else. The `lan.mode` knob is what moves those listeners onto the network, and each mode carries a different cost — see the [security posture](../local-lab/README.md#security-posture-read-this) before you change it. `HUB_REPO_PATH` is read from the repo-root `.env` (or `.envrc.local`) and defaults to this checkout. See the repo-root `README.md` for how the cockpit is wired.
+The web and the API bind loopback (`127.0.0.1`) by default, so the cockpit answers at `http://localhost:5175` on slot 0 (the address `task up` prints on any slot) and nowhere else. The `lan.mode` knob is what moves those listeners onto the network, and each mode carries a different cost — see the [security posture](../local-lab/README.md#security-posture-read-this) before you change it. `HUB_REPO_PATH` is read from the repo-root `.env` (or `.envrc.local`) and defaults to this checkout. See the repo-root `README.md` for how the cockpit is wired.
 
 ## How the stack lays out
+
+The ports below are slot 0's. A slot of 1 or more moves each into its own block (`devenv/modules/ports.nix`), except the BMC ports (IPMI 623, Redfish 8443): those bind per-BMC addresses, and each slot has its own BMC subnet.
 
 ```
 Dev host (macOS Apple Silicon, or Linux x86_64/arm64)
@@ -92,7 +95,7 @@ Dev host (macOS Apple Silicon, or Linux x86_64/arm64)
 ├── Spoke(s) (same checkout)     ← one per bridge ordinal; zone 0 bridge 0 on :8000
 ├── libvirt + qemu               ← one <domain> per node — HVF on macOS, KVM on Linux
 ├── ipmi_sim (root)              ← one process per node, IPMI on 192.168.105.10+:623 (lo0/lo alias)
-├── sushy-emulator (user)        ← one Redfish endpoint per node on 192.168.105.10+:8000
+├── sushy-emulator (user)        ← one Redfish endpoint per node on 192.168.105.10+:8443
 └── data plane                   ← macOS: socket_vmnet + Apple bootpd; Linux: flat L2 kernel bridge 'br-brokkr'
 ```
 
@@ -107,7 +110,7 @@ Default `false`: the seed writes `Server.netplanOverride` and the hub skips publ
 atom, so the guest's address comes from a static file the sim controls end to end.
 
 Set `true` and the sim stops short-circuiting the renderer — the override is not written (so
-`NetplanService` falls through to `renderNetplanYaml`) and the hub publishes the atom for real. The
+`NetplanService` falls through to `renderNetworkPlan`) and the hub publishes the atom for real. The
 primary prefix's `Gateway` row, which the planner resolves the default route from, is seeded by
 `46-prefixes` in every mode. Use it to diff rendered output against the known-good static netplan on
 the same fleet.
@@ -165,7 +168,7 @@ nodes:
 
 ### Spoke endpoint & zones
 
-The spoke runs locally; zone 0 bridge 0 is `http://127.0.0.1:8000`. Zones are declared in `fleet.zones` (`devenv/modules/fleet-topology.nix`, overridable from the control center's Config → Zones page), each with its own `bridges` count. Every bridge takes the next ordinal in a shared band and gets its own HTTP/gRPC port (`8000+i` / `9082+i`) and Redis namespace; each node names its zone. One zone at index 0 with one bridge and the canonical name renders byte-identically to the historical single-zone setup. Override the endpoint only for non-default ports / container networks (`BRIDGE_ENDPOINT=...`).
+The spoke runs locally; zone 0 bridge 0 is `http://127.0.0.1:8000` at slot 0. Zones are declared in `fleet.zones` (`devenv/modules/fleet-topology.nix`, overridable from the control center's Config → Zones page), each with its own `bridges` count. Every bridge takes the next ordinal in a shared band and gets its own HTTP/gRPC port (`8000+i` / `9082+i`) and Redis namespace; each node names its zone. One zone at index 0 with one bridge and the canonical name renders byte-identically to the historical single-zone setup. Override the endpoint only for non-default ports / container networks (`BRIDGE_ENDPOINT=...`).
 
 There is no remote-bridge mode — no `BRIDGE_LOCAL` toggle, no `certs/` plumbing, no PKI minting.
 
@@ -180,7 +183,7 @@ The spoke must run with `LOCAL_SIMULATION_ENABLED=true`, which flips two behavio
 
 ## Seed — Hub Postgres state the provision saga reads
 
-The seed is **generator-driven SQL**, not Python writes. The `sim:seed` devenv task runs the `sql-seed/NN-*.py` generators — each prints idempotent `INSERT … ON CONFLICT` SQL to stdout — captures it to `_generated/`, and applies static + generated SQL in numeric order via `psql`. The DAG runs it **after the hub is up** (the org bootstrap must exist) and **before `fleet:init`** (which needs the seeded Device rows for its BMC-IP join + per-VM prefetch); run it on demand via `devenv tasks run sim:seed --mode single` or the control center "Seed DB" op. **`fleet:init` does not seed** — seeding is a DAG concern.
+The seed is **generator-driven SQL**, not Python writes. The `sim:seed` devenv task runs the `sql-seed/NN-*.py` generators — each prints idempotent `INSERT … ON CONFLICT` SQL to stdout — captures it to `_generated/`, and applies only that generated SQL, in numeric order, via `psql`. The DAG runs it **after the hub is up** (the org bootstrap must exist) and **before `fleet:init`** (which needs the seeded Device rows for its BMC-IP join + per-VM prefetch); run it on demand via `devenv tasks run sim:seed --mode single` or the control center "Seed DB" op. **`fleet:init` does not seed** — seeding is a DAG concern.
 
 The seed writes **Hub only** — the spoke synthesizes its own Bridge Redis device record from Hub state on-miss (no Redis write in the seed). What it lands per device: `Device` (role=`Server`, `status=ACTIVE`) + a paired empty `Server` (`lifecycleStatus=INVENTORY`) + `Server.storageLayouts` + `Server.netplanOverride` + `StorageDrive`, plus a `Zone`, the OS catalog, SSH keys, and a listing.
 
@@ -234,16 +237,16 @@ devenv tasks run sim:seed --mode single     # generator-driven Hub Postgres seed
 task sim:setup                     # re-run the host bootstrap (deps, patches)
 task sim:fleet:nuke                # fleet down + delete overlays + sushy configs + NVRAM
 task sim:fleet:consoles            # tmux window, one pane per VM tailing its serial log
-task sim:fleet:shells / dash       # SSH-shell panes / combined consoles+shells dashboard
+task sim:fleet:shells              # tmux window, one SSH-shell pane per VM
 task sim:node:console NAME=cpu-1
 task sim:ipmi    -- cpu-1 chassis power on
 task sim:redfish -- cpu-1 power-cycle
 task local:config [-- --show-secrets]   # print resolved Settings (env + .env + defaults)
 
-# Status + build verbs are covered by the lab API (lab-web Status/Build tabs):
-#   curl localhost:3002/api/status                            # fleet status
-#   curl -X POST localhost:3002/api/build/agent               # rebuild brokkr-live.img
-#   curl -X POST localhost:3002/api/build/netboot-grub        # rebuild grub binaries
+# Status + build verbs are covered by the lab API (eval "$(stack-env)" first for this slot's LAB_PORT):
+#   curl "localhost:$LAB_PORT/api/status"                     # fleet status
+#   curl -X POST "localhost:$LAB_PORT/api/build/agent"        # rebuild brokkr-live.img
+#   curl -X POST "localhost:$LAB_PORT/api/build/netboot-grub" # rebuild grub binaries
 
 # From the devenv shell — the toolchain is on PATH
 pytest tests/                 # engine unit tests
@@ -277,12 +280,12 @@ scripts/
     admin_api.py                   # authenticated client for the Hub admin API (:3001)
     sqlemit.py                     # SQL-literal helpers for the generators (q / qj / header)
     seed/                          # pure shapers imported by the generators
-      netplan.py / storage.py / ssh_keys.py / os_catalog.py
+      netplan.py / storage.py / ssh_keys.py
     process_utils.py               # central subprocess wrappers (run/sudo/virsh/cmd_succeeds)
     show_config.py / status.py / logger.py
 sql-seed/                          # generator-driven Hub seed (the sim:seed devenv task)
   20-lifecycle-change-notify.sql   # static — pg_notify triggers for the e2e timeline
-  30-ssh-keys.py 40-os-catalog.py 45-zone.py 50-devices.py 60-listing.py
+  30-ssh-keys.py 45-zone.py 50-devices.py 60-listing.py
 templates/domain.xml.j2            # cross-platform libvirt domain (hvf/kvm, macos/linux)
 tests/                             # pytest — schema, derived, render, sql generators, config; e2e/ lifecycle
 ```

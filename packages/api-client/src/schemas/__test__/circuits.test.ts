@@ -28,6 +28,7 @@ const baseCircuit = {
   provider: { id: PROVIDER_ID, name: 'Ark Data Centers' },
   circuitType: { id: TYPE_ID, name: 'Transit', color: 'aa1409' },
   organization: null,
+  bgpSessionCount: 1,
   terminations: [
     {
       id: 'dddddddd-dddd-dddd-dddd-dddddddddddd',

@@ -1,0 +1,148 @@
+{
+  "version": "agent-token-hash-v1",
+  "comment": "Cross-language test-vector corpus for the pure helpers in bridge/services/server/agent_token_service.py: _hash_token, _hash_key, _device_key, _discovery_key, and the JSON envelope shapes used in mint_device/mint_discovery. Locks SHA-256 token hashing, Redis key prefix conventions, and serialized payload format. Stateful methods (mint_device, verify, reuse) are not covered here — they require Redis interaction and belong in translated Pattern C tests.",
+  "wire_format_note": "JSON envelopes are encoded in Python's json.dumps default format: spaces after ',' and ':'. TS impl must produce byte-identical strings; either implement a Python-style formatter or bump to v2 and canonicalize to compact JSON across both runtimes.",
+  "redis_key_prefixes": {
+    "hash": "agent-token:hash:",
+    "device": "agent-token:device:",
+    "discovery": "agent-token:discovery:"
+  },
+  "vectors": [
+    {
+      "type": "hash",
+      "name": "empty_string",
+      "input": "",
+      "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "type": "hash",
+      "name": "ascii_abc",
+      "input": "abc",
+      "expected": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    },
+    {
+      "type": "hash",
+      "name": "hex_token_short",
+      "input": "deadbeef",
+      "expected": "2baf1f40105d9501fe319a8ec463fdf4325a2a5df445adf3f572f626253678c9"
+    },
+    {
+      "type": "hash",
+      "name": "hex_token_64_chars",
+      "input": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "expected": "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e"
+    },
+    {
+      "type": "hash",
+      "name": "unicode_café",
+      "input": "café",
+      "expected": "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e"
+    },
+    {
+      "type": "hash",
+      "name": "long_random_token_hex_128",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": "6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e"
+    },
+    {
+      "type": "hash_key",
+      "name": "empty_hash",
+      "input": "",
+      "expected": "agent-token:hash:"
+    },
+    {
+      "type": "hash_key",
+      "name": "sha256_hex_64_chars",
+      "input": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "expected": "agent-token:hash:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "type": "device_key",
+      "name": "device_id_empty",
+      "input": "",
+      "expected": "agent-token:device:"
+    },
+    {
+      "type": "device_key",
+      "name": "device_id_short",
+      "input": "d-1",
+      "expected": "agent-token:device:d-1"
+    },
+    {
+      "type": "device_key",
+      "name": "device_id_netbox_uuid_shape",
+      "input": "12345",
+      "expected": "agent-token:device:12345"
+    },
+    {
+      "type": "device_key",
+      "name": "device_id_uuid_shape",
+      "input": "00000000-0000-0000-0000-000000000001",
+      "expected": "agent-token:device:00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "type": "discovery_key",
+      "name": "discovery_id_short",
+      "input": "disc-1",
+      "expected": "agent-token:discovery:disc-1"
+    },
+    {
+      "type": "discovery_key",
+      "name": "discovery_id_uuid_shape",
+      "input": "11111111-2222-3333-4444-555555555555",
+      "expected": "agent-token:discovery:11111111-2222-3333-4444-555555555555"
+    },
+    {
+      "type": "json_envelope",
+      "name": "device_mint_hash_payload",
+      "payload": {
+        "kind": "device",
+        "device_id": "device-1",
+        "issued_at": 1700000000
+      },
+      "expected_serialized": "{\"kind\": \"device\", \"device_id\": \"device-1\", \"issued_at\": 1700000000}"
+    },
+    {
+      "type": "json_envelope",
+      "name": "device_mint_reuse_payload",
+      "payload": {
+        "token": "tokhexabcdef0123456789",
+        "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "issued_at": 1700000000
+      },
+      "expected_serialized": "{\"token\": \"tokhexabcdef0123456789\", \"hash\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"issued_at\": 1700000000}"
+    },
+    {
+      "type": "json_envelope",
+      "name": "discovery_mint_hash_payload",
+      "payload": {
+        "kind": "discovery",
+        "discovery_id": "disc-1",
+        "issued_at": 1700000000,
+        "expires_at": 1700003600
+      },
+      "expected_serialized": "{\"kind\": \"discovery\", \"discovery_id\": \"disc-1\", \"issued_at\": 1700000000, \"expires_at\": 1700003600}"
+    },
+    {
+      "type": "json_envelope",
+      "name": "discovery_mint_reuse_payload",
+      "payload": {
+        "token": "tokhexabcdef0123456789",
+        "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "issued_at": 1700000000,
+        "expires_at": 1700003600
+      },
+      "expected_serialized": "{\"token\": \"tokhexabcdef0123456789\", \"hash\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"issued_at\": 1700000000, \"expires_at\": 1700003600}"
+    },
+    {
+      "type": "json_envelope",
+      "name": "device_reuse_payload_unicode_device_id",
+      "payload": {
+        "token": "tok-café-1",
+        "hash": "abcd",
+        "issued_at": 1700000000
+      },
+      "expected_serialized": "{\"token\": \"tok-caf\\u00e9-1\", \"hash\": \"abcd\", \"issued_at\": 1700000000}"
+    }
+  ]
+}

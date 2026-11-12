@@ -4,6 +4,7 @@ import { access, mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/pr
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { getErrorMessage } from '../common/error-utils';
 
+import type { RenewableKind } from '../auth/agent-token.service.js';
 import { loadRedisConfig, ttlOrNone } from '../common/redis/redis-client/index.js';
 import { discoveryPending, NIL_DEVICE_ID, rescueSshPubKeys } from '../common/redis/redis-keys.js';
 import type { DeviceRecord } from '../device-record/device-record.schema.js';
@@ -100,8 +101,19 @@ export interface InitrdServingCache {
   waitForLockRelease(lockKey: string, timeout?: number, pollIntervalS?: number, jobId?: string): Promise<boolean>;
 }
 
+export interface AgentBootstrapGrant {
+  grants: RenewableKind;
+  subjectId: string;
+}
+
+// ready=false means no image for this request: the caller must not serve a file left by an earlier build.
+export type DeviceInitrdBuild = { ready: false; grant: null } | { ready: true; grant: AgentBootstrapGrant | null };
+
+const NOT_READY: DeviceInitrdBuild = { ready: false, grant: null };
+
 export interface InitrdServingDeps {
   cache: InitrdServingCache;
+  agentBootstrap?: boolean;
   resolveDeviceRecordByMac(mac: string, jobId: string): Promise<DeviceRecord | null>;
   getDeviceById(deviceId: string, jobId: string): Promise<Record<string, unknown> | null>;
   buildBrokkrDiscoveryInitrd(
@@ -171,13 +183,14 @@ export class InitrdServingService {
     return { ...pending };
   }
 
-  async buildDeviceInitrdOnDemand(buildName: string, clientIp = ''): Promise<void> {
+  // On ready, grant is the bootstrap grant to append to this download, or null when the image needs none.
+  async buildDeviceInitrdOnDemand(buildName: string, clientIp = ''): Promise<DeviceInitrdBuild> {
     const cache = this.deps.cache;
 
     const parsed = parseBuildName(buildName);
     if (parsed === null) {
       logWarning(`Cannot parse build name: ${buildName}`, { jobId: this.jobId });
-      return;
+      return NOT_READY;
     }
 
     if (parsed.discoveryMac === null && parsed.deviceId === NIL_DEVICE_ID) {
@@ -186,7 +199,7 @@ export class InitrdServingService {
           'mint against — bounded give-up, no initrd built',
         { jobId: this.jobId },
       );
-      return;
+      return NOT_READY;
     }
 
     const initrdType = parsed.initrdType;
@@ -232,6 +245,16 @@ export class InitrdServingService {
       cacheKey = `${cacheKey}:rescue-${createHash('sha256').update(rescueKeys).digest('hex').slice(0, 16)}`;
     }
 
+    let grant: AgentBootstrapGrant | null = null;
+    if (this.deps.agentBootstrap === true && rescueKeys === null) {
+      if (parsed.discoveryMac !== null) {
+        grant = { grants: 'discovery', subjectId: parsed.discoveryMac };
+      } else if (parsed.deviceId !== null) {
+        grant = { grants: 'device', subjectId: parsed.deviceId };
+      }
+      cacheKey = `${cacheKey}:bootstrap`;
+    }
+
     const buildsDir = await this.getBuildsDir();
     const outputFile = join(buildsDir, buildName);
 
@@ -241,7 +264,7 @@ export class InitrdServingService {
         logInfo(`Serving cached ${initrdType} initrd for ${identityLog}`, { jobId: this.jobId });
         await mkdir(dirname(outputFile), { recursive: true });
         await writeFile(outputFile, Buffer.from(cachedB64, 'base64'));
-        return;
+        return { ready: true, grant };
       }
     } catch (e) {
       logDebug(`Cache read failed for initrd: ${getErrorMessage(e)}`, { jobId: this.jobId });
@@ -261,7 +284,7 @@ export class InitrdServingService {
           });
           await mkdir(dirname(outputFile), { recursive: true });
           await writeFile(outputFile, Buffer.from(cachedB64, 'base64'));
-          return;
+          return { ready: true, grant };
         }
       } catch (e) {
         logDebug(`Cache read after lock release failed: ${getErrorMessage(e)}`, { jobId: this.jobId });
@@ -271,7 +294,7 @@ export class InitrdServingService {
       token = await cache.acquireLock(lockKey, BUILD_LOCK_TTL_S, this.jobId);
       if (!token) {
         logWarning(`Could not acquire initrd build lock for ${buildName} after wait`, { jobId: this.jobId });
-        return;
+        return NOT_READY;
       }
     }
 
@@ -287,7 +310,7 @@ export class InitrdServingService {
           facts = await this.resolvePendingFacts(parsed.discoveryMac, identityLog);
         }
         if (facts === null) {
-          return;
+          return NOT_READY;
         }
         deviceData = facts;
         deviceData['id'] = NIL_DEVICE_ID;
@@ -301,14 +324,15 @@ export class InitrdServingService {
 
         if (!deviceRecord) {
           logWarning(`No device data found for device ${deviceId}`, { jobId: this.jobId });
-          return;
+          return NOT_READY;
         }
         deviceData = deviceRecord;
       }
 
       await this.deps.buildBrokkrDiscoveryInitrd(this.jobId, deviceId, deviceData, buildName, clientIp, rescueKeys);
 
-      if (await pathExists(outputFile)) {
+      const built = await pathExists(outputFile);
+      if (built) {
         try {
           const imageBytes = await readFile(outputFile);
           const imageB64 = imageBytes.toString('base64');
@@ -321,8 +345,10 @@ export class InitrdServingService {
       }
 
       logInfo(`Successfully built ${initrdType} initrd for device ${deviceId}`, { jobId: this.jobId });
+      return built ? { ready: true, grant } : NOT_READY;
     } catch (e) {
       logError(`Failed to build device initrd on-demand: ${getErrorMessage(e)}`, { jobId: this.jobId });
+      return NOT_READY;
     } finally {
       if (token) {
         await cache.releaseLock(lockKey, token, this.jobId);

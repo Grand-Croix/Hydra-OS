@@ -1,4 +1,4 @@
-import { OS_SLUG_DESCRIPTION_PREFIX, type RouteMetadata, type RouteVisibility } from '@repo/api-client';
+import { OPERATING_SYSTEM_SLUG_PATTERN, type RouteMetadata, type RouteVisibility } from '@repo/api-client';
 import { isRecord } from '@repo/utils';
 import { generateOpenApi } from '@ts-rest/open-api';
 import { BRAND_NAME } from 'src/common/branding';
@@ -60,8 +60,6 @@ function titleize(segment: string): string {
     .join(' ');
 }
 
-const OS_SLUG_DESCRIPTION_MARKER = OS_SLUG_DESCRIPTION_PREFIX;
-
 export async function generateApiDocument(
   prisma: PrismaClient | null,
   visibilityFilter: RouteVisibility[] = ['public'],
@@ -89,6 +87,8 @@ export async function generateApiDocument(
           },
         },
       },
+      // Swagger UI sends an authorized key only on operations whose security names its scheme.
+      security: [{ ApiKey: [] }],
     },
     {
       setOperationId: true,
@@ -145,7 +145,7 @@ export async function generateApiDocument(
   return doc;
 }
 
-function injectOsSlugEnum(node: unknown, slugs: string[]): void {
+export function injectOsSlugEnum(node: unknown, slugs: string[]): void {
   if (Array.isArray(node)) {
     for (const element of node) {
       injectOsSlugEnum(element, slugs);
@@ -153,12 +153,7 @@ function injectOsSlugEnum(node: unknown, slugs: string[]): void {
     return;
   }
   if (!isRecord(node)) return;
-  if (
-    typeof node.description === 'string' &&
-    node.description.startsWith(OS_SLUG_DESCRIPTION_MARKER) &&
-    node.type === 'string' &&
-    slugs.length > 0
-  ) {
+  if (node.pattern === OPERATING_SYSTEM_SLUG_PATTERN.source && node.type === 'string' && slugs.length > 0) {
     node.enum = slugs;
   }
   for (const value of Object.values(node)) {

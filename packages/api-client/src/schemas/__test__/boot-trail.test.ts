@@ -146,6 +146,26 @@ describe('boot trail schemas', () => {
     expect(parsed.findings[0]?.code).toBe('PXE-107');
   });
 
+  it('documents a selected prefix with hubPrefix false for a device with no data MAC', () => {
+    const parsed = DeviceBootReadinessSchema.parse({
+      deviceId: DEVICE,
+      prefixId: '33333333-3333-3333-3333-333333333333',
+      prefixSelection: 'primary',
+      pxeMac: null,
+      pxeInterface: null,
+      pxeMacSource: null,
+      bmcAddress: null,
+      findings: [],
+      evaluated: { hubPrefix: false, bootTrail: false, bootedWithoutDhcp: false, gateway: true },
+      trail,
+    });
+    expect(parsed.prefixSelection).toBe('primary');
+    expect(DeviceBootReadinessSchema.shape.prefixId.description).toContain('no data MAC still gets');
+    expect(DeviceBootReadinessSchema.shape.evaluated.shape.hubPrefix.description).toBe(
+      'False when the prefix DHCP checks did not run: no prefix was selected or the device has no data MAC',
+    );
+  });
+
   it('parses a zone readiness response and rejects a finding source it does not know', () => {
     const finding = {
       code: 'PXE-105',
@@ -196,6 +216,7 @@ describe('health schemas', () => {
       bmcCredsValid: false,
       poweredOn: true,
       brokkrLiveRunning: null,
+      pxeLinkClean: null,
       reachability: 'auth-failed',
     });
     expect(parsed.brokkrLiveRunning).toBeNull();

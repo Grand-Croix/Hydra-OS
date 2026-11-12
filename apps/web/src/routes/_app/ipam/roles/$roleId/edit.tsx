@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { IpamRoleNameSchema, IpamRoleSlugSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -12,8 +13,8 @@ import { z } from 'zod';
 import { tsr } from '~/lib/api';
 
 const editIpamRoleSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  slug: z.string().min(1, 'Slug is required'),
+  name: IpamRoleNameSchema,
+  slug: IpamRoleSlugSchema,
   weight: z.coerce.number().int().min(0, 'Weight must be non-negative'),
   description: z.string(),
 });

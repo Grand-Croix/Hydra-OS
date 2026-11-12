@@ -24,8 +24,8 @@ import { FormPhoneInput } from '@repo/ui/form/form-phone-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { FormTimezoneSelect } from '@repo/ui/form/form-timezone-select';
+import { AddressAutocomplete } from '~/components/address-autocomplete';
 import { tsr } from '~/lib/api';
-import { PluginSlot } from '~/plugin-host';
 
 const ZONES_KEY = ['zones'] as const;
 
@@ -158,7 +158,7 @@ function CreateZonePage() {
             <div>
               <h4 className="mb-4 text-sm font-medium">Primary Address</h4>
               <div className="space-y-4">
-                <PluginSlot name="address-autocomplete" onResolved={(a) => applyResolved('primaryAddress', a)} />
+                <AddressAutocomplete onResolved={(a) => applyResolved('primaryAddress', a)} />
                 <FormInput
                   control={control}
                   name="primaryAddress.addressLineOne"
@@ -221,7 +221,7 @@ function CreateZonePage() {
               <div>
                 <h4 className="mb-4 text-sm font-medium">Shipping Address</h4>
                 <div className="space-y-4">
-                  <PluginSlot name="address-autocomplete" onResolved={(a) => applyResolved('shippingAddress', a)} />
+                  <AddressAutocomplete onResolved={(a) => applyResolved('shippingAddress', a)} />
                   <FormInput
                     control={control}
                     name="shippingAddress.addressLineOne"
@@ -357,7 +357,9 @@ function CreateZonePage() {
           <Button type="button" variant="outline" asChild>
             <Link to="/dcim/zones">Cancel</Link>
           </Button>
-          <FormSubmitButton pending={isPending}>Create Zone</FormSubmitButton>
+          <FormSubmitButton control={form.control} pending={isPending} disabled={redisCredential !== null}>
+            Create Zone
+          </FormSubmitButton>
         </div>
       </form>
     </FormProvider>

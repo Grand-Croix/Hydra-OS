@@ -4,36 +4,22 @@ import { Prisma, type RequestSource } from '@repo/database';
 /** Stored but hidden by default, so the feed reads as human activity rather than machine noise. */
 const HIDDEN_ACTOR_TYPES: readonly RequestSource[] = ['DEVICE', 'SYSTEM'];
 
-interface EventLogFilterFields {
+/** One normalized description of a filtered slice, compiled to a Prisma `where` for the offset browse
+ *  and to SQL for the keyset export, so the two paths cannot answer the same query differently. */
+export interface EventLogFilter {
   organizationId: string;
   actionKey?: string;
   resource?: string;
   tier?: EventLogFilterQuery['tier'];
   durability?: EventLogFilterQuery['durability'];
   actorId?: string;
+  actorType?: RequestSource;
+  hiddenActorTypes?: readonly RequestSource[];
   outcome?: EventLogFilterQuery['outcome'];
   targetId?: string;
   from?: Date;
   to?: Date;
 }
-
-/** Exclusive by construction. Given both, `toEventLogWhere` would keep only the exclusion while
- *  `toEventLogSqlConditions` would emit both predicates — one filter, two different answers. */
-type EventLogActorFilter =
-  | { actorType: RequestSource; hiddenActorTypes?: never }
-  | { actorType?: never; hiddenActorTypes: readonly RequestSource[] }
-  | { actorType?: never; hiddenActorTypes?: never };
-
-/** One normalized description of a filtered slice, compiled to a Prisma `where` for the offset browse
- *  and to SQL for the keyset export, so the two paths cannot answer the same query differently. */
-export type EventLogFilter = EventLogFilterFields & EventLogActorFilter;
-
-/** Read side only. This app compiles with `strictNullChecks: false`, under which narrowing one actor
- *  field collapses the other to `never`; widening once keeps both readable without weakening authorship. */
-type ReadableEventLogFilter = EventLogFilterFields & {
-  actorType?: RequestSource;
-  hiddenActorTypes?: readonly RequestSource[];
-};
 
 export function toEventLogFilter(organizationId: string, query: EventLogFilterQuery): EventLogFilter {
   return {
@@ -51,14 +37,16 @@ export function toEventLogFilter(organizationId: string, query: EventLogFilterQu
   };
 }
 
-function toActorFilter(query: EventLogFilterQuery): EventLogActorFilter {
-  if (query.actorType) return { actorType: query.actorType };
-  if (query.includeSystemActors) return {};
-  return { hiddenActorTypes: HIDDEN_ACTOR_TYPES };
+/** `actorType` narrows within the visible rows; it never lifts the default exclusion, so
+ *  `actorType=DEVICE` without `includeSystemActors` matches nothing, as the contract promises. */
+function toActorFilter(query: EventLogFilterQuery): Pick<EventLogFilter, 'actorType' | 'hiddenActorTypes'> {
+  return {
+    ...(query.actorType ? { actorType: query.actorType } : {}),
+    ...(query.includeSystemActors ? {} : { hiddenActorTypes: HIDDEN_ACTOR_TYPES }),
+  };
 }
 
-export function toEventLogWhere(input: EventLogFilter): Prisma.EventLogWhereInput {
-  const filter: ReadableEventLogFilter = input;
+export function toEventLogWhere(filter: EventLogFilter): Prisma.EventLogWhereInput {
   const where: Prisma.EventLogWhereInput = {
     organizationId: filter.organizationId,
     ...(filter.actionKey ? { actionKey: filter.actionKey } : {}),
@@ -68,8 +56,7 @@ export function toEventLogWhere(input: EventLogFilter): Prisma.EventLogWhereInpu
     ...(filter.actorId ? { actorId: filter.actorId } : {}),
     ...(filter.outcome ? { outcome: filter.outcome } : {}),
     ...(filter.targetId ? { targetId: filter.targetId } : {}),
-    ...(filter.actorType ? { actorType: filter.actorType } : {}),
-    ...(filter.hiddenActorTypes ? { actorType: { notIn: [...filter.hiddenActorTypes] } } : {}),
+    ...toActorTypeWhere(filter),
   };
 
   if (filter.from || filter.to) {
@@ -79,9 +66,19 @@ export function toEventLogWhere(input: EventLogFilter): Prisma.EventLogWhereInpu
   return where;
 }
 
+/** Both actor predicates share one `actorType` key, so they merge into a single filter object. */
+function toActorTypeWhere(filter: EventLogFilter): Prisma.EventLogWhereInput {
+  if (!filter.actorType && !filter.hiddenActorTypes) return {};
+  return {
+    actorType: {
+      ...(filter.actorType ? { equals: filter.actorType } : {}),
+      ...(filter.hiddenActorTypes ? { notIn: [...filter.hiddenActorTypes] } : {}),
+    },
+  };
+}
+
 /** Enum columns need an explicit cast: the driver binds every filter value as text. */
-export function toEventLogSqlConditions(input: EventLogFilter): Prisma.Sql[] {
-  const filter: ReadableEventLogFilter = input;
+export function toEventLogSqlConditions(filter: EventLogFilter): Prisma.Sql[] {
   const conditions = [Prisma.sql`"organizationId" = ${filter.organizationId}`];
 
   if (filter.actionKey) conditions.push(Prisma.sql`"actionKey" = ${filter.actionKey}`);

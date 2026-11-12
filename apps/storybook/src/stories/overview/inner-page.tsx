@@ -2,10 +2,9 @@ import { Alert, AlertDescription, AlertTitle } from '@repo/ui/components/alert';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { Label } from '@repo/ui/components/label';
 import { LinkChip } from '@repo/ui/components/link-chip';
-import { MetadataCard } from '@repo/ui/components/metadata-card';
+import { MetadataFacts } from '@repo/ui/components/metadata-facts';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { StagedTagList } from '@repo/ui/components/staged-tag-list';
@@ -34,7 +33,7 @@ import { useState, type ComponentType } from 'react';
 import { assignedTags, selectOptions, tagOptions } from '../../lib/fixtures';
 import { StoryForm } from '../../lib/rhf';
 
-const TABS = ['Overview', 'Related', 'Settings'] as const;
+const TABS = ['Overview', 'Related', 'Settings', 'Metadata'] as const;
 type Tab = (typeof TABS)[number];
 
 const ROWS = [
@@ -57,7 +56,6 @@ function InnerHeader({ tab, onTabChange }: { tab: Tab; onTabChange: (tab: Tab) =
       title={<TypewriterText text="Title 1" />}
       meta={
         <>
-          <ClickToCopyString value="0b7c4d2e-1f3a-4c5b-9d8e-7a6f5e4d3c2b" />
           <Badge variant="info">Status</Badge>
           <Badge variant="secondary">
             <MapPin className="mr-1.5 h-3 w-3" />
@@ -174,12 +172,6 @@ function OverviewTab() {
           No card around an alert; it carries its own border. Blocked states use the warning variant.
         </AlertDescription>
       </Alert>
-      <MetadataCard
-        id="0b7c4d2e-1f3a-4c5b-9d8e-7a6f5e4d3c2b"
-        related={[{ label: 'Parent', id: '3f2a9c10-6d4b-4e8f-a1c2-9b8d7e6f5a4b' }]}
-        createdAt="2026-03-18T14:05:00.000Z"
-        updatedAt="2026-09-01T09:30:00.000Z"
-      />
     </div>
   );
 }
@@ -304,10 +296,23 @@ function SettingsTab() {
   );
 }
 
+/** Always the last tab: the record id, related ids not shown as chips, created and updated. */
+function MetadataTab() {
+  return (
+    <MetadataFacts
+      id="0b7c4d2e-1f3a-4c5b-9d8e-7a6f5e4d3c2b"
+      related={[{ label: 'Parent', id: '3f2a9c10-6d4b-4e8f-a1c2-9b8d7e6f5a4b' }]}
+      createdAt="2026-03-18T14:05:00.000Z"
+      updatedAt="2026-09-01T09:30:00.000Z"
+    />
+  );
+}
+
 const TAB_BODY: Record<Tab, ComponentType> = {
   Overview: OverviewTab,
   Related: RelatedTab,
   Settings: SettingsTab,
+  Metadata: MetadataTab,
 };
 
 /** Sample inner (detail) page; copy this file for a new `$id` route, it is not a library export. Recipe: Guides → Building Pages. */

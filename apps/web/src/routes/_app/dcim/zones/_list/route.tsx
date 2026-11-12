@@ -1,7 +1,9 @@
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { keepPreviousData } from '@tanstack/react-query';
-import { createFileRoute, Link, Outlet, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
 import { Plus, Warehouse } from 'lucide-react';
 import { useMemo } from 'react';
+import { ZONE_GROUP_TABS } from '~/lib/listing-tabs';
 
 import type { ZoneListItem } from '@repo/api-client';
 
@@ -12,14 +14,32 @@ import { Button } from '@repo/ui/components/button';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
 import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
-import { navigatePreservingSearch } from '@repo/ui/utils';
 
 import { formatZoneLocation } from '~/components/commission-servers-button';
+import { EmptyCell } from '~/components/empty-cell';
+import { EntityChip } from '~/components/entity-chip';
+import { EntityPanel } from '~/components/entity-panel';
 import { ServerCommissionIcon } from '~/components/server-commission-icon';
+import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 
 function useZoneFilterFields(): FilterFieldConfig[] {
-  return useMemo(() => [{ field: 'name', label: 'Name', type: 'string' as const }], []);
+  const regions = tsr.listRegions.useQuery({
+    queryKey: ['regions', 'filter-options'],
+    queryData: { query: { pageSize: 100 } },
+  });
+  return useMemo(
+    () => [
+      { field: 'name', label: 'Name', type: 'string' as const },
+      {
+        field: 'region',
+        label: 'Region',
+        type: 'enum' as const,
+        options: regions.data?.status === 200 ? regions.data.body.data.map((region) => region.name) : undefined,
+      },
+    ],
+    [regions.data],
+  );
 }
 
 const columns: ServerColumnDef<ZoneListItem>[] = [
@@ -27,21 +47,29 @@ const columns: ServerColumnDef<ZoneListItem>[] = [
     accessorKey: 'name',
     header: 'Name',
     sortField: 'name',
-    cell: ({ row }) => (
-      <Link
-        to="/dcim/zones/$zoneId"
-        params={{ zoneId: String(row.original.id) }}
-        preload="intent"
-        className="hover:text-primary font-semibold underline"
-      >
-        {row.original.name || '-'}
-      </Link>
-    ),
+    size: 200,
+    cell: ({ row }) => <EntityChip kind="zone" id={row.original.id} label={row.original.name} />,
+  },
+  {
+    id: 'region',
+    header: 'Region',
+    sortField: 'region',
+    size: 160,
+    cell: ({ row }) => <SummaryChip kind="region" summary={row.original.region} />,
   },
   {
     id: 'location',
     header: 'Location',
-    cell: ({ row }) => formatZoneLocation(row.original) || '-',
+    cell: ({ row }) => formatZoneLocation(row.original) || <EmptyCell />,
+  },
+  { id: 'deviceCount', accessorKey: 'deviceCount', header: 'Devices', sortField: 'deviceCount', size: 90 },
+  {
+    id: 'rackCount',
+    accessorKey: 'rackCount',
+    header: 'Racks',
+    sortField: 'rackCount',
+    size: 80,
+    breakpoint: 'tablet',
   },
   {
     id: 'timezone',
@@ -92,7 +120,6 @@ export const Route = createFileRoute('/_app/dcim/zones/_list')({
 });
 
 function ZonesPage() {
-  const navigate = useNavigate();
   const filterFields = useZoneFilterFields();
   const table = useServerTable<ZoneListItem>({ name: 'dcim-zones', columns, filterFields });
 
@@ -110,20 +137,14 @@ function ZonesPage() {
   const zones = response?.status === 200 ? response.body.data : [];
   const meta = response?.status === 200 ? response.body.meta : undefined;
 
-  const onRowClick = (zone: ZoneListItem) => {
-    navigatePreservingSearch(navigate, {
-      to: '/dcim/zones/zone-details',
-      search: (prev) => ({ ...prev, zoneId: zone.id }),
-    });
-  };
-
-  const isBlankSlate = !isLoading && !isFetching && zones.length === 0 && !table.search && !table.activeFilters.length;
+  const isBlankSlate =
+    !isLoading && !isFetching && meta?.totalItems === 0 && !table.search && !table.activeFilters.length;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Zones"
-        description="All zones across your organization."
+        description="All zones across your organization, with their region and how many devices and racks each holds."
         actions={
           <Button className="flex items-center gap-2" asChild>
             <Link to="/dcim/zones/create">
@@ -132,7 +153,9 @@ function ZonesPage() {
             </Link>
           </Button>
         }
-      />
+      >
+        <ListingTabs tabs={ZONE_GROUP_TABS} />
+      </PageHeader>
       {isBlankSlate ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
@@ -157,12 +180,19 @@ function ZonesPage() {
               isFetching={isFetching && !isLoading}
               searchPlaceholder="Search zones..."
               searchLabel="Search zones"
+              searchableFields={['Name']}
               emptyMessage="No zones found"
-              onRowClick={onRowClick}
+              onRowClick={(zone) => table.openPanel(zone.id)}
             />
           </CardContent>
         </Card>
       )}
+      <EntityPanel
+        kind="zone"
+        id={table.panelId}
+        onClose={table.closePanel}
+        onStep={(delta) => table.stepPanel(zones, delta)}
+      />
       <Outlet />
     </div>
   );

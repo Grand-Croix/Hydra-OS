@@ -98,8 +98,34 @@ export interface Preferences {
   mode: ModePreference;
 }
 
+/* localStorage throws when the browser blocks site data; the theme then falls
+   back to defaults and choices last for the page session only. */
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (error) {
+    console.info('Failed to persist theme preference', error);
+  }
+}
+
+function storageRemove(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    return;
+  }
+}
+
 function read<T extends string>(key: string, valid: Set<string>): T | null {
-  const value = localStorage.getItem(key);
+  const value = storageGet(key);
   return value && valid.has(value) ? (value as T) : null;
 }
 
@@ -108,12 +134,12 @@ function prefersLight(): boolean {
 }
 
 export function migrateLegacyPreferences(): Preferences | null {
-  const stored = localStorage.getItem('brokkr-theme');
+  const stored = storageGet('brokkr-theme');
   if (!stored) return null;
   /* Old 'system' mode carried a preferred theme per OS side; derive the new
      axes from the side the user is currently looking at. */
   const preferredKey = prefersLight() ? 'brokkr-preferred-light' : 'brokkr-preferred-dark';
-  const legacyTheme = stored === 'system' ? (localStorage.getItem(preferredKey) ?? 'hydra-dark') : stored;
+  const legacyTheme = stored === 'system' ? (storageGet(preferredKey) ?? 'hydra-dark') : stored;
   const axes = LEGACY_THEME_AXES[legacyTheme];
   if (!axes) return null;
   return {
@@ -124,7 +150,7 @@ export function migrateLegacyPreferences(): Preferences | null {
 }
 
 function readColor(): ThemeColor | null {
-  const value = localStorage.getItem(STORAGE_KEYS.COLOR);
+  const value = storageGet(STORAGE_KEYS.COLOR);
   return value && COLOR_SET.has(value) ? (value as ThemeColor) : null;
 }
 
@@ -133,7 +159,7 @@ export function loadPreferences(defaults: Preferences): Preferences {
   const color = readColor();
   const mode = read<ModePreference>(STORAGE_KEYS.MODE, MODE_SET);
   const legacy = !style && !color && !mode ? migrateLegacyPreferences() : null;
-  for (const key of LEGACY_STORAGE_KEYS) localStorage.removeItem(key);
+  for (const key of LEGACY_STORAGE_KEYS) storageRemove(key);
   const prefs = {
     style: style ?? legacy?.style ?? defaults.style,
     color: color ?? legacy?.color ?? defaults.color,
@@ -146,9 +172,9 @@ export function loadPreferences(defaults: Preferences): Preferences {
 }
 
 function persistAll(prefs: Preferences) {
-  localStorage.setItem(STORAGE_KEYS.STYLE, prefs.style);
-  localStorage.setItem(STORAGE_KEYS.COLOR, prefs.color);
-  localStorage.setItem(STORAGE_KEYS.MODE, prefs.mode);
+  storageSet(STORAGE_KEYS.STYLE, prefs.style);
+  storageSet(STORAGE_KEYS.COLOR, prefs.color);
+  storageSet(STORAGE_KEYS.MODE, prefs.mode);
 }
 
 function resolveAxes(prefs: Preferences, systemIsLight: boolean): Axes {

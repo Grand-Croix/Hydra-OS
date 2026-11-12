@@ -1,5 +1,5 @@
 import { type CustomizationLayer } from '@repo/api-client';
-import { TeeCapability } from '@repo/database';
+import { LayerKind, TeeCapability } from '@repo/database';
 import { compareCustomizationLayers, normalizeArchForArtifact, parseGpuFamily } from '@repo/utils';
 import { hardwareEligibleLayerSlugs } from './device-layer-rules.utils';
 
@@ -40,7 +40,7 @@ export async function hydrateCustomizationCatalogs<T extends Hydratable>(
 ): Promise<void> {
   if (devices.length === 0) return;
 
-  const bases = await LayerRecord.findBaseLayerSummaries();
+  const bases = await LayerRecord.findLayerSummaries(LayerKind.BASE);
 
   const uniqueZones = new Map<string, { id: string; layerBuildId: string | null }>();
   for (const d of devices) {
@@ -129,11 +129,11 @@ export async function buildCustomizationCatalog(
 ): Promise<CustomizationCatalog> {
   const { onComponentError, buildId } = opts ?? {};
   if (!buildId) {
-    const bases = await LayerRecord.findBaseLayerSummaries();
+    const bases = await LayerRecord.findLayerSummaries(LayerKind.BASE);
     return { bases, componentsByBase: {} };
   }
   const [bases, componentsByBase] = await Promise.all([
-    LayerRecord.findBaseLayerSummaries(),
+    LayerRecord.findLayerSummaries(LayerKind.BASE),
     buildComponentsByBase({
       gpuModel,
       teeCapable,

@@ -1,0 +1,100 @@
+// stack.* operations — provision-time execution of hub-authored stack steps.
+//
+// The agent runs a step's bash payload either inside the mounted target root
+// (chroot) or on the brokkr-live root (live). Payload and inputs are staged
+// in brokkr-live tmpfs /run and never on the target disk.
+//
+// Agents refuse with error code STACKS_DISABLED unless agent.yaml sets
+// `stacks.enabled: true`. Cross-field constraints (exactly one of command or
+// files, chroot requires target_path, secret inputs are strings, size caps)
+// are enforced by the Zod schema in @repo/bridge-agent-protocol.
+
+syntax = "proto3";
+
+package brokkr.agent.v1.operations;
+
+// ---------------------------------------------------------------------------
+// Reusable types
+// ---------------------------------------------------------------------------
+
+// One entry of a per-role topology input.
+message StackTopologyEntry {
+  string rental_id = 1;
+  string name = 2;
+  string value = 3;
+}
+
+message StackTopologyList {
+  repeated StackTopologyEntry entries = 1;
+}
+
+// A resolved input, rendered by the agent as the BROKKR_INPUT_<NAME> env var,
+// inputs/<name> (mode 0600) and a terraform.tfvars.json key.
+message StackResolvedInput {
+  string name = 1;
+  oneof value {
+    string scalar = 2;
+    StackTopologyList topology = 3;
+  }
+  // When true on any input, the result omits log_tail.
+  bool secret = 4;
+}
+
+// A declared output, read from outputs/<path> after the run.
+message StackOutputSpec {
+  string name = 1;
+  string path = 2;
+}
+
+// A hub-resolved payload file written under payload/.
+message StackPayloadFile {
+  string path = 1;
+  string content_base64 = 2;
+  bool executable = 3;
+}
+
+// The need-to-know slice for one host and one step.
+message StackStepDispatch {
+  string dispatch_id = 1;
+  string stack = 2;
+  string role = 3;
+  string step = 4;
+  string host_id = 5;
+  // Only "bash".
+  string executor = 6;
+  // Only "PER_HOST".
+  string scope = 7;
+  optional string command = 8;
+  optional string path = 9;
+  optional string stack_image = 10;
+  repeated StackPayloadFile files = 11;
+  repeated StackResolvedInput inputs = 12;
+  repeated StackOutputSpec outputs = 13;
+  bool teardown = 14;
+  map<string, string> context = 15;
+}
+
+// ---------------------------------------------------------------------------
+// stack.runStep
+// ---------------------------------------------------------------------------
+
+message StackRunStepInput {
+  // "chroot" or "live".
+  string mode = 1;
+  // Mounted target root under /target or /mnt; required for chroot.
+  optional string target_path = 2;
+  // Payload timeout, 1..600 seconds (default 120).
+  int32 timeout_s = 3;
+  StackStepDispatch step = 4;
+}
+
+message StackRunStepOutput {
+  // "exited" or "setup_failed".
+  string outcome = 1;
+  // Raw payload exit code; 124 on timeout.
+  int32 exit_code = 2;
+  map<string, string> outputs = 3;
+  optional string reason = 4;
+  optional string log_tail = 5;
+  repeated string warnings = 6;
+}

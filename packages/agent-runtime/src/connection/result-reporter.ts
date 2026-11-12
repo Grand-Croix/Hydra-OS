@@ -1,9 +1,16 @@
 import type { Client } from '@connectrpc/connect';
-import { Code, ConnectError } from '@connectrpc/connect';
-import { Backoff, makeLogger, sleepWithAbort, type TransportPool } from '@repo/agent-channel-client';
+import { ConnectError } from '@connectrpc/connect';
+import {
+  Backoff,
+  DEFAULT_RPC_DEADLINE_MS,
+  makeLogger,
+  sleepWithAbort,
+  type TransportPool,
+} from '@repo/agent-channel-client';
 import type { AgentService } from '@repo/agent-channel-client/gen/brokkr/agent/v1/agent_pb';
 import type { PartialResult, WorkProgress, WorkResponse } from '@repo/agent-channel-client/gen/brokkr/agent/v1/work_pb';
 import { getErrorMessage } from '@repo/utils';
+import { REPORTER_NON_RETRYABLE_CODES, RETRYABLE_GRPC_CODES } from './retryable-codes';
 
 const logger = makeLogger('result-reporter');
 
@@ -21,17 +28,15 @@ export interface ResultReporter {
   reportPartialResult(partial: PartialResult, opts?: ReportOptions): Promise<void>;
 }
 
+export interface ResultReporterOptions {
+  /** Per-call deadline (ms); a dead link fails within it instead of hanging on TCP retransmits. */
+  deadlineMs?: number;
+}
+
+export { DEFAULT_RPC_DEADLINE_MS } from '@repo/agent-channel-client';
 const MAX_RETRIES_PER_BRIDGE = 8;
 const RETRY_INITIAL_MS = 200;
 const RETRY_MAX_MS = 5000;
-
-const RETRYABLE_GRPC_CODES: ReadonlySet<Code> = new Set([
-  Code.Unavailable,
-  Code.Internal,
-  Code.ResourceExhausted,
-  Code.Aborted,
-  Code.DeadlineExceeded,
-]);
 
 function isRetryable(err: unknown): boolean {
   const msg = getErrorMessage(err);
@@ -39,7 +44,7 @@ function isRetryable(err: unknown): boolean {
     return true;
   }
   if (err instanceof ConnectError) {
-    return RETRYABLE_GRPC_CODES.has(err.code);
+    return RETRYABLE_GRPC_CODES.has(err.code) && !REPORTER_NON_RETRYABLE_CODES.has(err.code);
   }
   return /UNAVAILABLE/i.test(msg);
 }
@@ -126,18 +131,19 @@ async function tryWithFallback(
   throw new Error(`${rpcName}: all ${ordered.length} bridges failed; last error: ${getErrorMessage(lastError)}`);
 }
 
-export function createResultReporter(pool: TransportPool): ResultReporter {
+export function createResultReporter(pool: TransportPool, options: ResultReporterOptions = {}): ResultReporter {
+  const call = { timeoutMs: options.deadlineMs ?? DEFAULT_RPC_DEADLINE_MS };
   return {
     async reportResult(response: WorkResponse, opts: ReportOptions = {}): Promise<void> {
       await tryWithFallback(pool, 'reportResult', opts, async (client) => {
-        await client.reportResult(response);
+        await client.reportResult(response, call);
       });
     },
 
     async reportProgress(progress: WorkProgress, opts: ReportOptions = {}): Promise<void> {
       try {
         await tryWithFallback(pool, 'reportProgress', opts, async (client) => {
-          await client.reportProgress(progress);
+          await client.reportProgress(progress, call);
         });
       } catch (error) {
         logger.warn('reportProgress: all bridges failed, dropping progress', {
@@ -149,7 +155,7 @@ export function createResultReporter(pool: TransportPool): ResultReporter {
 
     async reportPartialResult(partial: PartialResult, opts: ReportOptions = {}): Promise<void> {
       await tryWithFallback(pool, 'reportPartialResult', opts, async (client) => {
-        await client.reportPartialResult(partial);
+        await client.reportPartialResult(partial, call);
       });
     },
   };

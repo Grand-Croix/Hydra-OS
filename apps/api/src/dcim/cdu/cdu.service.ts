@@ -2,13 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import type { Cdu, CduListResponse, CdusQuery, UpdateCduRequest } from '@repo/api-client';
 import { loadDeviceCoreExtras } from '@repo/device-domain';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { TagAssignmentRepository } from '@repo/tags';
 import { CduPresenter } from './cdu.presenter';
 import { CduRecord } from './cdu.record';
 
 @Injectable()
 export class CduService {
-  constructor(private readonly tagAssignments: TagAssignmentRepository) {}
+  constructor(
+    private readonly tagAssignments: TagAssignmentRepository,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
+  ) {}
 
   async list(query: CdusQuery): Promise<CduListResponse> {
     const result = await CduRecord.listPaginated(query);
@@ -26,6 +30,7 @@ export class CduService {
 
   async decommission(deviceId: string): Promise<void> {
     await CduRecord.decommissionByDeviceId(deviceId);
+    this.deviceTelemetrySync.markDirty([deviceId]);
   }
 
   private extras(deviceIds: string[]) {

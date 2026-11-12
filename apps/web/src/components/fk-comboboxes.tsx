@@ -16,16 +16,21 @@ interface ComboboxOption {
   label: string;
 }
 
+/** Combobox seed from a `{ id, name }` summary, so edit forms show the current name before the search loads. */
+export function seedOption(summary: { id: string; name: string } | null | undefined): ComboboxOption | undefined {
+  return summary ? { value: summary.id, label: summary.name } : undefined;
+}
+
 interface SeedableFkProps<T extends FieldValues> extends FkProps<T> {
   seedOption?: ComboboxOption;
   noneLabel?: string;
+  description?: string;
 }
 
 interface SearchFkProps<T extends FieldValues> extends SeedableFkProps<T> {
   label: string;
   placeholder: string;
   emptyMessage: string;
-  description?: string;
   disabled?: boolean;
   useOptions: (search: string) => ComboboxOption[];
 }
@@ -192,6 +197,27 @@ export function RackRoleCombobox<T extends FieldValues>({ label = 'Role', ...pro
       placeholder="Search rack roles…"
       emptyMessage="No rack roles found"
       useOptions={useRackRoleOptions}
+    />
+  );
+}
+
+function useManufacturerOptions(search: string): ComboboxOption[] {
+  const { data } = tsr.listManufacturers.useQuery({
+    queryKey: ['manufacturers', 'fk', search],
+    queryData: { query: { search: search || undefined, pageSize: 50 } },
+    placeholderData: keepPreviousData,
+  });
+  return data?.status === 200 ? data.body.data.map((m) => ({ value: m.id, label: m.name })) : [];
+}
+
+export function ManufacturerCombobox<T extends FieldValues>({ label = 'Manufacturer', ...props }: SeedableFkProps<T>) {
+  return (
+    <SearchFkCombobox
+      {...props}
+      label={label}
+      placeholder="Search manufacturers…"
+      emptyMessage="No manufacturers found"
+      useOptions={useManufacturerOptions}
     />
   );
 }
@@ -432,7 +458,9 @@ function useIpAddressOptions(search: string): ComboboxOption[] {
     queryData: { query: { search: search || undefined, pageSize: 50 } },
     placeholderData: keepPreviousData,
   });
-  return data?.status === 200 ? data.body.data.map((ip) => ({ value: ip.id, label: ip.address })) : [];
+  return data?.status === 200
+    ? data.body.data.map((ip) => ({ value: ip.id, label: `${ip.address} · ${ip.vrf?.name ?? 'Global'}` }))
+    : [];
 }
 
 export function IpAddressCombobox<T extends FieldValues>({ label = 'IP address', ...props }: SeedableFkProps<T>) {
@@ -443,6 +471,32 @@ export function IpAddressCombobox<T extends FieldValues>({ label = 'IP address',
       placeholder="Search IP addresses…"
       emptyMessage="No IP addresses found"
       useOptions={useIpAddressOptions}
+    />
+  );
+}
+
+export function InterfaceCombobox<T extends FieldValues>({
+  deviceId,
+  label = 'Interface',
+  ...props
+}: SeedableFkProps<T> & { deviceId?: string }) {
+  const useOptions = (search: string): ComboboxOption[] => {
+    const { data } = tsr.listDcimInterfaces.useQuery({
+      queryKey: ['dcim-interfaces', 'fk', deviceId, search],
+      queryData: { query: { deviceId, search: search || undefined, pageSize: 100 } },
+      enabled: !!deviceId,
+      placeholderData: keepPreviousData,
+    });
+    return data?.status === 200 ? data.body.data.map((iface) => ({ value: iface.id, label: iface.name })) : [];
+  };
+  return (
+    <SearchFkCombobox
+      {...props}
+      label={label}
+      disabled={!deviceId}
+      placeholder={deviceId ? 'Search interfaces…' : 'Select a device first'}
+      emptyMessage="No interfaces on this device"
+      useOptions={useOptions}
     />
   );
 }
@@ -498,10 +552,11 @@ export function PowerPortCombobox<T extends FieldValues>({
   );
 }
 
-function useCircuitOptions(search: string): ComboboxOption[] {
+export function useCircuitOptions(search: string): ComboboxOption[] {
   const { data } = tsr.listCircuits.useQuery({
     queryKey: ['circuits', 'fk', search],
     queryData: { query: { search: search || undefined, pageSize: 50 } },
+    placeholderData: keepPreviousData,
   });
   return data?.status === 200 ? data.body.data.map((circuit) => ({ value: circuit.id, label: circuit.cid })) : [];
 }
@@ -549,19 +604,23 @@ export function CircuitSideCombobox<T extends FieldValues>({
   );
 }
 
-export function useZoneOptions(search: string): ComboboxOption[] {
-  const { data } = tsr.getZones.useQuery({
+export function useZoneSearchQuery(search: string) {
+  return tsr.getZones.useQuery({
     queryKey: ['zones', 'fk', search],
     queryData: { query: { search: search || undefined, pageSize: 50 } },
     placeholderData: keepPreviousData,
   });
+}
+
+export function useZoneOptions(search: string): ComboboxOption[] {
+  const { data } = useZoneSearchQuery(search);
   return data?.status === 200 ? data.body.data.map((z) => ({ value: z.id, label: z.name })) : [];
 }
 
 export function ZoneCombobox<T extends FieldValues>({
   label = 'Zone',
   ...props
-}: SeedableFkProps<T> & { description?: string; noneLabel?: string }) {
+}: SeedableFkProps<T> & { disabled?: boolean }) {
   return (
     <SearchFkCombobox
       {...props}

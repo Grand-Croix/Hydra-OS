@@ -1,5 +1,14 @@
-export { contract, type AppContract } from './contract/index';
+export { MAINTENANCE_GATED_ROUTES, contract, type AppContract } from './contract/index';
+export {
+  MAINTENANCE_GATED_JOB_TYPES,
+  OPERATOR_DEPROVISION_MAINTENANCE_GATE,
+  maintenanceGatedActions,
+  type MaintenanceGatedAction,
+  type MaintenanceGatedJobType,
+  type MaintenanceGatedRouteMap,
+} from './contract/maintenance-gate';
 export type { RouteMetadata, RouteVisibility } from './contract/metadata';
+export { MAINTENANCE_WINDOW_409_DESCRIPTION, maintenanceGatedErrorResponses } from './contract/responses';
 
 export {
   BridgeDeployPlanResultSchema,
@@ -87,11 +96,15 @@ export { API_PREFIX, API_VERSION } from './version';
 export { createApiClient, type ApiClient, type ApiClientOptions } from './core';
 
 export {
+  API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE,
+  API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE,
+  API_KEY_EXPIRES_IN_MESSAGE,
   API_KEY_MAX_EXPIRES_IN_DAYS,
   API_KEY_MAX_EXPIRES_IN_MILLISECONDS,
   API_KEY_MIN_EXPIRES_IN_DAYS,
   API_KEY_MIN_EXPIRES_IN_MILLISECONDS,
   ApiKeyIdParamsSchema,
+  ApiKeyNameSchema,
   ApiKeySchema,
   ApiKeyWithCreatorSchema,
   ApiKeysQuerySchema,
@@ -134,14 +147,42 @@ export {
   DeviceSecretAuditEventTypeSchema,
   DeviceSecretAuditListResponseSchema,
   DeviceSecretAuditQuerySchema,
+  DeviceSecretDeviceParamsSchema,
+  DeviceSecretKindSchema,
+  DeviceSecretRevealRequestResponseSchema,
+  DeviceSecretRevealStatusResponseSchema,
   PersistedDeviceSecretPurposeSchema,
+  SNMP_DEVICE_SECRET_KINDS,
+  SNMP_POLLED_ROLES,
+  SNMP_V3_AUTH_PROTOCOLS,
+  SNMP_V3_PRIV_PROTOCOLS,
+  SecretActorSchema,
+  SecretRevealRequestIdSchema,
+  SecretVersionFieldsSchema,
+  SnmpV2cSecretSchema,
+  SnmpV3SecretSchema,
+  StoredDeviceSecretPurposeSchema,
+  ZONE_SNMP_DEFAULT_PURPOSES,
+  ZoneSecretPurposeSchema,
+  ZoneSecretVersionParamFieldsSchema,
+  deviceSecretWriteBodySchema,
+  refineDeviceSecretMaterial,
+  refineZoneSecretMaterial,
   type DeviceSecretAuditEvent,
   type DeviceSecretAuditListResponse,
   type DeviceSecretAuditQuery,
+  type DeviceSecretKindValue,
   type PersistedDeviceSecretPurpose,
+  type SnmpV2cSecret,
+  type SnmpV3Secret,
+  type StoredDeviceSecretPurpose,
+  type ZoneSecretPurposeValue,
+  type ZoneSnmpCredentialsRequest,
 } from './schemas/device-secrets';
 
 export {
+  PAGINATION_MAX_PAGE,
+  PAGINATION_MAX_PAGE_SIZE,
   PaginationMetaSchema,
   PaginationQuerySchema,
   createPaginatedResponseSchema,
@@ -173,6 +214,7 @@ export {
   InventoryReservationInvitesSchema,
   ProvisionRequestSchema,
   RegionSchema,
+  StorageLayoutsSchema,
   type CategoryAvailability,
   type DeviceCategory,
   type DeviceStockStatus,
@@ -182,6 +224,7 @@ export {
   type InventoryReservationInvite,
   type ProvisionRequest,
   type Region,
+  type StorageLayouts,
 } from './schemas/inventory';
 
 export {
@@ -200,6 +243,7 @@ export {
   InvitationSchema,
   InvitationStatusSchema,
   InvitationWithOrganizationSchema,
+  OrganizationMetadataSchema,
   OrganizationNameSchema,
   OrganizationWithRoleSchema,
   SetActiveResponseSchema,
@@ -216,6 +260,8 @@ export {
   type UpdateOrganizationRequest,
 } from './schemas/organizations';
 
+export { EMAIL_MAX_LENGTH, EmailSchema } from './schemas/email';
+
 export {
   OrganizationMemberRoleSummarySchema,
   OrganizationMemberSchema,
@@ -230,9 +276,30 @@ export {
   type OrganizationMembershipRole,
   type UpdateOrganizationMemberRoleRequest,
 } from './schemas/organization-members';
+export {
+  CheckSsoDomainResponseSchema,
+  LOWERCASE_HOSTNAME_REGEX,
+  OrganizationSsoProviderSchema,
+  SSO_CALLBACK_PATH,
+  SsoDomainVerificationBlockSchema,
+  SsoRoleMappingIdParamSchema,
+  SsoRoleMappingSchema,
+  TestSsoConnectionResponseSchema,
+  UpsertOrganizationSsoProviderRequestSchema,
+  UpsertSsoRoleMappingRequestSchema,
+  VerifySsoDomainResponseSchema,
+  type CheckSsoDomainResponse,
+  type OrganizationSsoProvider,
+  type SsoRoleMapping,
+  type TestSsoConnectionResponse,
+  type UpsertOrganizationSsoProviderRequest,
+  type UpsertSsoRoleMappingRequest,
+  type VerifySsoDomainResponse,
+} from './schemas/organization-sso';
 
 export {
   CreateSshKeyRequestSchema,
+  SSH_KEY_MAX_LENGTH,
   SshKeySchema,
   SshKeyTypeSchema,
   SshKeyWithUserSchema,
@@ -261,13 +328,24 @@ export {
 
 export {
   BooleanQueryParamSchema,
+  INT4_MAX,
   IPXE_CUSTOM_SLUGS,
+  OPERATING_SYSTEM_SLUG_PATTERN,
   OS_SLUG_DESCRIPTION_PREFIX,
   OperatingSystemSlugSchema,
   isIpxeCustomOs,
   type IpxeCustomSlug,
   type OperatingSystemSlug,
 } from './schemas/common';
+
+export {
+  DcimPortDeleteImpactPathParamsSchema,
+  DeleteImpactItemSchema,
+  DeleteImpactSchema,
+  ForceDeleteQuerySchema,
+  type DeleteImpact,
+  type ForceDeleteQuery,
+} from './schemas/delete-impact';
 
 export {
   ContractTypeSchema,
@@ -331,6 +409,8 @@ export {
 
 export {
   CreateDeploymentProjectRequestSchema,
+  DEPLOYMENT_PROJECT_NAME_MAX,
+  DeploymentProjectNameSchema,
   DeploymentProjectSchema,
   MoveDeploymentsToProjectRequestSchema,
   UpdateDeploymentProjectRequestSchema,
@@ -375,6 +455,7 @@ export {
   CreateZoneRequestSchema,
   CreateZoneResponseSchema,
   E164PhoneSchema,
+  REDIS_ACL_MANAGEMENT_DISABLED_ERROR,
   UpdateZoneNameSchema,
   AddressInputSchema as ZoneAddressInputSchema,
   ZoneAddressPersistenceSchema,
@@ -386,8 +467,10 @@ export {
   ZoneDhcpPrefixSummarySchema,
   ZoneEastWestNetworkTypeSchema,
   ZoneInfinibandPartitionManagerSchema,
+  ZoneInventorySchema,
   ZoneListItemSchema,
   ZoneListQuerySchema,
+  ZoneNameSchema,
   ZoneNetworkTypeSchema,
   ZoneRedisCredentialSchema,
   ZoneSchema,
@@ -407,6 +490,7 @@ export {
   type ZoneDhcpPrefixSummary,
   type ZoneEastWestNetworkType,
   type ZoneInfinibandPartitionManager,
+  type ZoneInventory,
   type ZoneListItem,
   type ZoneListQuery,
   type ZoneNetworkType,
@@ -414,9 +498,16 @@ export {
   type ZoneVrrpPrefixSummary,
 } from './schemas/zones';
 
-export { InterfaceSchema, type Interface } from './schemas/interface';
+export { InterfaceIpPrefixSchema, InterfaceSchema, type Interface } from './schemas/interface';
 
-export { BridgeResponseSchema, BridgeTypeEnum, type BridgeResponse, type BridgeType } from './schemas/dcim-bridges';
+export {
+  BridgeResponseSchema,
+  BridgeTypeEnum,
+  BridgesQuerySchema,
+  type BridgeResponse,
+  type BridgeType,
+  type BridgesQuery,
+} from './schemas/dcim-bridges';
 
 export {
   DcimDeviceTestRunWithDeviceSchema,
@@ -517,10 +608,14 @@ export {
   CommissionServerRequestSchema,
   CreateReservationInviteRequestSchema,
   DeviceRoleValues,
+  DiagnosticLogsStateSchema,
   EditReservationInviteRequestSchema,
+  NICKNAME_DISALLOWED_PATTERNS,
+  PowerServerRequestSchema,
   ProvisionServerRequestSchema,
   ServerFilterOptionsQuerySchema,
   ServerFilterOptionsSchema,
+  ServerNicknameSchema,
   ServerSchema,
   ServerUpdateResponseSchema,
   ServersQuerySchema,
@@ -529,7 +624,9 @@ export {
   UpdateServerInfoRequestSchema,
   type CommissionServerRequest,
   type CreateReservationInviteRequest,
+  type DiagnosticLogsState,
   type EditReservationInviteRequest,
+  type PowerServerRequest,
   type ProvisionServerRequest,
   type Server,
   type ServerFilterOptions,
@@ -569,7 +666,19 @@ export {
   type UpdateDeviceTestRunRequest,
 } from './schemas/bridge';
 
-export { GPU_TYPE_VALUES, GpuQuantitySchema, GpuTypeSchema, type GpuQuantity, type GpuType } from './schemas/gpu';
+export {
+  GPU_TYPE_VALUES,
+  GPU_VALIDATION_PROFILES,
+  GPU_VALIDATION_TIERS,
+  GpuQuantitySchema,
+  GpuTypeSchema,
+  GpuValidationProfileSchema,
+  GpuValidationTierSchema,
+  type GpuQuantity,
+  type GpuType,
+  type GpuValidationProfile,
+  type GpuValidationTier,
+} from './schemas/gpu';
 
 export {
   DeviceNetplanQuerySchema,
@@ -579,6 +688,19 @@ export {
   type DeviceNetplanResponse,
   type NetplanPhase,
 } from './schemas/devices-netplan';
+
+export {
+  DeviceFirewallRulesQuerySchema,
+  DeviceFirewallRulesResponseSchema,
+  FirewallBlockSchema,
+  FirewallCommandSchema,
+  FirewallFormatSchema,
+  type DeviceFirewallRulesQuery,
+  type DeviceFirewallRulesResponse,
+  type FirewallBlock,
+  type FirewallCommand,
+  type FirewallFormat,
+} from './schemas/devices-firewall';
 
 export {
   AllocateNextPrefixRequestSchema,
@@ -597,7 +719,9 @@ export {
   DhcpOptionSchema,
   DhcpRelayAgentIpSchema,
   DhcpReservationSchema,
+  IpAddressDetailSchema,
   IpAddressListQuerySchema,
+  IpAddressReadSchema,
   IpAddressSchema,
   IpRangeListQuerySchema,
   IpRangeOverlapResultSchema,
@@ -610,8 +734,10 @@ export {
   IpamChangelogTableSchema,
   PrefixSchema as IpamPrefixSchema,
   IpamRoleSchema,
+  Ipv4Schema,
   IpxeBuildTargetSchema,
   MAX_DHCP_DNS_SERVERS,
+  OptionalRouteDistinguisherInputSchema,
   PrefixBootReadinessFindingSchema,
   PrefixBootReadinessQuerySchema,
   PrefixBootReadinessSchema,
@@ -629,6 +755,8 @@ export {
   PrefixVrrpBindingSchema,
   RESERVED_DHCP_OPTIONS,
   RESERVED_DHCP_OPTION_CODES,
+  ROUTE_DISTINGUISHER_MESSAGE,
+  RouteDistinguisherSchema,
   UpdateIpAddressRequestSchema,
   UpdateIpRangeRequestSchema,
   UpdatePrefixDhcpConfigSchema,
@@ -641,11 +769,14 @@ export {
   ValidatePrefixGatewayRequestSchema,
   ValidatePrefixGatewayResultSchema,
   VlanListQuerySchema,
+  VlanNameSchema,
   VlanSchema,
   VlanStatusSchema,
   VrfListQuerySchema,
+  VrfNameSchema,
   VrfSchema,
   VrrpBindingSchema,
+  routeDistinguisherInputSchema,
   type AllocateNextPrefixRequest,
   type AssignedObjectType,
   type BootReadinessSeverity,
@@ -661,7 +792,9 @@ export {
   type DhcpOption,
   type DhcpReservation,
   type IpAddress,
+  type IpAddressDetail,
   type IpAddressListQuery,
+  type IpAddressRead,
   type IpRange,
   type IpRangeListQuery,
   type IpRangeOverlapResult,
@@ -723,6 +856,7 @@ export {
   ConsolePortSummarySchema,
   ConsoleServerPortSummarySchema,
   DeviceModelSummarySchema,
+  DeviceRoleCountSchema,
   DeviceRoleSchema,
   DeviceRoleSummarySchema,
   DeviceSummarySchema,
@@ -760,6 +894,7 @@ export {
   type ConsolePortSummary,
   type ConsoleServerPortSummary,
   type DeviceModelSummary,
+  type DeviceRoleCount,
   type DeviceRoleSummary,
   type DeviceSummary,
   type FacilitySummary,
@@ -805,6 +940,10 @@ export {
   DeviceListFiltersSchema,
   DeviceRackAssignmentSummarySchema,
   DeviceStatusSchema,
+  ROLE_DESCRIPTOR_MAX_LENGTH,
+  RoleDescriptorFormInputSchema,
+  ZoneUuidSuffixSchema,
+  roleDescriptorSchema,
   type DeviceCore,
   type DeviceCounts,
   type DeviceListFilters,
@@ -812,6 +951,7 @@ export {
 
 export {
   CommissioningActionResponseSchema,
+  CommissioningBootDeviceSchema,
   CommissioningBootTrailQuerySchema,
   CommissioningBootTrailResponseSchema,
   CommissioningDeviceInputSchema,
@@ -910,6 +1050,7 @@ export {
   CLOUD_INIT_MAX_BYTES,
   CloudInitJsonSchema,
   CloudInitSchema,
+  DeploymentNameSchema,
   MOUNTPOINT_PATTERN,
   SUPPORTED_DISK_FORMATS,
   isValidMountpoint,
@@ -919,6 +1060,7 @@ export {
 } from './schemas/provision';
 
 export {
+  CloudInitTemplateNameSchema,
   CloudInitTemplateSchema,
   UpdateCloudInitTemplateSchema,
   type CloudInitTemplate,
@@ -946,6 +1088,11 @@ export {
   BulkCreateDcimInterfaceSchema,
   BulkUpdateDcimInterfaceSchema,
   BulkUpdateDeviceInterfacesRequestSchema,
+  CABLE_COLOR_MESSAGE,
+  CABLE_COLOR_PATTERN,
+  CABLE_LABEL_BLANK_MESSAGE,
+  CABLE_LENGTH_MAX,
+  CABLE_LENGTH_RANGE_MESSAGE,
   CableEndCircuitSchema,
   ConnectedEndpointSchema,
   ConnectionCableSchema,
@@ -961,7 +1108,13 @@ export {
   CreateDcimRackAssignmentRequestSchema,
   CreateDcimRackRequestSchema,
   CreateDcimRearPortRequestSchema,
+  DcimCableColorInputSchema,
+  DcimCableColorSchema,
   DcimCableEndSchema,
+  DcimCableLabelInputSchema,
+  DcimCableLabelSchema,
+  DcimCableLengthInputSchema,
+  DcimCableLengthSchema,
   DcimCableLengthUnitSchema,
   DcimCableListQuerySchema,
   DcimCableSchema,
@@ -973,13 +1126,16 @@ export {
   DcimCableTraceSchema,
   DcimCableTypeSchema,
   DcimConsolePortListQuerySchema,
+  DcimConsolePortNameSchema,
   DcimConsolePortSchema,
   DcimConsolePortTypeSchema,
   DcimConsoleServerPortListQuerySchema,
+  DcimConsoleServerPortNameSchema,
   DcimConsoleServerPortSchema,
   DcimFeedLegPhaseSchema,
   DcimFeedSideSchema,
   DcimFrontPortListQuerySchema,
+  DcimFrontPortNameSchema,
   DcimFrontPortSchema,
   DcimInterfaceDetailSchema,
   DcimInterfaceIpSchema,
@@ -990,11 +1146,14 @@ export {
   DcimInterfaceSchema,
   DcimInterfaceTypeSchema,
   DcimPortTypeSchema,
+  DcimPowerDrawSchema,
   DcimPowerOutletInletSchema,
   DcimPowerOutletListQuerySchema,
+  DcimPowerOutletNameSchema,
   DcimPowerOutletSchema,
   DcimPowerOutletTypeSchema,
   DcimPowerPortListQuerySchema,
+  DcimPowerPortNameSchema,
   DcimPowerPortSchema,
   DcimPowerPortTypeSchema,
   DcimRackAssignmentListQuerySchema,
@@ -1003,13 +1162,20 @@ export {
   DcimRackDetailSchema,
   DcimRackFaceSchema,
   DcimRackListQuerySchema,
+  DcimRackNameSchema,
+  DcimRackPositionSchema,
   DcimRackSchema,
   DcimRackStatusSchema,
   DcimRearPortListQuerySchema,
+  DcimRearPortNameSchema,
   DcimRearPortSchema,
   DeviceInterfacesResponseSchema,
+  INTERFACE_MTU_MAX,
+  INTERFACE_MTU_MESSAGE,
+  INTERFACE_MTU_MIN,
   INTERFACE_NAME_MESSAGE,
   INTERFACE_NAME_REGEX,
+  INTERFACE_SPEED_MAX,
   MAC_ADDRESS_REGEX,
   MAX_BULK_INTERFACE_OPS,
   RackZoneSummarySchema,
@@ -1028,6 +1194,7 @@ export {
   UpdateDcimRearPortRequestSchema,
   connectionFields,
   dcimFeedSideField,
+  macAddressSchema,
   type BulkCreateDcimInterface,
   type BulkUpdateDcimInterface,
   type BulkUpdateDeviceInterfacesRequest,
@@ -1060,6 +1227,7 @@ export {
   type DcimCableTraceHop,
   type DcimCableTraceRelatedPath,
   type DcimCableTraceSegment,
+  type DcimCableTraceStopReason,
   type DcimCableType,
   type DcimConsolePort,
   type DcimConsolePortListQuery,
@@ -1134,6 +1302,8 @@ export {
   PduPowerStatusSchema,
   PduPowerUtilizationResponseSchema,
   PduSchema,
+  PduVoltageTypeFormInputSchema,
+  PduVoltageTypeInputSchema,
   PdusQuerySchema,
   UpdatePduRequestSchema,
   type Pdu,
@@ -1180,9 +1350,11 @@ export {
   type UpdateRackBrushRequest,
 } from './schemas/rack-brushes';
 export {
+  ROUTER_TYPE_EXAMPLES,
   RouterListResponseSchema,
   RouterPowerStatusSchema,
   RouterSchema,
+  RouterTypeSchema,
   RoutersQuerySchema,
   UpdateRouterRequestSchema,
   type Router,
@@ -1206,7 +1378,15 @@ export {
   type UpdateSwitchRequest,
 } from './schemas/switches';
 
-export { type DcimRackRole, type DcimRackRoleListQuery, type DcimRackRoleListResponse } from './schemas/rack-roles';
+export {
+  RACK_ROLE_COLOR_MESSAGE,
+  RackRoleColorSchema,
+  RackRoleNameSchema,
+  RackRoleUpdateSlugSchema,
+  type DcimRackRole,
+  type DcimRackRoleListQuery,
+  type DcimRackRoleListResponse,
+} from './schemas/rack-roles';
 
 export {
   ASN_MAX,
@@ -1269,12 +1449,16 @@ export {
 
 export {
   CreateDeviceModelRequestSchema,
+  DeviceModelDetailSchema,
   DeviceModelListQuerySchema,
+  DeviceModelListResponseSchema,
   DeviceModelSchema,
   UpdateDeviceModelRequestSchema,
   type CreateDeviceModelRequest,
   type DeviceModel,
+  type DeviceModelDetail,
   type DeviceModelListQuery,
+  type DeviceModelListResponse,
   type UpdateDeviceModelRequest,
 } from './schemas/device-models';
 
@@ -1295,6 +1479,7 @@ export {
   CreateVlanGroupRequestSchema,
   UpdateVlanGroupRequestSchema,
   VlanGroupListQuerySchema,
+  VlanGroupNameSchema,
   VlanGroupSchema,
   type CreateVlanGroupRequest,
   type UpdateVlanGroupRequest,
@@ -1305,6 +1490,8 @@ export {
 export {
   IpamPrefixVlanRoleListQuerySchema,
   IpamPrefixVlanRoleSchema,
+  IpamRoleNameSchema,
+  IpamRoleSlugSchema,
   type IpamPrefixVlanRole,
   type IpamPrefixVlanRoleListQuery,
 } from './schemas/ipam-roles';
@@ -1358,6 +1545,8 @@ export {
 } from './schemas/bgp';
 
 export {
+  CIRCUIT_CATALOG_NAME_MESSAGE,
+  CircuitCatalogNameSchema,
   CircuitStatusSchema,
   CircuitTerminationSideSchema,
   type Circuit,
@@ -1383,6 +1572,7 @@ export {
   CreateRegionRequestSchema,
   DcimRegionSchema,
   GeoJsonMultiPolygonSchema,
+  RegionBoundaryInputSchema,
   RegionListQuerySchema,
   RegionListResponseSchema,
   UpdateRegionRequestSchema,
@@ -1393,6 +1583,18 @@ export {
   type RegionListResponse,
   type UpdateRegionRequest,
 } from './schemas/regions';
+
+export {
+  OptionalSlugInputSchema,
+  RequiredSlugInputSchema,
+  SLUG_MESSAGE,
+  SLUG_PATTERN,
+  SlugSchema,
+  isSlugInputAllowed,
+  isSlugUpdateAllowed,
+  optionalSlugInputSchema,
+  slugInputSchema,
+} from './schemas/slug';
 
 export {
   AttachColocationZoneRequestSchema,
@@ -1453,6 +1655,21 @@ export {
 } from './schemas/telemetry';
 
 export {
+  PluginConfigLayerSchema,
+  PluginContractBindingSchema,
+  PluginNoticeSchema,
+  PluginStatusReasonSchema,
+  PluginStatusRowSchema,
+  PluginStatusSchema,
+  type PluginConfigLayer,
+  type PluginContractBinding,
+  type PluginNotice,
+  type PluginStatus,
+  type PluginStatusReason,
+  type PluginStatusRow,
+} from './schemas/plugins';
+
+export {
   AssignRoleRequestSchema,
   CloneSystemRoleRequestSchema,
   CreateCustomRoleRequestSchema,
@@ -1485,6 +1702,26 @@ export {
 } from './schemas/dns';
 
 export { ZoneServiceTuningSchema, type ZoneServiceTuning } from './schemas/zone-service-tuning';
+export {
+  ZONE_TELEMETRY_DEVICE_ROLES,
+  ZONE_TELEMETRY_DEVICE_STATES,
+  ZONE_TELEMETRY_SOURCES,
+  ZoneTelemetryDevicePauseSchema,
+  ZoneTelemetryDeviceRoleSchema,
+  ZoneTelemetryDeviceSchema,
+  ZoneTelemetryDeviceStateSchema,
+  ZoneTelemetryDevicesQuerySchema,
+  ZoneTelemetryDevicesResponseSchema,
+  ZoneTelemetrySettingsResponseSchema,
+  ZoneTelemetrySettingsSchema,
+  ZoneTelemetrySourceSchema,
+  type ZoneTelemetryDevice,
+  type ZoneTelemetryDeviceRole,
+  type ZoneTelemetryDeviceState,
+  type ZoneTelemetrySettings,
+  type ZoneTelemetrySettingsResponse,
+  type ZoneTelemetrySource,
+} from './schemas/zone-telemetry-settings';
 
 export {
   LiveOsOptionSchema,
@@ -1499,3 +1736,33 @@ export {
   type UpdateZoneLiveOs,
   type ZoneLiveOs,
 } from './schemas/zone-live-os';
+
+export type {
+  StackGraph,
+  StackProvisioningEntry,
+  StackProvisioningResponse,
+  StackSubmit,
+  StackSummary,
+  StackValidationResult,
+} from './schemas/stack';
+
+export {
+  DEVICE_NAME_PREFIXES,
+  internalNamePrefixSchema,
+  type DeviceNamePrefixRole,
+} from './schemas/device-name-prefixes';
+
+export {
+  GeocodingResolveQuerySchema,
+  GeocodingResolvedAddressSchema,
+  GeocodingSessionTokenSchema,
+  GeocodingStatusSchema,
+  GeocodingSuggestionSchema,
+  GeocodingSuggestionsQuerySchema,
+  GeocodingSuggestionsResponseSchema,
+  type GeocodingResolveQuery,
+  type GeocodingResolvedAddress,
+  type GeocodingStatus,
+  type GeocodingSuggestion,
+  type GeocodingSuggestionsQuery,
+} from './schemas/geocoding';

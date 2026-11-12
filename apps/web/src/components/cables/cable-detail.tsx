@@ -6,10 +6,11 @@ import {
   type DcimCableStatus,
 } from '@repo/api-client';
 import { cableFlags, CableStatusBadge } from '@repo/domain-ui/components/cable-badges';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { CABLE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import { SummaryRow } from '@repo/ui/components/detail-section';
 import {
@@ -20,7 +21,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@repo/ui/components/dialog';
-import { MetadataCard } from '@repo/ui/components/metadata-card';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
@@ -156,7 +156,9 @@ function MarkStatusButtons({ cable }: { cable: DcimCable }) {
 
 export function CableDetailLayout({ cableId, children }: { cableId: string; children: ReactNode }) {
   const { item: cable, isPending } = useCable(cableId);
-  const { can } = usePermissions();
+  const { can, gate } = usePermissions();
+  const edit = gate('dcim', 'update');
+  const disconnect = gate('dcim', 'delete');
   useDocumentTitle(cable ? cableLabel(cable) : 'Cable');
 
   if (isPending) {
@@ -184,7 +186,6 @@ export function CableDetailLayout({ cableId, children }: { cableId: string; chil
         description={cable.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={cable.id} />
             <CableStatusBadge status={cable.status} />
             {type ? <Badge variant="outline">{type}</Badge> : null}
             {cableFlags(cable)}
@@ -197,17 +198,35 @@ export function CableDetailLayout({ cableId, children }: { cableId: string; chil
           <>
             {can('dcim', 'update') ? <MarkStatusButtons cable={cable} /> : null}
             {traceStart ? <TraceButton port={traceStart.port} /> : null}
-            <ButtonLink variant="outline" size="sm" to="/dcim/cables/$cableId/edit" params={{ cableId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink variant="destructive" size="sm" to="/dcim/cables/$cableId/delete" params={{ cableId }}>
-              <Unplug className="mr-2 h-4 w-4" />
-              Disconnect
-            </ButtonLink>
+            {edit.visible ? (
+              <ButtonLink
+                variant="outline"
+                size="sm"
+                disabled={edit.disabled}
+                to="/dcim/cables/$cableId/edit"
+                params={{ cableId }}
+              >
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </ButtonLink>
+            ) : null}
+            {disconnect.visible ? (
+              <ButtonLink
+                variant="destructive"
+                size="sm"
+                disabled={disconnect.disabled}
+                to="/dcim/cables/$cableId/delete"
+                params={{ cableId }}
+              >
+                <Unplug className="mr-2 h-4 w-4" />
+                Disconnect
+              </ButtonLink>
+            ) : null}
           </>
         }
-      />
+      >
+        <DetailTabs basePath={`/dcim/cables/${cableId}`} tabs={CABLE_TABS} />
+      </PageHeader>
       {children}
     </div>
   );
@@ -231,7 +250,6 @@ export function CableDetailOverview({ cableId }: { cableId: string }) {
         <SummaryRow label="Description">{cable.description}</SummaryRow>
         <SummaryRow label="Cable details">{cable.cableDetails}</SummaryRow>
       </FactCard>
-      <MetadataCard id={cable.id} createdAt={cable.createdAt} updatedAt={cable.updatedAt} />
     </div>
   );
 }

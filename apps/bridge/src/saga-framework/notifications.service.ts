@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { isRecord } from '@repo/utils';
+import { z } from 'zod';
 import { getErrorMessage } from '../common/error-utils';
 import type { StepDeadline, StepWarning } from './saga.types';
 
@@ -38,6 +40,19 @@ export function classifyEventType(status: NotificationStatus, stepName: string):
   return 'stage_changed';
 }
 
+const lockWaitHolderSchema = z.object({
+  lock_wait: z.object({ holder_saga_name: z.string().optional() }),
+});
+
+// the hub reads the holder beside lock_wait, so it never parses the bridge's wait state
+function withLockHolder(result: unknown): Record<string, unknown> {
+  const parsed = lockWaitHolderSchema.safeParse(result);
+  return {
+    ...(isRecord(result) ? result : {}),
+    holder_saga_name: parsed.success ? (parsed.data.lock_wait.holder_saga_name ?? null) : null,
+  };
+}
+
 export interface StepTransitionEvent {
   planId: string;
   stepName: string;
@@ -49,6 +64,7 @@ export interface StepTransitionEvent {
   attempt?: number;
   deadline?: StepDeadline | null;
   warning?: StepWarning | null;
+  durationSeconds?: number | null;
   metadata: Record<string, unknown>;
 }
 
@@ -73,6 +89,7 @@ export interface ResultsQueueProducer {
     deviceId: unknown;
     sagaName: string;
     status: string;
+    durationSeconds?: number | null;
     error?: string | null;
     metadata: Record<string, unknown>;
   }): Promise<boolean>;
@@ -111,6 +128,7 @@ export class NotificationsService {
           deviceId: event.deviceId,
           sagaName,
           status: event.status,
+          durationSeconds: event.durationSeconds ?? null,
           error: event.error ?? null,
           metadata: meta,
         });
@@ -123,7 +141,7 @@ export class NotificationsService {
           deviceId: event.deviceId,
           eventType,
           actionType: sagaName,
-          result: event.result ?? null,
+          result: eventType === 'job_blocked' ? withLockHolder(event.result) : (event.result ?? null),
           error: event.error ?? null,
           attempt,
           deadline: event.deadline ?? null,

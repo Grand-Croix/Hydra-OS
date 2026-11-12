@@ -17,32 +17,6 @@ export class AuthController {
     if (req.ip) req.headers[INTERNAL_CLIENT_IP_HEADER] = req.ip;
   }
 
-  @Post('sign-up/email')
-  async handleSignUp(@Req() req: Request, @Res() res: Response) {
-    this.stampClientIp(req);
-    const authClient = this.authClient;
-    const handler = toNodeHandler(async (webRequest) => {
-      const webResponse = await authClient.handler(webRequest);
-
-      if (webResponse.status === 422) {
-        const clone = webResponse.clone();
-        const body = await clone.text();
-        if (body.includes('USER_ALREADY_EXISTS')) {
-          const headers = new Headers(webResponse.headers);
-          headers.set('content-type', 'application/json');
-          headers.delete('content-length');
-          return new globalThis.Response(JSON.stringify({ status: true }), {
-            status: 200,
-            headers,
-          });
-        }
-      }
-
-      return webResponse;
-    });
-    return handler(req, res);
-  }
-
   @Post('request-password-reset')
   async handleRequestPasswordReset(@Req() req: Request, @Res() res: Response) {
     this.stampClientIp(req);
@@ -73,6 +47,21 @@ export class AuthController {
   @All('api-key/*path')
   blockBuiltInApiKeyEndpoints(): never {
     throw new ForbiddenException('Better Auth built-in api-key endpoints are disabled; use /organizations/api-keys');
+  }
+
+  @All([
+    'sso/register',
+    'sso/providers',
+    'sso/get-provider',
+    'sso/update-provider',
+    'sso/delete-provider',
+    'sso/request-domain-verification',
+    'sso/verify-domain',
+  ])
+  blockBuiltInSsoManagementEndpoints(): never {
+    throw new ForbiddenException(
+      'Better Auth built-in SSO registration endpoints are disabled; use the /organizations/sso-provider REST API',
+    );
   }
 
   @All('*path')

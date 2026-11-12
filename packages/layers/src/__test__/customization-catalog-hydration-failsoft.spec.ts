@@ -12,7 +12,6 @@ import { LayerRecord } from '../layer.record';
 import { PlatformSettingsRecord } from '../platform-settings.record';
 import * as resolveEffectiveBuildModule from '../resolve-effective-build';
 
-
 const GPU = 'NVIDIA H100 80GB';
 const BUILD_ID = 'test-layer-build-id';
 
@@ -41,7 +40,7 @@ type HydratableDevice = {
 
 describe('buildCustomizationCatalog', () => {
   beforeEach(() => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
     vi.spyOn(LayerRecord, 'findBaseLayersWithOsSample').mockResolvedValue([
@@ -102,12 +101,12 @@ describe('buildCustomizationCatalog', () => {
     expect(fw.options.map((o) => o.value)).toEqual(['cuda-12.9', 'cuda-12.10']);
   });
 
-  it('returns an empty componentsByBase for hardware with no eligible layers (no artifact query)', async () => {
+  it('still queries rke2 for an unrecognized GPU — orchestrators are not GPU-gated', async () => {
     const spy = vi.spyOn(LayerArtifactRecord, 'findActiveComponentsForOsPairs').mockResolvedValue([]);
     const catalog = await buildCustomizationCatalog('Some Random GPU', false, 'amd64', { buildId: BUILD_ID });
-    expect(catalog.componentsByBase).toEqual({});
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ slugs: ['rke2-1.36'] }));
+    expect(catalog.componentsByBase).toEqual({ 'ubuntu-noble': [] });
     expect(catalog.bases).toHaveLength(1);
-    expect(spy).not.toHaveBeenCalled();
   });
 
   it('requests the tee-setup slug only for TEE-capable hardware on a TEE-eligible GPU', async () => {
@@ -120,10 +119,10 @@ describe('buildCustomizationCatalog', () => {
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ slugs: expect.not.arrayContaining(['tee-setup']) }));
   });
 
-  it('restricts CPU-only devices (no GPU) to driverless misc layers', async () => {
+  it('restricts CPU-only devices (no GPU) to driverless misc layers plus rke2', async () => {
     const spy = vi.spyOn(LayerArtifactRecord, 'findActiveComponentsForOsPairs').mockResolvedValue([]);
     await buildCustomizationCatalog(null, false, 'amd64', { buildId: BUILD_ID });
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ slugs: ['mellanox-ofed', 'docker'] }));
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ slugs: ['mellanox-ofed', 'docker', 'rke2-1.36'] }));
   });
 
   it('preserves base summaries when the component query fails, reporting the error', async () => {
@@ -152,13 +151,13 @@ describe('hydrateCustomizationCatalogs', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('skips immediately for an empty device list', async () => {
-    const spy = vi.spyOn(LayerRecord, 'findBaseLayerSummaries');
+    const spy = vi.spyOn(LayerRecord, 'findLayerSummaries');
     await hydrateCustomizationCatalogs([]);
     expect(spy).not.toHaveBeenCalled();
   });
 
   it('attaches a catalog to each device, deduping queries by (gpu, tee, arch, buildId)', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
     vi.spyOn(LayerRecord, 'findBaseLayersWithOsSample').mockResolvedValue([
@@ -191,7 +190,7 @@ describe('hydrateCustomizationCatalogs', () => {
   });
 
   it('assigns an empty componentsByBase to devices without a zone', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
 
@@ -206,7 +205,7 @@ describe('hydrateCustomizationCatalogs', () => {
   });
 
   it('fails loudly with LayerBuildResolutionError when a zone has no build and no global default is configured', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
     vi.spyOn(PlatformSettingsRecord, 'get').mockResolvedValue({
@@ -233,7 +232,7 @@ describe('hydrateCustomizationCatalogs', () => {
   });
 
   it('degrades an unresolvable zone to the empty catalog, reporting via onZoneResolutionError under failSoftZoneResolution (list path)', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
     vi.spyOn(PlatformSettingsRecord, 'get').mockResolvedValue({
@@ -264,7 +263,7 @@ describe('hydrateCustomizationCatalogs', () => {
   });
 
   it('scopes the fail-soft degradation to the broken zone; healthy zones still get full catalogs', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
     vi.spyOn(LayerRecord, 'findBaseLayersWithOsSample').mockResolvedValue([

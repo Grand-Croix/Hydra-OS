@@ -1,3 +1,4 @@
+import { resolvePluginDocs } from '@hydrahost/plugins-config/docs';
 import mdx from '@mdx-js/rollup';
 import { REACT_SINGLETON_DEDUPE } from '@repo/vite-config/dedupe';
 import { devAllowedHosts, devBindHost, devStrictPort } from '@repo/vite-config/dev-server';
@@ -12,7 +13,16 @@ import rehypePrettyCode from 'rehype-pretty-code';
 import remarkFrontmatter from 'remark-frontmatter';
 import remarkGfm from 'remark-gfm';
 import remarkMdxFrontmatter from 'remark-mdx-frontmatter';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite';
+
+import {
+  createCollectionTracker,
+  escapeGlob,
+  mdxFiles,
+  pluginDocsModule,
+  pluginSearchTexts,
+  type PluginDocsSource,
+} from './plugin-docs';
 
 interface HastNode {
   type: string;
@@ -71,11 +81,16 @@ function rehypeD2() {
   };
 }
 
+const pluginDocsTracker = createCollectionTracker();
+
+const SEARCH_INDEX_VIRTUAL_ID = 'virtual:docs-search-index';
+const SEARCH_INDEX_RESOLVED_ID = `\0${SEARCH_INDEX_VIRTUAL_ID}`;
+
 // Serves the docs search corpus (content-relative path -> lowercased MDX source)
 // as a lazy virtual module; the MDX plugin owns real .mdx imports, so ?raw is unusable.
-function docsSearchIndexPlugin(): Plugin {
-  const VIRTUAL_ID = 'virtual:docs-search-index';
-  const RESOLVED_ID = `\0${VIRTUAL_ID}`;
+function docsSearchIndexPlugin(pluginDocSources: readonly PluginDocsSource[]): Plugin {
+  const VIRTUAL_ID = SEARCH_INDEX_VIRTUAL_ID;
+  const RESOLVED_ID = SEARCH_INDEX_RESOLVED_ID;
   const contentRoot = path.resolve(__dirname, 'content');
   return {
     name: 'docs-search-index',
@@ -85,21 +100,52 @@ function docsSearchIndexPlugin(): Plugin {
     load(id) {
       if (id !== RESOLVED_ID) return;
       const texts: Record<string, string> = {};
-      const walk = (dir: string) => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          const full = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            walk(full);
-          } else if (entry.name.endsWith('.mdx')) {
-            this.addWatchFile(full);
-            texts[path.relative(contentRoot, full).split(path.sep).join('/')] = fs
-              .readFileSync(full, 'utf8')
-              .toLowerCase();
-          }
-        }
-      };
-      walk(contentRoot);
+      for (const full of mdxFiles(contentRoot)) {
+        this.addWatchFile(full);
+        texts[path.relative(contentRoot, full).split(path.sep).join('/')] = fs.readFileSync(full, 'utf8').toLowerCase();
+      }
+      const pluginDocs = pluginDocsTracker.collect(pluginDocSources);
+      for (const page of pluginDocs.pages) this.addWatchFile(page.abs);
+      Object.assign(texts, pluginSearchTexts(pluginDocs));
       return `export default ${JSON.stringify(texts)};`;
+    },
+  };
+}
+
+// Serves the pages that enabled plugins declare in their hydraos `docs` key as a virtual module
+// the manifest merges with the core content. See plugins-config resolvePluginDocs.
+function pluginDocsPlugin(pluginDocSources: readonly PluginDocsSource[]): Plugin {
+  const VIRTUAL_ID = 'virtual:plugin-docs';
+  const RESOLVED_ID = `\0${VIRTUAL_ID}`;
+  return {
+    name: 'plugin-docs',
+    resolveId(id) {
+      return id === VIRTUAL_ID ? RESOLVED_ID : undefined;
+    },
+    config() {
+      return { server: { watch: { ignored: pluginDocSources.map((source) => `!${escapeGlob(source.dir)}/**`) } } };
+    },
+    configureServer(server) {
+      const dirs = pluginDocSources.map((source) => source.dir);
+      server.watcher.add(dirs);
+      const refresh = (file: string, recoverOnly = false) => {
+        if (!file.endsWith('.mdx') || !dirs.some((dir) => !path.relative(dir, file).startsWith('..'))) return;
+        if (recoverOnly && !pluginDocsTracker.hasFailed()) return;
+        for (const virtualId of [RESOLVED_ID, SEARCH_INDEX_RESOLVED_ID]) {
+          const mod = server.moduleGraph.getModuleById(virtualId);
+          if (mod) server.moduleGraph.invalidateModule(mod);
+        }
+        server.ws.send({ type: 'full-reload' });
+      };
+      server.watcher.on('add', (file) => refresh(file));
+      server.watcher.on('unlink', (file) => refresh(file));
+      server.watcher.on('change', (file) => refresh(file, true));
+    },
+    load(id) {
+      if (id !== RESOLVED_ID) return;
+      const pluginDocs = pluginDocsTracker.collect(pluginDocSources);
+      for (const page of pluginDocs.pages) this.addWatchFile(page.abs);
+      return pluginDocsModule(pluginDocs);
     },
   };
 }
@@ -126,6 +172,7 @@ function serveApiReferenceDev(): Plugin {
 }
 
 export default defineConfig(() => {
+  const pluginDocSources = resolvePluginDocs();
   return {
     plugins: [
       // MDX docs compile to components; `pre` so output exists before the React plugin runs.
@@ -143,7 +190,8 @@ export default defineConfig(() => {
           ],
         }),
       },
-      docsSearchIndexPlugin(),
+      docsSearchIndexPlugin(pluginDocSources),
+      pluginDocsPlugin(pluginDocSources),
       serveApiReferenceDev(),
       tanstackRouter({ target: 'react', autoCodeSplitting: true }),
       react(),
@@ -161,6 +209,7 @@ export default defineConfig(() => {
       allowedHosts: devAllowedHosts(),
       // No proxy here, but the host check and CORS are stated rather than inherited, like the sibling dev servers.
       cors: false,
+      fs: { allow: [searchForWorkspaceRoot(process.cwd()), ...pluginDocSources.map((source) => source.dir)] },
       port: Number(process.env.PORT || 5200),
       strictPort: devStrictPort(),
     },

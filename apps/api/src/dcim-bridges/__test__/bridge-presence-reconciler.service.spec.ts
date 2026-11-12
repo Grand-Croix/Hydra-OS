@@ -1,4 +1,5 @@
 import { DeviceRole, DeviceStatus, InterfaceType, Prisma } from '@repo/database';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureIpAddress } from '../../common/ipam/ensure-ip-address';
 import type { LoggerService } from '../../logger/logger.service';
@@ -40,8 +41,8 @@ const dbIface = (overrides: Partial<DbIface> & Pick<DbIface, 'id' | 'name'>): Db
   ...overrides,
 });
 
-const bond0Live = { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' };
-const bond0Db = dbIface({ id: 'if-1', name: 'bond0', macAddress: 'aa:bb:cc:dd:ee:01' });
+const eno1Live = { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' };
+const eno1Db = dbIface({ id: 'if-1', name: 'eno1', macAddress: 'aa:bb:cc:dd:ee:01' });
 const eth9Live = { iface: 'eth9', mac: 'aa:bb:cc:dd:ee:99', subnet: '192.168.9.0/24', ip: '192.168.9.9' };
 const eth9Db = dbIface({
   id: 'if-gone',
@@ -91,6 +92,9 @@ function buildService(
     gateway: {
       create: vi.fn().mockResolvedValue({ id: 'gw-1' }),
       findFirst: vi.fn().mockResolvedValue(null),
+      findMany: vi.fn().mockResolvedValue([]),
+      update: vi.fn().mockResolvedValue({}),
+      delete: vi.fn().mockResolvedValue({}),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     prefix: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
@@ -98,13 +102,14 @@ function buildService(
     $queryRaw: vi.fn().mockResolvedValue([]),
   };
   const $transaction = vi.fn((cb: (t: typeof tx) => unknown) => cb(tx));
+  const $executeRaw = vi.fn().mockResolvedValue(1);
 
-  const prisma = { device: { upsert }, zone: { findMany }, $transaction } as unknown as PrismaClient;
+  const prisma = { device: { upsert }, zone: { findMany }, $transaction, $executeRaw } as unknown as PrismaClient;
 
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as LoggerService;
 
-  const service = new BridgePresenceReconcilerService(prisma, redis, logger);
-  return { service, upsert, findMany, hgetall, logger, tx, $transaction };
+  const service = new BridgePresenceReconcilerService(prisma, redis, logger, createDeviceTelemetrySyncMock());
+  return { service, upsert, findMany, hgetall, logger, tx, $transaction, $executeRaw };
 }
 
 const ifaceJson = (
@@ -139,6 +144,17 @@ describe('BridgePresenceReconcilerService', () => {
       bridgeVersion: '1.2.3',
       brokkrLiveVersion: '0.9.1',
     });
+  });
+
+  it('names the bridge from its zone with the bridge prefix, leaving an existing name alone', async () => {
+    const { service, upsert, $executeRaw } = buildService({ instance_id: 'spoke-1' });
+
+    await service.handleCron();
+
+    const [sql] = $executeRaw.mock.calls[0] as [Prisma.Sql];
+    expect(sql.sql).toContain('next_device_internal_name');
+    expect(sql.sql).toContain('"internalName" IS NULL');
+    expect(sql.values).toEqual(['bridge', upsert.mock.calls[0][0].where.id]);
   });
 
   it('is write-on-change: an unchanged bridge is not re-upserted on the next tick', async () => {
@@ -204,18 +220,108 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
         ]),
       });
 
       await service.handleCron();
 
       expect(tx.interface.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ name: 'bond0', macAddress: 'aa:bb:cc:dd:ee:01' }) }),
+        expect.objectContaining({ data: expect.objectContaining({ name: 'eno1', macAddress: 'aa:bb:cc:dd:ee:01' }) }),
       );
       expect(ensureIpAddress).toHaveBeenCalledWith(
         tx,
-        expect.objectContaining({ address: '10.0.0.5/24', organizationId: ORG }),
+        expect.objectContaining({ address: '10.0.0.5/24', organizationId: ORG, zoneId: ZONE }),
+      );
+    });
+
+    it('never materializes vlan subinterfaces or bonds, so a deleted one is not recreated by the next tick', async () => {
+      const { service, tx } = buildService({
+        instance_id: 'spoke-1',
+        interfaces_json: ifaceJson([
+          { iface: 'eno2', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          { iface: 'eno2.201', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.2.1.0/24', ip: '10.2.1.5' },
+          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:02', subnet: '10.3.0.0/24', ip: '10.3.0.5' },
+          { iface: 'bond0.200', mac: 'aa:bb:cc:dd:ee:02', subnet: '10.4.0.0/24', ip: '10.4.0.5' },
+          { iface: 'wt0', mac: '00:00:00:00:00:00', subnet: '100.64.0.0/10', ip: '100.64.0.2' },
+        ]),
+      });
+
+      await service.handleCron();
+
+      expect(tx.interface.create.mock.calls.map((call) => call[0].data.name)).toEqual(['eno2', 'wt0']);
+    });
+
+    it('keeps a vlan ip on its physical parent row even when the vlan is announced first', async () => {
+      const { service, tx } = buildService(
+        {
+          instance_id: 'spoke-1',
+          interfaces_json: ifaceJson([
+            { iface: 'eno2.201', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.2.1.0/24', ip: '10.2.1.5' },
+            { iface: 'eno2', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          ]),
+        },
+        undefined,
+        [
+          dbIface({
+            id: 'if-eno2',
+            name: 'eno2',
+            macAddress: 'aa:bb:cc:dd:ee:01',
+            ipAddresses: [
+              { id: 'ip-own', address: '10.0.0.5/24', _count: noRefs },
+              { id: 'ip-vlan', address: '10.2.1.5/24', _count: noRefs },
+            ],
+          }),
+        ],
+      );
+
+      await service.handleCron();
+
+      expect(tx.interface.create).not.toHaveBeenCalled();
+      expect(tx.interface.update).not.toHaveBeenCalled();
+      expect(tx.ipAddress.updateMany).not.toHaveBeenCalled();
+      expect(ensureIpAddress).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ address: '10.2.1.5/24', interfaceId: 'if-eno2' }),
+      );
+    });
+
+    it('keeps an ip-less parent row and its vlan/bond ips alive through the vlan or bond sharing its mac', async () => {
+      const { service, tx } = buildService(
+        {
+          instance_id: 'spoke-1',
+          interfaces_json: ifaceJson([
+            { iface: 'eno2.201', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.2.1.0/24', ip: '10.2.1.5' },
+            { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:02', subnet: '10.3.0.0/24', ip: '10.3.0.5' },
+            { iface: 'bond1', mac: 'aa:bb:cc:dd:ee:03', subnet: '10.5.0.0/24', ip: '10.5.0.5' },
+          ]),
+        },
+        undefined,
+        [
+          dbIface({
+            id: 'if-eno2',
+            name: 'eno2',
+            macAddress: 'aa:bb:cc:dd:ee:01',
+            ipAddresses: [{ id: 'ip-vlan', address: '10.2.1.5/24', _count: noRefs }],
+          }),
+          dbIface({
+            id: 'if-eno3',
+            name: 'eno3',
+            macAddress: 'aa:bb:cc:dd:ee:02',
+            ipAddresses: [{ id: 'ip-bond', address: '10.3.0.5/24', _count: noRefs }],
+          }),
+        ],
+      );
+
+      await service.handleCron();
+      await service.handleCron();
+
+      expect(tx.interface.create).not.toHaveBeenCalled();
+      expect(tx.interface.update).not.toHaveBeenCalled();
+      expect(tx.ipAddress.updateMany).not.toHaveBeenCalled();
+      expect(ensureIpAddress).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ address: '10.3.0.5/24', interfaceId: 'if-eno3' }),
       );
     });
 
@@ -224,14 +330,14 @@ describe('BridgePresenceReconcilerService', () => {
         {
           instance_id: 'spoke-1',
           interfaces_json: ifaceJson([
-            { iface: 'bond1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+            { iface: 'eno2', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
           ]),
         },
         undefined,
         [
           {
             id: 'if-1',
-            name: 'bond0',
+            name: 'eno1',
             macAddress: 'AA:BB:CC:DD:EE:01',
             type: null,
             enabled: true,
@@ -245,7 +351,7 @@ describe('BridgePresenceReconcilerService', () => {
 
       expect(tx.interface.create).not.toHaveBeenCalled();
       expect(tx.interface.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: 'if-1' }, data: expect.objectContaining({ name: 'bond1' }) }),
+        expect.objectContaining({ where: { id: 'if-1' }, data: expect.objectContaining({ name: 'eno2' }) }),
       );
     });
 
@@ -328,7 +434,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
           { iface: 'lo', mac: '00:00:00:00:00:00', subnet: '10.9.9.9/32', ip: '10.9.9.9' },
         ]),
       });
@@ -361,10 +467,11 @@ describe('BridgePresenceReconcilerService', () => {
       tx.interface.update.mock.calls.filter((call) => call[0].where.id === id && call[0].data.deletedAt !== undefined);
 
     it('disables a NIC absent from two consecutive snapshots and retires its IPs', async () => {
-      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) }, undefined, [
-        bond0Db,
-        eth9Db,
-      ]);
+      const { service, tx } = buildService(
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live]) },
+        undefined,
+        [eno1Db, eth9Db],
+      );
 
       await service.handleCron();
       await service.handleCron();
@@ -383,9 +490,9 @@ describe('BridgePresenceReconcilerService', () => {
 
     it('keeps a NIC missing from a single snapshot and re-reads the snapshot next tick', async () => {
       const { service, tx, upsert } = buildService(
-        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live]) },
         undefined,
-        [bond0Db, eth9Db],
+        [eno1Db, eth9Db],
       );
 
       await service.handleCron();
@@ -404,13 +511,13 @@ describe('BridgePresenceReconcilerService', () => {
 
     it('restarts the grace when the NIC reappears between two misses', async () => {
       const { service, tx, hgetall } = buildService(
-        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live]) },
         undefined,
-        [bond0Db, eth9Db],
+        [eno1Db, eth9Db],
       );
 
       await service.handleCron();
-      hgetall.mockResolvedValueOnce({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live, eth9Live]) });
+      hgetall.mockResolvedValueOnce({ instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live, eth9Live]) });
       await service.handleCron();
       await service.handleCron();
 
@@ -420,9 +527,9 @@ describe('BridgePresenceReconcilerService', () => {
 
     it('keeps the one-tick grace when the deferring transaction rolls back', async () => {
       const { service, tx, $transaction, logger } = buildService(
-        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live]) },
         undefined,
-        [bond0Db, eth9Db],
+        [eno1Db, eth9Db],
       );
       $transaction.mockImplementationOnce(async (cb) => {
         await cb(tx);
@@ -442,9 +549,9 @@ describe('BridgePresenceReconcilerService', () => {
 
     it('detaches a gateway address from a NIC missing from two snapshots instead of soft-deleting it', async () => {
       const { service, tx } = buildService(
-        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live]) },
         undefined,
-        [bond0Db, bridge100Db],
+        [eno1Db, bridge100Db],
       );
 
       await service.handleCron();
@@ -461,10 +568,11 @@ describe('BridgePresenceReconcilerService', () => {
     });
 
     it('detaches a vrrp vip address from a NIC missing from two snapshots instead of soft-deleting it', async () => {
-      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) }, undefined, [
-        bond0Db,
-        vipDb,
-      ]);
+      const { service, tx } = buildService(
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live]) },
+        undefined,
+        [eno1Db, vipDb],
+      );
 
       await service.handleCron();
       await service.handleCron();
@@ -479,17 +587,21 @@ describe('BridgePresenceReconcilerService', () => {
     });
 
     it('detaches a gateway address that vanished from a still-present NIC', async () => {
-      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) }, undefined, [
-        dbIface({
-          id: 'if-1',
-          name: 'bond0',
-          macAddress: 'aa:bb:cc:dd:ee:01',
-          ipAddresses: [
-            { id: 'ip-keep', address: '10.0.0.5/24', _count: noRefs },
-            { id: 'ip-gw', address: '10.0.0.1/24', _count: gatewayRefs },
-          ],
-        }),
-      ]);
+      const { service, tx } = buildService(
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live]) },
+        undefined,
+        [
+          dbIface({
+            id: 'if-1',
+            name: 'eno1',
+            macAddress: 'aa:bb:cc:dd:ee:01',
+            ipAddresses: [
+              { id: 'ip-keep', address: '10.0.0.5/24', _count: noRefs },
+              { id: 'ip-gw', address: '10.0.0.1/24', _count: gatewayRefs },
+            ],
+          }),
+        ],
+      );
 
       await service.handleCron();
 
@@ -502,19 +614,24 @@ describe('BridgePresenceReconcilerService', () => {
 
     it('re-attaches a returning NIC through address adoption without creating rows', async () => {
       const { service, tx, hgetall } = buildService(
-        { instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live]) },
+        { instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live]) },
         undefined,
-        [bond0Db, bridge100Db],
+        [eno1Db, bridge100Db],
       );
 
       await service.handleCron();
       await service.handleCron();
-      hgetall.mockResolvedValueOnce({ instance_id: 'spoke-1', interfaces_json: ifaceJson([bond0Live, bridge100Live]) });
+      hgetall.mockResolvedValueOnce({ instance_id: 'spoke-1', interfaces_json: ifaceJson([eno1Live, bridge100Live]) });
       await service.handleCron();
 
       expect(ensureIpAddress).toHaveBeenCalledWith(
         tx,
-        expect.objectContaining({ address: '192.168.200.1/24', interfaceId: 'if-bridge', organizationId: ORG }),
+        expect.objectContaining({
+          address: '192.168.200.1/24',
+          interfaceId: 'if-bridge',
+          organizationId: ORG,
+          zoneId: ZONE,
+        }),
       );
       expect(tx.interface.create).not.toHaveBeenCalled();
       expect(tx.ipAddress.create).not.toHaveBeenCalled();
@@ -626,7 +743,7 @@ describe('BridgePresenceReconcilerService', () => {
         {
           instance_id: 'spoke-1',
           interfaces_json: ifaceJson([
-            { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+            { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
             { iface: 'evil;rm', mac: 'aa:bb:cc:dd:ee:66', subnet: '10.0.0.0/24', ip: '10.0.0.7' },
           ]),
         },
@@ -634,7 +751,7 @@ describe('BridgePresenceReconcilerService', () => {
         [
           {
             id: 'if-1',
-            name: 'bond0',
+            name: 'eno1',
             macAddress: 'aa:bb:cc:dd:ee:01',
             type: null,
             enabled: true,
@@ -665,7 +782,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: '[]' }, undefined, [
         {
           id: 'if-1',
-          name: 'bond0',
+          name: 'eno1',
           macAddress: 'aa:bb:cc:dd:ee:01',
           type: null,
           enabled: true,
@@ -707,7 +824,7 @@ describe('BridgePresenceReconcilerService', () => {
         [
           {
             id: 'if-1',
-            name: 'bond0',
+            name: 'eno1',
             macAddress: 'aa:bb:cc:dd:ee:01',
             type: null,
             enabled: true,
@@ -728,14 +845,14 @@ describe('BridgePresenceReconcilerService', () => {
         {
           instance_id: 'spoke-1',
           interfaces_json: ifaceJson([
-            { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+            { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
           ]),
         },
         undefined,
         [
           {
             id: 'if-1',
-            name: 'bond0',
+            name: 'eno1',
             macAddress: 'aa:bb:cc:dd:ee:01',
             type: null,
             enabled: true,
@@ -766,7 +883,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, logger } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
         ]),
       });
 
@@ -781,7 +898,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, logger } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
         ]),
       });
 
@@ -827,7 +944,7 @@ describe('BridgePresenceReconcilerService', () => {
       buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
         ]),
       });
 
@@ -865,7 +982,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -893,7 +1010,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx, hgetall } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -909,7 +1026,7 @@ describe('BridgePresenceReconcilerService', () => {
         instance_id: 'spoke-1',
         brokkr_worker_version: '1.0.1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw.mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'existing-ip-1', vrfId: null }]);
@@ -923,7 +1040,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
         ]),
       });
 
@@ -936,7 +1053,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx, logger } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -954,7 +1071,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -976,8 +1093,8 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
-          { iface: 'bond1', mac: 'aa:bb:cc:dd:ee:02', subnet: '10.1.0.0/24', ip: '10.1.0.5', gateway: '10.1.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno2', mac: 'aa:bb:cc:dd:ee:02', subnet: '10.1.0.0/24', ip: '10.1.0.5', gateway: '10.1.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -998,7 +1115,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.1.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.1.0.1' },
         ]),
       });
 
@@ -1013,7 +1130,7 @@ describe('BridgePresenceReconcilerService', () => {
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
           {
-            iface: 'bond0',
+            iface: 'eno1',
             mac: 'aa:bb:cc:dd:ee:01',
             subnet: '10.9.0.0/16',
             ip: '10.2.0.4',
@@ -1033,7 +1150,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw.mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: null, vrfId: null }]);
@@ -1049,7 +1166,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
@@ -1067,7 +1184,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -1124,7 +1241,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
           { iface: 'evil;rm', mac: 'aa:bb:cc:dd:ee:66', subnet: '10.1.0.0/24', ip: '10.1.0.5', gateway: '10.1.0.1' },
         ]),
       });
@@ -1147,7 +1264,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -1166,7 +1283,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -1190,7 +1307,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -1210,7 +1327,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -1235,7 +1352,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5', gateway: '10.0.0.1' },
         ]),
       });
       tx.$queryRaw
@@ -1253,7 +1370,7 @@ describe('BridgePresenceReconcilerService', () => {
       const { service, tx } = buildService({
         instance_id: 'spoke-1',
         interfaces_json: ifaceJson([
-          { iface: 'bond0', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
+          { iface: 'eno1', mac: 'aa:bb:cc:dd:ee:01', subnet: '10.0.0.0/24', ip: '10.0.0.5' },
         ]),
       });
 
@@ -1286,7 +1403,10 @@ describe('BridgePresenceReconcilerService', () => {
 
       expect(tx.ipAddress.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { deletedAt: { not: null }, OR: [{ gateways: { some: { prefixId: 'prefix-1' } } }, { id: 'ip-dead' }] },
+          where: {
+            deletedAt: { not: null },
+            OR: [{ gateways: { some: { prefixId: 'prefix-1' } } }, { id: 'ip-dead' }],
+          },
         }),
       );
       expect(tx.prefix.updateMany).toHaveBeenCalledWith({
@@ -1315,9 +1435,60 @@ describe('BridgePresenceReconcilerService', () => {
       expect(tx.gateway.updateMany).toHaveBeenCalledTimes(1);
     });
 
+    it('folds the live twin into the gateway row on the dead address in the same vrf instead of colliding', async () => {
+      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([gatewayLive]) });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: null }])
+        .mockResolvedValueOnce([{ id: 'ip-live' }]);
+      tx.ipAddress.findMany.mockResolvedValueOnce([{ id: 'ip-dead', address: '192.168.200.1/24' }]);
+      tx.gateway.findMany.mockResolvedValueOnce([{ id: 'gw-live', vrfId: null, routingPriority: null }]);
+      tx.gateway.findFirst.mockResolvedValueOnce({ id: 'gw-dead', routingPriority: 100 });
+
+      await service.handleCron();
+
+      expect(tx.gateway.findFirst).toHaveBeenCalledWith({
+        where: { prefixId: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: null },
+        select: { id: true, routingPriority: true },
+      });
+      expect(tx.gateway.delete).toHaveBeenCalledWith({ where: { id: 'gw-live' } });
+      expect(tx.gateway.delete).not.toHaveBeenCalledWith({ where: { id: 'gw-dead' } });
+      expect(tx.gateway.update).toHaveBeenCalledWith({ where: { id: 'gw-dead' }, data: { routingPriority: null } });
+      expect(tx.gateway.updateMany).toHaveBeenCalledWith({
+        where: { prefixId: 'prefix-1', gatewayIpId: 'ip-dead' },
+        data: { gatewayIpId: 'ip-live' },
+      });
+      expect(tx.gateway.delete.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.gateway.updateMany.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('leaves a live twin in another vrf alone and only re-points', async () => {
+      const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([gatewayLive]) });
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: null }])
+        .mockResolvedValueOnce([{ id: 'ip-live' }]);
+      tx.ipAddress.findMany.mockResolvedValueOnce([{ id: 'ip-dead', address: '192.168.200.1/24' }]);
+      tx.gateway.findMany.mockResolvedValueOnce([{ id: 'gw-live', vrfId: 'vrf-other', routingPriority: 100 }]);
+      tx.gateway.findFirst.mockResolvedValueOnce(null);
+
+      await service.handleCron();
+
+      expect(tx.gateway.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { prefixId: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: 'vrf-other' } }),
+      );
+      expect(tx.gateway.delete).not.toHaveBeenCalled();
+      expect(tx.gateway.update).not.toHaveBeenCalled();
+      expect(tx.gateway.updateMany).toHaveBeenCalledWith({
+        where: { prefixId: 'prefix-1', gatewayIpId: 'ip-dead' },
+        data: { gatewayIpId: 'ip-live' },
+      });
+    });
+
     it('restores a soft-deleted gateway address when no live duplicate exists', async () => {
       const { service, tx } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([gatewayLive]) });
-      tx.$queryRaw.mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: null }]).mockResolvedValueOnce([]);
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-dead', vrfId: null }])
+        .mockResolvedValueOnce([]);
       tx.ipAddress.findMany.mockResolvedValueOnce([{ id: 'ip-dead', address: '192.168.200.1' }]);
 
       await service.handleCron();
@@ -1354,7 +1525,10 @@ describe('BridgePresenceReconcilerService', () => {
     });
 
     it('re-points a dangling vrrpVipId at the live duplicate in one tick', async () => {
-      const { service, tx, hgetall } = buildService({ instance_id: 'spoke-1', interfaces_json: ifaceJson([gatewayLive]) });
+      const { service, tx, hgetall } = buildService({
+        instance_id: 'spoke-1',
+        interfaces_json: ifaceJson([gatewayLive]),
+      });
       tx.$queryRaw
         .mockResolvedValueOnce([{ id: 'prefix-1', gatewayIpId: 'ip-gw-live', vrrpVipId: 'ip-vip-dead', vrfId: null }])
         .mockResolvedValueOnce([{ id: 'ip-vip-live' }]);

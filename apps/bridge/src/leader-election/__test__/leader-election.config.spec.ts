@@ -1,8 +1,8 @@
 import { hostname } from 'node:os';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { buildLeaderConfig } from '../leader-election.config';
+import { buildLeaderConfig, getLeaderConfig, resetLeaderConfigForTests } from '../leader-election.config';
 
 describe('buildLeaderConfig — defaults', () => {
   it('uses default TTL values when env is empty', () => {
@@ -111,5 +111,15 @@ describe('buildLeaderConfig — TTL invariant', () => {
 
   it('the shipped defaults satisfy the invariant', () => {
     expect(() => buildLeaderConfig({})).not.toThrow();
+  });
+});
+
+describe('getLeaderConfig', () => {
+  afterEach(() => {
+    resetLeaderConfigForTests();
+  });
+
+  it('returns the cached instance on subsequent calls', () => {
+    expect(getLeaderConfig()).toBe(getLeaderConfig());
   });
 });

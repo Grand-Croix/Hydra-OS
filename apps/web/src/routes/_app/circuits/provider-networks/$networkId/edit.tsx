@@ -1,9 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import type { ProviderNetwork } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, getRouteApi, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 import {
   ProviderNetworkFormFields,
@@ -13,16 +15,27 @@ import {
   type ProviderNetworkFormData,
 } from '../-provider-network-form';
 
-const networkRoute = getRouteApi('/_app/circuits/provider-networks/$networkId');
-
 export const Route = createFileRoute('/_app/circuits/provider-networks/$networkId/edit')({
   staticData: { breadcrumb: 'Edit' },
-  component: EditProviderNetworkPage,
+  component: () => (
+    <OperatorOnly fallback={<Navigate to="/circuits/provider-networks" replace />}>
+      <EditProviderNetworkPage />
+    </OperatorOnly>
+  ),
 });
 
 function EditProviderNetworkPage() {
   const { networkId } = Route.useParams();
-  const network = networkRoute.useLoaderData();
+  const { data } = tsr.getProviderNetwork.useQuery({
+    queryKey: ['provider-network', networkId],
+    queryData: { params: { id: networkId } },
+  });
+  if (data?.status !== 200) return null;
+  return <EditProviderNetworkForm network={data.body} />;
+}
+
+function EditProviderNetworkForm({ network }: { network: ProviderNetwork }) {
+  const networkId = network.id;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { mutateAsync, isPending } = tsr.updateProviderNetwork.useMutation({

@@ -33,6 +33,8 @@ export function DeleteManufacturerRoute() {
     meta: { successMessage: 'Manufacturer deleted' },
   });
 
+  const blockingModels = manufacturer?.deviceModelCount ?? 0;
+
   const onClose = () => navigate({ to: '/manufacturers/$manufacturerId', params: { manufacturerId } });
 
   const onDelete = async () => {
@@ -47,12 +49,21 @@ export function DeleteManufacturerRoute() {
         <AlertDialogHeader>
           <AlertDialogTitle>Delete manufacturer{manufacturer ? `: ${manufacturer.name}` : ''}</AlertDialogTitle>
           <AlertDialogDescription>
-            Delete <strong>{manufacturer?.name}</strong>? This action cannot be undone.
+            {blockingModels > 0 ? (
+              <>
+                <strong>{manufacturer?.name}</strong> still makes {blockingModels} device model
+                {blockingModels === 1 ? '' : 's'}. Delete them or move them to another manufacturer first.
+              </>
+            ) : (
+              <>
+                Delete <strong>{manufacturer?.name}</strong>? This action cannot be undone.
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" onClick={onDelete} disabled={isPending || !manufacturer}>
+          <Button variant="destructive" onClick={onDelete} disabled={isPending || !manufacturer || blockingModels > 0}>
             {isPending ? 'Deleting...' : 'Delete Manufacturer'}
           </Button>
         </AlertDialogFooter>

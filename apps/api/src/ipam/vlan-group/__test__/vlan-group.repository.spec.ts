@@ -24,6 +24,7 @@ describe('VlanGroupRepository', () => {
       delete: ReturnType<typeof vi.fn>;
     };
     zone: { findUnique: ReturnType<typeof vi.fn> };
+    vlan: { count: ReturnType<typeof vi.fn> };
   };
   let repo: VlanGroupRepository;
 
@@ -38,6 +39,7 @@ describe('VlanGroupRepository', () => {
         delete: vi.fn(),
       },
       zone: { findUnique: vi.fn() },
+      vlan: { count: vi.fn().mockResolvedValue(0) },
     };
     repo = new VlanGroupRepository(mockPrisma as any);
   });
@@ -175,6 +177,34 @@ describe('VlanGroupRepository', () => {
 
     await expect(repo.update('vg-1', { maxVid: 50 }, 'caller-org')).rejects.toThrow(BadRequestException);
     expect(mockPrisma.vlanGroup.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects narrowing a group past the active vlans it holds', async () => {
+    mockPrisma.vlanGroup.findUnique.mockResolvedValue({ id: 'vg-1', zoneId: 'zone-1', minVid: 100, maxVid: 200 });
+    mockPrisma.zone.findUnique.mockResolvedValue({ id: 'zone-1' });
+    mockPrisma.vlan.count.mockResolvedValue(2);
+
+    await expectBadRequest(
+      repo.update('vg-1', { maxVid: 150 }, 'caller-org'),
+      '2 VLANs in this group fall outside 100-150',
+    );
+    expect(mockPrisma.vlan.count).toHaveBeenCalledWith({
+      where: { vlanGroupId: 'vg-1', deletedAt: null, OR: [{ vid: { lt: 100 } }, { vid: { gt: 150 } }] },
+    });
+    expect(mockPrisma.vlanGroup.update).not.toHaveBeenCalled();
+  });
+
+  it('narrows a group whose active vlans all stay inside the new range', async () => {
+    mockPrisma.vlanGroup.findUnique.mockResolvedValue({ id: 'vg-1', zoneId: 'zone-1', minVid: 100, maxVid: 200 });
+    mockPrisma.zone.findUnique.mockResolvedValue({ id: 'zone-1' });
+    mockPrisma.vlanGroup.update.mockResolvedValue({ id: 'vg-1', zoneId: 'zone-1', minVid: 100, maxVid: 150 });
+
+    await repo.update('vg-1', { maxVid: 150 }, 'caller-org');
+
+    expect(mockPrisma.vlan.count).toHaveBeenCalledWith({
+      where: { vlanGroupId: 'vg-1', deletedAt: null, OR: [{ vid: { lt: 100 } }, { vid: { gt: 150 } }] },
+    });
+    expect(mockPrisma.vlanGroup.update).toHaveBeenCalled();
   });
 
   it('admin scope: can move group between zones', async () => {

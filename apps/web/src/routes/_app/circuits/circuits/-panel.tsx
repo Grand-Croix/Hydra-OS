@@ -8,6 +8,7 @@ import { linkOptions } from '@tanstack/react-router';
 import { ArrowLeftToLine, ArrowRightToLine, Info } from 'lucide-react';
 import { ConnectionCell } from '~/components/connection-card';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { usePermissions } from '~/hooks/use-permissions';
 import { TerminationEndpoint, terminationOn } from '../-circuit-cells';
 import { useCircuit } from './-use-circuit';
 
@@ -31,10 +32,24 @@ function SideSection({ circuit, side }: { circuit: Circuit; side: 'A' | 'Z' }) {
   );
 }
 
+function EditAction({ circuit }: { circuit: Circuit }) {
+  const { can } = usePermissions();
+  if (!can('network', 'update')) return null;
+  return (
+    <ButtonLink variant="outline" to="/circuits/circuits/$circuitId/edit" params={{ circuitId: circuit.id }}>
+      Edit
+    </ButtonLink>
+  );
+}
+
 export const circuitPanel = definePanel<Circuit>(entityIcon('circuit'), {
   useItem: useCircuit,
   title: (circuit) => circuit.cid,
   status: (circuit) => <CircuitStatusBadge status={circuit.status} />,
+  counts: (circuit) => [
+    { label: 'Terminations', value: circuit.terminations.length },
+    { label: 'BGP sessions', value: circuit.bgpSessionCount },
+  ],
   sections: (circuit) => (
     <>
       <DetailSection icon={Info} title="Circuit">
@@ -54,10 +69,6 @@ export const circuitPanel = definePanel<Circuit>(entityIcon('circuit'), {
       <SideSection circuit={circuit} side="Z" />
     </>
   ),
-  actions: (circuit) => (
-    <ButtonLink variant="outline" to="/circuits/circuits/$circuitId/edit" params={{ circuitId: circuit.id }}>
-      Edit
-    </ButtonLink>
-  ),
+  actions: (circuit) => <EditAction circuit={circuit} />,
   fullPage: (circuit) => linkOptions({ to: '/circuits/circuits/$circuitId', params: { circuitId: circuit.id } }),
 });

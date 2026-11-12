@@ -6,6 +6,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { JobIdService } from '../common/job-id.service.js';
 import { sendFileAttachmentReply } from '../common/send-file.js';
+import { apiDoc } from '../docs/api-doc.js';
 import { logError, logInfo, logWarning } from './download-logger.js';
 import { errorResponse } from './error-response.js';
 import { extractJobIdFromRequest } from './extract-job-id.js';
@@ -70,6 +71,14 @@ async function resolveOsImage(filename: string): Promise<string | null> {
   }
   return candidate;
 }
+
+apiDoc({
+  method: 'get',
+  path: '/api/os-image/<path:filename>',
+  summary: 'Download an OS image archive',
+  contentType: 'application/octet-stream',
+  responses: { 200: 'OS image archive (.tar.gz or .tar.zst)' },
+});
 
 @Controller()
 export class OsImageController {

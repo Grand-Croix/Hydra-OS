@@ -8,6 +8,7 @@ export interface HostConcurrencyLimits {
 }
 
 interface HostSemaphores {
+  readonly limits: HostConcurrencyLimits;
   readonly redfish: AsyncSemaphore;
   readonly ipmi: AsyncSemaphore;
 }
@@ -16,13 +17,9 @@ interface HostSemaphores {
 // host — so overlapping tiered intervals can't storm a BMC. IPMI is near-serial (default 1).
 export class HostConcurrencyGovernor {
   private readonly hosts = new Map<string, HostSemaphores>();
-  private readonly redfishPermits: number;
-  private readonly ipmiPermits: number;
 
-  constructor(limits: HostConcurrencyLimits) {
-    this.redfishPermits = Math.max(1, limits.redfish);
-    this.ipmiPermits = Math.max(1, limits.ipmi);
-  }
+  // read per call so a zone change applies without a restart
+  constructor(private readonly limits: () => HostConcurrencyLimits) {}
 
   run<T>(hostKey: string, transport: ProbeTransport, fn: () => Promise<T>): Promise<T> {
     return this.semaphoreFor(hostKey)[transport].run(fn);
@@ -30,11 +27,14 @@ export class HostConcurrencyGovernor {
 
   private semaphoreFor(hostKey: string): HostSemaphores {
     // Entries persist for the process lifetime; the key set is bounded by the devices this bridge owns.
+    const limits = this.limits();
     let entry = this.hosts.get(hostKey);
-    if (entry === undefined) {
+    // on a limit change, calls already holding or awaiting the old permits finish on them
+    if (entry === undefined || entry.limits.redfish !== limits.redfish || entry.limits.ipmi !== limits.ipmi) {
       entry = {
-        redfish: new AsyncSemaphore(this.redfishPermits),
-        ipmi: new AsyncSemaphore(this.ipmiPermits),
+        limits,
+        redfish: new AsyncSemaphore(Math.max(1, limits.redfish)),
+        ipmi: new AsyncSemaphore(Math.max(1, limits.ipmi)),
       };
       this.hosts.set(hostKey, entry);
     }

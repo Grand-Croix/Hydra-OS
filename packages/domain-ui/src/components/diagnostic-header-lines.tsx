@@ -30,9 +30,6 @@ export function HeaderLine({ label, children }: { label: string; children: React
 export function HeaderLines({ device, extra }: { device: DiagnosticDevice; extra?: ReactNode }) {
   return (
     <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-      <HeaderLine label="id">
-        <ClickToCopyString value={device.id} className="text-xs" />
-      </HeaderLine>
       {device.bmcIp && (
         <HeaderLine label="bmc">
           <ClickToCopyString value={device.bmcIp} className="text-xs" />

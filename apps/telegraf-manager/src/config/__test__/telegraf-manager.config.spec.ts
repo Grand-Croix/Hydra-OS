@@ -1,0 +1,64 @@
+// proves the manager env vars set its fallback for settings a zone leaves unset.
+import { describe, expect, it } from 'vitest';
+
+import { loadTelegrafManagerConfig } from '../telegraf-manager.config';
+
+describe('loadTelegrafManagerConfig zone fallbacks', () => {
+  it('uses the shared defaults when no env var is set', () => {
+    expect(loadTelegrafManagerConfig({})).toMatchObject({ pingCount: 3, halfOpenCooldownSeconds: 300 });
+  });
+
+  it('takes the ping count and throttle cooldown from env', () => {
+    expect(
+      loadTelegrafManagerConfig({ TELEGRAF_PING_COUNT: '5', TELEGRAF_HALF_OPEN_COOLDOWN_SECONDS: '120' }),
+    ).toMatchObject({ pingCount: 5, halfOpenCooldownSeconds: 120 });
+  });
+
+  it('refuses a ping count the panel would also reject, rather than rendering it', () => {
+    expect(() => loadTelegrafManagerConfig({ TELEGRAF_PING_COUNT: '0' })).toThrow();
+    expect(() => loadTelegrafManagerConfig({ TELEGRAF_PING_COUNT: '2.5' })).toThrow();
+  });
+
+  it('refuses a throttle cooldown or probe timeout the panel would also reject, rather than adopting it', () => {
+    expect(() => loadTelegrafManagerConfig({ TELEGRAF_HALF_OPEN_COOLDOWN_SECONDS: '5' })).toThrow();
+    expect(() => loadTelegrafManagerConfig({ TELEGRAF_HALF_OPEN_COOLDOWN_SECONDS: '7200' })).toThrow();
+    expect(() => loadTelegrafManagerConfig({ TELEGRAF_PROBE_TIMEOUT_SECONDS: '0.5' })).toThrow();
+  });
+
+  it('reads the BMC concurrency env vars the bridge already honours, so one setting caps both', () => {
+    expect(loadTelegrafManagerConfig({})).toMatchObject({ hostConcurrency: { redfish: 3, ipmi: 1 } });
+    expect(
+      loadTelegrafManagerConfig({ MONITORING_HOST_REDFISH_CONCURRENCY: '2', MONITORING_HOST_IPMI_CONCURRENCY: '2' }),
+    ).toMatchObject({ hostConcurrency: { redfish: 2, ipmi: 2 } });
+  });
+
+  it('takes the tier thresholds and probe timeout from env', () => {
+    expect(
+      loadTelegrafManagerConfig({
+        TELEGRAF_TIER_DEGRADE_AFTER: '4',
+        TELEGRAF_TIER_UNAUTHORIZED_AFTER: '5',
+        TELEGRAF_TIER_SUSPEND_AFTER: '6',
+        TELEGRAF_TIER_RECOVER_SUCCESSES: '7',
+        TELEGRAF_PROBE_TIMEOUT_SECONDS: '15',
+      }),
+    ).toMatchObject({
+      tierThresholds: { degradeAfter: 4, unauthorizedAfter: 5, suspendAfter: 6, recoverSuccesses: 7 },
+      probeTimeoutSeconds: 15,
+    });
+  });
+});
+
+describe('loadTelegrafManagerConfig tls', () => {
+  // bmc certificates are self-signed fleet-wide, so verification stays off unless an operator opts in
+  it('verifies bmc certificates only when REDFISH_TLS_VERIFY is true', () => {
+    expect(loadTelegrafManagerConfig({}).redfishTlsVerify).toBe(false);
+    expect(loadTelegrafManagerConfig({ REDFISH_TLS_VERIFY: 'TRUE' }).redfishTlsVerify).toBe(true);
+    expect(loadTelegrafManagerConfig({ REDFISH_TLS_VERIFY: 'no' }).redfishTlsVerify).toBe(false);
+  });
+
+  it('gives owned.conf to the official telegraf image group unless TELEGRAF_CONF_GID names another', () => {
+    expect(loadTelegrafManagerConfig({}).confGid).toBe(999);
+    expect(loadTelegrafManagerConfig({ TELEGRAF_CONF_GID: '101' }).confGid).toBe(101);
+    expect(() => loadTelegrafManagerConfig({ TELEGRAF_CONF_GID: '-1' })).toThrow();
+  });
+});

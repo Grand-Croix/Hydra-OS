@@ -111,7 +111,7 @@ export const ZoneApplyPlanSchema = z.object({
   steps: z
     .array(ZoneStepSchema)
     .describe(
-      'Ordered steps the zone-seed op performs to make the saved zone set live. The order is the point: a rename re-derives the Redis ACL password from the new name, so restarting a bridge before the seed leaves it dialling with a password the ACL user does not hold. One op runs them, so the order cannot be got wrong.',
+      'Ordered steps the zone-seed op performs to make a moved zone index live: the uuid derives from the index, so the hub row, the Redis ACL user and the token must exist before a bridge restarts. Empty when the save changed the roster (a zone added, removed or renamed, or a bridge count moved), which only a recreate applies, seeding on the way up.',
     ),
   fullRebuild: z.boolean().describe('A node changed zone, which is an identity field, so the fleet rebuilds'),
 });

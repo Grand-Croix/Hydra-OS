@@ -28,6 +28,11 @@ export const leaderDisagrees = (zone: ZoneRuntime): boolean =>
   zone.leader.readError === null &&
   zone.bridges.rows.some((bridge) => bridge.isLeader === true && bridge.instanceId !== zone.leader.holder);
 
+/** A measured zone with no bridge at all: it can hold no lease and enroll no crypto, so it is left
+ *  out of those tallies. A failed bridge read is never bridgeless. */
+export const isBridgeless = (zone: ZoneRuntime): boolean =>
+  zone.readError === null && zone.bridges.readError === null && zone.bridges.rows.length === 0;
+
 export interface ZoneRuntimeTotals {
   zones: number;
   zonesWithLeader: number;
@@ -40,6 +45,7 @@ export interface ZoneRuntimeTotals {
   zonesBootstrapping: number;
   zonesNotEnrolled: number;
   cryptoUndetermined: number;
+  zonesWithoutBridges: number;
   lastAgentActivityAtMs: number | null;
   agentWorkUndetermined: number;
 }
@@ -59,12 +65,15 @@ export function summarizeZoneRuntime(zones: ZoneRuntime[]): ZoneRuntimeTotals {
     zonesBootstrapping: 0,
     zonesNotEnrolled: 0,
     cryptoUndetermined: 0,
+    zonesWithoutBridges: 0,
     lastAgentActivityAtMs: null,
     agentWorkUndetermined: 0,
   };
 
   for (const zone of zones) {
-    if (zone.readError !== null || zone.leader.readError !== null) totals.leaderUndetermined += 1;
+    const bridgeless = isBridgeless(zone);
+    if (bridgeless) totals.zonesWithoutBridges += 1;
+    else if (zone.readError !== null || zone.leader.readError !== null) totals.leaderUndetermined += 1;
     else if (zone.leader.holder !== null) totals.zonesWithLeader += 1;
 
     // a zone whose whole vrrp section failed reports no vips at all, so without its own counter it
@@ -79,9 +88,11 @@ export function summarizeZoneRuntime(zones: ZoneRuntime[]): ZoneRuntimeTotals {
       else totals.vipsUnreadable += 1;
     }
 
-    if (zone.zoneCrypto.state === 'unknown') totals.cryptoUndetermined += 1;
-    else if (zone.zoneCrypto.state === 'not-enrolled') totals.zonesNotEnrolled += 1;
-    else if (zone.zoneCrypto.state === 'bootstrapping') totals.zonesBootstrapping += 1;
+    if (!bridgeless) {
+      if (zone.zoneCrypto.state === 'unknown') totals.cryptoUndetermined += 1;
+      else if (zone.zoneCrypto.state === 'not-enrolled') totals.zonesNotEnrolled += 1;
+      else if (zone.zoneCrypto.state === 'bootstrapping') totals.zonesBootstrapping += 1;
+    }
 
     if (zone.agentWork.readError !== null) totals.agentWorkUndetermined += 1;
     const seen = zone.agentWork.lastActivityAtMs;
@@ -96,6 +107,9 @@ export function summarizeZoneRuntime(zones: ZoneRuntime[]): ZoneRuntimeTotals {
  *  work alike, so adding them would report three excluded zones where there is one. */
 export const undeterminedNote = (count: number): string | null =>
   count === 0 ? null : `excludes ${count} undetermined`;
+
+export const bridgelessNote = (count: number): string | null =>
+  count === 0 ? null : `${count} bridgeless ${count === 1 ? 'zone' : 'zones'} not counted`;
 
 export const CRYPTO_TONE: Record<ZoneRuntime['zoneCrypto']['state'], string> = {
   enrolled: 'text-status-online',

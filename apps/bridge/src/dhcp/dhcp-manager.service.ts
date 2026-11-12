@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import * as dgram from 'node:dgram';
+import * as fs from 'node:fs';
 
 import { getTelemetryMeter } from '@repo/telemetry';
 
@@ -73,6 +74,8 @@ export interface DhcpServerDeps {
   /** Inject a PacketSocket factory for testing. Return a NativeSocketResult
    *  discriminating addon-unavailable (permanent) from NIC-specific errors (transient). */
   createPacketSocket?: (ifname: string) => NativeSocketResult;
+  /** Live kernel ifindex for an interface name; null when unknown, which skips the stale-socket check. */
+  resolveIfindex?: (ifname: string) => number | null;
   isLeader?: () => boolean;
   claimLeadershipIfVacant?: () => Promise<boolean>;
   now?: () => number;
@@ -109,6 +112,7 @@ export class DhcpServerService implements BackgroundService {
   private readonly createSocket: () => dgram.Socket;
   private readonly createReplySocket: () => dgram.Socket;
   private readonly createPacketSocket: (ifname: string) => NativeSocketResult;
+  private readonly resolveIfindex: (ifname: string) => number | null;
   private readonly isLeader: () => boolean;
   private readonly claimLeadershipIfVacant: () => Promise<boolean>;
   private readonly logger: DhcpLogger;
@@ -140,6 +144,9 @@ export class DhcpServerService implements BackgroundService {
   private allFailWarnedAt: { fingerprint: string; warnedAt: number } | null = null;
   // Same rate-limit for the duplicate-relay-agent-IP guard, which also keeps the old engine.
   private relayDupWarnedAt: { fingerprint: string; warnedAt: number } | null = null;
+  // Same latch for the mapper's per-atom warnings: a missing interface clears the fingerprint, so
+  // every tick re-maps until it returns and would otherwise log the same skip each time.
+  private mapWarnedAt: { fingerprint: string; warnedAt: number } | null = null;
   private static readonly ALL_FAIL_WARN_INTERVAL_MS = 60_000;
 
   private claimFailureCount = 0;
@@ -190,6 +197,9 @@ export class DhcpServerService implements BackgroundService {
       deps.createReplySocket ?? ((): dgram.Socket => dgram.createSocket({ type: 'udp4', reuseAddr: true }));
     this.createPacketSocket =
       deps.createPacketSocket ?? ((ifname: string): NativeSocketResult => tryCreateNativeSocket(ifname));
+    // An injected socket factory owns its ifindex space, so /sys is only the native factory's default.
+    this.resolveIfindex =
+      deps.resolveIfindex ?? (deps.createPacketSocket === undefined ? readSysIfindex : (): number | null => null);
     this.isLeader = deps.isLeader ?? ((): boolean => getLeaderService()?.isLeader ?? false);
     this.claimLeadershipIfVacant =
       deps.claimLeadershipIfVacant ??
@@ -596,14 +606,24 @@ export class DhcpServerService implements BackgroundService {
       return;
     }
 
+    const warnNowMs = this.nowMs();
+    let passWarns: boolean | null = null;
+    const latchedWarn = (message: string): void => {
+      if (passWarns === null) {
+        const prev = this.mapWarnedAt;
+        passWarns =
+          prev === null ||
+          prev.fingerprint !== fingerprint ||
+          warnNowMs - prev.warnedAt >= DhcpServerService.ALL_FAIL_WARN_INTERVAL_MS;
+        if (passWarns) this.mapWarnedAt = { fingerprint, warnedAt: warnNowMs };
+      }
+      if (passWarns) this.logger.warn(message, { jobId });
+      else void logDebug(message, { jobId });
+    };
+
     let mapping: AtomMappingResult;
     try {
-      mapping = mapAtomsToEngine(
-        atoms,
-        interfaces,
-        { warn: (message) => this.logger.warn(message, { jobId }) },
-        this.config.declineBackoffSeconds,
-      );
+      mapping = mapAtomsToEngine(atoms, interfaces, { warn: latchedWarn }, this.config.declineBackoffSeconds);
     } catch (error) {
       this.logger.warn(`DHCP atom mapping failed, keeping current engine: ${getErrorMessage(error)}`, { jobId });
       return;
@@ -614,10 +634,12 @@ export class DhcpServerService implements BackgroundService {
       this.servedInterfaceNames.clear();
       this.publishAtomServedIps?.([]);
       this.tearDownEngine(jobId);
-      // Advance the fingerprint only when every atom is genuinely OFF. A non-OFF atom that
-      // mapped to nothing means its interface isn't up YET — leave it so the next tick re-maps.
+      // Advance the fingerprint only when every atom is genuinely OFF. A non-OFF atom that mapped to
+      // nothing means its interface isn't up YET — clear it so its return with the last-good IPs re-maps.
       if ([...atoms.values()].every((a) => a.mode === 'OFF')) {
         this.lastAtomConfigFingerprint = fingerprint;
+      } else {
+        this.lastAtomConfigFingerprint = null;
       }
       return;
     }
@@ -765,10 +787,12 @@ export class DhcpServerService implements BackgroundService {
 
     this.engineRebuilds.add(1, { reason: this.engine === null ? 'initial' : 'config_change' });
     this.engine = newEngine;
-    // Advance the fingerprint only when ALL non-OFF atoms mapped; on partial success leave it
-    // unchanged so the next reconcile re-maps (mirrors the empty-path logic above).
+    // Advance the fingerprint only when ALL non-OFF atoms mapped; on partial success clear it
+    // so the next reconcile re-maps (mirrors the empty-path logic above).
     if (mapping.unmappedNonOffCount === 0) {
       this.lastAtomConfigFingerprint = fingerprint;
+    } else {
+      this.lastAtomConfigFingerprint = null;
     }
 
     // Publish the served-interface set AFTER the successful swap so DNS only binds NICs with
@@ -1135,7 +1159,12 @@ export class DhcpServerService implements BackgroundService {
     // Close-de-served runs UNCONDITIONALLY (even when opening is disabled): a de-served NIC
     // must stop receiving/injecting DHCP.
     for (const [name, entry] of this.packetSockets) {
-      if (served.has(name)) continue;
+      if (served.has(name)) {
+        // A NIC deleted and re-created between ticks keeps its name but not its ifindex; the old
+        // fd is bound to the dead index, so close it and let the open loop below reopen it.
+        const liveIfindex = this.resolveIfindex(name);
+        if (liveIfindex === null || liveIfindex === entry.ifindex) continue;
+      }
       try {
         entry.socket.close();
       } catch (error) {
@@ -1238,6 +1267,17 @@ function atomConfigFingerprint(
     .createHash('sha256')
     .update(JSON.stringify([atomEntries, ifaceEntries]))
     .digest('hex');
+}
+
+// Null off Linux or on any read error, which skips the stale-ifindex comparison.
+function readSysIfindex(ifname: string): number | null {
+  if (process.platform !== 'linux') return null;
+  try {
+    const ifindex = parseInt(fs.readFileSync(`/sys/class/net/${ifname}/ifindex`, 'utf8').trim(), 10);
+    return Number.isInteger(ifindex) ? ifindex : null;
+  } catch {
+    return null;
+  }
 }
 
 function defaultLogger(): DhcpLogger {

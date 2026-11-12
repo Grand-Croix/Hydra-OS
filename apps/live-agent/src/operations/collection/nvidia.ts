@@ -77,16 +77,23 @@ async function readVbiosMap(): Promise<Record<string, string>> {
   return map;
 }
 
+// A GPU-less host (no nvidia-smi, or `-L` lists none) reports the contract's `{}`, not a
+// failure; the hub keeps existing GPU rows on `{}`.
+export async function nvidiaSmiListsGpus(): Promise<boolean> {
+  let list;
+  try {
+    list = await run('nvidia-smi', ['-L'], { timeout_ms: 10_000 });
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
+    throw new Error(`nvidia-smi unavailable: ${getErrorMessage(error)}`);
+  }
+  return list.exit_code === 0 && list.stdout.includes('GPU');
+}
+
 export function registerNvidiaCollector(): void {
   registerOperation('collection.nvidia', async () => {
-    let list;
-    try {
-      list = await run('nvidia-smi', ['-L'], { timeout_ms: 10_000 });
-    } catch (error) {
-      throw new Error(`nvidia-smi unavailable: ${getErrorMessage(error)}`);
-    }
-    if (list.exit_code !== 0 || !list.stdout.includes('GPU')) {
-      throw new Error('no GPU detected by nvidia-smi -L');
+    if (!(await nvidiaSmiListsGpus())) {
+      return { nvidia: {} };
     }
 
     const res = await run('nvidia-smi', [`--query-gpu=${NVIDIA_SMI_QUERY}`, '--format=csv,noheader,nounits'], {

@@ -19,6 +19,7 @@ import {
   WebhooksListScreen,
   WebhookStatsScreen,
 } from './screens/org-webhooks.js';
+import { PluginsScreen } from './screens/plugins.js';
 import { ProjectDeploymentsScreen, ProjectsListScreen } from './screens/projects.js';
 import { ServerDetailScreen, ServersListScreen } from './screens/servers.js';
 
@@ -91,6 +92,9 @@ function ScreenRouter({ client }: { client: CliApiClient }) {
       return <AccountSshKeysListScreen client={client} />;
     case 'account-ssh-key-detail':
       return <AccountSshKeyDetailScreen client={client} id={current.params!.id!} />;
+
+    case 'plugins':
+      return <PluginsScreen client={client} />;
 
     default:
       return <HomeScreen />;

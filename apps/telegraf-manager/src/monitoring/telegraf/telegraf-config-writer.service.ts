@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, open, rename, unlink } from 'node:fs/promises';
+import { chmod, chown, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { Injectable } from '@nestjs/common';
@@ -7,13 +7,14 @@ import { getErrorMessage } from '@repo/utils';
 
 import { logInfo, logWarning } from '../../logger';
 import type { OwnedDevice, RenderConfig } from './telegraf-config-renderer.service';
-import { renderOwnedDevicesConf } from './telegraf-config-renderer.service';
+import { internalNameOf, renderOwnedDevicesConf } from './telegraf-config-renderer.service';
 
 export const APP_CLASS_NAME = 'telegraf-config-writer';
 
 const DEFAULT_DEBOUNCE_SECONDS = 30.0;
 const DEFAULT_POLL_INTERVAL_SECONDS = 10.0;
-const DEFAULT_FILE_MODE = 0o600;
+// not world-readable: per-device v2c communities are inline, since telegraf takes no secret reference for one
+const DEFAULT_FILE_MODE = 0o640;
 
 export interface TelegrafConfigWriterConfig {
   readonly outputPath: string;
@@ -21,6 +22,9 @@ export interface TelegrafConfigWriterConfig {
   readonly debounceSeconds?: number;
   readonly pollIntervalSeconds?: number;
   readonly fileMode?: number;
+  readonly fileGid: number;
+  // when present, called every tick so live zone settings reach the render without a restart.
+  readonly resolveRenderConfig?: () => RenderConfig;
   // When present and false, tick() skips: the source isn't primed yet, so don't clobber a good conf.
   readonly isReady?: () => boolean;
 }
@@ -36,6 +40,7 @@ export class TelegrafConfigWriterService {
 
   private lastWrittenHash: string | null = null;
   private lastSeenHash: string | null = null;
+  private lastUnnamed = '';
   private stableSince: number | null = null;
   private firstWriteDone = false;
   private running = false;
@@ -64,7 +69,23 @@ export class TelegrafConfigWriterService {
       return false;
     }
 
-    const content = renderOwnedDevicesConf(devices, this.config.renderConfig);
+    // the renderer leaves these out, so their config never changes; warn when the set does
+    const unnamed = devices
+      .filter((device) => internalNameOf(device) === null)
+      .map((device) => device.device_id)
+      .sort()
+      .join(', ');
+    if (unnamed !== this.lastUnnamed) {
+      this.lastUnnamed = unnamed;
+      if (unnamed !== '') {
+        logWarning(`not collecting devices without an internal name: ${unnamed}`, {
+          appClassName: APP_CLASS_NAME,
+          jobId: this.jobId,
+        });
+      }
+    }
+
+    const content = renderOwnedDevicesConf(devices, this.config.resolveRenderConfig?.() ?? this.config.renderConfig);
     const currentHash = createHash('sha256').update(content, 'utf8').digest('hex');
 
     if (!this.firstWriteDone) {
@@ -132,7 +153,7 @@ export class TelegrafConfigWriterService {
     const final = this.config.outputPath;
     const finalDir = dirname(final);
     const finalName = basename(final);
-    await mkdir(finalDir, { recursive: true, mode: 0o700 });
+    await mkdir(finalDir, { recursive: true, mode: 0o755 });
 
     const tmpPath = `${finalDir}/.${finalName}.${randomBytes(8).toString('hex')}.tmp`;
     let renamed = false;
@@ -145,6 +166,8 @@ export class TelegrafConfigWriterService {
         await handle.close();
       }
       await chmod(tmpPath, this.fileMode);
+      // a root manager owns the file, so telegraf reads it through the group; unprivileged, both run as one user
+      if (process.getuid?.() === 0) await chown(tmpPath, -1, this.config.fileGid);
       await rename(tmpPath, final);
       renamed = true;
     } finally {

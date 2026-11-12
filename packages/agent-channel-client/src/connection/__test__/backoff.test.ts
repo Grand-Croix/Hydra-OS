@@ -73,5 +73,4 @@ describe('Backoff', () => {
     const secondRetry = b.next(); // attempt 1: base should be 8_000, not 4_000
     expect(secondRetry).toBeGreaterThan(4_000);
   });
-
 });

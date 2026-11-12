@@ -6,6 +6,7 @@ import { zodEnumFromPrisma } from './prisma-enum';
 import {
   AsnSummarySchema,
   BgpPeerGroupSummarySchema,
+  CircuitSummarySchema,
   DeviceRoleSummarySchema,
   IpAddressSummarySchema,
   OrganizationSummarySchema,
@@ -27,15 +28,23 @@ export const BgpPeerGroupSchema = z.object({
 });
 export type BgpPeerGroup = z.infer<typeof BgpPeerGroupSchema>;
 
+const BgpPeerGroupNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Peer group name is required')
+  .max(100, 'Peer group name must be at most 100 characters');
+
 export const CreateBgpPeerGroupRequestSchema = z.object({
-  name: z.string().min(1).describe('Peer group name'),
+  name: BgpPeerGroupNameSchema.describe('Peer group name, 1–100 characters once surrounding whitespace is trimmed'),
   description: z.string().trim().nullable().optional().describe('Peer group description'),
   organizationId: z.string().uuid().nullable().optional().describe('Owning organization UUID'),
 });
 export type CreateBgpPeerGroupRequest = z.infer<typeof CreateBgpPeerGroupRequestSchema>;
 
 export const UpdateBgpPeerGroupRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Peer group name'),
+  name: BgpPeerGroupNameSchema.optional().describe(
+    'Peer group name, 1–100 characters once surrounding whitespace is trimmed',
+  ),
   description: z.string().trim().nullable().optional().describe('Peer group description'),
   organizationId: z.string().uuid().nullable().optional().describe('Owning organization UUID'),
 });
@@ -197,6 +206,7 @@ export const BgpSessionSchema = z.object({
   peerGroupId: z.string().uuid().nullable().describe('BGP peer group UUID'),
   prefixListInId: z.string().uuid().nullable().describe('Inbound prefix list UUID'),
   prefixListOutId: z.string().uuid().nullable().describe('Outbound prefix list UUID'),
+  circuitId: z.string().uuid().nullable().describe('UUID of the circuit carrying the session'),
   organizationId: z.string().uuid().nullable().describe('Owning organization UUID'),
   device: DeviceRoleSummarySchema.nullable().describe('Device the session runs on, or null when unassigned'),
   localAsn: AsnSummarySchema.nullable().describe('Local ASN, or null when unset'),
@@ -206,6 +216,7 @@ export const BgpSessionSchema = z.object({
   peerGroup: BgpPeerGroupSummarySchema.nullable().describe('Peer group, or null when not grouped'),
   prefixListIn: PrefixListSummarySchema.nullable().describe('Inbound prefix list, or null when unfiltered'),
   prefixListOut: PrefixListSummarySchema.nullable().describe('Outbound prefix list, or null when unfiltered'),
+  circuit: CircuitSummarySchema.nullable().describe('Transit circuit carrying the session, or null when unlinked'),
   organization: OrganizationSummarySchema.nullable().describe('Owning organization, or null for a global session'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
@@ -224,6 +235,7 @@ export const CreateBgpSessionRequestSchema = z.object({
   peerGroupId: z.string().uuid().nullable().optional().describe('BGP peer group UUID'),
   prefixListInId: z.string().uuid().nullable().optional().describe('Inbound prefix list UUID'),
   prefixListOutId: z.string().uuid().nullable().optional().describe('Outbound prefix list UUID'),
+  circuitId: z.string().uuid().nullable().optional().describe('UUID of the circuit carrying the session'),
   organizationId: z.string().uuid().nullable().optional().describe('Owning organization UUID'),
 });
 export type CreateBgpSessionRequest = z.infer<typeof CreateBgpSessionRequestSchema>;
@@ -240,6 +252,7 @@ export const UpdateBgpSessionRequestSchema = z.object({
   peerGroupId: z.string().uuid().nullable().optional().describe('BGP peer group UUID'),
   prefixListInId: z.string().uuid().nullable().optional().describe('Inbound prefix list UUID'),
   prefixListOutId: z.string().uuid().nullable().optional().describe('Outbound prefix list UUID'),
+  circuitId: z.string().uuid().nullable().optional().describe('UUID of the circuit carrying the session'),
   organizationId: z.string().uuid().nullable().optional().describe('Owning organization UUID'),
 });
 export type UpdateBgpSessionRequest = z.infer<typeof UpdateBgpSessionRequestSchema>;
@@ -248,8 +261,14 @@ export const BgpSessionListQuerySchema = PaginationQuerySchema.extend({
   deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
   zoneId: z.string().uuid().optional().describe('Filter by the zone of the device the session runs on'),
   asnId: z.string().uuid().optional().describe('Filter by ASN UUID, matching the local or the remote side'),
+  addressId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('Filter by IP address UUID, matching the local or the remote address'),
   peerGroupId: z.string().uuid().optional().describe('Filter by peer group UUID'),
   prefixListId: z.string().uuid().optional().describe('Filter by prefix list UUID, matching inbound or outbound use'),
+  circuitId: z.string().uuid().optional().describe('Filter by the circuit carrying the session'),
   status: BgpSessionStatusSchema.optional().describe('Filter by session status'),
 });
 export type BgpSessionListQuery = z.infer<typeof BgpSessionListQuerySchema>;

@@ -25,6 +25,30 @@ function busAuthorizedFor(...gates: Array<'test.gate'>): {
   return { bus, pluginId, scoped: bus.scopedFor(pluginId) };
 }
 
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]];
+  return items.flatMap((item, index) =>
+    permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]),
+  );
+}
+
+async function runOrder(registrations: ReadonlyArray<{ pluginId: string; priority: number }>): Promise<string[]> {
+  const bus = new HostPluginGateBus();
+  const order: string[] = [];
+  for (const { pluginId, priority } of registrations) {
+    bus.authorize(pluginId, ['test.gate']);
+    bus.scopedFor(pluginId).register(
+      'test.gate',
+      () => {
+        order.push(pluginId);
+      },
+      { priority },
+    );
+  }
+  await bus.runGate('test.gate', { value: 1 });
+  return order;
+}
+
 describe('HostPluginGateBus', () => {
   it('resolves when no gate is registered', async () => {
     const bus = new HostPluginGateBus();
@@ -84,6 +108,85 @@ describe('HostPluginGateBus', () => {
 
     expect(order).toEqual(['first', 'mid', 'last']);
     expect(seen).toEqual([42, 42, 42]);
+  });
+
+  it('runs tied handlers in plugin id order whatever the registration order', async () => {
+    const tied = ['gamma', 'alpha', 'beta'].map((pluginId) => ({ pluginId, priority: 0 }));
+
+    const orders = await Promise.all(permutations(tied).map(runOrder));
+
+    expect(orders).toEqual(Array.from({ length: 6 }, () => ['alpha', 'beta', 'gamma']));
+  });
+
+  it('orders by priority before plugin id', async () => {
+    const registrations = [
+      { pluginId: 'alpha', priority: 5 },
+      { pluginId: 'beta', priority: 1 },
+    ];
+
+    const orders = await Promise.all(permutations(registrations).map(runOrder));
+
+    expect(orders).toEqual([
+      ['beta', 'alpha'],
+      ['beta', 'alpha'],
+    ]);
+  });
+
+  it('breaks a tie by code unit order, not locale collation', async () => {
+    const tied = ['alpha', 'Beta'].map((pluginId) => ({ pluginId, priority: 0 }));
+
+    const orders = await Promise.all(permutations(tied).map(runOrder));
+
+    expect(orders).toEqual([
+      ['Beta', 'alpha'],
+      ['Beta', 'alpha'],
+    ]);
+  });
+
+  it('runs commerce ahead of operator-hub on provision.authorize in every registration order', async () => {
+    const veto = new LifecycleGateRejection('payment method required');
+    const registrations = [
+      { pluginId: 'operator-hub', priority: 0, outcome: new LifecycleGateDeferral('Awaiting operator approval') },
+      { pluginId: 'commerce', priority: 0, outcome: veto },
+      { pluginId: 'managed-edition', priority: -10, outcome: null },
+    ];
+    const results: Array<{ ran: string[]; error: unknown }> = [];
+
+    for (const order of permutations(registrations)) {
+      const bus = new HostPluginGateBus();
+      const ran: string[] = [];
+      for (const { pluginId, priority, outcome } of order) {
+        bus.authorize(pluginId, ['provision.authorize']);
+        bus.scopedFor(pluginId).register(
+          'provision.authorize',
+          () => {
+            ran.push(pluginId);
+            if (outcome) throw outcome;
+          },
+          { priority },
+        );
+      }
+      const error = await bus
+        .runGate('provision.authorize', {
+          jobId: 'job-1',
+          deviceId: 'dev-1',
+          deploymentId: '',
+          organizationId: 'org-1',
+          customerUserId: 'user-1',
+          internalProvision: false,
+          manualBilling: false,
+          fromInvite: false,
+          knownAccount: false,
+          supplierOrganizationId: null,
+        })
+        .catch((caught: unknown) => caught);
+      results.push({ ran, error });
+    }
+
+    expect(results.map((result) => result.ran)).toEqual(
+      Array.from({ length: 6 }, () => ['managed-edition', 'commerce']),
+    );
+    expect(results.every((result) => result.error === veto)).toBe(true);
   });
 
   it('propagates a LifecycleGateRejection and short-circuits remaining handlers', async () => {

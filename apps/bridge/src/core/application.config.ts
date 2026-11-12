@@ -4,26 +4,7 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 
 import { logDebug } from '../logger/logger.service';
-import { resolveListenHost } from '../startup/listen-target';
-
-function envInt(def: number): z.ZodTypeAny {
-  return z
-    .union([z.string(), z.undefined()])
-    .transform((value, ctx) => {
-      if (value === undefined) return def;
-      if (value.trim() === '') {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `invalid integer: ${JSON.stringify(value)}` });
-        return z.NEVER;
-      }
-      const n = Number(value);
-      if (!Number.isFinite(n) || !Number.isInteger(n)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `invalid integer: ${JSON.stringify(value)}` });
-        return z.NEVER;
-      }
-      return n;
-    })
-    .pipe(z.number().int());
-}
+import { resolveListenHost, resolveListenPort } from '../startup/listen-target';
 
 const envSchema = z.object({
   LOG_LEVEL: z.string().default('info'),
@@ -31,7 +12,6 @@ const envSchema = z.object({
   LOG_SUPPRESS_JOB_ID_PREFIXES: z.string().default('health-cron-,heartbeat-'),
   BRIDGE_API_VERSION: z.string().optional(),
   HOST: z.string().optional(),
-  PORT: envInt(8080),
   BROKKR_ZONE_ID: z.string().default(''),
   BRIDGE_URL: z.string().default('https://brokkr.lan'),
   ENVIRONMENT: z.string().default('prod'),
@@ -107,7 +87,8 @@ export function buildApplicationConfig(env: NodeJS.ProcessEnv = process.env): Ap
     logSuppressJobIdPrefixes: parseSuppressPrefixes(parsed.LOG_SUPPRESS_JOB_ID_PREFIXES),
     version: resolveBridgeVersion(parsed.BRIDGE_API_VERSION),
     host: resolveListenHost(env),
-    port: parsed.PORT,
+    // One PORT parser: this config is first read during Nest DI, so a divergent rule here would refuse (or accept) what the listener would not.
+    port: resolveListenPort(env),
     zoneId: parsed.BROKKR_ZONE_ID.trim(),
     bridgeUrl: parsed.BRIDGE_URL.replace(/\/+$/, ''),
     environment,

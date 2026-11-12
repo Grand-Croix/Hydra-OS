@@ -1,0 +1,18 @@
+/// Maps one SSO provider's external IdP role-claim value (e.g. an Entra App Role) to one of the
+/// organization's own internal roles. Applied by SsoProvisioningService on every SSO login; never an
+/// owner-capable internal role — rejected at write time (organization-sso.service.ts) and re-checked
+/// at apply time (sso-provisioning.service.ts) as defense-in-depth against a stale or racing write.
+model SsoRoleMapping {
+  id             String   @id @default(uuid())
+  providerId     String
+  externalValue  String
+  internalRoleId String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  provider     SsoProvider            @relation(fields: [providerId], references: [providerId], onDelete: Cascade)
+  internalRole OrganizationMemberRole @relation(fields: [internalRoleId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, externalValue])
+  @@index([internalRoleId])
+}

@@ -1,8 +1,10 @@
+import { BMC_CRED_TTL_MS } from '@repo/monitoring-common';
+
 import type { BmcCredentials } from '../../common/bmc.types';
 import {
   ADDRESS_FAMILY_IPMI,
   extractAddress,
-  getCachedDeviceData,
+  getCachedDeviceTelemetry,
   type ActiveDevicesCache,
 } from './active-devices.service';
 
@@ -11,10 +13,6 @@ export interface BmcCredentialsLookup {
   /** IP-only resolution for credential-less paths (ICMP ping) — must succeed for devices with no sealed secret. */
   getIp?(deviceId: string): Promise<string | null>;
 }
-
-// invalidate() only fires on a 401, but a BMC that hangs/times out on bad creds never 401s — so
-// without a TTL a rotated secret is served stale until a restart. Bounds staleness. (hydra-zlt.7)
-export const DEFAULT_CRED_TTL_MS = 5 * 60 * 1000;
 
 export class DeviceCredentialResolver {
   private readonly cache = new Map<string, { creds: BmcCredentials; expiresAt: number }>();
@@ -27,7 +25,7 @@ export class DeviceCredentialResolver {
     private readonly deviceDataCache: ActiveDevicesCache | null = null,
     options: { ttlMs?: number; now?: () => number } = {},
   ) {
-    this.ttlMs = options.ttlMs ?? DEFAULT_CRED_TTL_MS;
+    this.ttlMs = options.ttlMs ?? BMC_CRED_TTL_MS;
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -79,7 +77,7 @@ export class DeviceCredentialResolver {
   async resolveAddress(deviceId: string, family: string): Promise<string | null> {
     if (family === ADDRESS_FAMILY_IPMI) return this.resolveIp(deviceId);
     if (this.deviceDataCache === null) return null;
-    const data = await getCachedDeviceData(this.deviceDataCache, deviceId);
+    const data = await getCachedDeviceTelemetry(this.deviceDataCache, deviceId);
     return extractAddress(data, family);
   }
 

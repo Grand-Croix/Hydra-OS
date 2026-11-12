@@ -25,7 +25,7 @@ Examples:
   brokkr org cancel-invitation <id> --force --json     Scripted mode`,
     )
     .action(async (idArg: string | undefined, flags: { force: boolean; json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('invitation:delete');
       const client = getAuthenticatedClient();
       let invitationId = idArg;
       let inviteEmail: string | null = null;

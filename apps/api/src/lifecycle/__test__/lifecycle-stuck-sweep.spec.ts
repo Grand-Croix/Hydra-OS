@@ -2,7 +2,8 @@ import { PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
 import { getQueueToken } from '@nestjs/bullmq';
 import { Test } from '@nestjs/testing';
 import { JobType, LifecycleJobPhase, RequestSource, ServerLifecycleStatus } from '@repo/database';
-import { LIFECYCLE_WATCHDOG_QUEUE, LifecycleJobRecord } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LIFECYCLE_WATCHDOG_QUEUE, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
@@ -76,6 +77,10 @@ describe('LifecycleInboundService.sweepStuckJobs', () => {
 
     const moduleRef = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         LifecycleInboundService,
         { provide: PLUGIN_EVENT_BUS, useValue: eventBus },
         { provide: PrismaClient, useValue: prisma },

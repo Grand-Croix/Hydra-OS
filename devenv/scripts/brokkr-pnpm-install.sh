@@ -13,16 +13,6 @@ if [ ! -f package.json ] || [ ! -f pnpm-lock.yaml ]; then
   exec pnpm install "$@"
 fi
 
-# Refuse a version skew rather than install through it: pnpm 8 against a v9 lockfile does not
-# fail, it re-resolves and writes back a v6 one with every override silently dropped.
-want_pnpm="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]" 2>/dev/null || true)"
-have_pnpm="$(pnpm --version 2>/dev/null || true)"
-if [ -n "$want_pnpm" ] && [ -n "$have_pnpm" ] && [ "$want_pnpm" != "$have_pnpm" ]; then
-  echo ">> brokkr-pnpm-install: this checkout pins pnpm $want_pnpm, your shell has $have_pnpm." >&2
-  echo "   Run 'direnv reload' (or re-enter the devenv shell), then retry." >&2
-  exit 1
-fi
-
 # shellcheck source=devenv/lib/with-hardlink-lock.sh
 . "$repo_root/devenv/lib/with-hardlink-lock.sh"
 acquire_hardlink_lock \
@@ -34,8 +24,10 @@ log=""
 # invalidate the skip when any workspace package.json is newer than .modules.yaml.
 newer_pkg=""
 if [ -e node_modules/.modules.yaml ]; then
-  newer_pkg=$(find apps packages -maxdepth 3 -name package.json \
-    -not -path '*/node_modules/*' -newer node_modules/.modules.yaml -print -quit 2>/dev/null || true)
+  # the pnpm-workspace.yaml member globs only: a build writes packages/database/dist/package.json,
+  # which would otherwise force an install on every run after a build.
+  newer_pkg=$(find apps/*/package.json packages/*/package.json packages/plugins/*/package.json \
+    -newer node_modules/.modules.yaml -print -quit 2>/dev/null || true)
 fi
 # an interrupted install leaves .modules.yaml fresh over an unlinked tree, so the mtime alone is
 # not evidence the install finished — a linked binary is.
@@ -46,6 +38,16 @@ if [ -e node_modules/.modules.yaml ] &&
   echo ">> brokkr-pnpm-install: node_modules up-to-date; skipping install" >&2
   _fix_pty
   exit 0
+fi
+
+# Refuse a version skew rather than install through it: pnpm 8 against a v9 lockfile does not
+# fail, it re-resolves and writes back a v6 one with every override silently dropped.
+want_pnpm="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]" 2>/dev/null || true)"
+have_pnpm="$(pnpm --version 2>/dev/null || true)"
+if [ -n "$want_pnpm" ] && [ -n "$have_pnpm" ] && [ "$want_pnpm" != "$have_pnpm" ]; then
+  echo ">> brokkr-pnpm-install: this checkout pins pnpm $want_pnpm, your shell has $have_pnpm." >&2
+  echo "   Run 'direnv reload' (or re-enter the devenv shell), then retry." >&2
+  exit 1
 fi
 
 log="$(mktemp)"

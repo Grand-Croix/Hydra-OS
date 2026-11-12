@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { getSession as getStoredSession } from '../config/store.js';
 import { authedFetch } from './fetch.js';
 
 export interface LoginResult {
@@ -144,8 +145,10 @@ export async function verifyTotp(baseUrl: string, code: string, cookie: string):
   return { userId: session.userId, email: session.email, cookie: finalCookie };
 }
 
+// get-session only reads session cookies, so no-cookie callers (getProfile)
+// must not lose their cookie to resolveCredential's API-key priority.
 export async function getSession(baseUrl?: string, cookie?: string): Promise<SessionInfo> {
-  const response = await authedFetch('/api/v1/auth/get-session', baseUrl, cookie);
+  const response = await authedFetch('/api/v1/auth/get-session', baseUrl, cookie ?? getStoredSession()?.cookie);
 
   if (!response.ok) {
     throw new Error(`Session check failed (${response.status})`);
@@ -224,5 +227,23 @@ export async function verifyApiKey(baseUrl: string, apiKey: string): Promise<Api
     organizationId: parsed.data.id,
     organizationName: parsed.data.name,
     tenantType: parsed.data.tenantType ?? 'Unknown',
+  };
+}
+
+export interface ApiKeyWhoami {
+  authMethod: 'api-key';
+  organization: { id: string; name: string; tenantType: string };
+  environment: string;
+  apiUrl: string;
+}
+
+// `brokkr whoami --json` and the MCP `whoami` tool both report this shape, which
+// LLM_CLI_REFERENCE.md documents; building it once keeps the two from drifting.
+export function formatApiKeyWhoami(org: ApiKeyVerifyResult, environment: string, apiUrl: string): ApiKeyWhoami {
+  return {
+    authMethod: 'api-key',
+    organization: { id: org.organizationId, name: org.organizationName, tenantType: org.tenantType },
+    environment,
+    apiUrl,
   };
 }

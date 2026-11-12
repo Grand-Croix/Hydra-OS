@@ -113,8 +113,10 @@ describe('LabRoute capability metadata alongside TsRestHandler', () => {
 });
 
 describe('LabAuthGuard on a host-exec route', () => {
-  it('allows a loopback peer with no token configured', () => {
-    expect(guard.canActivate(contextFor(FixtureController.prototype.sharp, '127.0.0.1'))).toBe(true);
+  it('forbids a loopback peer with no token, naming host-exec', () => {
+    const ctx = contextFor(FixtureController.prototype.sharp, '127.0.0.1');
+    expect(() => guard.canActivate(ctx)).toThrow(ForbiddenException);
+    expect(() => guard.canActivate(ctx)).toThrow(/host-exec/);
   });
 
   it('forbids a remote peer that presents the api token', () => {

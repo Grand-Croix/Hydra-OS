@@ -17,6 +17,10 @@ export const REDIS_KEYS = {
   solLogs: jobRedisKeys.solLogs,
 
   jobLogs: jobRedisKeys.jobLogs,
+
+  stackReconcileLeader: 'stack:reconcile:leader',
+
+  stackGraph: (organizationId: string, stackId: string) => `stack:graph:${organizationId}:${stackId}`,
 };
 
 export const serverToken = (deviceId: string): string => `device:${deviceId}:server_token`;
@@ -31,7 +35,7 @@ export type DeviceLookupKind = 'mac' | 'ipmi_mac' | 'system_uuid' | 'serial' | '
 
 export const deviceRecord = (id: string): string => `device:${id}:device_record`;
 
-export const deviceData = (id: string): string => `device:${id}:data`;
+export { deviceTelemetry } from '@repo/lifecycle';
 
 export const devicePointers = (id: string): string => `device:${id}:pointers`;
 
@@ -111,3 +115,13 @@ export const { dhcpPxeDecision, ipxeChainHit, discoveryPendingFor, deviceHealthS
 
 // Hub-owned: one manual health check per device per cron interval
 export const deviceHealthRequested = (deviceId: string): string => `device:${deviceId}:health-check:requested`;
+
+// Hub-owned hash (field = report jobId): wipe reports that arrived before the device had a Server row.
+export const pendingSanitizationReports = (deviceId: string): string =>
+  `device:${deviceId}:sanitization-reports:pending`;
+
+// Outlives a stalled commission so the report still lands when qualify creates the Server row on a retry.
+export const TTL_PENDING_SANITIZATION_REPORTS_SECONDS = 30 * 24 * 60 * 60;
+
+// Hub-owned: held by one lifecycle request per device from claim through dispatch
+export const deviceLifecycleClaim = (deviceId: string): string => `device:${deviceId}:lifecycle:claim`;

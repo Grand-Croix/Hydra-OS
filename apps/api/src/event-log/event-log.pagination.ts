@@ -19,4 +19,8 @@ export const eventLogPaginationConfig = createPaginationConfig<EventLogField>({
     { field: 'createdAt', direction: 'desc' },
     { field: 'id', direction: 'desc' },
   ],
+  advancedFilterFields: {
+    outcome: { prismaField: 'outcome', type: 'enum' },
+    tier: { prismaField: 'tier', type: 'enum' },
+  },
 });

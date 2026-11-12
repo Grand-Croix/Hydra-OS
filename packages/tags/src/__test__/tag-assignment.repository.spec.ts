@@ -107,18 +107,21 @@ describe('TagAssignmentRepository', () => {
     expect(prisma.tagAssignment.createMany).not.toHaveBeenCalled();
   });
 
-  it('tagIdsUsedOn returns the tag ids carried by visible objects of one type', async () => {
-    prisma.$queryRaw.mockResolvedValue([
-      { tagId: TAG_A, count: 1 },
-      { tagId: TAG_B, count: 2 },
-    ]);
+  it('tagIdsUsedOn unions one branch per object type in a single query', async () => {
+    prisma.$queryRaw.mockResolvedValue([{ tagId: TAG_A }, { tagId: TAG_B }]);
 
-    await expect(repo.tagIdsUsedOn('INTERFACE', visible)).resolves.toEqual([TAG_A, TAG_B]);
-    const sql = rawSql(prisma.$queryRaw.mock.calls[0]);
+    await expect(repo.tagIdsUsedOn(['INTERFACE', 'DEVICE'], visibleIds)).resolves.toEqual([TAG_A, TAG_B]);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const sql: Prisma.Sql = prisma.$queryRaw.mock.calls[0][0];
     expect(sql.text.replace(/\s+/g, ' ')).toContain(
-      'FROM "TagAssignment" ta WHERE ta."objectType" = $1::"TagObjectType" AND (ta."objectId" IN (SELECT id FROM "Device" WHERE "supplierId" = $2)) GROUP BY ta."tagId"',
+      'FROM "TagAssignment" ta WHERE ta."objectType" = $1::"TagObjectType" AND ta."objectId" IN (SELECT id FROM "X" WHERE "org" = $2) UNION SELECT ta."tagId"',
     );
-    expect(sql.values).toEqual(['INTERFACE', 'org-1']);
+    expect(sql.values).toEqual(['INTERFACE', 'org-1', 'DEVICE', 'org-1']);
+  });
+
+  it('tagIdsUsedOn skips the query when no type is kept', async () => {
+    await expect(repo.tagIdsUsedOn([], visibleIds)).resolves.toEqual([]);
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('countByTagOn groups the visible objects of one type per tag in one query', async () => {
@@ -193,9 +196,9 @@ describe('TagAssignmentRepository', () => {
 
   it('tagsByObject groups tag summaries per object, ordered by tag name, empty for untagged objects', async () => {
     prisma.tagAssignment.findMany.mockResolvedValue([
-      { objectId: 'if-1', tag: { id: TAG_A, name: 'east-west', color: null } },
-      { objectId: 'if-2', tag: { id: TAG_B, name: 'oob', color: 'ff0000' } },
-      { objectId: 'if-1', tag: { id: TAG_B, name: 'oob', color: 'ff0000' } },
+      { objectId: 'if-1', tag: { id: TAG_A, name: 'east-west', slug: 'east-west', color: null } },
+      { objectId: 'if-2', tag: { id: TAG_B, name: 'oob', slug: 'oob', color: 'ff0000' } },
+      { objectId: 'if-1', tag: { id: TAG_B, name: 'oob', slug: 'oob', color: 'ff0000' } },
     ]);
 
     const byObject = await repo.tagsByObject('INTERFACE', ['if-1', 'if-2', 'if-3']);
@@ -205,7 +208,10 @@ describe('TagAssignmentRepository', () => {
     expect(byObject.get('if-3')).toBeUndefined();
     expect(prisma.tagAssignment.findMany).toHaveBeenCalledWith({
       where: { objectType: 'INTERFACE', objectId: { in: ['if-1', 'if-2', 'if-3'] } },
-      select: { objectId: true, tag: { select: { id: true, name: true, color: true, organizationId: true } } },
+      select: {
+        objectId: true,
+        tag: { select: { id: true, name: true, slug: true, color: true, organizationId: true } },
+      },
       orderBy: { tag: { name: 'asc' } },
     });
   });

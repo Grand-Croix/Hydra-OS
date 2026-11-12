@@ -15,7 +15,6 @@ function build(store: Record<string, string>) {
       return 'OK';
     }),
     del: vi.fn(async (key: string) => (key in store ? (delete store[key], 1) : 0)),
-    // scanKeys calls redis.scan(cursor, 'MATCH', pattern, 'COUNT', count); pattern is the 3rd arg.
     scan: vi.fn(async (_cursor: string, _match: string, pattern: string) => {
       const prefix = pattern.replace(/\*$/, '');
       return ['0', Object.keys(store).filter((k) => k.startsWith(prefix))];

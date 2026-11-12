@@ -3,7 +3,7 @@
 import { applyValueMap, canonicalNumeric, coerceFloat, type ValueMap } from '@repo/monitoring-common';
 import { isRecord } from '@repo/utils';
 
-import { GpuLayout, type VendorHints } from './device-vendor-hints';
+import { GpuLayout, defaultVendorHints, type VendorHints } from './device-vendor-hints';
 
 export const ALL_MEASUREMENTS = [
   'bmc_inlet_temperature_celsius',
@@ -12,9 +12,9 @@ export const ALL_MEASUREMENTS = [
   'cpu_temperature_celsius',
   'fan_speed_rpm',
   'sensor_fan_percent',
-  'sensor_voltage_volts',
+  'bmc_voltage_volts',
   'sensor_psu_watts',
-  'chassis_power_watts',
+  'bmc_chassis_power_watts',
   'gpu_temperature_celsius',
   'gpu_temperature_margin_celsius',
   'gpu_dram_temperature_celsius',
@@ -29,6 +29,7 @@ export const ALL_MEASUREMENTS = [
   'gpu_graphics_engine_activity_percent',
   'gpu_tensor_core_activity_percent',
   'gpu_fp16_activity_percent',
+  'gpu_fp32_activity_percent',
   'gpu_fp64_activity_percent',
   'gpu_pcie_rx_bandwidth_gbps',
   'gpu_pcie_tx_bandwidth_gbps',
@@ -89,20 +90,7 @@ export const INFO_MEASUREMENTS = [
   'cpu_manufacturer',
 ] as const;
 
-export const DEFAULT_VENDOR_HINTS: VendorHints = {
-  baselineChassisId: '1',
-  baselineUrlTrailingSlash: false,
-  gpuLayout: GpuLayout.NONE,
-  gpuCount: 0,
-  gpuSlots: [],
-  gpuChassisIds: [],
-  nvswitchChassisIds: [],
-  gpuProcessorPaths: [],
-  gpuTempSensorPaths: [],
-  cpuProcessorPaths: [],
-  drivePaths: [],
-  nicPaths: [],
-};
+export const DEFAULT_VENDOR_HINTS: VendorHints = defaultVendorHints();
 
 export interface Extract {
   measurement: string;
@@ -185,6 +173,10 @@ export type SensorPoint = Record<string, unknown>;
 
 export type MeasurementPoints = Record<string, SensorPoint[]>;
 
+export function pushPoint(points: MeasurementPoints, measurement: string, point: SensorPoint): void {
+  (points[measurement] ??= []).push(point);
+}
+
 // Thermal routing maps vendor spellings to a canonical measurement (raw name kept in `sensor`); a
 // zone word qualified by a component (`PSU0_Inlet_Temp`) is that component's, hence the deny-list.
 const COMPONENT_SCOPE = '(?!.*(?:psu|ps ?\\d|hgx|gpu|swb|dom|batt|vrm|mem|dimm|pch))';
@@ -196,12 +188,18 @@ const EXHAUST_TEMP_MATCH = `^${COMPONENT_SCOPE}.*(?:exhaust|outlet)`;
 // Motherboard/board temp (Gigabyte `MB_TEMP_L/R`). Excludes inlet/exhaust so a vendor's
 // `System Board Inlet Temp` stays the inlet series, not a second board reading. Per-sensor `sensor` tag.
 const BOARD_TEMP_MATCH = `^${COMPONENT_SCOPE}(?!.*(?:inlet|ambient|exhaust|outlet)).*(?:mb[_ ]?temp|motherboard|mainboard|board[_ ]?temp)`;
-// Group 1 is the socket ordinal as the firmware labels it, not re-based: a firmware labelling its
-// first socket CPU0 publishes cpu="0", matching the exporter's own capture.
-const CPU_TEMP_MATCH = `^${COMPONENT_SCOPE}.*?cpu[_ ]?(\\d+)`;
+// Group 1 is the firmware's own socket ordinal (CPU0 -> cpu="0"), not re-based. Excludes VR/DTS
+// readings first (e.g. `CPU0_VR_Temp`), which would otherwise claim the cpu series.
+const CPU_TEMP_MATCH = `^${COMPONENT_SCOPE}(?!.*(?:[_ ]vr(?:[_ ]|$)|dts)).*?cpu[_ ]?(\\d+)`;
 // Group 1 is the vendor's rotor token (`Fan 1A Tach`->1A, `Fan0_F_Speed`->0_F); trailing tach/speed
 // stripped. Prefix optional so non-`fan`-led names keep the whole token (Cisco `LOWER FAN1 F`).
 const FAN_MATCH = '^(?:fan[_ ]?)?(.+?)(?:[_ ](?:tach|speed))?$';
+
+const AMI_TOTAL_POWER_MATCH = '^total_power$';
+const AMI_PSU_OUTPUT_SENSOR_MATCH = '^psu\\d+_\\d+v_pout$';
+// group 1 keeps the rail with the index (`PSU0_54V_PIn` -> 0_54V): the 12V and 54V banks both count from 0
+const AMI_PSU_INPUT_MATCH = '^psu(\\d+_\\d+v)_pin$';
+const AMI_PSU_OUTPUT_MATCH = '^psu(\\d+_\\d+v)_pout$';
 
 function baselineProbes(hints: VendorHints): SensorProbe[] {
   const slash = hints.baselineUrlTrailingSlash ? '/' : '';
@@ -244,16 +242,50 @@ function baselineProbes(hints: VendorHints): SensorProbe[] {
     {
       url: `/redfish/v1/Chassis/${chassis}/Power${slash}`,
       extracts: [
-        makeExtract('sensor_voltage_volts', 'ReadingVolts', { array: 'Voltages', nameKey: 'Name' }),
+        makeExtract('bmc_voltage_volts', 'ReadingVolts', { array: 'Voltages', nameKey: 'Name' }),
         makeExtract('sensor_psu_watts', 'PowerOutputWatts', { array: 'PowerSupplies', nameKey: 'Name' }),
         makeExtract('sensor_psu_watts', 'LastPowerOutputWatts', { array: 'PowerSupplies', nameKey: 'Name' }),
-        makeExtract('chassis_power_watts', 'PowerConsumedWatts', { array: 'PowerControl', nameKey: 'Name' }),
+        // the whole-system reading is PowerControl[0]; later members are CPU/memory subsystems (Lenovo) or copies (Aivres).
+        makeExtract('bmc_chassis_power_watts', 'PowerConsumedWatts', { array: 'PowerControl' }),
         makeExtract('psu_total_power_consumed_watts', 'PowerConsumedWatts', { array: 'PowerControl' }),
         makeExtract('psu_total_power_capacity_watts', 'PowerCapacityWatts', { array: 'PowerControl' }),
         ...psuExtracts(),
       ],
       tags: {},
     },
+    // ami leaves every Power watts field null; the readings are untyped Sensors members named by rail
+    ...(hints.vendor === 'ami'
+      ? [
+          {
+            url: `/redfish/v1/Chassis/${chassis}/Sensors?$expand=.($levels=1)`,
+            extracts: [
+              makeExtract('bmc_chassis_power_watts', 'Reading', {
+                array: 'Members',
+                nameKey: 'Name',
+                nameMatch: AMI_TOTAL_POWER_MATCH,
+              }),
+              makeExtract('sensor_psu_watts', 'Reading', {
+                array: 'Members',
+                nameKey: 'Name',
+                nameMatch: AMI_PSU_OUTPUT_SENSOR_MATCH,
+              }),
+              makeExtract('psu_input_watts', 'Reading', {
+                array: 'Members',
+                nameKey: 'Name',
+                nameTag: 'psu',
+                nameMatch: AMI_PSU_INPUT_MATCH,
+              }),
+              makeExtract('psu_output_watts', 'Reading', {
+                array: 'Members',
+                nameKey: 'Name',
+                nameTag: 'psu',
+                nameMatch: AMI_PSU_OUTPUT_MATCH,
+              }),
+            ],
+            tags: {},
+          },
+        ]
+      : []),
   ];
 }
 
@@ -325,7 +357,7 @@ function ciscoCbmcProbes(hints: VendorHints): SensorProbe[] {
   probes.push({
     url: `/redfish/v1/Chassis/${hints.baselineChassisId}/Sensors?$expand=.($levels=1)`,
     extracts: [
-      makeExtract('chassis_power_watts', 'Reading', {
+      makeExtract('bmc_chassis_power_watts', 'Reading', {
         array: 'Members',
         nameKey: 'Name',
         nameMatch: CISCO_SYSTEM_POWER_MATCH,
@@ -347,8 +379,8 @@ function ciscoCbmcProbes(hints: VendorHints): SensorProbe[] {
   return probes;
 }
 
-// Aivres GPUs live under GraphicsControllers, not Systems/Processors, so the ProcessorMetrics and
-// processor-info probes never reach them; their identity/health/util/clock/ECC is read from this body.
+// Aivres and AMI-stack HGX GPUs live under GraphicsControllers, not Systems/Processors, so the
+// ProcessorMetrics/processor-info probes never reach them; their identity/health/util/clock/ECC is read from this body.
 function graphicsControllerProbes(hints: VendorHints): SensorProbe[] {
   const probes: SensorProbe[] = [];
   for (let n = 0; n < hints.gpuCount; n += 1) {
@@ -357,6 +389,7 @@ function graphicsControllerProbes(hints: VendorHints): SensorProbe[] {
       extracts: [
         makeExtract('gpu_temperature_celsius', 'Oem.Public.Temperature'),
         makeExtract('gpu_temperature_celsius', 'Oem.Temperature'),
+        makeExtract('gpu_temperature_margin_celsius', 'Oem.Public.TlimitTemp'),
         makeExtract('gpu_power_watts', 'Oem.Public.PowerWatts'),
         makeExtract('gpu_power_watts', 'PowerWatts'),
         makeExtract('gpu_sm_utilization_percent', 'Oem.Public.GPUUtilization'),
@@ -367,6 +400,7 @@ function graphicsControllerProbes(hints: VendorHints): SensorProbe[] {
         makeExtract('gpu_manufacturer', 'Manufacturer', { asInfo: true }),
         makeExtract('gpu_serial', 'SerialNumber', { asInfo: true }),
         makeExtract('gpu_device', 'Oem.Public.GPU_UUID', { asInfo: true }),
+        makeExtract('gpu_device', 'Oem.Public.GPUUUID', { asInfo: true }),
         makeExtract('gpu_state', 'Status.State', { valueMap: REDFISH_STATE_MAP }),
         makeExtract('gpu_health_ok', 'Status.Health', { valueMap: REDFISH_HEALTH_MAP }),
       ],
@@ -512,15 +546,16 @@ const PROCESSOR_METRICS_EXTRACTS: readonly Extract[] = [
   makeExtract('gpu_pcie_correctable_errors_total', 'PCIeErrors.CorrectableErrorCount'),
   makeExtract('gpu_pcie_fatal_errors_total', 'PCIeErrors.FatalErrorCount'),
   makeExtract('gpu_pcie_nonfatal_errors_total', 'PCIeErrors.NonFatalErrorCount'),
-  // Paths taken from the Zabbix GPU items (present on AMI/Cisco, absent on Dell); reading the
-  // exporter's own JSONPaths beat payload inspection, which gave no hint these exist.
+  // Present on AMI/Cisco, absent on Dell; reading the exporter's own JSONPaths beat payload
+  // inspection, which gave no hint these exist.
   makeExtract('gpu_ecc_correctable_errors_total', 'CacheMetricsTotal.LifeTime.CorrectableECCErrorCount'),
   makeExtract('gpu_ecc_uncorrectable_errors_total', 'CacheMetricsTotal.LifeTime.UncorrectableECCErrorCount'),
   makeExtract('gpu_sm_utilization_percent', 'Oem.Nvidia.SMUtilizationPercent'),
   makeExtract('gpu_tensor_core_activity_percent', 'Oem.Nvidia.TensorCoreActivityPercent'),
   // Precision counters are MMA utilization: HMMA=half-precision (fp16), DMMA=double (fp64). IMMA
-  // (integer) has no exporter counterpart and no sampled firmware exposes fp32/TF32.
+  // (integer) has no exporter counterpart. fp32 has no MMA counter; HGX B300 firmware exposes it directly.
   makeExtract('gpu_fp16_activity_percent', 'Oem.Nvidia.HMMAUtilizationPercent'),
+  makeExtract('gpu_fp32_activity_percent', 'Oem.Nvidia.FP32ActivityPercent'),
   makeExtract('gpu_fp64_activity_percent', 'Oem.Nvidia.DMMAUtilizationPercent'),
   makeExtract('gpu_pcie_rx_bandwidth_gbps', 'Oem.Nvidia.PCIeRawRxBandwidthGbps'),
   makeExtract('gpu_pcie_tx_bandwidth_gbps', 'Oem.Nvidia.PCIeRawTxBandwidthGbps'),
@@ -757,11 +792,13 @@ export function extractPoints(body: Record<string, unknown>, probe: SensorProbe)
   // one (Dell exposes PowerOutputWatts and LastPowerOutputWatts), so first populated wins per tag set.
   const claimed = new Set<string>();
   const signature = (measurement: string, point: SensorPoint): string =>
-    `${measurement}\u0000${Object.keys(point)
-      .filter((k) => k !== 'value' && k !== 'info')
-      .sort()
-      .map((k) => `${k}=${String(point[k])}`)
-      .join(',')}`;
+    JSON.stringify([
+      measurement,
+      ...Object.keys(point)
+        .filter((k) => k !== 'value' && k !== 'info')
+        .sort()
+        .map((k) => [k, String(point[k])]),
+    ]);
   for (const ex of probe.extracts) {
     let elements: readonly unknown[];
     if (ex.array === null) {

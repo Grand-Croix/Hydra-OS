@@ -13,18 +13,25 @@ import {
   type ReconcileKind,
   type ReconcileResult,
 } from '../schemas';
-import { BrokkrStateReader } from './brokkr-state.reader';
+import { BrokkrStateReader, type PrefixRole } from './brokkr-state.reader';
 import { NetbirdApiClient, type NetbirdPolicySpec } from './netbird-api.client';
 import { LedgerRepository } from './netbird-ledger.repository';
 import { networkResourceName, zoneObjectNames } from './netbird-names';
-import { findSharedGroupId, ignoreMissing, policyMatchesSpec, refIds } from './netbird-utils';
+import {
+  findSharedGroupId,
+  findSharedGroupIds,
+  ignoreMissing,
+  policyMatchesSpec,
+  refIds,
+  sameIds,
+} from './netbird-utils';
 import { NetworkResourceRepository } from './network-resource.repository';
 
 const NETBIRD_CONFIG_TOKEN = getPluginConfigToken('netbird-zone-access');
 
 interface SharedGroups {
   bridges: string;
-  support: string;
+  support: string[];
   hosts: string;
   hydraAdmins: string;
 }
@@ -130,18 +137,47 @@ export class TopologyReconcilerService {
       ...(await this.state.getZoneManagementPrefixes(zoneId)),
       ...(zone.networkType === 'VPC' ? await this.state.getZoneVpcSubnets(zoneId) : []),
     ];
+    const accessGroups = (role: PrefixRole) => [
+      role === 'COMMON' ? groupIds.zoneGroup : groupIds.hostsGroup,
+      ...resolvedGroups.support,
+    ];
     const desiredAddresses = new Set(desiredPrefixes.map((p) => p.cidr));
     const ledgeredResources = await this.networkResources.listByZone(zoneId);
     const existing = new Set(ledgeredResources.map((r) => r.address));
     const missingPrefixes = desiredPrefixes.filter((p) => !existing.has(p.cidr));
     if (missingPrefixes.length > 0) {
       for (const { cidr, role } of missingPrefixes) {
-        const resource = await this.netbird.createNetworkResource(networkId, networkResourceName(zone, role), cidr, [
-          role === 'COMMON' ? groupIds.zoneGroup : groupIds.hostsGroup,
-        ]);
+        const resource = await this.netbird.createNetworkResource(
+          networkId,
+          networkResourceName(zone, role),
+          cidr,
+          accessGroups(role),
+        );
         await this.networkResources.upsert(zoneId, cidr, resource.id);
       }
       createdKinds.push('networkResource');
+    }
+    const roleByAddress = new Map(desiredPrefixes.map((p) => [p.cidr, p.role]));
+    const keptResources = ledgeredResources.filter((r) => desiredAddresses.has(r.address));
+    if (keptResources.length > 0) {
+      const liveResources = await this.netbird.listNetworkResources(networkId);
+      let regrouped = false;
+      for (const row of keptResources) {
+        const live = liveResources.find((r) => r.id === row.externalId);
+        const role = roleByAddress.get(row.address);
+        if (!live || !role) continue;
+        const wanted = accessGroups(role);
+        if (sameIds(live.groups, wanted)) continue;
+        await this.netbird.updateNetworkResource(
+          networkId,
+          live.id,
+          live.name ?? networkResourceName(zone, role),
+          live.address,
+          wanted,
+        );
+        regrouped = true;
+      }
+      if (regrouped) updatedKinds.push('networkResource');
     }
     const staleResources = ledgeredResources.filter((r) => !desiredAddresses.has(r.address));
     if (staleResources.length > 0) {
@@ -178,7 +214,7 @@ export class TopologyReconcilerService {
           action: 'accept',
           bidirectional: true,
           protocol: 'all',
-          sources: [resolvedGroups.support],
+          sources: [...resolvedGroups.support],
           destinations: [groupIds.bridgeGroup, groupIds.hostsGroup],
         },
       ],
@@ -294,10 +330,14 @@ export class TopologyReconcilerService {
       this.netbird.listNetworks(),
       this.netbird.listPolicies(),
     ]);
+    const support = findSharedGroupIds(groups, this.config.sharedGroupSupport);
+    if (support.missing.length > 0) {
+      this.logger.warn(`Shared NetBird support groups not found, skipped: ${support.missing.join(', ')}`);
+    }
     return {
       sharedGroups: {
         bridges: findSharedGroupId(groups, this.config.sharedGroupBridges),
-        support: findSharedGroupId(groups, this.config.sharedGroupSupport),
+        support: support.ids,
         hosts: findSharedGroupId(groups, this.config.sharedGroupHosts),
         hydraAdmins: findSharedGroupId(groups, this.config.sharedGroupHydraAdmins),
       },

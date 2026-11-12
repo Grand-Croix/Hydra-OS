@@ -3,8 +3,9 @@ import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 import {
   ProviderNetworkFormFields,
@@ -15,7 +16,11 @@ import {
 
 export const Route = createFileRoute('/_app/circuits/provider-networks/create')({
   staticData: { breadcrumb: 'Create' },
-  component: CreateProviderNetworkPage,
+  component: () => (
+    <OperatorOnly fallback={<Navigate to="/circuits/provider-networks" replace />}>
+      <CreateProviderNetworkPage />
+    </OperatorOnly>
+  ),
 });
 
 function CreateProviderNetworkPage() {

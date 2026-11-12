@@ -1,6 +1,6 @@
 import { Clipboard, ClipboardCheck } from 'lucide-react';
-import { useState } from 'react';
 
+import { useCopyToClipboard } from '../hooks/use-copy-to-clipboard';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip';
 import { cn } from './utils';
 
@@ -25,13 +25,7 @@ export function ClickToCopyString({
   iconPosition = 'right',
   tooltipSide = 'left',
 }: ClickToCopyStringProps) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+  const { copied, copy } = useCopyToClipboard();
 
   const shownText = displayValue ?? value;
   const needsTooltip = truncate || !!displayValue;
@@ -47,7 +41,7 @@ export function ClickToCopyString({
   );
 
   const content = (
-    <div className={cn('group flex cursor-pointer items-center gap-2', className)} onClick={handleCopy}>
+    <div className={cn('group flex cursor-pointer items-center gap-2', className)} onClick={() => copy(value)}>
       {iconPosition === 'left' && icon}
       <span className={cn('font-mono text-sm', truncate && 'truncate')} style={truncate ? { maxWidth } : undefined}>
         {shownText}

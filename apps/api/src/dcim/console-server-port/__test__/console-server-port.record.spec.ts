@@ -1,8 +1,10 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { ConsolePortType } from '@repo/database';
+import { CableTerminationType, ConsolePortType } from '@repo/database';
+import { CONSOLE_SERVER_PORT_TABLE } from '@repo/device-domain';
+import { CABLED_PORT_DELETE_MESSAGE } from '@repo/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CONSOLE_SERVER_PORT_TABLE, listPortRecords } from '../../connected-endpoint/port-page.query';
+import { listPortRecords } from '../../connected-endpoint/port-page.query';
 import { ConsoleServerPortRecord } from '../console-server-port.record';
 
 vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
@@ -191,6 +193,35 @@ describe('ConsoleServerPortRecord', () => {
   });
 
   describe('deleteById', () => {
+    const cableTermination = { findFirst: vi.fn() };
+
+    beforeEach(() => {
+      const client = { consoleServerPort: mockDelegate, device: mockDevice, cableTermination, $transaction: vi.fn() };
+      client.$transaction.mockImplementation((run: (tx: typeof client) => Promise<unknown>) => run(client));
+      ActiveRecordRegistry.configureForTest(client, () => ({
+        organizationId: supplierOrgId,
+        permissions: new Set(['dcim:read', 'dcim:create', 'dcim:update', 'dcim:delete']),
+      }));
+    });
+
+    it('refuses to delete a cabled console server port and leaves it in place', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullPort);
+      cableTermination.findFirst.mockResolvedValue({ id: 'ct-1' });
+
+      await expect(ConsoleServerPortRecord.deleteById('csp-1')).rejects.toThrow(
+        new ConflictException(CABLED_PORT_DELETE_MESSAGE),
+      );
+
+      expect(cableTermination.findFirst).toHaveBeenCalledWith({
+        where: {
+          terminationType: CableTerminationType.CONSOLE_SERVER_PORT,
+          terminationId: { in: ['csp-1'] },
+          cable: { deletedAt: null },
+        },
+        select: { id: true },
+      });
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
     it('deletes when the console server port is visible to the caller (relation filter lands in delete WHERE)', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullPort);
       await ConsoleServerPortRecord.deleteById('csp-1');

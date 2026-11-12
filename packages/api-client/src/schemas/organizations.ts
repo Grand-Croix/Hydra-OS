@@ -1,5 +1,7 @@
 import { TenantType } from '@repo/database/enums';
+import { isRecord } from '@repo/utils';
 import { z } from 'zod';
+import { EmailSchema } from './email';
 import { zodEnumFromPrisma } from './prisma-enum';
 
 export const TenantTypeSchema = zodEnumFromPrisma(TenantType).describe(
@@ -26,12 +28,35 @@ export const OrganizationSchema = z.object({
 
 export type Organization = z.infer<typeof OrganizationSchema>;
 
+/** `.trim()` strips only whitespace, so a name of zero-width or format characters survives `.min(1)`. */
+const VISIBLE_CHARACTER = /[^\p{Z}\p{Cf}\p{Cc}]/u;
+
+/** In `u` mode a paired surrogate is one code point past U+FFFF, so only an unpaired one falls in the range. */
+// eslint-disable-next-line no-control-regex -- intentional: NUL cannot be stored in a postgres text column
+const UNSTORABLE_CHARACTER = /[\u0000\uD800-\uDFFF]/u;
+
 export const OrganizationNameSchema = z
   .string()
   .trim()
   .min(1, 'Organization name is required')
   .max(100, 'Organization name must be at most 100 characters')
+  .refine((name) => name === '' || VISIBLE_CHARACTER.test(name), 'Organization name is required')
+  .refine((name) => !UNSTORABLE_CHARACTER.test(name), 'Organization name contains characters that cannot be stored')
   .describe('Organization name, 1–100 characters once surrounding whitespace is trimmed');
+
+function isJsonObject(value: string): boolean {
+  try {
+    return isRecord(JSON.parse(value));
+  } catch {
+    return false;
+  }
+}
+
+export const OrganizationMetadataSchema = z
+  .string()
+  .max(4096, 'Metadata must be at most 4096 characters')
+  .refine(isJsonObject, 'Metadata must be a JSON-encoded object')
+  .describe('JSON-encoded object of organization metadata, at most 4096 characters');
 
 export const CreateOrganizationRequestSchema = z.object({
   name: OrganizationNameSchema.describe('Name for the new organization (1–100 characters, trimmed)'),
@@ -51,14 +76,11 @@ export type AllowedOrganizationTypesResponse = z.infer<typeof AllowedOrganizatio
 export const UpdateOrganizationRequestSchema = z.object({
   name: OrganizationNameSchema.optional().describe('Updated organization name (1–100 characters, trimmed)'),
   logo: z.string().nullable().optional().describe('Updated URL to the organization logo image'),
-  email: z
-    .string()
-    .email('Must be a valid email')
-    .nullable()
-    .optional()
-    .describe('Updated contact email for the organization'),
+  email: EmailSchema.nullable().optional().describe('Updated contact email for the organization'),
   country: z.string().max(100).nullable().optional().describe('Updated country for the organization'),
-  metadata: z.string().nullable().optional().describe('Updated JSON-encoded metadata'),
+  metadata: OrganizationMetadataSchema.nullable()
+    .optional()
+    .describe('Updated JSON-encoded metadata object, null to clear'),
 });
 
 export type UpdateOrganizationRequest = z.infer<typeof UpdateOrganizationRequestSchema>;

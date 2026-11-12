@@ -25,7 +25,6 @@ function makeIface(overrides: Partial<DcimInterface> & { id: string; name: strin
     speed: null,
     mgmtOnly: false,
     markConnected: false,
-    untagged: false,
     mode: null,
     description: null,
     linkType: null,

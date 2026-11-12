@@ -192,6 +192,23 @@ describe('IpxeTemplateRenderer', () => {
       expect(out.serial_port).toBe('ttyS1');
       expect(out.serial_baud).toBe(9600);
     });
+
+    it('names no serial console for a purge_ttys device, even when the record recommends a port', async () => {
+      const out = JSON.parse(
+        await renderer.render_discovery({
+          arch: 'amd64',
+          platform: 'efi-amd64',
+          device_id: '12121212-1212-1212-1212-121212121212',
+          serial_port: 'ttyS1',
+          purge_ttys: true,
+          job_id: 'j',
+          kernel_network: [],
+          pci_realloc_off: false,
+          flavor: 'full',
+        }),
+      );
+      expect(out.serial_port).toBeNull();
+    });
   });
 
   describe('render_disk', () => {

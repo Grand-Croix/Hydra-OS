@@ -1,4 +1,4 @@
-import { createHmac, generateKeyPairSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -35,6 +35,7 @@ export interface ZoneCryptoConfig {
 
 export interface ZoneCryptoSnapshot {
   zonePriv: Buffer;
+  bridgeLocalRoot: Buffer;
   zonePub: Buffer;
   hubPub: Buffer;
   enrolledAt: number;
@@ -334,7 +335,13 @@ export class ZoneCryptoBootstrapService {
     }
     if (hubPub === null) return false;
 
-    const state: ZoneCryptoSnapshot = { zonePriv, zonePub, hubPub, enrolledAt: Date.now() };
+    const state: ZoneCryptoSnapshot = {
+      zonePriv,
+      zonePub,
+      hubPub,
+      bridgeLocalRoot: randomBytes(KEY_SIZE),
+      enrolledAt: Date.now(),
+    };
 
     if (!(await this.persistCache(state))) return false;
 

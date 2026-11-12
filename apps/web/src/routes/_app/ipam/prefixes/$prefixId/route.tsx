@@ -2,13 +2,13 @@ import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { PREFIX_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { withTabCounts } from '@repo/domain-ui/hooks/server-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { prefixBreadcrumb } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { MapPin, Pencil, Trash2 } from 'lucide-react';
+import { PermittedAction } from '~/components/permitted-action';
 import { AllocatePrefixDialog } from '~/components/prefixes/allocate-prefix-dialog';
 import { usePrefix } from '~/components/prefixes/use-prefix';
 import { SummaryChip } from '~/components/summary-chips';
@@ -52,7 +52,6 @@ function PrefixLayout() {
         description={prefix.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={prefix.id} />
             <IpamStatusBadge status={prefix.status} />
             <SummaryChip kind="vrf" summary={prefix.vrf} empty={null} />
             <SummaryChip kind="zone" summary={prefix.zone} empty={null} />
@@ -71,14 +70,34 @@ function PrefixLayout() {
               <MapPin className="mr-2 h-4 w-4" />
               Add IP
             </ButtonLink>
-            <ButtonLink variant="outline" size="sm" to="/ipam/prefixes/$prefixId/edit" params={{ prefixId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink variant="destructive" size="sm" to="/ipam/prefixes/$prefixId/delete" params={{ prefixId }}>
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </ButtonLink>
+            <PermittedAction resource="ipam" action="update">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="outline"
+                  size="sm"
+                  to="/ipam/prefixes/$prefixId/edit"
+                  params={{ prefixId }}
+                >
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit
+                </ButtonLink>
+              )}
+            </PermittedAction>
+            <PermittedAction resource="ipam" action="delete">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="destructive"
+                  size="sm"
+                  to="/ipam/prefixes/$prefixId/delete"
+                  params={{ prefixId }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </ButtonLink>
+              )}
+            </PermittedAction>
           </>
         }
       >

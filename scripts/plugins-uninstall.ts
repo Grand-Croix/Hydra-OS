@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+import { followupSteps, purgeRefusal, rootPluginPackage } from './lib/plugins-uninstall-guards.mjs';
+
 interface Args {
   pluginId: string;
   dryRun: boolean;
@@ -58,15 +60,19 @@ function parseArgs(argv: string[]): Args {
 
 interface PluginInfo {
   id: string;
-  schemaName: string;
+  schemaName: string | undefined;
   packageName: string | undefined;
+  entry: PluginConfigEntry | undefined;
+  registryRead: boolean;
+  rootDir: string | undefined;
 }
 
 interface PluginConfigEntry {
   plugin: {
     id: string;
-    schemaName: string;
+    schemaName?: string;
   };
+  enabled: boolean;
 }
 
 interface PluginManifestLike {
@@ -83,7 +89,12 @@ function isPluginConfigEntry(value: unknown): value is PluginConfigEntry {
 
   const id = Reflect.get(pluginValue, 'id');
   const schemaName = Reflect.get(pluginValue, 'schemaName');
-  return typeof id === 'string' && typeof schemaName === 'string';
+  const enabled = Reflect.get(value, 'enabled');
+  return (
+    typeof id === 'string' &&
+    (schemaName === undefined || typeof schemaName === 'string') &&
+    typeof enabled === 'boolean'
+  );
 }
 
 function readPluginConfigEntries(value: unknown): PluginConfigEntry[] {
@@ -143,43 +154,58 @@ async function resolvePackageNameFromPluginsConfigDeps(pluginId: string): Promis
   return undefined;
 }
 
+// the dist import assembles the registry from this shell's environment and operator file, so run it with the hub's.
 async function resolvePluginInfo(pluginId: string, schemaNameOverride: string | undefined): Promise<PluginInfo> {
-  let foundSchema: string | undefined;
+  let entry: PluginConfigEntry | undefined;
   let foundPackage: string | undefined;
+  let registryRead = false;
+  let rootDir: string | undefined;
 
   const distPath = resolvePath(process.cwd(), 'packages', 'plugins-config', 'dist', 'index.js');
 
   if (existsSync(distPath)) {
     try {
       const mod = await import(pathToFileURL(distPath).href);
-      const entries = readPluginConfigEntries(mod.default);
-      const entry = entries.find((e) => e.plugin.id === pluginId);
+      entry = readPluginConfigEntries(mod.default).find((e) => e.plugin.id === pluginId);
+      registryRead = true;
       if (entry) {
-        foundSchema = entry.plugin.schemaName;
         foundPackage = await resolvePackageNameFromPluginsConfigDeps(pluginId);
+        if (!foundPackage) {
+          rootDir = await operatorRootDir();
+          foundPackage = rootPluginPackage(rootDir, pluginId);
+          if (!foundPackage) rootDir = undefined;
+        }
         if (!foundPackage) {
           foundPackage = inferPackageName(pluginId);
         }
-      } else {
-        console.error(
-          `[plugins:uninstall] Plugin "${pluginId}" not found in plugins-config. Falling back to convention.`,
-        );
       }
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
-      console.error(
-        `[plugins:uninstall] Failed to read plugins-config dist (${errorMessage}). Falling back to convention.`,
-      );
+      console.error(`[plugins:uninstall] Failed to read plugins-config dist (${errorMessage}).`);
     }
   } else {
     console.error(
-      '[plugins:uninstall] plugins-config dist not built. Run `pnpm --filter @hydrahost/plugins-config build` for a precise schema lookup,',
+      '[plugins:uninstall] plugins-config dist not built. Run `pnpm --filter @hydrahost/plugins-config build` to read the plugin from the registry,',
     );
-    console.error('  or pass --schema-name=<name> to bypass.');
+    console.error(
+      '  or pass --schema-name=<name> and --force. Without the registry, the enabled-plugin check cannot run.',
+    );
   }
 
-  const schemaName = schemaNameOverride ?? foundSchema ?? `plugin_${pluginId.replace(/-/g, '_')}`;
-  return { id: pluginId, schemaName, packageName: foundPackage };
+  const schemaName = schemaNameOverride ?? entry?.plugin.schemaName;
+  return { id: pluginId, schemaName, packageName: foundPackage, entry, registryRead, rootDir };
+}
+
+// the built module applies the hub's rule: HYDRAOS_PLUGIN_ROOT, else plugins/ in this workspace.
+async function operatorRootDir(): Promise<string | undefined> {
+  const distPath = resolvePath(process.cwd(), 'packages', 'plugins-config', 'dist', 'operator-root.js');
+  if (!existsSync(distPath)) return undefined;
+  const mod: unknown = await import(pathToFileURL(distPath).href);
+  if (typeof mod !== 'object' || mod === null || !('pluginRootDir' in mod) || typeof mod.pluginRootDir !== 'function') {
+    return undefined;
+  }
+  const dir: unknown = mod.pluginRootDir(process.env, process.cwd());
+  return typeof dir === 'string' ? dir : undefined;
 }
 
 function inferPackageName(pluginId: string): string | undefined {
@@ -209,7 +235,7 @@ async function main(): Promise<void> {
   const info = await resolvePluginInfo(args.pluginId, args.schemaNameOverride);
 
   console.log(`\n[plugins:uninstall] Target plugin: ${info.id}`);
-  console.log(`  Postgres schema: ${info.schemaName}`);
+  console.log(`  Postgres schema: ${info.schemaName ?? '(unknown)'}`);
   console.log(`  npm package:     ${info.packageName ?? '(unknown — guess based on convention)'}\n`);
 
   if (args.keepData) {
@@ -218,8 +244,9 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (!/^[a-z_][a-z0-9_]*$/i.test(info.schemaName)) {
-    console.error(`Refusing to operate on suspicious schema name: ${info.schemaName}`);
+  const refusal = purgeRefusal(info, args);
+  if (refusal !== undefined) {
+    console.error(refusal);
     process.exit(2);
   }
 
@@ -264,19 +291,7 @@ async function main(): Promise<void> {
 }
 
 function printFollowupSteps(info: PluginInfo): void {
-  const pkg = info.packageName ?? `@hydrahost/plugin-${info.id}`;
-  console.log('\nFollowup steps (not automated — do these by hand):');
-  console.log('  1. Remove the entry from packages/plugins-config/src/index.ts (backend config)');
-  console.log('  2. Remove the entry from packages/plugins-config/src/frontend.ts (frontend config)');
-  console.log(`  3. pnpm --filter @hydrahost/plugins-config remove ${pkg}`);
-  console.log(
-    "  4. Remove the plugin's COPY directives from apps/api/Dockerfile (the dist, package.json, database, and node_modules lines)",
-  );
-  console.log('  5. Rebuild + restart:');
-  console.log('       pnpm --filter @hydrahost/plugins-config build');
-  console.log('       pnpm --filter api build');
-  console.log('       pnpm --filter web build');
-  console.log('       pnpm dev:main\n');
+  console.log(followupSteps(info).join('\n'));
 }
 
 main().catch((err: unknown) => {

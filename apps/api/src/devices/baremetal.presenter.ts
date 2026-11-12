@@ -1,12 +1,24 @@
 import type { Server } from '@repo/api-client';
-import { devicePrimaryIps, serverPowerStatusToLegacy, ServerSpecHelper } from '@repo/device-domain';
+import {
+  type DeviceCoreExtras,
+  type DeviceCoreRow,
+  type DiagnosticLogsState,
+  presentDeviceCore,
+  serverPowerStatusToLegacy,
+  ServerSpecHelper,
+} from '@repo/device-domain';
 import { type CustomizationCatalog } from '@repo/layers';
 import { capitalizeFirstLetter, isLiveOsSlug } from '@repo/utils';
 import { DeviceAggregate } from 'src/common/device.types';
 import { toInterfaceResponse } from 'src/common/interface-response.utils';
 
 export class BaremetalPresenter {
-  static toResponse(device: DeviceAggregate, catalog?: CustomizationCatalog): Server {
+  static toResponse(
+    device: DeviceAggregate & DeviceCoreRow,
+    { tags, cables }: DeviceCoreExtras,
+    catalog?: CustomizationCatalog,
+    diagnosticLogs?: DiagnosticLogsState | null,
+  ): Server {
     const activeDeployment = ServerSpecHelper.activeDeployment(device.server?.deployments ?? []);
     const activeInvite = ServerSpecHelper.activeReservationInvite(device.server?.serversInReservationInvite ?? []);
     const reservationType = ServerSpecHelper.reservationType(activeDeployment, activeInvite);
@@ -34,10 +46,6 @@ export class BaremetalPresenter {
       deletedAt: device.deletedAt?.toISOString() ?? null,
       zoneName: ServerSpecHelper.zoneName(device),
       zoneId: device.zoneId ?? null,
-      status: {
-        value: status,
-        label: capitalizeFirstLetter(status),
-      },
       powerStatus: {
         value: power,
         label: power,
@@ -73,13 +81,18 @@ export class BaremetalPresenter {
       networking: {
         downloadSpeed: null,
         ipv4: ServerSpecHelper.ipv4(device),
+        privateIpv4: ServerSpecHelper.privateIpv4(device),
         ipv6: ServerSpecHelper.ipv6(device),
         mac: ServerSpecHelper.mac(device),
         uploadSpeed: null,
         ipmiIp: ServerSpecHelper.ipmiIp(device),
         vpcCapable: device.server?.vpcCapable ?? false,
       },
-      ...devicePrimaryIps(device),
+      ...presentDeviceCore(device, tags, cables),
+      status: {
+        value: status,
+        label: capitalizeFirstLetter(status),
+      },
       interfaces: (device.interfaces ?? []).map(toInterfaceResponse),
       specs: {
         cpu: specs.cpu,
@@ -134,6 +147,7 @@ export class BaremetalPresenter {
       liveOs: isLiveOsSlug(liveSlug) ? liveSlug : null,
       isTeeCapable: ServerSpecHelper.isTeeCapable(device),
       isHealthy: ServerSpecHelper.isHealthy(device),
+      ...(diagnosticLogs !== undefined ? { diagnosticLogs } : {}),
     };
   }
 }

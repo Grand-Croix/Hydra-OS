@@ -5,8 +5,8 @@ import { requireSystemRoleId } from '@repo/auth/rbac';
 import { OrganizationMembershipRole } from '@repo/database';
 import type { Server } from 'http';
 import request from 'supertest';
+import { composeHubModule } from '../src/hub-module';
 import { PrismaClient } from '../src/prisma/prisma.client';
-import { AppModule } from './../src/app.module';
 import { makeAuthzFixtures } from './support/authz-fixtures';
 
 describe('API key authorization (e2e, live guards)', () => {
@@ -19,7 +19,9 @@ describe('API key authorization (e2e, live guards)', () => {
   let fx: ReturnType<typeof makeAuthzFixtures>;
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [await composeHubModule({ applyPluginMigrations: false })],
+    }).compile();
     app = moduleFixture.createNestApplication();
     await app.init();
     server = app.getHttpServer() as Server;
@@ -147,6 +149,28 @@ describe('API key authorization (e2e, live guards)', () => {
       await updateKey(adminKey.key, bobKey.id, { permissions: ['api-key:delete'] }).expect(403);
       const ok = await updateKey(adminKey.key, bobKey.id, { permissions: ['api-key:read'] }).expect(200);
       expect(ok.body.permissions).toEqual(['api-key:read']);
+    });
+
+    it('CANNOT create a key flagged as restricted with an empty scope → 400, and nothing is stored', async () => {
+      const admin = await actor(Admin);
+      const name = `zeroperm-${uniq().slice(0, 8)}`;
+      await createKey(admin.authKey.key, { name, permissions: [] }).expect(400);
+      expect(await prisma.apiKey.findFirst({ where: { name } })).toBeNull();
+    });
+
+    it('CANNOT update a key to an empty scope → 400, and the stored scope is untouched', async () => {
+      const org = await mkOrg();
+      const admin = await mkUser();
+      const bob = await mkUser();
+      await mkMember(admin.id, org.id, Admin);
+      await mkMember(bob.id, org.id, Member);
+      const adminKey = await mkKey(admin.id, org.id);
+      const bobKey = await mkKey(bob.id, org.id);
+      const scoped = await updateKey(adminKey.key, bobKey.id, { permissions: ['api-key:read'] }).expect(200);
+      expect(scoped.body.permissions).toEqual(['api-key:read']);
+      await updateKey(adminKey.key, bobKey.id, { permissions: [] }).expect(400);
+      const after = await getKey(adminKey.key, bobKey.id).expect(200);
+      expect(after.body.permissions).toEqual(['api-key:read']);
     });
 
     it('a scoped key cannot exceed its own scope even if the owner’s role could → 403', async () => {

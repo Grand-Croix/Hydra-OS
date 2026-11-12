@@ -2,13 +2,13 @@ import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { ASN_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { asnLabel, isRecord } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
@@ -52,7 +52,6 @@ function AsnLayout() {
         description={asn.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={asn.id} />
             {asn.asdot && <Badge variant="secondary">asdot {asn.asdot}</Badge>}
             <Badge variant="secondary">Sessions {asn.sessionCount}</Badge>
             <SummaryChip kind="organization" summary={asn.organization} empty={null} />
@@ -60,14 +59,34 @@ function AsnLayout() {
         }
         actions={
           <>
-            <ButtonLink variant="outline" size="sm" to="/ipam/asns/$asnId/edit" params={{ asnId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink variant="destructive" size="sm" to="/ipam/asns/$asnId/delete" params={{ asnId }}>
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </ButtonLink>
+            <PermittedAction resource="network" action="update">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="outline"
+                  size="sm"
+                  to="/ipam/asns/$asnId/edit"
+                  params={{ asnId }}
+                >
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit
+                </ButtonLink>
+              )}
+            </PermittedAction>
+            <PermittedAction resource="network" action="delete">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="destructive"
+                  size="sm"
+                  to="/ipam/asns/$asnId/delete"
+                  params={{ asnId }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </ButtonLink>
+              )}
+            </PermittedAction>
           </>
         }
       >

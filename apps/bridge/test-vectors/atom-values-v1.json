@@ -1,0 +1,297 @@
+{
+  "version": "atom-values-v1",
+  "comment": "Golden bytes of each enveloped atom value the hub publishes for the bridge, captured from master by running ConfigAtomWriter.writeAtomJson with the hub's write schema (`schema`) and written_at frozen. `value` is the writer input; `bytes` is what lands at `wire`, so hub schema defaults and key order are part of the pin. Token atoms are zone-sealed: `value` is a structurally valid sealed envelope with fixed bytes, and `plaintext` is the record the hub seals for deploy_token. Any change to these bytes is a hub/bridge wire change and must update this corpus deliberately.",
+  "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+  "written_at": 1767225600123,
+  "atoms": [
+    {
+      "name": "device_record",
+      "key": "device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:device_record",
+      "schema": "device_record",
+      "ttl_seconds": 0,
+      "request_id": "device_record:5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+      "value": {
+        "id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "status": "provisioned",
+        "role": "marketplace-hosts",
+        "installed_os": "ubuntu-24.04",
+        "rescue_os": null,
+        "live_os": "brokkr-live",
+        "live_os_source": "zone",
+        "platform_tags": [
+          "gpu",
+          "h100"
+        ],
+        "device_type": "sys-821ge-tnhr",
+        "netplan": null,
+        "serial_port_recommended": "ttyS1",
+        "serial_baud_recommended": 115200,
+        "purge_ttys": false,
+        "location_network_type": null,
+        "is_vpc": false,
+        "last_job_id": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+        "buildarch": null
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:device_record",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"is_placeholder\":false,\"status\":\"provisioned\",\"role\":\"marketplace-hosts\",\"installed_os\":\"ubuntu-24.04\",\"rescue_os\":null,\"live_os\":\"brokkr-live\",\"live_os_source\":\"zone\",\"platform_tags\":[\"gpu\",\"h100\"],\"device_type\":\"sys-821ge-tnhr\",\"netplan\":null,\"serial_port_recommended\":\"ttyS1\",\"serial_baud_recommended\":115200,\"purge_ttys\":false,\"location_network_type\":null,\"is_vpc\":false,\"last_job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\",\"buildarch\":null},\"written_at\":1767225600123,\"request_id\":\"device_record:5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\"}"
+    },
+    {
+      "name": "device_record_placeholder",
+      "key": "device:9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d:device_record",
+      "schema": "device_record",
+      "ttl_seconds": 86400,
+      "request_id": null,
+      "value": {
+        "id": "9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+        "is_placeholder": true,
+        "status": null,
+        "role": null,
+        "installed_os": null,
+        "rescue_os": null,
+        "live_os": "brokkr-live",
+        "live_os_source": "default",
+        "device_type": null,
+        "netplan": null,
+        "serial_port_recommended": null,
+        "serial_baud_recommended": null,
+        "purge_ttys": false,
+        "location_network_type": null,
+        "is_vpc": false,
+        "last_job_id": null,
+        "buildarch": "x86_64"
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:device:9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d:device_record",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"id\":\"9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d\",\"is_placeholder\":true,\"status\":null,\"role\":null,\"installed_os\":null,\"rescue_os\":null,\"live_os\":\"brokkr-live\",\"live_os_source\":\"default\",\"platform_tags\":[],\"device_type\":null,\"netplan\":null,\"serial_port_recommended\":null,\"serial_baud_recommended\":null,\"purge_ttys\":false,\"location_network_type\":null,\"is_vpc\":false,\"last_job_id\":null,\"buildarch\":\"x86_64\"},\"written_at\":1767225600123,\"request_id\":null}"
+    },
+    {
+      "name": "deploy_token",
+      "key": "device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:deploy_token",
+      "schema": "device_secret",
+      "ttl_seconds": 86400,
+      "request_id": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+      "value": {
+        "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "purpose": "DEPLOYMENT_OS",
+        "kind": "TOKEN",
+        "keyGen": 3,
+        "ephPub": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+        "ciphertext": "c2VhbGVkLWRlcGxveS10b2tlbi1jaXBoZXJ0ZXh0",
+        "tag": "AAECAwQFBgcICQoLDA0ODw=="
+      },
+      "plaintext": {
+        "deployment_os_token": "dot_live_0123456789abcdef",
+        "endpoint": "https://hub.example.test/api/v1/phone-home"
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:deploy_token",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"DEPLOYMENT_OS\",\"kind\":\"TOKEN\",\"keyGen\":3,\"ephPub\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\",\"ciphertext\":\"c2VhbGVkLWRlcGxveS10b2tlbi1jaXBoZXJ0ZXh0\",\"tag\":\"AAECAwQFBgcICQoLDA0ODw==\"},\"written_at\":1767225600123,\"request_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\"}"
+    },
+    {
+      "name": "device_secret",
+      "key": "device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:secrets:bmc:user",
+      "schema": "device_secret",
+      "ttl_seconds": 0,
+      "request_id": null,
+      "value": {
+        "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "purpose": "BMC",
+        "kind": "USER",
+        "keyGen": 3,
+        "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+        "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+        "tag": "EBESExQVFhcYGRobHB0eHw=="
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:secrets:bmc:user",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"},\"written_at\":1767225600123,\"request_id\":null}"
+    },
+    {
+      "name": "netplan",
+      "key": "device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:config:netplan:live",
+      "schema": "netplan",
+      "ttl_seconds": 1200,
+      "request_id": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+      "value": {
+        "yaml": "network:\n  version: 2\n  ethernets:\n    eno1:\n      dhcp4: true\n"
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:device:8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10:config:netplan:live",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"yaml\":\"network:\\n  version: 2\\n  ethernets:\\n    eno1:\\n      dhcp4: true\\n\"},\"written_at\":1767225600123,\"request_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\"}"
+    },
+    {
+      "name": "dhcp_prefix",
+      "key": "prefix:b2c4d6e8-0a1c-4e3f-8a5b-7c9d1e3f5a7b:config:dhcp",
+      "schema": "dhcp",
+      "ttl_seconds": 0,
+      "request_id": null,
+      "value": {
+        "mode": "AUTHORITATIVE",
+        "subnet": "10.0.1.0/24",
+        "pools": [
+          {
+            "start": "10.0.1.100",
+            "end": "10.0.1.200"
+          }
+        ],
+        "routers": [
+          "10.0.1.1"
+        ],
+        "dnsServers": [
+          "10.0.1.2"
+        ],
+        "leaseTtlSeconds": 600,
+        "reservations": [
+          {
+            "mac": "aa:bb:cc:dd:ee:01",
+            "ip": "10.0.1.50",
+            "ipxeBuildTarget": "SNP"
+          },
+          {
+            "mac": "aa:bb:cc:dd:ee:02",
+            "ip": "10.0.1.51",
+            "bootFilename": "custom-image.efi"
+          }
+        ],
+        "proxyAllowedMacs": [],
+        "dhcpOptions": [
+          {
+            "code": 43,
+            "value": "0a:0b:0c"
+          }
+        ],
+        "nextServer": "10.0.1.1",
+        "ipxeBuildTarget": "IPXE",
+        "relay": {
+          "relayAgentIp": "10.0.1.254"
+        }
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:prefix:b2c4d6e8-0a1c-4e3f-8a5b-7c9d1e3f5a7b:config:dhcp",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"mode\":\"AUTHORITATIVE\",\"subnet\":\"10.0.1.0/24\",\"pools\":[{\"start\":\"10.0.1.100\",\"end\":\"10.0.1.200\"}],\"routers\":[\"10.0.1.1\"],\"dnsServers\":[\"10.0.1.2\"],\"leaseTtlSeconds\":600,\"reservations\":[{\"mac\":\"aa:bb:cc:dd:ee:01\",\"ip\":\"10.0.1.50\",\"ipxeBuildTarget\":\"SNP\"},{\"mac\":\"aa:bb:cc:dd:ee:02\",\"ip\":\"10.0.1.51\",\"bootFilename\":\"custom-image.efi\"}],\"proxyAllowedMacs\":[],\"proxyPeerAuthoritative\":false,\"dhcpOptions\":[{\"code\":43,\"value\":\"0a:0b:0c\"}],\"nextServer\":\"10.0.1.1\",\"ipxeBuildTarget\":\"IPXE\",\"relay\":{\"relayAgentIp\":\"10.0.1.254\"}},\"written_at\":1767225600123,\"request_id\":null}"
+    },
+    {
+      "name": "dhcp_zone_ops",
+      "key": "config:dhcp",
+      "schema": "dhcp_zone_ops",
+      "ttl_seconds": 0,
+      "request_id": null,
+      "value": {
+        "leaderPollMs": 2000,
+        "pruneIntervalMs": 60000,
+        "declineBackoffSeconds": 300
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:config:dhcp",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"leaderPollMs\":2000,\"pruneIntervalMs\":60000,\"declineBackoffSeconds\":300},\"written_at\":1767225600123,\"request_id\":null}"
+    },
+    {
+      "name": "dns_config",
+      "key": "config:dns",
+      "schema": "dns_config",
+      "ttl_seconds": 0,
+      "request_id": null,
+      "value": {
+        "enabled": true,
+        "upstreamResolvers": [
+          "1.1.1.1",
+          "8.8.8.8"
+        ],
+        "ttlSeconds": 60,
+        "cacheSize": 10000,
+        "ownedDomain": "lan",
+        "hostnames": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "upstreamTimeoutMs": 1500,
+        "pollMs": 2500,
+        "tcpEnabled": true,
+        "tcpMaxConnections": 20,
+        "tcpMaxQueriesPerConn": 100,
+        "tcpIdleTimeoutMs": 5000,
+        "tcpMaxMessageBytes": 4096,
+        "maxTtlSeconds": 86400,
+        "maxCacheTtlSeconds": 3600,
+        "minCacheTtlSeconds": 30,
+        "negTtlSeconds": 300
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:config:dns",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"enabled\":true,\"upstreamResolvers\":[\"1.1.1.1\",\"8.8.8.8\"],\"ttlSeconds\":60,\"cacheSize\":10000,\"ownedDomain\":\"lan\",\"hostnames\":[\"bridge-a\",\"bridge-b\"],\"upstreamTimeoutMs\":1500,\"pollMs\":2500,\"tcpEnabled\":true,\"tcpMaxConnections\":20,\"tcpMaxQueriesPerConn\":100,\"tcpIdleTimeoutMs\":5000,\"tcpMaxMessageBytes\":4096,\"maxTtlSeconds\":86400,\"maxCacheTtlSeconds\":3600,\"minCacheTtlSeconds\":30,\"negTtlSeconds\":300},\"written_at\":1767225600123,\"request_id\":null}"
+    },
+    {
+      "name": "dns_prefix_override",
+      "key": "prefix:b2c4d6e8-0a1c-4e3f-8a5b-7c9d1e3f5a7b:config:dns",
+      "schema": "dns_prefix_override",
+      "ttl_seconds": 0,
+      "request_id": null,
+      "value": {
+        "serveDns": true,
+        "upstreamOverride": [
+          "10.0.1.53"
+        ],
+        "cidr": "10.0.1.0/24"
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:prefix:b2c4d6e8-0a1c-4e3f-8a5b-7c9d1e3f5a7b:config:dns",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"serveDns\":true,\"upstreamOverride\":[\"10.0.1.53\"],\"cidr\":\"10.0.1.0/24\"},\"written_at\":1767225600123,\"request_id\":null}"
+    },
+    {
+      "name": "dns_records",
+      "key": "config:dns-records",
+      "schema": "dns_records",
+      "ttl_seconds": 0,
+      "request_id": null,
+      "value": {
+        "domains": [
+          {
+            "name": "lan",
+            "type": "FORWARD",
+            "records": [
+              {
+                "name": "server-1",
+                "type": "A",
+                "value": "10.0.1.50",
+                "ttl": null
+              },
+              {
+                "name": "server-2",
+                "type": "AAAA",
+                "value": "2001:db8::50",
+                "ttl": 300
+              }
+            ]
+          },
+          {
+            "name": "1.0.10.in-addr.arpa",
+            "type": "REVERSE",
+            "records": [
+              {
+                "name": "50",
+                "type": "PTR",
+                "value": "server-1.lan",
+                "ttl": null
+              }
+            ]
+          }
+        ]
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:config:dns-records",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"domains\":[{\"name\":\"lan\",\"type\":\"FORWARD\",\"records\":[{\"name\":\"server-1\",\"type\":\"A\",\"value\":\"10.0.1.50\",\"ttl\":null},{\"name\":\"server-2\",\"type\":\"AAAA\",\"value\":\"2001:db8::50\",\"ttl\":300}]},{\"name\":\"1.0.10.in-addr.arpa\",\"type\":\"REVERSE\",\"records\":[{\"name\":\"50\",\"type\":\"PTR\",\"value\":\"server-1.lan\",\"ttl\":null}]}]},\"written_at\":1767225600123,\"request_id\":null}"
+    },
+    {
+      "name": "vrrp",
+      "key": "prefix:b2c4d6e8-0a1c-4e3f-8a5b-7c9d1e3f5a7b:config:vrrp",
+      "schema": "vrrp",
+      "ttl_seconds": 0,
+      "request_id": null,
+      "value": {
+        "vip": "10.0.1.1/24",
+        "ifaceByBridge": {
+          "bridge-a": "eno1",
+          "bridge-b": "eno2"
+        },
+        "garpCount": 5
+      },
+      "wire": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21:prefix:b2c4d6e8-0a1c-4e3f-8a5b-7c9d1e3f5a7b:config:vrrp",
+      "bytes": "{\"status\":\"ok\",\"value\":{\"vip\":\"10.0.1.1/24\",\"ifaceByBridge\":{\"bridge-a\":\"eno1\",\"bridge-b\":\"eno2\"},\"garpCount\":5},\"written_at\":1767225600123,\"request_id\":null}"
+    }
+  ]
+}

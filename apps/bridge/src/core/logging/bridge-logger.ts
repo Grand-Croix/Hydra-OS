@@ -44,10 +44,6 @@ function resolveLoggerConfig(): ResolvedLoggerConfig {
   return cached;
 }
 
-export function resetBridgeLoggerConfigForTests(): void {
-  cached = null;
-}
-
 function isSuppressedJobId(jobId: string | undefined, prefixes: readonly string[]): boolean {
   if (!jobId) return false;
   for (const prefix of prefixes) {

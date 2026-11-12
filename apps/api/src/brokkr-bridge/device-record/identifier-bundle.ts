@@ -1,8 +1,10 @@
 import { pickBmcMac, pickDataMac } from '@repo/utils';
+import { isHardwarePlaceholder } from '../discovery/collectors/hardware-string';
 import type { IpxeIdentifierBundle } from '../types/render-request.types';
 
 interface IdentifierSource {
   serial?: string | null;
+  systemSerial?: string | null;
   systemUuid?: string | null;
   chassisSerial?: string | null;
   baseboardSerial?: string | null;
@@ -22,21 +24,30 @@ export function identifierBundleFor(device: IdentifierSource): IdentifierBundle 
   const bundle: IdentifierBundle = {};
 
   const interfaces = device.interfaces ?? [];
-  const dataMac = pickDataMac(interfaces)?.macAddress;
-  const bmcMac = pickBmcMac(interfaces)?.macAddress;
+  const dataMac = usableIdentifier(pickDataMac(interfaces)?.macAddress);
+  const bmcMac = usableIdentifier(pickBmcMac(interfaces)?.macAddress);
+  const systemUuid = usableIdentifier(device.systemUuid);
+  const serial = usableIdentifier(device.systemSerial) || usableIdentifier(device.serial);
+  const chassisSerial = usableIdentifier(device.chassisSerial);
+  const boardSerial = usableIdentifier(device.baseboardSerial);
   if (dataMac) bundle.mac = dataMac;
   if (bmcMac) bundle.ipmi_mac = bmcMac;
-  if (device.systemUuid) bundle.system_uuid = device.systemUuid;
-  if (device.serial) bundle.serial = device.serial;
-  if (device.chassisSerial) bundle.chassis_serial = device.chassisSerial;
-  if (device.baseboardSerial) bundle.board_serial = device.baseboardSerial;
+  if (systemUuid) bundle.system_uuid = systemUuid;
+  if (serial) bundle.serial = serial;
+  if (chassisSerial) bundle.chassis_serial = chassisSerial;
+  if (boardSerial) bundle.board_serial = boardSerial;
 
   const interfaceMacs = interfaces
-    .map((iface) => iface.macAddress)
-    .filter((mac): mac is string => typeof mac === 'string' && mac.length > 0);
+    .map((iface) => usableIdentifier(iface.macAddress))
+    .filter((mac): mac is string => mac !== undefined);
   if (interfaceMacs.length > 0) {
     bundle.interface_macs = [...new Set(interfaceMacs)];
   }
 
   return bundle;
+}
+
+export function usableIdentifier(value: string | null | undefined): string | undefined {
+  if (value == null || isHardwarePlaceholder(value)) return undefined;
+  return value;
 }

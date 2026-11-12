@@ -427,6 +427,7 @@ export class DeployOrchestrationService {
     deviceNetplan?: string | null;
     deviceGpuModel?: string | null;
     devicePurgeTtys?: boolean;
+    deviceRamParams?: Record<string, string> | null;
     deviceSerialPort?: string | null;
     deviceSerialBaud?: number | null;
     deviceType?: string | null;
@@ -539,6 +540,9 @@ export class DeployOrchestrationService {
         pci_realloc_off: pciReallocOff,
         purge_ttys: params.devicePurgeTtys ?? false,
       };
+      if (params.deviceRamParams) {
+        grubVars['ram_params'] = params.deviceRamParams;
+      }
       if (params.deviceGpuModel) {
         grubVars['gpu_model'] = params.deviceGpuModel;
       }

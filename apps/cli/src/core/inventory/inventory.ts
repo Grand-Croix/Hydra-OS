@@ -1,8 +1,16 @@
-import { OperatingSystemSlugSchema, type BaseLayer, type CustomizationLayer } from '@repo/api-client';
-import { ContractType } from '@repo/utils';
+import {
+  InventoryListingsQuerySchema,
+  OperatingSystemSlugSchema,
+  type BaseLayer,
+  type CustomizationLayer,
+} from '@repo/api-client';
+import { ContractType } from '@repo/utils/enums';
 import type { PaginationMeta } from '../../ui/table.js';
+import { toWholeCents } from '../cents.js';
 import type { CliApiClient } from '../client.js';
 import { toDiskFormat, type DiskFormat } from '../deployments/schemas.js';
+
+export const INVENTORY_DEFAULT_PAGE_SIZE = InventoryListingsQuerySchema.shape.pageSize.parse(undefined);
 
 export interface InventoryListItem {
   id: string;
@@ -96,7 +104,7 @@ export async function listInventory(
     gpuCount: item.specs?.gpu?.count ?? null,
     memoryGb: item.specs?.memory?.total ?? null,
     storageGb: item.specs?.storage?.total ?? null,
-    pricePerHourCents: item.listing?.onDemandPrice?.perHour?.total ?? null,
+    pricePerHourCents: toWholeCents(item.listing?.onDemandPrice?.perHour?.total ?? null),
     isInterruptibleOnly: item.listing?.isInterruptibleOnly ?? false,
   }));
 
@@ -147,10 +155,10 @@ export async function getInventoryItem(client: CliApiClient, id: string): Promis
       vpcCapable: d.networking?.vpcCapable ?? false,
     },
     pricing: {
-      onDemandPerHourCents: d.listing?.onDemandPrice?.perHour?.total ?? null,
-      onDemandPerWeekCents: d.listing?.onDemandPrice?.perWeek?.total ?? null,
-      onDemandPerMonthCents: d.listing?.onDemandPrice?.perMonth?.total ?? null,
-      interruptiblePerHourCents: d.listing?.interruptiblePrice?.perHour?.total ?? null,
+      onDemandPerHourCents: toWholeCents(d.listing?.onDemandPrice?.perHour?.total ?? null),
+      onDemandPerWeekCents: toWholeCents(d.listing?.onDemandPrice?.perWeek?.total ?? null),
+      onDemandPerMonthCents: toWholeCents(d.listing?.onDemandPrice?.perMonth?.total ?? null),
+      interruptiblePerHourCents: toWholeCents(d.listing?.interruptiblePrice?.perHour?.total ?? null),
     },
     availableBaseLayers: d.availableBaseLayers ?? [],
     availableComponentLayersByBase: d.availableComponentLayersByBase ?? {},

@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -147,3 +148,24 @@ def test_a_reseed_after_a_data_nic_rename_keeps_the_renamed_row_and_everything_w
             'SELECT "natInsideId" FROM "IpAddress" WHERE address = %s::inet', ("198.51.100.10/32",)
         ).fetchall()
         assert nat == [(address,)]
+
+
+def test_concurrent_notify_and_zone_applies_complete_without_a_deadlock(scratch_db, seed_files):
+    sim_root = _SQL_SEED.parent
+    zone = next(path for path in seed_files if path.name == "45-zone.sql")
+    script = '. scripts/tasks/seed-apply.sh; seed_apply "$0" "$1"'
+    for _ in range(5):
+        procs = [
+            subprocess.Popen(
+                ["bash", "-c", script, scratch_db, str(target)],
+                cwd=sim_root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for target in (_SQL_SEED / "20-lifecycle-change-notify.sql", zone)
+        ]
+        for proc in procs:
+            _, stderr = proc.communicate(timeout=120)
+            assert proc.returncode == 0, stderr
+            assert "deadlock detected" not in stderr

@@ -5,6 +5,7 @@ setup() {
   PROBE=apps/local-sim/scripts/tasks/stack-libvirt-up.sh
   export CALLS="$BATS_TEST_TMPDIR/calls"
   export LOCAL_SIM_PRIV_BIN=/usr/local/bin/local-sim-priv
+  export BROKK_LIBVIRT_SOCKETS="$BATS_TEST_TMPDIR/libvirt-sock"
   mock_bin uname 'echo Linux'
 }
 
@@ -17,6 +18,52 @@ exit 1'
   [ "$status" -eq 1 ]
   [[ "$output" == *"Permission denied"* ]]
   [[ "$output" != *"✓ system libvirtd active"* ]]
+}
+
+@test "stale group membership names a restart, not usermod" {
+  mock_bin systemctl 'exit 0'
+  mock_bin virsh 'echo "error: Failed to connect socket to /var/run/libvirt/libvirt-sock: Permission denied" >&2
+exit 1'
+  mock_bin id 'case "$1" in
+-un) echo dev ;;
+-nG) if [ -n "${2:-}" ]; then echo "dev libvirt"; else echo "dev"; fi ;;
+*) exit 1 ;;
+esac'
+  run bash "$PROBE"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"new login"* ]]
+  [[ "$output" == *"task down && task up"* ]]
+  [[ "$output" != *"usermod"* ]]
+}
+
+@test "live membership names the socket owner and mode, not usermod" {
+  mock_bin systemctl 'exit 0'
+  mock_bin virsh 'echo "error: Failed to connect socket to /var/run/libvirt/libvirt-sock: Permission denied" >&2
+exit 1'
+  mock_bin id 'case "$1" in
+-un) echo dev ;;
+-nG) echo "dev libvirt" ;;
+*) exit 1 ;;
+esac'
+  run bash "$PROBE"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"owner and mode"* ]]
+  [[ "$output" != *"usermod"* ]]
+  [[ "$output" != *"new login"* ]]
+}
+
+@test "a missing group membership still names usermod" {
+  mock_bin systemctl 'exit 0'
+  mock_bin virsh 'echo "error: Failed to connect socket to /var/run/libvirt/libvirt-sock: Permission denied" >&2
+exit 1'
+  mock_bin id 'case "$1" in
+-un) echo dev ;;
+-nG) echo "dev" ;;
+*) exit 1 ;;
+esac'
+  run bash "$PROBE"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sudo usermod -aG libvirt"* ]]
 }
 
 @test "an active unit with a non-permission virsh failure reports unreachable" {

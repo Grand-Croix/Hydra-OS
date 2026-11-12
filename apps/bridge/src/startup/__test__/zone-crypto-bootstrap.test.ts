@@ -211,6 +211,7 @@ describe('ZoneCryptoBootstrapService — cache load', () => {
   it('loads existing state from cache and skips lock acquisition', async () => {
     const existing: ZoneCryptoSnapshot = {
       zonePriv: Buffer.from(Array.from({ length: KEY_SIZE }, (_, i) => i)),
+      bridgeLocalRoot: Buffer.alloc(KEY_SIZE, 17),
       zonePub: Buffer.from(Array.from({ length: KEY_SIZE }, (_, i) => KEY_SIZE - 1 - i)),
       hubPub: SAMPLE_HUB_PUB,
       enrolledAt: 1_730_000_000_000,
@@ -280,6 +281,9 @@ describe('ZoneCryptoBootstrapService — enrollment as leader', () => {
     expect(codec.active?.zonePriv.length).toBe(KEY_SIZE);
     expect(codec.active?.zonePub.length).toBe(KEY_SIZE);
     expect(codec.active?.enrolledAt).toBeGreaterThan(0);
+    if (codec.active === null) throw new Error('expected active snapshot');
+    expect(codec.active.bridgeLocalRoot.length).toBe(KEY_SIZE);
+    expect(codec.active.bridgeLocalRoot.equals(codec.active.zonePriv)).toBe(false);
 
     expect(capturedBody).not.toBeNull();
     expect(capturedBody!.registration_token).toBe(TOKEN);
@@ -290,6 +294,7 @@ describe('ZoneCryptoBootstrapService — enrollment as leader', () => {
     const writtenBlob = cache.secretSet.mock.calls[0][1] as string;
     expect(writtenBlob.includes('zone_priv')).toBe(true);
     expect(writtenBlob.includes('hub_pub')).toBe(true);
+    expect(writtenBlob.includes('bridge_local_root')).toBe(true);
 
     expect(cache.releaseLock).toHaveBeenCalledWith(BOOTSTRAP_LOCK_KEY, 'lock-token-abc', '');
   });
@@ -424,6 +429,7 @@ describe('ZoneCryptoBootstrapService — follower path', () => {
   it('returns true when the cache appears on a subsequent poll', async () => {
     const existing: ZoneCryptoSnapshot = {
       zonePriv: Buffer.from(Array.from({ length: KEY_SIZE }, (_, i) => i)),
+      bridgeLocalRoot: Buffer.alloc(KEY_SIZE, 23),
       zonePub: Buffer.from(Array.from({ length: KEY_SIZE }, (_, i) => KEY_SIZE - 1 - i)),
       hubPub: SAMPLE_HUB_PUB,
       enrolledAt: 1_730_000_000_000,
@@ -621,6 +627,7 @@ describe('ZoneCryptoBootstrapService — sticky marker writing', () => {
   it('writes the marker after a successful cache load', async () => {
     const existing: ZoneCryptoSnapshot = {
       zonePriv: Buffer.from(Array.from({ length: KEY_SIZE }, (_, i) => i)),
+      bridgeLocalRoot: Buffer.alloc(KEY_SIZE, 29),
       zonePub: Buffer.from(Array.from({ length: KEY_SIZE }, (_, i) => KEY_SIZE - 1 - i)),
       hubPub: SAMPLE_HUB_PUB,
       enrolledAt: 1_730_000_000_000,

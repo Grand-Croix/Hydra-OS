@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { BridgePresenceHashInput } from '@repo/hub-bridge-protocol';
 import { getTelemetryMeter } from '@repo/telemetry';
 import { projectDhcpStandbyHealth } from '../bridge-status/dhcp-standby-health.projection';
 import { getErrorMessage } from '../common/error-utils';
@@ -285,7 +286,7 @@ export class LeaderElectionService {
     throwIfAborted(signal);
     const versions = this.versionInfo();
     const standby = getDhcpStandbyHealth();
-    const mapping: Record<string, string> = {
+    const mapping = {
       instance_id: this.config.instanceId,
       is_leader: this.isLeaderFlag ? 'True' : 'False',
       brokkr_worker_version: versions.brokkrWorkerVersion,
@@ -295,7 +296,7 @@ export class LeaderElectionService {
       active_plugins_json: JSON.stringify(getActiveBridgePlugins()),
       // the same object /api/status exposes; 'null' while DHCP is not running, absent on a bridge that predates it
       dhcp_standby_health: JSON.stringify(standby === null ? null : projectDhcpStandbyHealth(standby)),
-    };
+    } satisfies BridgePresenceHashInput;
     await this.cache.hset(key, mapping, { ttlSeconds: this.config.registryTtlSeconds });
     throwIfAborted(signal);
   }

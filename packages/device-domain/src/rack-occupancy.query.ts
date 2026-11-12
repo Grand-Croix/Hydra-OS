@@ -147,6 +147,11 @@ export function newRackPlacement(
   };
 }
 
+/** Audit-log fragment for where a device sits, e.g. `rack <id> at U12 FRONT`. */
+export function describeRackPlacement(rackId: string, position: number | null, face: RackFace): string {
+  return `rack ${rackId} at ${position === null ? '0U' : `U${position}`} ${face}`;
+}
+
 /** Why the placement does not fit the rack next to its other devices, or null when it fits. */
 export async function rackPlacementConflict(
   prisma: AssignmentClient,
@@ -174,6 +179,16 @@ export async function rackPlacementConflict(
       deviceName: other.device.name,
     })),
   );
+}
+
+/** Locks the rack row for the rest of the transaction; bounds checks must use the geometry read here, not a pre-read. */
+export async function lockRack(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  rackId: string,
+): Promise<(RackGeometry & { zoneId: string }) | null> {
+  const rows = await tx.$queryRaw<(RackGeometry & { zoneId: string })[]>`
+    SELECT id, "heightU", "startingUnit", "zoneId" FROM "Rack" WHERE id = ${rackId} FOR UPDATE`;
+  return rows[0] ?? null;
 }
 
 /** Throws the caller's boundary error (`toError`) when the placement does not fit the rack. */

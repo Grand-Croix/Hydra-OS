@@ -3,7 +3,7 @@ export const BYPASS_MIN_PASSWORD_LENGTH = 6;
 export interface AuthBypassPolicy {
   enabled: boolean;
   autoResolveAdminOwner: boolean;
-  skipEntraLink: boolean;
+  skipSsoAccountLink: boolean;
   relaxOrigins: boolean;
   relaxPasswordPolicy: boolean;
   relaxEmailVerification: boolean;
@@ -31,7 +31,7 @@ export function resolveAuthBypassPolicy(env: NodeJS.ProcessEnv = process.env): A
   return {
     enabled,
     autoResolveAdminOwner: enabled,
-    skipEntraLink: enabled,
+    skipSsoAccountLink: enabled,
     relaxOrigins: enabled,
     relaxPasswordPolicy: enabled,
     relaxEmailVerification: enabled,
@@ -60,7 +60,7 @@ export function describeAuthBypass(policy: AuthBypassPolicy): string[] {
   return [
     'AUTH BYPASS ACTIVE — the following security controls are relaxed:',
     policy.autoResolveAdminOwner ? '  • admin SSO bypassed (auto-resolves seeded Owner)' : '',
-    policy.skipEntraLink ? '  • Microsoft Entra account-link requirement skipped' : '',
+    policy.skipSsoAccountLink ? '  • admin SSO account-link requirement skipped' : '',
     policy.relaxOrigins ? '  • CSRF disabled + all origins trusted' : '',
     policy.relaxPasswordPolicy ? `  • minimum password length lowered to ${BYPASS_MIN_PASSWORD_LENGTH}` : '',
     policy.relaxPasswordPolicy ? '  • breached-password screening disabled' : '',

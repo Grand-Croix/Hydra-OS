@@ -65,84 +65,89 @@ ON CONFLICT (id) DO UPDATE SET
     "ticketingPortalUrl" = EXCLUDED."ticketingPortalUrl", website = EXCLUDED.website,
     "zoneId" = NULL, "organizationId" = NULL, "manufacturerId" = EXCLUDED."manufacturerId",
     "contactType" = NULL, "isShippingContact" = FALSE, "deletedAt" = NULL, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('7911aec0-a5d6-5e94-aa6f-c0f4066b900a', 'Brokkr', 'Sim Virtual Server', 'brokkr-sim-virtual-server', '2U', 2,
-    800, true, 'Simulated bare-metal server (qemu)', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('7911aec0-a5d6-5e94-aa6f-c0f4066b900a', (SELECT id FROM "Manufacturer" WHERE name = 'Brokkr'),
+    'Sim Virtual Server', 'brokkr-sim-virtual-server', '2U', 2, 800, true, 'Simulated bare-metal server (qemu)', NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('05f7729c-4996-5c7b-b411-3b398bbdb46f', 'NVIDIA', 'SN2201', 'nvidia-sn2201', '1U', 1, 150, true,
-    '48-port 1GbE management / ToR switch', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('05f7729c-4996-5c7b-b411-3b398bbdb46f', (SELECT id FROM "Manufacturer" WHERE name = 'NVIDIA'), 'SN2201',
+    'nvidia-sn2201', '1U', 1, 150, true, '48-port 1GbE management / ToR switch', NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('2a43c1d3-10b3-56d0-ae99-f69ccd753a12', 'Eaton', '9001-22313', 'eaton-9001-22313', '0U', 0, 17000, true,
-    'Rack-mount PDU, 24x C13 outlets', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('2a43c1d3-10b3-56d0-ae99-f69ccd753a12', (SELECT id FROM "Manufacturer" WHERE name = 'Eaton'), '9001-22313',
+    'eaton-9001-22313', '0U', 0, 17000, true, 'Rack-mount PDU, 24x C13 outlets', NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('4fbaa00a-18cc-5d56-a76b-56b47ee9929e', 'Opengear', 'IM7248', 'opengear-im7248', '1U', 1, 30, true,
-    '48-port serial console server (OOB)', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('4fbaa00a-18cc-5d56-a76b-56b47ee9929e', (SELECT id FROM "Manufacturer" WHERE name = 'Opengear'), 'IM7248',
+    'opengear-im7248', '1U', 1, 30, true, '48-port serial console server (OOB)', NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('3cd0b9d7-a412-5b89-9215-228f5183c57a', 'Generic', 'LC-24 Patch Panel', 'generic-lc-24-patch-panel', '1U', 1,
-    NULL, true, '24-port LC fiber patch panel', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('3cd0b9d7-a412-5b89-9215-228f5183c57a', (SELECT id FROM "Manufacturer" WHERE name = 'Generic'),
+    'LC-24 Patch Panel', 'generic-lc-24-patch-panel', '1U', 1, NULL, true, '24-port LC fiber patch panel', NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('468aea5a-0ab3-53b0-aadd-917000c0198e', 'Generic', 'Cat6A-48 Patch Panel', 'generic-cat6a-48-patch-panel', '1U',
-    1, NULL, true, '48-port Cat6A copper patch panel', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('468aea5a-0ab3-53b0-aadd-917000c0198e', (SELECT id FROM "Manufacturer" WHERE name = 'Generic'),
+    'Cat6A-48 Patch Panel', 'generic-cat6a-48-patch-panel', '1U', 1, NULL, true, '48-port Cat6A copper patch panel',
+    NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('5fc9234b-04f1-503c-a33a-f3784567af54', 'Motivair', 'ChilledDoor CDU-40', 'motivair-chilleddoor-cdu-40', '0U',
-    0, 2000, true, 'Rack-mount coolant distribution unit, 40kW', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('5fc9234b-04f1-503c-a33a-f3784567af54', (SELECT id FROM "Manufacturer" WHERE name = 'Motivair'),
+    'ChilledDoor CDU-40', 'motivair-chilleddoor-cdu-40', '0U', 0, 2000, true,
+    'Rack-mount coolant distribution unit, 40kW', NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('25a83468-bdc7-57d1-92de-1bb79044e7f4', 'Juniper', 'MX204', 'juniper-mx204', '1U', 1, 400, true,
-    'Compact edge/aggregation router', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('25a83468-bdc7-57d1-92de-1bb79044e7f4', (SELECT id FROM "Manufacturer" WHERE name = 'Juniper'), 'MX204',
+    'juniper-mx204', '1U', 1, 400, true, 'Compact edge/aggregation router', NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('a6c64108-824c-5f3b-9c6f-58619d6f92db', 'Generic', '1U Cable Brush Panel', 'generic-1u-cable-brush-panel', '1U',
-    1, NULL, true, '1U rack cable-management brush panel', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('a6c64108-824c-5f3b-9c6f-58619d6f92db', (SELECT id FROM "Manufacturer" WHERE name = 'Generic'),
+    '1U Cable Brush Panel', 'generic-1u-cable-brush-panel', '1U', 1, NULL, true, '1U rack cable-management brush panel',
+    NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('57bd4d37-6aea-5855-83c2-eccf4a53e052', 'Generic', '2U Cable Brush Panel', 'generic-2u-cable-brush-panel', '2U',
-    2, NULL, true, '2U rack cable-management brush panel', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('57bd4d37-6aea-5855-83c2-eccf4a53e052', (SELECT id FROM "Manufacturer" WHERE name = 'Generic'),
+    '2U Cable Brush Panel', 'generic-2u-cable-brush-panel', '2U', 2, NULL, true, '2U rack cable-management brush panel',
+    NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-INSERT INTO "DeviceModel" (id, manufacturer, model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
+INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('a4d37f64-3756-55c9-ad96-00d776b9951f', 'Generic', 'MPO-24 Breakout Panel', 'generic-mpo-24-breakout-panel',
-    '1U', 1, NULL, true, '2x MPO-12 trunk to 24x LC breakout panel', NOW())
-ON CONFLICT (manufacturer, model) DO UPDATE SET
+VALUES ('a4d37f64-3756-55c9-ad96-00d776b9951f', (SELECT id FROM "Manufacturer" WHERE name = 'Generic'),
+    'MPO-24 Breakout Panel', 'generic-mpo-24-breakout-panel', '1U', 1, NULL, true,
+    '2x MPO-12 trunk to 24x LC breakout panel', NOW())
+ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-UPDATE "Device" SET "deviceModelId" = (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Brokkr' AND model = 'Sim Virtual Server'), "updatedAt" = NOW()
+UPDATE "Device" SET "deviceModelId" = (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Brokkr') AND model = 'Sim Virtual Server'), "updatedAt" = NOW()
 WHERE id IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000004');
 
 -- DCIM rack roles + the one shared sim rack
@@ -174,7 +179,8 @@ ON CONFLICT ("zoneId", name) DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('fb26b01a-15fd-5ff3-8a28-9611a46aceb6', 'sim-tor-1', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'NVIDIA' AND model = 'SN2201'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'NVIDIA') AND model = 'SN2201'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -185,7 +191,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('fd2c9ff0-1c21-5a9b-b377-36f2922e13f0', 'sim-pdu-1', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Eaton' AND model = '9001-22313'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Eaton') AND model = '9001-22313'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -196,7 +203,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('8f1c3dfa-3d74-54aa-bf73-c771ee40a963', 'sim-conserver-1', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Opengear' AND model = 'IM7248'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Opengear') AND model = 'IM7248'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -209,7 +217,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('5a09a894-c315-5393-8c4b-d1454e149847', 'sim-pdu-a', 'ACTIVE'::"DeviceStatus", 'PDU'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Eaton' AND model = '9001-22313'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Eaton') AND model = '9001-22313'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -222,7 +231,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('e14c55d8-d315-5ead-93ea-e3edacc75110', 'sim-pdu-b', 'ACTIVE'::"DeviceStatus", 'PDU'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Eaton' AND model = '9001-22313'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Eaton') AND model = '9001-22313'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -237,7 +247,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('ceef5664-0ca6-58fe-851b-24e0b4b37ae0', 'sim-cdu-a', 'ACTIVE'::"DeviceStatus", 'CDU'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Motivair' AND model = 'ChilledDoor CDU-40'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Motivair') AND model = 'ChilledDoor CDU-40'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -252,7 +263,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('601b818c-7c33-5cce-a350-1da3d5b9cef6', 'sim-cdu-b', 'ACTIVE'::"DeviceStatus", 'CDU'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Motivair' AND model = 'ChilledDoor CDU-40'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Motivair') AND model = 'ChilledDoor CDU-40'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -269,7 +281,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('a3cfdbc7-d9ef-5056-ad9d-f88b698cafd9', 'sim-switch-a', 'ACTIVE'::"DeviceStatus", 'Switch'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'NVIDIA' AND model = 'SN2201'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'NVIDIA') AND model = 'SN2201'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -282,7 +295,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('9491f4dd-8703-5164-a227-feb9cce8bc93', 'sim-switch-b', 'ACTIVE'::"DeviceStatus", 'Switch'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'NVIDIA' AND model = 'SN2201'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'NVIDIA') AND model = 'SN2201'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -297,7 +311,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('cab79d2d-80b7-5d32-a2bf-7ebcbd80b45b', 'sim-router-a', 'ACTIVE'::"DeviceStatus", 'Router'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Juniper' AND model = 'MX204'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Juniper') AND model = 'MX204'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -310,7 +325,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('42b758ac-a9bc-5a35-827d-234b927fb44e', 'sim-router-b', 'ACTIVE'::"DeviceStatus", 'Router'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Juniper' AND model = 'MX204'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Juniper') AND model = 'MX204'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -325,7 +341,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('ade8cc7a-f9ea-5a0a-9ef8-11db65ccae17', 'sim-rackbrush-a', 'ACTIVE'::"DeviceStatus", 'RackBrush'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = '1U Cable Brush Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = '1U Cable Brush Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -336,7 +353,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('dadbb27b-5782-5ba9-8453-7802aa9416fc', 'sim-rackbrush-b', 'ACTIVE'::"DeviceStatus", 'RackBrush'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = '1U Cable Brush Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = '1U Cable Brush Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -347,7 +365,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('225190ed-ab53-51ef-9af7-b32fad223f9c', 'sim-rackbrush-c', 'ACTIVE'::"DeviceStatus", 'RackBrush'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = '2U Cable Brush Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = '2U Cable Brush Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -358,7 +377,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('aa9c569b-66a2-5b38-b671-1f5fa433c281', 'sim-rackbrush-old', 'ACTIVE'::"DeviceStatus",
     'RackBrush'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = '1U Cable Brush Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = '1U Cable Brush Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -372,7 +392,8 @@ DELETE FROM "Server" WHERE "deviceId" = '5a15cec4-60b5-55e9-9a3d-1cc7836fe065';
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('5a15cec4-60b5-55e9-9a3d-1cc7836fe065', 'sim-patch-1', 'ACTIVE'::"DeviceStatus", 'PatchPanel'::"DeviceRole",
     '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'LC-24 Patch Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = 'LC-24 Patch Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -384,7 +405,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('09bca92e-2c77-5e19-8b1a-e8a7048ff6af', 'sim-patchpanel-a', 'ACTIVE'::"DeviceStatus",
     'PatchPanel'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'LC-24 Patch Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = 'LC-24 Patch Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -396,7 +418,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('326bd015-4689-53af-942d-2643572828b8', 'sim-patchpanel-b', 'ACTIVE'::"DeviceStatus",
     'PatchPanel'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'Cat6A-48 Patch Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = 'Cat6A-48 Patch Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -408,7 +431,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682', 'sim-patchpanel-c', 'ACTIVE'::"DeviceStatus",
     'PatchPanel'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'MPO-24 Breakout Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = 'MPO-24 Breakout Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -420,7 +444,8 @@ ON CONFLICT ("deviceId") DO UPDATE SET
 INSERT INTO "Device" (id, name, status, role, "zoneId", "supplierId", "deviceModelId", "updatedAt")
 VALUES ('aaec2d0e-5438-57e2-80e0-cec55227a901', 'sim-patchpanel-old', 'ACTIVE'::"DeviceStatus",
     'PatchPanel'::"DeviceRole", '00000000-0000-0000-0000-111111111111', '00000000-0000-0000-0000-000000000000',
-    (SELECT id FROM "DeviceModel" WHERE manufacturer = 'Generic' AND model = 'Cat6A-48 Patch Panel'), NOW())
+    (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Generic') AND model = 'Cat6A-48 Patch Panel'),
+    NOW())
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name, role = EXCLUDED.role, "zoneId" = EXCLUDED."zoneId", "supplierId" = EXCLUDED."supplierId",
     "deviceModelId" = EXCLUDED."deviceModelId", "updatedAt" = NOW();
@@ -503,6 +528,30 @@ ON CONFLICT ("deviceId") DO UPDATE SET
     "updatedAt" = NOW();
 INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
 VALUES ('5e7503ba-8dea-500d-b0cf-f1d4e54a711d', 34, 'REAR'::"RackFace", 1, 'dadbb27b-5782-5ba9-8453-7802aa9416fc',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('156ee379-5974-534f-b7f4-753a95fe830e', NULL, 'REAR'::"RackFace", 0, '5a09a894-c315-5393-8c4b-d1454e149847',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('84cf21ff-bd0b-55c4-91f7-b0ece950a875', NULL, 'REAR'::"RackFace", 0, 'e14c55d8-d315-5ead-93ea-e3edacc75110',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('dad4d5d0-6eeb-5889-b81e-401f6a28b4ad', NULL, 'REAR'::"RackFace", 0, 'ceef5664-0ca6-58fe-851b-24e0b4b37ae0',
+    '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
+ON CONFLICT ("deviceId") DO UPDATE SET
+    position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
+    "updatedAt" = NOW();
+INSERT INTO "DeviceRackAssignment" (id, position, face, "heightU", "deviceId", "rackId", "updatedAt")
+VALUES ('07b468b9-0d2a-59f7-ba63-90074e816f29', NULL, 'REAR'::"RackFace", 0, '601b818c-7c33-5cce-a350-1da3d5b9cef6',
     '35d476e5-c653-5a72-87a6-d824fc2ee286', NOW())
 ON CONFLICT ("deviceId") DO UPDATE SET
     position = EXCLUDED.position, face = EXCLUDED.face, "heightU" = EXCLUDED."heightU", "rackId" = EXCLUDED."rackId",
@@ -1956,90 +2005,96 @@ ON CONFLICT ("cableId", "cableSide") DO UPDATE SET
 
 -- Tags + assignments
 INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
-VALUES ('5d70e550-0b71-5f50-806a-008498ca21dd', 'Compute', 'compute', '#3b82f6', '00000000-0000-0000-0000-000000000000',
+VALUES ('8bd4299b-b85d-5aa5-9e07-0e0e07d527cf', 'Compute', 'compute', '#3b82f6', '00000000-0000-0000-0000-000000000000',
     NOW())
 ON CONFLICT ("organizationId", name) DO UPDATE SET
-    slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
+    id = EXCLUDED.id, slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
 INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
-VALUES ('0a578a9e-422f-546c-aa65-f340c2586e62', 'Managed', 'managed', '#10b981', '00000000-0000-0000-0000-000000000000',
+VALUES ('749088ab-9b03-5328-9a0d-fb54060543fb', 'Managed', 'managed', '#10b981', '00000000-0000-0000-0000-000000000000',
     NOW())
 ON CONFLICT ("organizationId", name) DO UPDATE SET
-    slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
+    id = EXCLUDED.id, slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
 INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
-VALUES ('767399f8-a156-5729-b259-a6bae918775d', 'Networking', 'networking', '#06b6d4',
+VALUES ('fbcd9d51-083e-5641-ba63-e023ba8f073a', 'Networking', 'networking', '#06b6d4',
     '00000000-0000-0000-0000-000000000000', NOW())
 ON CONFLICT ("organizationId", name) DO UPDATE SET
-    slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
+    id = EXCLUDED.id, slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
 INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
-VALUES ('20500c03-b84a-539b-a76c-ea0875d486b2', 'Power', 'power', '#64748b', '00000000-0000-0000-0000-000000000000',
+VALUES ('5dc36522-09a0-5ceb-867a-cc46a0f28591', 'Power', 'power', '#64748b', '00000000-0000-0000-0000-000000000000',
     NOW())
 ON CONFLICT ("organizationId", name) DO UPDATE SET
-    slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
+    id = EXCLUDED.id, slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
 INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
-VALUES ('acc0b210-4df9-5d03-abcd-6fadca64c2b5', 'OOB', 'oob', '#78716c', '00000000-0000-0000-0000-000000000000', NOW())
+VALUES ('ed26328e-1881-5ef1-b480-81e0e17eaa1f', 'OOB', 'oob', '#78716c', '00000000-0000-0000-0000-000000000000', NOW())
 ON CONFLICT ("organizationId", name) DO UPDATE SET
-    slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
+    id = EXCLUDED.id, slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
 INSERT INTO "Tag" (id, name, slug, color, "organizationId", "updatedAt")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'Cabling', 'cabling', '#f59e0b', '00000000-0000-0000-0000-000000000000',
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'Cabling', 'cabling', '#f59e0b', '00000000-0000-0000-0000-000000000000',
     NOW())
 ON CONFLICT ("organizationId", name) DO UPDATE SET
-    slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
+    id = EXCLUDED.id, slug = EXCLUDED.slug, color = EXCLUDED.color, "updatedAt" = NOW();
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('5d70e550-0b71-5f50-806a-008498ca21dd', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000001')
+VALUES ('8bd4299b-b85d-5aa5-9e07-0e0e07d527cf', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000001')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('0a578a9e-422f-546c-aa65-f340c2586e62', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000001')
+VALUES ('749088ab-9b03-5328-9a0d-fb54060543fb', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000001')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('5d70e550-0b71-5f50-806a-008498ca21dd', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000002')
+VALUES ('8bd4299b-b85d-5aa5-9e07-0e0e07d527cf', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000002')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('0a578a9e-422f-546c-aa65-f340c2586e62', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000002')
+VALUES ('749088ab-9b03-5328-9a0d-fb54060543fb', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000002')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('5d70e550-0b71-5f50-806a-008498ca21dd', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000004')
+VALUES ('8bd4299b-b85d-5aa5-9e07-0e0e07d527cf', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000004')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('0a578a9e-422f-546c-aa65-f340c2586e62', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000004')
+VALUES ('749088ab-9b03-5328-9a0d-fb54060543fb', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000000004')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('767399f8-a156-5729-b259-a6bae918775d', 'DEVICE'::"TagObjectType", 'fb26b01a-15fd-5ff3-8a28-9611a46aceb6')
+VALUES ('fbcd9d51-083e-5641-ba63-e023ba8f073a', 'DEVICE'::"TagObjectType", 'fb26b01a-15fd-5ff3-8a28-9611a46aceb6')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('20500c03-b84a-539b-a76c-ea0875d486b2', 'DEVICE'::"TagObjectType", 'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0')
+VALUES ('5dc36522-09a0-5ceb-867a-cc46a0f28591', 'DEVICE'::"TagObjectType", 'fd2c9ff0-1c21-5a9b-b377-36f2922e13f0')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('acc0b210-4df9-5d03-abcd-6fadca64c2b5', 'DEVICE'::"TagObjectType", '8f1c3dfa-3d74-54aa-bf73-c771ee40a963')
+VALUES ('ed26328e-1881-5ef1-b480-81e0e17eaa1f', 'DEVICE'::"TagObjectType", '8f1c3dfa-3d74-54aa-bf73-c771ee40a963')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '5a15cec4-60b5-55e9-9a3d-1cc7836fe065')
+VALUES ('749088ab-9b03-5328-9a0d-fb54060543fb', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000008000')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '09bca92e-2c77-5e19-8b1a-e8a7048ff6af')
+VALUES ('fbcd9d51-083e-5641-ba63-e023ba8f073a', 'DEVICE'::"TagObjectType", '00000000-0000-0000-0000-000000008000')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '326bd015-4689-53af-942d-2643572828b8')
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", '5a15cec4-60b5-55e9-9a3d-1cc7836fe065')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682')
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", '09bca92e-2c77-5e19-8b1a-e8a7048ff6af')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", 'aaec2d0e-5438-57e2-80e0-cec55227a901')
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", '326bd015-4689-53af-942d-2643572828b8')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", 'ade8cc7a-f9ea-5a0a-9ef8-11db65ccae17')
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", '5ebfc49e-ddd6-5fc7-89d8-07eb6eab1682')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", 'dadbb27b-5782-5ba9-8453-7802aa9416fc')
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", 'aaec2d0e-5438-57e2-80e0-cec55227a901')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", '225190ed-ab53-51ef-9af7-b32fad223f9c')
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", 'ade8cc7a-f9ea-5a0a-9ef8-11db65ccae17')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('4f76489c-873c-55ca-9bd6-d7acc7bb35eb', 'DEVICE'::"TagObjectType", 'aa9c569b-66a2-5b38-b671-1f5fa433c281')
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", 'dadbb27b-5782-5ba9-8453-7802aa9416fc')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
-VALUES ('0a578a9e-422f-546c-aa65-f340c2586e62', 'ZONE'::"TagObjectType", '00000000-0000-0000-0000-111111111111')
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", '225190ed-ab53-51ef-9af7-b32fad223f9c')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('d5a00e19-075c-55ec-ac7d-2913eef7b404', 'DEVICE'::"TagObjectType", 'aa9c569b-66a2-5b38-b671-1f5fa433c281')
+ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
+INSERT INTO "TagAssignment" ("tagId", "objectType", "objectId")
+VALUES ('749088ab-9b03-5328-9a0d-fb54060543fb', 'ZONE'::"TagObjectType", '00000000-0000-0000-0000-111111111111')
 ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 
 -- BGP
@@ -2130,5 +2185,6 @@ VALUES ('d1ff22ef-af5e-5371-bc18-0035cee1d15c', 'A'::"CircuitTerminationSide", 1
 ON CONFLICT ("circuitId", "termSide") DO UPDATE SET
     "portSpeed" = EXCLUDED."portSpeed", "upstreamSpeed" = EXCLUDED."upstreamSpeed", "zoneId" = EXCLUDED."zoneId",
     "updatedAt" = NOW();
+UPDATE "BgpSession" SET "circuitId" = 'a8bca0b7-873f-5b99-9259-6e1a263fbafe', "updatedAt" = NOW() WHERE id = '8a23ee03-8ee6-5ee5-b348-6f6693ed9beb';
 
 COMMIT;

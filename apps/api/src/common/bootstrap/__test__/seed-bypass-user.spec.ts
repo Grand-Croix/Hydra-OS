@@ -2,6 +2,7 @@ import { OrganizationMembershipRole } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PrismaClient } from '../../../prisma/prisma.client';
+import { OPERATOR_POLICY, type OperatorPolicy } from '../../authz/operator-policy';
 import { seedBypassUser } from '../seed-bypass-user';
 
 const roleIds = {
@@ -10,7 +11,11 @@ const roleIds = {
   member: 'role-member',
 };
 
-function makeApp(options?: { existingUsers?: boolean; missingRole?: keyof typeof roleIds }) {
+function makeApp(options?: {
+  existingUsers?: boolean;
+  missingRole?: keyof typeof roleIds;
+  operatorPolicy?: OperatorPolicy;
+}) {
   const signUpEmail = options?.existingUsers
     ? vi.fn().mockRejectedValue(new Error('USER_ALREADY_EXISTS'))
     : vi.fn().mockResolvedValue({});
@@ -34,12 +39,16 @@ function makeApp(options?: { existingUsers?: boolean; missingRole?: keyof typeof
     },
     user: {
       findUnique: vi.fn(({ where }: { where: { email: string } }) => Promise.resolve(users.get(where.email) ?? null)),
+      update: vi.fn().mockResolvedValue({}),
     },
     member: { upsert: memberUpsert },
     account: { updateMany: vi.fn() },
   };
   const auth = { api: { signUpEmail } };
-  const get = vi.fn((token) => (token === PrismaClient ? prisma : auth));
+  const operatorPolicy: OperatorPolicy = options?.operatorPolicy ?? {
+    isInstanceOperator: (org) => org.isInstanceOperator,
+  };
+  const get = vi.fn((token) => (token === PrismaClient ? prisma : token === OPERATOR_POLICY ? operatorPolicy : auth));
   return { app: { get } as never, get, signUpEmail, memberUpsert, prisma };
 }
 
@@ -49,12 +58,28 @@ function bossMembershipCalls(memberUpsert: ReturnType<typeof vi.fn>) {
     .filter((call) => call.create.organizationId === '00000000-0000-0000-0000-000000000000');
 }
 
+function expectBossOrgIsInstanceOperator(prisma: ReturnType<typeof makeApp>['prisma']) {
+  expect(prisma.organization.updateMany).toHaveBeenCalledWith({
+    where: { isInstanceOperator: true, id: { not: '00000000-0000-0000-0000-000000000000' } },
+    data: { isInstanceOperator: false },
+  });
+  expect(prisma.organization.upsert).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: { id: '00000000-0000-0000-0000-000000000000' },
+      update: { isInstanceOperator: true, name: 'Brokkr Org' },
+    }),
+  );
+}
+
+function orgUpsertNames(orgUpsert: ReturnType<typeof vi.fn>) {
+  return orgUpsert.mock.calls.map(([call]) => [call.where.id, call.update.name]);
+}
+
 describe('seedBypassUser local BoSS identities', () => {
   beforeEach(() => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('HH_ENV', 'dev');
     vi.stubEnv('AUTH_BYPASS_ENABLED', 'true');
-    vi.stubEnv('HH_FORCE_BOSS', 'true');
     vi.spyOn(console, 'info').mockImplementation(() => {});
   });
 
@@ -108,12 +133,43 @@ describe('seedBypassUser local BoSS identities', () => {
     }
   });
 
+  it('renames an organization another bootstrap already created, so the seeded names win', async () => {
+    const { app, prisma } = makeApp();
+    await seedBypassUser(app, { authClientToken: 'AUTH_CLIENT' });
+
+    expect(orgUpsertNames(prisma.organization.upsert)).toEqual([
+      ['00000000-0000-0000-0000-000000000000', 'Brokkr Org'],
+      ['00000000-0000-0000-0000-000000000001', 'Demand Org'],
+      ['00000000-0000-0000-0000-000000000002', 'Supply Org'],
+      ['00000000-0000-0000-0000-000000000003', 'SSO Org'],
+      ['00000000-0000-0000-0000-000000000004', 'SSO Required Org'],
+    ]);
+  });
+
   it('fails loudly when a required seeded system role is missing', async () => {
     const { app, memberUpsert } = makeApp({ missingRole: 'admin' });
     await expect(seedBypassUser(app, { authClientToken: 'AUTH_CLIENT' })).rejects.toThrow(
       /Required active system role "admin"/,
     );
     expect(bossMembershipCalls(memberUpsert).some(({ create }) => create.userId === 'user-admin')).toBe(false);
+  });
+
+  it('seeds the BoSS org as instance operator when the bound operator policy accepts the designation', async () => {
+    const { app, prisma } = makeApp();
+    await seedBypassUser(app, { authClientToken: 'AUTH_CLIENT' });
+    expectBossOrgIsInstanceOperator(prisma);
+  });
+
+  it('seeds the BoSS org without the operator flag when the bound operator policy denies it', async () => {
+    const { app, prisma } = makeApp({ operatorPolicy: { isInstanceOperator: () => false } });
+    await seedBypassUser(app, { authClientToken: 'AUTH_CLIENT' });
+    expect(prisma.organization.updateMany).not.toHaveBeenCalled();
+    expect(prisma.organization.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: '00000000-0000-0000-0000-000000000000' },
+        update: { isInstanceOperator: false, name: 'Brokkr Org' },
+      }),
+    );
   });
 
   it('does nothing when the local auth-bypass policy is disabled', async () => {

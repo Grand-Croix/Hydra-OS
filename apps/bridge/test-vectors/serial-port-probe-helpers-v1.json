@@ -1,0 +1,766 @@
+{
+  "version": "serial-port-probe-helpers-v1",
+  "comment": "Cross-runtime test-vector corpus locking five pure helpers in the serial-port SOL probe surface across two modules:\n  bridge/services/server/_serial_port_helpers.py -> build_resolved\n  bridge/services/server/serial_port_probe_service.py -> _write_timeout, _sol_probe_timeout, _overall_guard, _empty_result, _active_candidates\n\nThe TS port must produce byte-identical outputs against the same fixed inputs. Drift in either copy fails CI on both sides.\n\nLocked invariants:\n  * build_resolved: source='probed' only when matched_port is a key in detected_ports; baud defaults to 115200 when port resolves but sol_baud is falsy (None / 0).\n  * _write_timeout: base + per_port * max(N, 1); negative N clamps to 1 (defensive math).\n  * _sol_probe_timeout / _overall_guard: simple sums; corpus carries intermediates for chain verification.\n  * _empty_result: candidates=None defaults to []; error string preserved verbatim (newlines, unicode).\n  * _active_candidates: requires isinstance(info, dict) AND hardware_status=='active' AND physically_accessible IS NOT False (missing key / None / True all keep the port); preserves dict insertion order.\n\nConstants snapshot in `constants` field locks the seven module-level timeout constants -- any edit to those forces a regen.\n\nRegenerate via:\n    PYTHONPATH=. uv run python tests/fixtures/generators/serial-port-probe-helpers/generate.py",
+  "rules": {
+    "build_resolved_source_probed": "source='probed' iff matched_port is not None AND matched_port in detected_ports.",
+    "build_resolved_baud_default_115200": "Baud defaults to 115200 when port resolves but sol_baud is falsy (None or 0).",
+    "build_resolved_baud_none_when_no_port": "When port=None, baud=None regardless of sol_baud.",
+    "build_resolved_notes_for_probe_mismatch": "matched_port set but not in detected_ports -> appends a diagnostic note.",
+    "build_resolved_notes_for_no_match": "matched_port=None -> appends 'Probe did not identify a port'.",
+    "write_timeout_clamp_floor_one": "max(num_candidates, 1) ensures negative / zero inputs use the 1-candidate budget.",
+    "sol_probe_timeout_sum": "_PROBE_SOL_WARMUP_S + write_timeout_s + _SOL_GRACE_S.",
+    "overall_guard_sum": "_AGENT_COLLECT_TIMEOUT_S + sol_probe_timeout_s + _OVERALL_GRACE_S.",
+    "empty_result_candidates_default": "candidates=None defaults to [] in the result dict.",
+    "empty_result_preserves_error": "Error string preserved verbatim -- no escaping, no truncation.",
+    "active_candidates_filter": "isinstance(info, dict) AND hardware_status=='active' AND physically_accessible IS NOT False.",
+    "active_candidates_order_preserved": "Python 3.7+ dict insertion order -- function does not sort."
+  },
+  "constants": {
+    "_AGENT_COLLECT_TIMEOUT_S": 20.0,
+    "_PROBE_SOL_WARMUP_S": 2.0,
+    "_AGENT_SETTLE_MS": 1500,
+    "_PER_PORT_WRITE_BUDGET_S": 12.0,
+    "_WRITE_BASE_OVERHEAD_S": 6.5,
+    "_SOL_GRACE_S": 5.0,
+    "_OVERALL_GRACE_S": 10.0
+  },
+  "vector_counts": {
+    "build_resolved": 12,
+    "write_timeout": 12,
+    "sol_probe_timeout": 9,
+    "overall_guard": 6,
+    "empty_result": 8,
+    "active_candidates": 14
+  },
+  "build_resolved_vectors": [
+    {
+      "name": "matched_port_in_detected_default_baud",
+      "notes": "Probe match is also reported by agent and sol_baud=115200 -- the canonical happy path.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": "ttyS0",
+      "sol_baud": 115200,
+      "expected": {
+        "port": "ttyS0",
+        "baud": 115200,
+        "source": "probed",
+        "confirmed": true,
+        "notes": []
+      }
+    },
+    {
+      "name": "matched_port_in_detected_baud_none",
+      "notes": "Port resolves but sol_baud=None -- baud must default to 115200 (the agent write fallback).",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": "ttyS0",
+      "sol_baud": null,
+      "expected": {
+        "port": "ttyS0",
+        "baud": 115200,
+        "source": "probed",
+        "confirmed": true,
+        "notes": []
+      }
+    },
+    {
+      "name": "matched_port_in_detected_custom_baud_9600",
+      "notes": "Custom non-default baud preserved verbatim (legacy iDRAC SOL @ 9600).",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": "ttyS0",
+      "sol_baud": 9600,
+      "expected": {
+        "port": "ttyS0",
+        "baud": 9600,
+        "source": "probed",
+        "confirmed": true,
+        "notes": []
+      }
+    },
+    {
+      "name": "matched_port_in_detected_custom_baud_57600",
+      "notes": "57600 baud preserved verbatim (mid-tier BMC SOL).",
+      "detected_ports": {
+        "ttyS1": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": "ttyS1",
+      "sol_baud": 57600,
+      "expected": {
+        "port": "ttyS1",
+        "baud": 57600,
+        "source": "probed",
+        "confirmed": true,
+        "notes": []
+      }
+    },
+    {
+      "name": "matched_port_baud_zero_falls_back",
+      "notes": "sol_baud=0 is falsy in Python -- the `(sol_baud or 115200)` arm fires and defaults.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": "ttyS0",
+      "sol_baud": 0,
+      "expected": {
+        "port": "ttyS0",
+        "baud": 115200,
+        "source": "probed",
+        "confirmed": true,
+        "notes": []
+      }
+    },
+    {
+      "name": "matched_port_not_in_detected_ports",
+      "notes": "Probe identified a token but the agent's detected_ports does not include that port name -- source='none' with diagnostic note.",
+      "detected_ports": {
+        "ttyS1": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": "ttyS0",
+      "sol_baud": 115200,
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [
+          "Probe matched 'ttyS0' but agent did not report it in detected_ports"
+        ]
+      }
+    },
+    {
+      "name": "matched_port_none_with_detected_ports",
+      "notes": "Probe completed but no token surfaced; detected_ports is non-empty -- source='none' with 'did not identify' note.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active"
+        },
+        "ttyS1": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": null,
+      "sol_baud": 115200,
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [
+          "Probe did not identify a port"
+        ]
+      }
+    },
+    {
+      "name": "matched_port_none_empty_detected_ports",
+      "notes": "Both matched_port=None and detected_ports={} -- source='none', port=None, baud=None.",
+      "detected_ports": {},
+      "matched_port": null,
+      "sol_baud": null,
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [
+          "Probe did not identify a port"
+        ]
+      }
+    },
+    {
+      "name": "matched_port_in_detected_multiple_entries",
+      "notes": "detected_ports has multiple entries; only the matched key drives the result.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active"
+        },
+        "ttyS1": {
+          "hardware_status": "inactive"
+        },
+        "ttyS2": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": "ttyS2",
+      "sol_baud": 115200,
+      "expected": {
+        "port": "ttyS2",
+        "baud": 115200,
+        "source": "probed",
+        "confirmed": true,
+        "notes": []
+      }
+    },
+    {
+      "name": "matched_port_in_detected_info_not_dict",
+      "notes": "build_resolved only checks key membership; non-dict values in detected_ports do not affect the resolution.",
+      "detected_ports": {
+        "ttyS0": "not a dict"
+      },
+      "matched_port": "ttyS0",
+      "sol_baud": 115200,
+      "expected": {
+        "port": "ttyS0",
+        "baud": 115200,
+        "source": "probed",
+        "confirmed": true,
+        "notes": []
+      }
+    },
+    {
+      "name": "matched_port_none_empty_detected_ports_with_baud",
+      "notes": "matched_port=None still emits 'did not identify' note even if sol_baud is provided.",
+      "detected_ports": {},
+      "matched_port": null,
+      "sol_baud": 115200,
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [
+          "Probe did not identify a port"
+        ]
+      }
+    },
+    {
+      "name": "matched_port_not_in_detected_baud_none",
+      "notes": "Probe match unreported by agent AND sol_baud=None -- source='none', port=None, baud=None.",
+      "detected_ports": {
+        "ttyS1": {
+          "hardware_status": "active"
+        }
+      },
+      "matched_port": "ttyUnknown",
+      "sol_baud": null,
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [
+          "Probe matched 'ttyUnknown' but agent did not report it in detected_ports"
+        ]
+      }
+    }
+  ],
+  "write_timeout_vectors": [
+    {
+      "name": "zero_candidates",
+      "notes": "max(0, 1)=1 -- base + per-port * 1 (defensive floor against div-by-zero-like degeneracy).",
+      "num_candidates": 0,
+      "expected": 18.5
+    },
+    {
+      "name": "one_candidate",
+      "notes": "Single port -- typical 'I already know which port it is' probe.",
+      "num_candidates": 1,
+      "expected": 18.5
+    },
+    {
+      "name": "two_candidates",
+      "notes": "Two-port probe (typical Dell PowerEdge with ttyS0+ttyS1 both active).",
+      "num_candidates": 2,
+      "expected": 30.5
+    },
+    {
+      "name": "three_candidates",
+      "notes": "Three active ports.",
+      "num_candidates": 3,
+      "expected": 42.5
+    },
+    {
+      "name": "four_candidates",
+      "notes": "Four active ports -- ceiling for typical hardware UARTs.",
+      "num_candidates": 4,
+      "expected": 54.5
+    },
+    {
+      "name": "five_candidates",
+      "notes": "Five active ports.",
+      "num_candidates": 5,
+      "expected": 66.5
+    },
+    {
+      "name": "six_candidates",
+      "notes": "Six active ports.",
+      "num_candidates": 6,
+      "expected": 78.5
+    },
+    {
+      "name": "seven_candidates",
+      "notes": "Seven active ports.",
+      "num_candidates": 7,
+      "expected": 90.5
+    },
+    {
+      "name": "eight_candidates",
+      "notes": "Eight active ports -- the outer-guard sizing in probe() uses N=8.",
+      "num_candidates": 8,
+      "expected": 102.5
+    },
+    {
+      "name": "nine_candidates",
+      "notes": "Nine active ports -- unusual but not impossible (multi-PCH boards).",
+      "num_candidates": 9,
+      "expected": 114.5
+    },
+    {
+      "name": "ten_candidates",
+      "notes": "Ten active ports.",
+      "num_candidates": 10,
+      "expected": 126.5
+    },
+    {
+      "name": "negative_input_clamps_to_one",
+      "notes": "Negative input is clamped to 1 by max(N, 1) -- defensive math, not a real call site but locks the contract.",
+      "num_candidates": -3,
+      "expected": 18.5
+    }
+  ],
+  "sol_probe_timeout_vectors": [
+    {
+      "name": "zero_write_timeout",
+      "notes": "write_timeout=0.0 -- warmup + 0 + grace.",
+      "write_timeout_s": 0.0,
+      "expected": 7.0
+    },
+    {
+      "name": "write_timeout_for_one_candidate",
+      "notes": "Chain from _write_timeout(1).",
+      "write_timeout_s": 18.5,
+      "expected": 25.5
+    },
+    {
+      "name": "write_timeout_for_two_candidates",
+      "notes": "Chain from _write_timeout(2).",
+      "write_timeout_s": 30.5,
+      "expected": 37.5
+    },
+    {
+      "name": "write_timeout_for_three_candidates",
+      "notes": "Chain from _write_timeout(3).",
+      "write_timeout_s": 42.5,
+      "expected": 49.5
+    },
+    {
+      "name": "write_timeout_for_four_candidates",
+      "notes": "Chain from _write_timeout(4).",
+      "write_timeout_s": 54.5,
+      "expected": 61.5
+    },
+    {
+      "name": "write_timeout_for_eight_candidates",
+      "notes": "Chain from _write_timeout(8) -- outer-guard sizing case.",
+      "write_timeout_s": 102.5,
+      "expected": 109.5
+    },
+    {
+      "name": "write_timeout_for_ten_candidates",
+      "notes": "Chain from _write_timeout(10).",
+      "write_timeout_s": 126.5,
+      "expected": 133.5
+    },
+    {
+      "name": "write_timeout_large_float",
+      "notes": "Very large write_timeout (defensive).",
+      "write_timeout_s": 1000.0,
+      "expected": 1007.0
+    },
+    {
+      "name": "write_timeout_small_fractional",
+      "notes": "Sub-second write_timeout.",
+      "write_timeout_s": 0.5,
+      "expected": 7.5
+    }
+  ],
+  "overall_guard_vectors": [
+    {
+      "name": "chain_one_candidate",
+      "notes": "_overall_guard(_sol_probe_timeout(_write_timeout(1))).",
+      "num_candidates": 1,
+      "write_timeout_s": 18.5,
+      "sol_probe_timeout_s": 25.5,
+      "expected_overall_guard_s": 55.5
+    },
+    {
+      "name": "chain_two_candidates",
+      "notes": "Chain N=2.",
+      "num_candidates": 2,
+      "write_timeout_s": 30.5,
+      "sol_probe_timeout_s": 37.5,
+      "expected_overall_guard_s": 67.5
+    },
+    {
+      "name": "chain_three_candidates",
+      "notes": "Chain N=3.",
+      "num_candidates": 3,
+      "write_timeout_s": 42.5,
+      "sol_probe_timeout_s": 49.5,
+      "expected_overall_guard_s": 79.5
+    },
+    {
+      "name": "chain_four_candidates",
+      "notes": "Chain N=4.",
+      "num_candidates": 4,
+      "write_timeout_s": 54.5,
+      "sol_probe_timeout_s": 61.5,
+      "expected_overall_guard_s": 91.5
+    },
+    {
+      "name": "chain_eight_candidates",
+      "notes": "Chain N=8 -- the actual outer-guard size in probe().",
+      "num_candidates": 8,
+      "write_timeout_s": 102.5,
+      "sol_probe_timeout_s": 109.5,
+      "expected_overall_guard_s": 139.5
+    },
+    {
+      "name": "chain_ten_candidates",
+      "notes": "Chain N=10.",
+      "num_candidates": 10,
+      "write_timeout_s": 126.5,
+      "sol_probe_timeout_s": 133.5,
+      "expected_overall_guard_s": 163.5
+    }
+  ],
+  "empty_result_vectors": [
+    {
+      "name": "error_only_no_candidates_arg",
+      "notes": "error string, candidates=None (default) -- yields candidates: [].",
+      "error": "agent collection.serial_ports failed: timeout",
+      "candidates_arg": null,
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [],
+        "candidates": [],
+        "error": "agent collection.serial_ports failed: timeout"
+      }
+    },
+    {
+      "name": "error_only_empty_list",
+      "notes": "Explicit empty candidates list -- same shape as default.",
+      "error": "no active serial ports detected on device",
+      "candidates_arg": [],
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [],
+        "candidates": [],
+        "error": "no active serial ports detected on device"
+      }
+    },
+    {
+      "name": "error_one_candidate",
+      "notes": "Single candidate provided -- preserved verbatim.",
+      "error": "probe completed without matching any token",
+      "candidates_arg": [
+        "ttyS0"
+      ],
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [],
+        "candidates": [
+          "ttyS0"
+        ],
+        "error": "probe completed without matching any token"
+      }
+    },
+    {
+      "name": "error_two_candidates",
+      "notes": "Two candidates -- order preserved.",
+      "error": "probe completed without matching any token",
+      "candidates_arg": [
+        "ttyS0",
+        "ttyS1"
+      ],
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [],
+        "candidates": [
+          "ttyS0",
+          "ttyS1"
+        ],
+        "error": "probe completed without matching any token"
+      }
+    },
+    {
+      "name": "error_many_candidates",
+      "notes": "Many candidates preserved verbatim.",
+      "error": "probe completed without matching any token",
+      "candidates_arg": [
+        "ttyS0",
+        "ttyS1",
+        "ttyS2",
+        "ttyS3",
+        "ttyAMA0"
+      ],
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [],
+        "candidates": [
+          "ttyS0",
+          "ttyS1",
+          "ttyS2",
+          "ttyS3",
+          "ttyAMA0"
+        ],
+        "error": "probe completed without matching any token"
+      }
+    },
+    {
+      "name": "error_with_newlines_preserved",
+      "notes": "Error containing embedded newlines is preserved verbatim (no escaping).",
+      "error": "agent collection.serial_ports failed: multi-line\nerror message\nwith breaks",
+      "candidates_arg": [
+        "ttyS0"
+      ],
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [],
+        "candidates": [
+          "ttyS0"
+        ],
+        "error": "agent collection.serial_ports failed: multi-line\nerror message\nwith breaks"
+      }
+    },
+    {
+      "name": "error_with_unicode_preserved",
+      "notes": "Error with non-ASCII (utf-8) characters preserved verbatim.",
+      "error": "unexpected error: déjà vu — ⚠ timeout",
+      "candidates_arg": [],
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [],
+        "candidates": [],
+        "error": "unexpected error: déjà vu — ⚠ timeout"
+      }
+    },
+    {
+      "name": "error_empty_string",
+      "notes": "Empty error string is allowed (degenerate but locks the shape).",
+      "error": "",
+      "candidates_arg": null,
+      "expected": {
+        "port": null,
+        "baud": null,
+        "source": "none",
+        "confirmed": false,
+        "notes": [],
+        "candidates": [],
+        "error": ""
+      }
+    }
+  ],
+  "active_candidates_vectors": [
+    {
+      "name": "empty_dict",
+      "notes": "No detected ports at all -- empty list out.",
+      "detected_ports": {},
+      "expected": []
+    },
+    {
+      "name": "single_active_accessible",
+      "notes": "One port, active and physically accessible -- included.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active",
+          "physically_accessible": true
+        }
+      },
+      "expected": [
+        "ttyS0"
+      ]
+    },
+    {
+      "name": "single_active_inaccessible_excluded",
+      "notes": "Active port with physically_accessible=False -- excluded (no DB9 header populated).",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active",
+          "physically_accessible": false
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "single_active_accessibility_missing_defaults_included",
+      "notes": "Active port with physically_accessible key missing -- treated as True via `is not False` check; included.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active"
+        }
+      },
+      "expected": [
+        "ttyS0"
+      ]
+    },
+    {
+      "name": "single_active_accessibility_none_included",
+      "notes": "physically_accessible=None is included (only literal False excludes).",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active",
+          "physically_accessible": null
+        }
+      },
+      "expected": [
+        "ttyS0"
+      ]
+    },
+    {
+      "name": "single_inactive_excluded",
+      "notes": "hardware_status='inactive' excludes.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "inactive"
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "single_hardware_status_missing_excluded",
+      "notes": "hardware_status key missing -- excluded (only literal 'active' includes).",
+      "detected_ports": {
+        "ttyS0": {
+          "physically_accessible": true
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "single_hardware_status_unknown_value_excluded",
+      "notes": "hardware_status='unknown' excludes (only literal 'active' includes).",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "unknown"
+        }
+      },
+      "expected": []
+    },
+    {
+      "name": "info_not_dict_str_excluded",
+      "notes": "info is a string, not a dict -- excluded via isinstance check.",
+      "detected_ports": {
+        "ttyS0": "active"
+      },
+      "expected": []
+    },
+    {
+      "name": "info_not_dict_none_excluded",
+      "notes": "info is None -- excluded.",
+      "detected_ports": {
+        "ttyS0": null
+      },
+      "expected": []
+    },
+    {
+      "name": "info_not_dict_list_excluded",
+      "notes": "info is a list -- excluded.",
+      "detected_ports": {
+        "ttyS0": [
+          "active"
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "multiple_mixed_only_active_accessible_kept",
+      "notes": "Mixed bag -- only the active+accessible ports survive; insertion order preserved.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active",
+          "physically_accessible": true
+        },
+        "ttyS1": {
+          "hardware_status": "inactive"
+        },
+        "ttyS2": {
+          "hardware_status": "active",
+          "physically_accessible": false
+        },
+        "ttyS3": {
+          "hardware_status": "active"
+        },
+        "ttyAMA0": {
+          "hardware_status": "active",
+          "physically_accessible": true
+        }
+      },
+      "expected": [
+        "ttyS0",
+        "ttyS3",
+        "ttyAMA0"
+      ]
+    },
+    {
+      "name": "multiple_all_active_order_preserved",
+      "notes": "Python 3.7+ dict iteration order is insertion order; corpus locks that the function does not sort.",
+      "detected_ports": {
+        "ttyS2": {
+          "hardware_status": "active"
+        },
+        "ttyS0": {
+          "hardware_status": "active"
+        },
+        "ttyS1": {
+          "hardware_status": "active"
+        }
+      },
+      "expected": [
+        "ttyS2",
+        "ttyS0",
+        "ttyS1"
+      ]
+    },
+    {
+      "name": "active_with_extra_fields_included",
+      "notes": "Extra unrecognised fields on info do not affect filtering.",
+      "detected_ports": {
+        "ttyS0": {
+          "hardware_status": "active",
+          "device_path": "/dev/ttyS0",
+          "baud_hint": 115200
+        }
+      },
+      "expected": [
+        "ttyS0"
+      ]
+    }
+  ]
+}

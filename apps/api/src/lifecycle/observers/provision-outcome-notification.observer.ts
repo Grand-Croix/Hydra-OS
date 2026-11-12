@@ -1,10 +1,4 @@
-import {
-  DEFERRED_ABORT_CAUSE_OPERATOR_APPROVAL_REJECTED,
-  HOST_PLUGIN_ID,
-  PLUGIN_EVENT_BUS,
-  type BrokkrEventMap,
-  type PluginEventBus,
-} from '@hydrahost/plugin-sdk';
+import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type BrokkrEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import '@repo/lifecycle';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -57,7 +51,7 @@ export class ProvisionOutcomeNotificationObserver implements OnModuleInit, OnMod
 
   private async handleProvisionFailed(event: BrokkrEventMap['provision.failed']): Promise<void> {
     try {
-      if (event.cause === DEFERRED_ABORT_CAUSE_OPERATOR_APPROVAL_REJECTED) return;
+      if (event.customerNotified === true) return;
 
       const target = await this.resolveAudience(event);
       if (!target) return;

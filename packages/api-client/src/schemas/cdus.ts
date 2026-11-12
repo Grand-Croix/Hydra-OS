@@ -1,6 +1,6 @@
 import { Airflow, CduPowerStatus } from '@repo/database/enums';
 import { z } from 'zod';
-import { BooleanQueryParamSchema } from './common';
+import { BooleanQueryParamSchema, INT4_MAX } from './common';
 import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
@@ -33,9 +33,22 @@ export type Cdu = z.infer<typeof CduSchema>;
 export const UpdateCduRequestSchema = z.object({
   nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
   description: DeviceDescriptionUpdateSchema,
-  coolantType: z.string().trim().nullable().optional().describe('Coolant medium (e.g. water, glycol).'),
+  coolantType: z
+    .string()
+    .trim()
+    .min(1, 'Coolant type cannot be blank')
+    .nullable()
+    .optional()
+    .describe('Coolant medium (e.g. water, glycol).'),
   ratedFlowRateLpm: z.number().min(0).nullable().optional().describe('Rated coolant flow (liters per minute).'),
-  ratedThermalCapacityKw: z.number().int().min(0).nullable().optional().describe('Rated heat-rejection capacity (kW).'),
+  ratedThermalCapacityKw: z
+    .number()
+    .int()
+    .min(0)
+    .max(INT4_MAX)
+    .nullable()
+    .optional()
+    .describe('Rated heat-rejection capacity (kW).'),
   airflow: AirflowSchema.optional().describe('Direction air/coolant moves through the unit.'),
   powerStatus: CduPowerStatusSchema.nullable().optional().describe('Observed power state.'),
 });

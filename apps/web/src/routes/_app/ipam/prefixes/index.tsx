@@ -1,13 +1,15 @@
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
+import { type PrefixView, PrefixViewToggle } from '@repo/domain-ui/components/prefix-view-toggle';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
-import { Tabs, TabsList, TabsTrigger } from '@repo/ui/components/tabs';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { createFileRoute, useLocation, useNavigate } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
 import { PrefixTable } from '~/components/prefixes/prefix-table';
 import { PrefixTreeView } from '~/components/prefixes/prefix-tree-view';
+import { PREFIX_GROUP_TABS } from '~/lib/listing-tabs';
 
 const PrefixIcon = entityIcon('prefix');
 
@@ -15,14 +17,12 @@ export const Route = createFileRoute('/_app/ipam/prefixes/')({
   component: PrefixesPage,
 });
 
-type PrefixView = 'table' | 'tree';
-
 /** Table or tree, kept in `?view=` beside the shared `filters` param so switching keeps the VRF and zone pills. */
 function usePrefixView() {
   const search: Record<string, unknown> = useLocation().search;
   const navigate = useNavigate({ from: Route.fullPath });
   const view: PrefixView = search.view === 'tree' ? 'tree' : 'table';
-  const setView = (next: string) =>
+  const setView = (next: PrefixView) =>
     navigate({ search: (prev) => ({ ...prev, view: next === 'tree' ? 'tree' : undefined, page: undefined }) });
   return { view, setView };
 }
@@ -43,14 +43,14 @@ function PrefixesPage() {
       <PageHeader
         title="Prefixes"
         description="IPv4 and IPv6 networks, with their VRF, zone, VLAN and how much of each is in use."
-        actions={createButton}
+        actions={
+          <>
+            {createButton}
+            <PrefixViewToggle view={view} onChange={setView} />
+          </>
+        }
       >
-        <Tabs value={view} onValueChange={setView}>
-          <TabsList>
-            <TabsTrigger value="table">Table</TabsTrigger>
-            <TabsTrigger value="tree">Tree</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <ListingTabs tabs={PREFIX_GROUP_TABS} />
       </PageHeader>
       {view === 'tree' ? (
         <PrefixTreeView />

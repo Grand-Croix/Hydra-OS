@@ -37,6 +37,10 @@
       "types": "./src/components/logos/logo.tsx",
       "import": "./src/components/logos/logo.tsx"
     },
+    "./hydra-os-logo": {
+      "types": "./src/components/logos/hydra-os-logo.tsx",
+      "import": "./src/components/logos/hydra-os-logo.tsx"
+    },
     "./ascii-art": {
       "types": "./src/components/ascii-art/index.ts",
       "import": "./src/components/ascii-art/index.ts"
@@ -74,6 +78,10 @@
     "./theme-settings-panel": {
       "types": "./src/components/theme-settings-panel.tsx",
       "import": "./src/components/theme-settings-panel.tsx"
+    },
+    "./view-transition": {
+      "types": "./src/view-transition.ts",
+      "import": "./src/view-transition.ts"
     }
   },
   "scripts": {

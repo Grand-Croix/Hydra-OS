@@ -1,8 +1,10 @@
 import type { Connection, TagSummary } from '@repo/api-client';
 import type { CableTerminationType, TagObjectType } from '@repo/database';
 import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
+import { NOT_CABLED } from '@repo/device-domain';
 import type { TagAssignmentRepository } from '@repo/tags';
-import { ConnectedEndpointService, NOT_CABLED } from './connected-endpoint.service';
+import type { PortCascadeService } from '../cable/port-cascade.service';
+import { ConnectedEndpointService } from './connected-endpoint.service';
 
 export interface PortRecords<R, C, U> {
   listPaginated(query: PaginationQuery): Promise<PaginatedResult<R>>;
@@ -21,6 +23,7 @@ export interface PortTags {
 export abstract class PortService<R extends { data: { id?: string } }, T, C, U> {
   protected constructor(
     private readonly connectedEndpoints: ConnectedEndpointService,
+    private readonly cascade: PortCascadeService,
     private readonly type: CableTerminationType,
     private readonly records: PortRecords<R, C, U>,
     private readonly toResponse: (record: R, connection: Connection, tags: TagSummary[]) => T,
@@ -54,7 +57,11 @@ export abstract class PortService<R extends { data: { id?: string } }, T, C, U> 
     return this.present(await this.records.updateById(id, input));
   }
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, force = false): Promise<void> {
+    if (force) {
+      await this.cascade.forceDelete(this.type, id);
+      return;
+    }
     await this.records.deleteById(id);
   }
 

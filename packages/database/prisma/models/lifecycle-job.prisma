@@ -31,6 +31,10 @@ model LifecycleJob {
   // reaches COMPLETED, inbound starts the linked provision.
   linkedJobId String? @unique
 
+  // plugin id that parked the job in DEFERRED, attested by the host gate bus.
+  // null for a fabric hold and for rows written before the column existed.
+  deferredBy String?
+
   error  String?
   events LifecycleJobEvent[]
 

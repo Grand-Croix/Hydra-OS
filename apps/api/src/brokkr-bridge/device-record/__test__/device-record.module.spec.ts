@@ -1,4 +1,5 @@
 import type { ConfigService } from '@nestjs/config';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import type { Queue } from 'bullmq';
 import type Redis from 'ioredis';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,8 +18,10 @@ function buildModule(enabled?: string, markerSet: 'OK' | null = null) {
   const redisSet = vi.fn().mockResolvedValue(markerSet);
   const redisDel = vi.fn().mockResolvedValue(1);
   const redis = { set: redisSet, del: redisDel } as unknown as Redis;
-  const module = new DeviceRecordModule(queue, configService, liveOsQueue, redis);
-  return { module, upsertJobScheduler, removeJobScheduler, liveOsAdd, redisSet, redisDel };
+  const dataSync = createDeviceTelemetrySyncMock();
+  const { backfill } = dataSync;
+  const module = new DeviceRecordModule(queue, configService, liveOsQueue, redis, dataSync);
+  return { module, upsertJobScheduler, removeJobScheduler, liveOsAdd, redisSet, redisDel, backfill };
 }
 
 describe('DeviceRecordModule.onModuleInit', () => {
@@ -54,6 +57,14 @@ describe('DeviceRecordModule.onModuleInit', () => {
 
     expect(removeJobScheduler).not.toHaveBeenCalled();
     expect(upsertJobScheduler).not.toHaveBeenCalled();
+  });
+
+  it('backfills missing data atoms on startup even when the teardown sweep is disabled', async () => {
+    const { module, backfill } = buildModule('false');
+
+    await module.onModuleInit();
+
+    expect(backfill).toHaveBeenCalledTimes(1);
   });
 
   it('enqueues the one-shot live OS republish only when it claims the marker', async () => {

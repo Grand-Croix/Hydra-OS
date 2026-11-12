@@ -17,15 +17,20 @@ enum DeviceDiagnosticsType {
 }
 
 model DeviceDiagnostics {
-  id           String                @id @default(uuid())
-  deploymentId String
-  type         DeviceDiagnosticsType
-  data         Json?
-  createdAt    DateTime              @default(now())
-  updatedAt    DateTime              @updatedAt
+  id             String                @id @default(uuid())
+  deploymentId   String
+  type           DeviceDiagnosticsType
+  data           Json?
+  // Set when an admin opens the server's diagnostics; clears the "diagnostic logs received" indicator.
+  acknowledgedAt DateTime?
+  // Set when an admin marks the logs completed; clears the customer-facing indicator. Rows are retained.
+  completedAt    DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
 
   deployment Deployment @relation(fields: [deploymentId], references: [id])
 
   @@index([deploymentId])
+  @@index([deploymentId, completedAt])
   @@index([type])
 }

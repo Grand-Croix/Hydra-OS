@@ -2,12 +2,11 @@ import type { FacilityDetail } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Outlet, createFileRoute, useMatches } from '@tanstack/react-router';
+import { Outlet, createFileRoute, notFound, useMatches } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
@@ -20,11 +19,18 @@ export const Route = createFileRoute('/_app/dcim/facilities/$facilityId')({
       queryKey: ['facility', params.facilityId],
       queryFn: () => tsr.getFacility.query({ params: { facilityId: params.facilityId } }),
     });
+    // A loader throw skips the component, so a 404 must take the notFound path to show the not-found copy.
+    if (response.status === 404) throw notFound();
     if (response.status !== 200) throw new Error('Failed to load facility');
     return response.body;
   },
   component: FacilityLayout,
+  notFoundComponent: FacilityNotFound,
 });
+
+function FacilityNotFound() {
+  return <p className="text-text-muted py-8 text-center">Facility not found.</p>;
+}
 
 function FacilityLayout() {
   const { facilityId } = Route.useParams();
@@ -51,9 +57,7 @@ function FacilityLayout() {
     );
   }
 
-  if (!data || data.status !== 200) {
-    return <p className="text-text-muted py-8 text-center">Facility not found.</p>;
-  }
+  if (!data || data.status !== 200) return <FacilityNotFound />;
 
   const facility = data.body;
 
@@ -64,7 +68,6 @@ function FacilityLayout() {
         description={facility.operator ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={facility.id} />
             <Badge variant="secondary">Colocations {facility.colocationCount}</Badge>
             <Badge variant="secondary">Contacts {facility.contactCount}</Badge>
           </>

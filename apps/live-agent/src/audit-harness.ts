@@ -74,8 +74,10 @@ const CASES: Case[] = [
     },
   },
 
+  // Writes the ACS-disable and ECMP units, their wants links, the ECMP script and the networkd drop-in under
+  // /mnt/harness-roce-missing on the host running the harness; returns success: false if any of that can't be written.
   {
-    name: 'applyRoceChrootConfig:scratch-no-unit',
+    name: 'applyRoceChrootConfig:scratch-acs-unit-no-persistenced',
     op: 'deploy.applyRoceChrootConfig',
     input: { target_path: '/mnt/harness-roce-missing' },
   },

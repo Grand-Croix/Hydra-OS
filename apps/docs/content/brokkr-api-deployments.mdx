@@ -126,7 +126,7 @@ Setting `isDefault: true` makes a project the target for new deployments. You ca
 
 ## Customer approvals for operator-requested actions
 
-When an operator requests a destructive action on your deployment (`DEPROVISION`, `REPROVISION`, or `PROVISION`), the action does not execute until you approve it.
+These endpoints are part of the core API. In internal builds, the admin panel lets an operator request a destructive action on your deployment (`DEPROVISION`, `REPROVISION`, or `PROVISION`). The action does not execute until you approve it. The open-source tree does not ship the admin panel, so on an open-source hub no operator request reaches these endpoints (see [What the open-source tree withholds](/about/editions#what-the-open-source-tree-withholds)).
 
 | Method  | Path                                                     | Action                                                     |
 | ------- | -------------------------------------------------------- | ---------------------------------------------------------- |
@@ -134,7 +134,7 @@ When an operator requests a destructive action on your deployment (`DEPROVISION`
 | `PATCH` | `/deployments/:id/lifecycle-requests/:requestId/approve` | Approves the request, allowing the operator to execute it. |
 | `PATCH` | `/deployments/:id/lifecycle-requests/:requestId/reject`  | Rejects the request. The action does not run.              |
 
-Approving and rejecting require the `lifecycle-request:approve` permission. Each request carries its `type`, `status` (`PENDING`, `APPROVED`, `REJECTED`, `EXECUTED`), the requesting admin's name, and approval, rejection, and execution timestamps.
+Approving and rejecting require the `lifecycle-request:approve` permission. Each request carries its `type`, `status` (`PENDING`, `APPROVED`, `REJECTED`, `EXECUTED`), the requester's name, and approval, rejection, and execution timestamps.
 
 ## Interruptible claims
 

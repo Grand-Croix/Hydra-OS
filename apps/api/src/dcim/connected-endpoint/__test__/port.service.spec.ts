@@ -13,6 +13,7 @@ import { TagAssignmentRepository } from '@repo/tags';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PortCascadeService } from '../../cable/port-cascade.service';
 import { ConsolePortRecord } from '../../console-port/console-port.record';
 import { ConsolePortService } from '../../console-port/console-port.service';
 import { ConsoleServerPortRecord } from '../../console-server-port/console-server-port.record';
@@ -31,7 +32,7 @@ const PORT_ID = 'port-1';
 const base = { id: PORT_ID, deviceId: 'device-1', description: null, createdAt: new Date(), updatedAt: new Date() };
 const meta = { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 };
 const device = { id: 'device-1', name: 'console-01', role: 'Switch' as const };
-const tag = { id: 'tag-1', name: 'oob', color: null };
+const tag = { id: 'tag-1', name: 'oob', slug: 'oob', color: null };
 
 function stub<R>(
   Record: {
@@ -156,6 +157,7 @@ async function build(Service: (typeof cases)[number]['Service']) {
     providers: [
       Service,
       ConnectedEndpointService,
+      { provide: PortCascadeService, useValue: {} },
       { provide: PrismaClient, useValue: {} },
       { provide: ContextService, useValue: {} },
       { provide: TagAssignmentRepository, useValue: { tagsByObject } },

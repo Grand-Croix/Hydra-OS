@@ -11,6 +11,7 @@ RUN corepack enable && corepack install -g pnpm@11.21.0
 # pnpm 11 defaults verifyDepsBeforeRun to `install`, so `pnpm exec`/`pnpm run` fire an implicit
 # install mid-build that reaches the registry. The install layer below is the authority.
 ENV pnpm_config_verify_deps_before_run=false
+ENV npm_config_nodedir=/usr/local
 # node-gyp toolchain: the frozen workspace install builds native deps of sibling packages.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \

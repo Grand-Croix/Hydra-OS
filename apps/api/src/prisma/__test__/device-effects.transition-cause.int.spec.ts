@@ -1,6 +1,7 @@
 import { createPrismaClientOptions, PrismaClient, ServerLifecycleStatus } from '@repo/database';
 import { randomUUID } from 'crypto';
 import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
+import { StatusTransitionType } from 'src/devices/device-status-effects/transitions';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeviceEffectsExtension } from '../device-effects.extension';
 
@@ -8,13 +9,14 @@ const connectionString = process.env.DATABASE_URL;
 
 describe.skipIf(!connectionString)('device effects extension transition cause (integration, live DB)', () => {
   const add = vi.fn().mockResolvedValue(undefined);
+  const publish = vi.fn().mockResolvedValue(undefined);
   const deviceIds: string[] = [];
   let base: PrismaClient;
 
   function extend(baseClient: PrismaClient) {
     return baseClient.$extends(
       createDeviceEffectsExtension({
-        redisPubSub: { publish: vi.fn().mockResolvedValue(undefined) },
+        redisPubSub: { publish },
         statusEffectsQueue: { add },
         baseClient,
         logger: { warn: vi.fn(), error: vi.fn() },
@@ -45,6 +47,12 @@ describe.skipIf(!connectionString)('device effects extension transition cause (i
       .find((payload) => payload.deviceId === deviceId && payload.toStatus === ServerLifecycleStatus.FAILED);
   }
 
+  function queuedInventory(deviceId: string) {
+    return add.mock.calls
+      .map((call) => call[1])
+      .find((payload) => payload.deviceId === deviceId && payload.toStatus === ServerLifecycleStatus.INVENTORY);
+  }
+
   beforeAll(() => {
     base = new PrismaClient(createPrismaClientOptions({ connectionString: connectionString ?? '' }));
     client = extend(base);
@@ -52,6 +60,7 @@ describe.skipIf(!connectionString)('device effects extension transition cause (i
 
   beforeEach(() => {
     add.mockClear();
+    publish.mockClear();
   });
 
   afterAll(async () => {
@@ -98,5 +107,24 @@ describe.skipIf(!connectionString)('device effects extension transition cause (i
 
     expect(queuedFailure(first)?.cause).toEqual({ jobId: 'job-first' });
     expect(queuedFailure(second)?.cause).toEqual({ jobId: 'job-second' });
+  });
+
+  it('carries the revert marker onto the queued transition and still publishes the SSE update', async () => {
+    const deviceId = await inventoryServer();
+    await client.server.updateMany({
+      where: { deviceId },
+      data: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING },
+    });
+    publish.mockClear();
+
+    await withTransitionCause({ jobId: 'job-revert', revert: true }, () =>
+      client.server.updateMany({ where: { deviceId }, data: { lifecycleStatus: ServerLifecycleStatus.INVENTORY } }),
+    );
+
+    expect(queuedInventory(deviceId)).toMatchObject({
+      transition: StatusTransitionType.InventorySuccess,
+      cause: { jobId: 'job-revert', revert: true },
+    });
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ deviceId, status: 'inventory' }));
   });
 });

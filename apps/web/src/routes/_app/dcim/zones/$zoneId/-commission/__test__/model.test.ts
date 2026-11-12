@@ -1,10 +1,4 @@
-import type {
-  CommissioningProgressItem,
-  SagaStep,
-  ScannedDevice,
-  ScanSubnetState,
-  ZoneLiveOs,
-} from '@repo/api-client';
+import type { CommissioningProgressItem, SagaStep, ScannedDevice, ScanSubnetState, ZoneLiveOs } from '@repo/api-client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -21,13 +15,14 @@ import {
   formatMacInput,
   getPhaseStatus,
   identityKey,
+  ipxeTargetOverride,
   liveOsChoices,
   liveOsLabel,
   liveOsOverride,
   mergeDevices,
   normalizeMac,
-  PartialScanSchema,
   partialScanFromSubnets,
+  PartialScanSchema,
   partialScanWarning,
   phaseFraction,
   readStored,
@@ -35,10 +30,11 @@ import {
   sameBmc,
   scanFailureLine,
   ScanSummarySchema,
-  type ScanSummary,
   summarizeSubnets,
   toggleSubnet,
+  upsertDevice,
   writeStored,
+  type ScanSummary,
 } from '../model';
 
 const NOW = Date.parse('2026-06-26T01:00:00.000Z');
@@ -201,6 +197,35 @@ describe('mergeDevices', () => {
     const scanned = mkScanned({ bmcMac: '', nicMac: '', bmcIp: '192.168.105.14' });
     const refreshed = { ...scanned, enriched: true, bmcMac: 'AA:BB:CC:DD:EE:FF', nicMac: 'CC' };
     expect(mergeDevices([scanned], [refreshed])).toEqual([refreshed]);
+  });
+});
+
+describe('upsertDevice', () => {
+  it('replaces a stale in-progress row with the restored one at the same index', () => {
+    const before = mkScanned({ bmcMac: 'AA', bmcIp: '10.0.0.1' });
+    const stale = mkScanned({ bmcMac: 'BB', bmcIp: '10.0.0.2', commissioningStatus: 'InProgress' });
+    const after = mkScanned({ bmcMac: 'CC', bmcIp: '10.0.0.3' });
+    const restored = mkScanned({ bmcMac: 'BB', bmcIp: '10.0.0.2', enriched: true, commissioningStatus: 'Detected' });
+
+    const result = upsertDevice([before, stale, after], restored);
+
+    expect(result).toEqual([before, restored, after]);
+    expect(result.some((d) => d.commissioningStatus === 'InProgress')).toBe(false);
+  });
+
+  it('appends the restored row when no row has its key', () => {
+    const a = mkScanned({ bmcMac: 'AA', bmcIp: '10.0.0.1' });
+    const restored = mkScanned({ bmcMac: 'BB', bmcIp: '10.0.0.2' });
+    expect(upsertDevice([a], restored)).toEqual([a, restored]);
+  });
+
+  it('leaves every row with a different key as the same object', () => {
+    const a = mkScanned({ bmcMac: 'AA', bmcIp: '10.0.0.1' });
+    const b = mkScanned({ bmcMac: 'BB', bmcIp: '10.0.0.2' });
+    const restored = mkScanned({ bmcMac: 'BB', bmcIp: '10.0.0.2', enriched: true });
+    const result = upsertDevice([a, b], restored);
+    expect(result[0]).toBe(a);
+    expect(result[1]).toBe(restored);
   });
 });
 
@@ -460,7 +485,14 @@ describe('readStored / writeStored', () => {
     writeStored(window.sessionStorage, KEY, creds);
 
     expect(readStored(window.sessionStorage, KEY, CredentialsByKeySchema, {})).toEqual({
-      root: { ...creds.root, liveOs: 'zone-default' },
+      root: {
+        ...creds.root,
+        liveOs: 'zone-default',
+        internalNamePrefix: 'gpu',
+        ipxeBuildTarget: 'inherit',
+        purgeTtys: false,
+        bootDevice: 'pxe',
+      },
     });
     expect(window.localStorage.getItem(KEY)).toBeNull();
     expect(readStored(window.localStorage, KEY, CredentialsByKeySchema, {})).toEqual({});
@@ -583,21 +615,25 @@ describe('emptyScanLines', () => {
   });
 
   it('says no bmc answered on a subnet without registered or new devices', () => {
-    const summary = summaryOf([mkSubnetState({ subnet: '192.168.105.0/24', hostsFound: 3, knownDevices: 0, newDevices: 0 })]);
+    const summary = summaryOf([
+      mkSubnetState({ subnet: '192.168.105.0/24', hostsFound: 3, knownDevices: 0, newDevices: 0 }),
+    ]);
 
     expect(emptyScanLines(summary)).toEqual(['No BMC answered on 192.168.105.0/24.']);
   });
 
   it('counts the hosts that answered when every one is already registered', () => {
-    const summary = summaryOf([mkSubnetState({ subnet: '192.168.105.0/24', hostsFound: 6, knownDevices: 6, newDevices: 0 })]);
-
-    expect(emptyScanLines(summary)).toEqual([
-      '6 hosts answered on 192.168.105.0/24 and all 6 are already registered.',
+    const summary = summaryOf([
+      mkSubnetState({ subnet: '192.168.105.0/24', hostsFound: 6, knownDevices: 6, newDevices: 0 }),
     ]);
+
+    expect(emptyScanLines(summary)).toEqual(['6 hosts answered on 192.168.105.0/24 and all 6 are already registered.']);
   });
 
   it('separates the registered hosts from the ones that answered without a bmc', () => {
-    const summary = summaryOf([mkSubnetState({ subnet: '192.168.105.0/24', hostsFound: 6, knownDevices: 4, newDevices: 0 })]);
+    const summary = summaryOf([
+      mkSubnetState({ subnet: '192.168.105.0/24', hostsFound: 6, knownDevices: 4, newDevices: 0 }),
+    ]);
 
     expect(emptyScanLines(summary)).toEqual(['6 hosts answered on 192.168.105.0/24 and 4 are already registered.']);
   });
@@ -668,6 +704,16 @@ describe('liveOsOverride', () => {
   });
 });
 
+describe('ipxeTargetOverride', () => {
+  it('sends the chosen iPXE target', () => {
+    expect(ipxeTargetOverride({ ...EMPTY_CREDS, ipxeBuildTarget: 'SNP' })).toBe('SNP');
+  });
+
+  it('sends no field when the device inherits the prefix target', () => {
+    expect(ipxeTargetOverride(EMPTY_CREDS)).toBeUndefined();
+  });
+});
+
 describe('liveOsLabel', () => {
   it('names the zone default after the live OS it resolves to', () => {
     expect(liveOsLabel('zone-default', ZONE_LIVE_OS)).toBe('Zone default (Brokkr Live OS Bundle (Light))');
@@ -692,5 +738,15 @@ describe('stored credentials', () => {
 
     expect(DeviceCredentialsSchema.parse(savedBeforeLiveOs).liveOs).toBe('zone-default');
     expect(DeviceCredentialsSchema.parse({ ...EMPTY_CREDS, liveOs: 'light' }).liveOs).toBe('zone-default');
+  });
+
+  it('reads an entry saved before the boot options as inherit, network boot, serial console on', () => {
+    const { ipxeBuildTarget: _target, purgeTtys: _purge, bootDevice: _boot, ...savedBeforeBootOptions } = EMPTY_CREDS;
+
+    expect(DeviceCredentialsSchema.parse(savedBeforeBootOptions)).toMatchObject({
+      ipxeBuildTarget: 'inherit',
+      purgeTtys: false,
+      bootDevice: 'pxe',
+    });
   });
 });

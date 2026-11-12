@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { getHandler } from './dispatch/registry';
 import { ensureError, getErrorMessage } from './errors';
 import { registerCoreOperations } from './operations/index';
@@ -12,7 +14,13 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  registerCoreOperations({ agentVersion: AGENT_VERSION, collectionSnapshotDir: '/tmp/brokkr-harness-snapshots' });
+  registerCoreOperations({
+    agentVersion: AGENT_VERSION,
+    collectionSnapshotDir: '/tmp/brokkr-harness-snapshots',
+    deviceId: 'exec-cli',
+    // eslint-disable-next-line turbo/no-undeclared-env-vars
+    stacksEnabled: process.env['STACKS_ENABLED'] === 'true',
+  });
 
   const reg = getHandler(op);
   if (!reg) {
@@ -37,7 +45,8 @@ async function main(): Promise<void> {
   const abortController = new AbortController();
   const emittedResults: unknown[] = [];
   const ctx = {
-    work_id: '00000000-0000-0000-0000-000000000000',
+    // eslint-disable-next-line turbo/no-undeclared-env-vars
+    work_id: process.env['EXEC_CLI_WORK_ID'] ?? randomUUID(),
     job_id: 'validation',
     signal: abortController.signal,
     resultDelivered: Promise.resolve(),

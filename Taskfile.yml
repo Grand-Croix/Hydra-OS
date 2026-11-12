@@ -43,9 +43,11 @@ tasks:
   _up:
     internal: true
     preconditions:
+      # every verb resolves through $DEVENV_ROOT, so a shell carrying another checkout's devenv
+      # would act on that checkout's stack
       - &devenv_guard
-        sh: '[ -n "$DEVENV_ROOT" ]'
-        msg: 'Not in the devenv shell. New machine? Run the one-time bootstrap "bash apps/local-sim/provisioning/bootstrap.sh", then "exec $SHELL" and cd back in. Already bootstrapped? Run "direnv allow" (or "devenv shell") to load it.'
+        sh: '[ -n "$DEVENV_ROOT" ] && [ "$DEVENV_ROOT" -ef "{{.ROOT_DIR}}" ]'
+        msg: '{{if .DEVENV_ROOT}}This shell carries the devenv of {{.DEVENV_ROOT}}, not of this checkout ({{.ROOT_DIR}}). cd into {{.ROOT_DIR}} and run "direnv allow" (or "devenv shell") there, then re-run.{{else}}Not in the devenv shell. New machine? Run the one-time bootstrap "bash apps/local-sim/provisioning/bootstrap.sh", then "exec $SHELL" and cd back in. Already bootstrapped? Run "direnv allow" (or "devenv shell") to load it.{{end}}'
     cmds:
       # .envrc renders this under direnv; a plain `devenv shell` never sources .envrc, so render it
       # here too — `stack-up` below re-evaluates devenv and picks the file up.
@@ -72,10 +74,20 @@ tasks:
             echo "· stack not started — re-run 'task up' after the fresh login."
             exit 0
           fi
+          # 75 = STACK_NOT_READY_RC (devenv/lib/stack-readiness.sh); stack-up already named what is not ready.
+          if [ "$rc" = 75 ]; then
+            echo ""
+            echo "⚠ Stack is up but not ready — the line above names the processes and init tasks."
+            echo "  watch: task logs (TUI) · task status     reconcile: task up"
+            exit "$rc"
+          fi
           [ "$rc" = 0 ] || exit "$rc"
           echo ""
           echo "✓ Stack reconciled."
-          echo "  control center http://localhost:5175 · hub :3000 · spoke :8000"
+          if stack_env=$(stack-env); then
+            eval "$stack_env"
+            echo "  slot $STACK_SLOT · control center http://localhost:$LAB_WEB_PORT · hub :$HUB_API_PORT_BASE · spoke :$SPOKE_PORT_BASE"
+          fi
           echo "  watch: task logs (TUI) · task status     down: task down"
         silent: true
 
@@ -258,6 +270,12 @@ tasks:
     cmds:
       - python -m local.fleet apply
 
+  sim:host:sweep:
+    desc: 'List sim host state no registered slot owns (loopback aliases, reject routes, NAT rules); `-- --yes` removes it.'
+    dir: '{{.SIM_DIR}}'
+    cmds:
+      - python -m local.fleet sweep-host {{.CLI_ARGS}}
+
   sim:bm:reconcile:
     desc: 'Reconcile bare-metal Device identity to bm_device_uuid (soft-delete strays + restore canonical Server + purge stale Redis pointers), then re-seed + re-seal BMC creds so the box is fully controllable. DESTRUCTIVE + hermetic-local only (fail-closed on non-loopback DSN).'
     dir: '{{.SIM_DIR}}'
@@ -271,14 +289,9 @@ tasks:
     internal: true
     cmds:
       - |
-        port="${LAB_PORT:-3002}"
-        rid=$(curl -fsS -X POST "http://localhost:${port}/api/stack/runs" \
-          -H 'content-type: application/json' -d '{"opId":"{{.OP}}"}' \
-          | jq -r '.runId // empty')
-        if [ -z "$rid" ]; then echo "failed to start (is the stack up? control center on :$port)"; exit 1; fi
-        echo "started {{.OP}} run=$rid"
-        echo "watch on the control center /fleet page, or stream:"
-        echo "  curl -N http://localhost:${port}/api/stack/runs/$rid/stream"
+        stack_env=$(stack-env) || exit 1
+        eval "$stack_env"
+        LAB_PORT="$LAB_PORT" bash "$DEVENV_ROOT/devenv/lib/lab-stack-op.sh" '{{.OP}}'
 
   sim:commissioning:add:
     desc: 'Add 2 commissioning-candidate VMs to the running fleet (role=NULL/DHCP) + seed + boot them, via the control center.'
@@ -297,7 +310,10 @@ tasks:
     requires:
       vars: [NAME]
     cmds:
-      - tail -F "$HOME/.local/share/local/state/logs/{{.NAME}}.log"
+      - |
+        stack_env=$(stack-env) || exit 1
+        eval "$stack_env"
+        tail -F "$LOCAL_STATE/state/logs/{{.NAME}}.log"
 
   sim:fleet:consoles:
     desc: 'Tmux window with one pane per VM tailing its serial log.'
@@ -314,14 +330,6 @@ tasks:
       - bash scripts/tasks/fleet-shells.sh
       - task: _tmux-window
         vars: { SESSION: shells-view, WINDOW: shells }
-
-  sim:dash:
-    desc: 'Combined consoles+shells operator dashboard.'
-    dir: '{{.SIM_DIR}}'
-    cmds:
-      - bash scripts/tasks/dash.sh
-      - task: _tmux-window
-        vars: { SESSION: stack-view, WINDOW: stack }
 
   sim:ipmi:
     desc: 'ipmitool passthrough. Usage: task sim:ipmi -- <node> <cmd>'

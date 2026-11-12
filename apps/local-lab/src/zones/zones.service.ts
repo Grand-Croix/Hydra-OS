@@ -11,7 +11,7 @@ import {
 } from '@repo/local-lab-contract';
 import { ZoneRegistryService } from '../datastore/zone-registry.service';
 import { OverlayStoreService } from '../services/overlay-store';
-import { zoneRefusal } from './zone-rules';
+import { ZONE_SEED_STEPS, zoneRefusal } from './zone-rules';
 
 const OVERLAY_FILE = 'stack.local.nix';
 
@@ -24,60 +24,6 @@ export const zoneUuid = (index: number): string => {
   }
   return `${ZONE_UUID_PREFIX}${String(11 + index).padStart(2, '0')}`;
 };
-
-/** The ACL username is keyed to the unchanged zone uuid while the password derives from the name, so
- *  a redeploy before the seed crash-loops the bridge on WRONGPASS. */
-const RENAME_STEPS: ZoneApplyPlan['steps'] = [
-  { id: 'sim:seed', label: 'Re-seed the hub', why: 'the Zone row upserts by id, so this is what changes its name' },
-  {
-    id: 'redis-acl:seed',
-    label: 'Re-provision the Redis ACL',
-    why: 'the password derives from the zone name and the seeder finds the zone by it, so it needs the new name to exist first',
-  },
-  {
-    id: 'zone-crypto:mint-tokens',
-    label: 'Re-mint the zone token',
-    why: 'the registration token is stored under the zone name',
-  },
-  {
-    id: 'restart the bridges',
-    label: 'Restart the bridges',
-    why: 'running this before the seed leaves the bridge dialling with the old password and crash-looping on WRONGPASS',
-  },
-];
-
-/** A new or moved index means a new zone uuid that nothing downstream has been told about: the hub
- *  has no Zone row for it, redis no brokkr-spoke-<uuid> user, and the mint no token. */
-const PROVISION_STEPS: ZoneApplyPlan['steps'] = [
-  {
-    id: 'sim:seed',
-    label: 'Seed the hub zone',
-    why: 'the uuid derives from the index, so a new or moved index has no Zone row yet, and a moved one leaves the row at its old uuid behind',
-  },
-  {
-    id: 'redis-acl:seed',
-    label: 'Provision the Redis ACL',
-    why: 'the acl user is brokkr-spoke-<uuid>, so a new uuid has no user for the bridge to authenticate as',
-  },
-  {
-    id: 'zone-crypto:mint-tokens',
-    label: 'Mint the zone token',
-    why: 'the bridge needs a registration token issued for this zone before it can enroll',
-  },
-  {
-    id: 'restart the bridges',
-    label: 'Restart the bridges',
-    why: 'running this before the three above leaves the bridge dialling an acl user that does not exist yet',
-  },
-];
-
-const ROSTER_STEP: ZoneApplyPlan['steps'] = [
-  {
-    id: 'restart the bridges',
-    label: 'Regenerate the process roster and restart the bridges',
-    why: 'a bridge count change adds or removes spoke processes, which only a roster update creates',
-  },
-];
 
 @Injectable()
 export class ZonesService {
@@ -142,11 +88,14 @@ export class ZonesService {
     };
   }
 
-  async putConfig(input: {
-    zones: ZoneWrite[];
-    rename?: { from: string; to: string };
-    nodeZones?: Record<string, string>;
-  }): Promise<{ ok: boolean; plan: ZoneApplyPlan }> {
+  async putConfig(
+    input: {
+      zones: ZoneWrite[];
+      rename?: { from: string; to: string };
+      nodeZones?: Record<string, string>;
+    },
+    leaseOwner?: string,
+  ): Promise<{ ok: boolean; plan: ZoneApplyPlan }> {
     const declared = this.overlay.zonesMeta();
     const nodesByZone = this.overlay.fleetNodesByZone();
     const bmByZone = this.overlay.baremetalNodesByZone();
@@ -183,32 +132,15 @@ export class ZonesService {
       const was = wasZoneOf(node);
       return was !== undefined && was !== canonical(zone);
     });
-    const steps = input.rename
-      ? RENAME_STEPS
-      : mintsZoneIdentity(input.zones, declared, input.rename)
-        ? PROVISION_STEPS
-        : ROSTER_STEP;
-    this.overlay.setZonesConfig({ zones: input.zones, nodeZones, steps });
+    this.overlay.setZonesConfig({ zones: input.zones, nodeZones }, leaseOwner);
+    // a roster change holds the zone seed back and goes to a recreate, which seeds on the way up
+    const steps = this.overlay.pendingClasses().includes('zone-seed') ? ZONE_SEED_STEPS : [];
     this.log.log(
       `saved ${input.zones.length} zone(s) to the stack overlay${input.rename ? ` (renamed ${input.rename.from} → ${input.rename.to})` : ''}`,
     );
     return { ok: true, plan: { steps, fullRebuild: movedNode } };
   }
 }
-
-/** True when the save creates or moves a zone uuid: a zone the overlay does not declare, or a
- *  declared one whose index changed. A rename keeps its index, so its target is not an addition. */
-const mintsZoneIdentity = (
-  desired: ZoneWrite[],
-  declared: { name: string; index: number }[],
-  rename?: { from: string; to: string },
-): boolean => {
-  const indexByName = new Map(declared.map((z) => [z.name, z.index]));
-  return desired.some((z) => {
-    const was = indexByName.get(z.name);
-    return was === undefined ? z.name !== rename?.to : was !== z.index;
-  });
-};
 
 // removal refuses on every occupant, vm node or bare-metal machine; nodeZones stays vm-only because
 // it is the write path and a machine's zone lives in its own row

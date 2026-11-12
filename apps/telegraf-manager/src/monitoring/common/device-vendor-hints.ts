@@ -9,6 +9,10 @@ export enum GpuLayout {
 }
 
 export interface VendorHints {
+  // lowercased ServiceRoot vendor (identifyVendor); '' when unknown, which keeps every ipmi gap-filler running
+  readonly vendor: string;
+  // host ComputerSystem, the PowerState and product identity source
+  readonly systemPath: string;
   readonly baselineChassisId: string;
   readonly baselineUrlTrailingSlash: boolean;
   readonly gpuLayout: GpuLayout;
@@ -29,6 +33,8 @@ export interface VendorHints {
 
 export function defaultVendorHints(): VendorHints {
   return Object.freeze({
+    vendor: '',
+    systemPath: '/redfish/v1/Systems/1',
     baselineChassisId: '1',
     baselineUrlTrailingSlash: false,
     gpuLayout: GpuLayout.NONE,
@@ -57,15 +63,23 @@ export class EmptyDeviceVendorHints implements DeviceVendorHints {
 const DEFAULT_TTL_SECONDS = 24 * 3600;
 const DEFAULT_NEGATIVE_TTL_SECONDS = 60;
 
-// A blank discovery (no GPUs/drives/NICs/CPUs) means the BMC was unreachable/unauthorized at probe time,
-// not that the box has none — so it gets a short TTL and re-discovers once the BMC recovers.
+// hints any reachable bmc fills; the other countable hints only appear alongside one of these
+export const DISCOVERY_EVIDENCE = [
+  'gpuCount',
+  'gpuChassisIds',
+  'gpuSlots',
+  'drivePaths',
+  'nicPaths',
+  'cpuProcessorPaths',
+] as const satisfies ReadonlyArray<keyof VendorHints>;
+
+// A blank discovery means the BMC was unreachable/unauthorized at probe time, not that the box has
+// none, so it gets a short TTL and re-discovers once the BMC recovers.
 function discoveredNothing(hints: VendorHints): boolean {
-  return (
-    hints.gpuCount === 0 &&
-    hints.drivePaths.length === 0 &&
-    hints.nicPaths.length === 0 &&
-    hints.cpuProcessorPaths.length === 0
-  );
+  return DISCOVERY_EVIDENCE.every((field) => {
+    const value = hints[field];
+    return typeof value === 'number' ? value === 0 : value.length === 0;
+  });
 }
 
 export class CachingDeviceVendorHints implements DeviceVendorHints {
@@ -74,6 +88,8 @@ export class CachingDeviceVendorHints implements DeviceVendorHints {
   private readonly negativeTtlSeconds: number;
   private readonly clock: () => number;
   private readonly cache = new Map<string, { ts: number; hints: VendorHints }>();
+  // telegraf fires every scrape group at once on start; share one discovery per device
+  private readonly inFlight = new Map<string, Promise<VendorHints>>();
 
   constructor(
     inner: DeviceVendorHints,
@@ -96,9 +112,17 @@ export class CachingDeviceVendorHints implements DeviceVendorHints {
         return entry.hints;
       }
     }
-    const hints = await this.inner.get(deviceId);
-    this.cache.set(deviceId, { ts: now, hints });
-    return hints;
+    const pending = this.inFlight.get(deviceId);
+    if (pending !== undefined) return pending;
+    const discovery = this.inner
+      .get(deviceId)
+      .then((hints) => {
+        this.cache.set(deviceId, { ts: now, hints });
+        return hints;
+      })
+      .finally(() => this.inFlight.delete(deviceId));
+    this.inFlight.set(deviceId, discovery);
+    return discovery;
   }
 
   invalidate(deviceId?: string | null): void {

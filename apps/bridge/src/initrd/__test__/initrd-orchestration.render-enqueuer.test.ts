@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import type { AgentTokenService } from '../../auth/agent-token.service.js';
@@ -71,7 +71,159 @@ describe('InitrdOrchestrationService.resolveDownloadByPath — path-traversal gu
 
     const result = await service.resolveDownloadByPath('job', 'brokkr-discovery-../../secret.img', '10.0.0.1');
 
-    expect(result).toEqual({ initrdFile: null, scheduleCleanup: false, secretBearing: false, invalidBuildName: true });
+    expect(result).toEqual({ initrdFile: null, scheduleCleanup: false, secretBearing: false, invalidBuildName: true, appendix: null });
     expect(createSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('InitrdOrchestrationService.resolveDefaultDownload — per-device images', () => {
+  afterEach(() => {
+    delete process.env.BRIDGE_DEVICE_BINDING_MODE;
+  });
+
+  it.each(['observe', 'enforce'])('never serves a per-device image on the query route (%s mode)', async (mode) => {
+    process.env.BRIDGE_DEVICE_BINDING_MODE = mode;
+    const service = new InitrdOrchestrationService(
+      makeColdCache(),
+      {} as DeviceRecordService,
+      {} as NetplanAtomService,
+      {} as BridgeIpResolutionService,
+      {} as AgentTokenService,
+      vi.fn(async () => false),
+    );
+    const findInitrdFile = vi.fn(async (name: string | null) => `/tmp/${name ?? 'brokkr-live.img'}`);
+    vi.spyOn(service, 'createServingService').mockResolvedValue({ findInitrdFile } as never);
+
+    for (const name of [
+      'brokkr-discovery-11111111-1111-1111-1111-111111111111.img',
+      'brokkr-discovery-mac-aabbccddeeff.img',
+    ]) {
+      expect((await service.resolveDefaultDownload('job', name)).initrdFile).toBeNull();
+    }
+    expect(findInitrdFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('InitrdOrchestrationService.resolveDownloadByPath — C2 device-ownership guard', () => {
+  // The guard ships in observe mode (logs, still serves); these cases assert the enforcing behaviour.
+  beforeEach(() => {
+    process.env.BRIDGE_DEVICE_BINDING_MODE = 'enforce';
+  });
+  afterEach(() => {
+    delete process.env.BRIDGE_DEVICE_BINDING_MODE;
+  });
+
+  const NETPLAN = 'network:\n  ethernets:\n    eth0:\n      addresses:\n        - 10.0.0.5/24\n';
+  const UUID_BUILD = 'brokkr-discovery-11111111-1111-1111-1111-111111111111.img';
+
+  function makeService(overrides: {
+    deviceRecord?: Partial<DeviceRecordService>;
+    netplanAtom?: Partial<NetplanAtomService>;
+    cache?: Partial<RedisService>;
+  }): InitrdOrchestrationService {
+    return new InitrdOrchestrationService(
+      (overrides.cache ?? makeColdCache()) as RedisService,
+      (overrides.deviceRecord ?? {}) as DeviceRecordService,
+      (overrides.netplanAtom ?? {}) as NetplanAtomService,
+      {} as BridgeIpResolutionService,
+      {} as AgentTokenService,
+      vi.fn(async () => false),
+    );
+  }
+
+  function stubServing(service: InitrdOrchestrationService): ReturnType<typeof vi.fn> {
+    const build = vi.fn(async () => ({ ready: true, grant: null }));
+    vi.spyOn(service, 'createServingService').mockResolvedValue({
+      buildDeviceInitrdOnDemand: build,
+      findInitrdFile: vi.fn(async () => '/tmp/out.img'),
+      scheduleDelayedCleanup: vi.fn(() => undefined),
+    } as never);
+    return build;
+  }
+
+  it('serves a per-device image when the client IP is one of the device addresses', async () => {
+    const service = makeService({ netplanAtom: { getLiveNetplan: vi.fn(async () => NETPLAN) } });
+    const build = stubServing(service);
+
+    const result = await service.resolveDownloadByPath('job', UUID_BUILD, '10.0.0.5');
+
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      initrdFile: '/tmp/out.img',
+      scheduleCleanup: true,
+      secretBearing: true,
+      invalidBuildName: false,
+      appendix: null,
+    });
+  });
+
+  it('rejects (404, no build) when the client IP is not an address of the requested device', async () => {
+    const service = makeService({ netplanAtom: { getLiveNetplan: vi.fn(async () => NETPLAN) } });
+    const build = stubServing(service);
+
+    const result = await service.resolveDownloadByPath('job', UUID_BUILD, '10.0.0.9');
+
+    expect(build).not.toHaveBeenCalled();
+    expect(result).toEqual({ initrdFile: null, scheduleCleanup: false, secretBearing: false, invalidBuildName: false, appendix: null });
+  });
+
+  it('rejects when the client IP is empty', async () => {
+    const service = makeService({ netplanAtom: { getLiveNetplan: vi.fn(async () => NETPLAN) } });
+    const build = stubServing(service);
+
+    const result = await service.resolveDownloadByPath('job', UUID_BUILD, '');
+
+    expect(build).not.toHaveBeenCalled();
+    expect(result.initrdFile).toBeNull();
+  });
+
+  // The first-boot case the netplan-only version got wrong: a never-seen device has no record and no
+  // netplan, only the DHCP lease the bridge itself issued. That lease is the proof.
+  it('serves a MAC-keyed build to the holder of that MAC lease, with no device record', async () => {
+    const leaseJson = JSON.stringify({
+      ip: '10.0.0.5',
+      mac: 'aa:bb:cc:dd:ee:ff',
+      hostname: null,
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    });
+    const resolveByPointerOnly = vi.fn(async () => 'UNKNOWN');
+    const service = makeService({
+      cache: { get: vi.fn(async (key: string) => (key === 'dhcp:lease:10.0.0.5' ? leaseJson : null)) },
+      deviceRecord: { resolveByPointerOnly } as unknown as Partial<DeviceRecordService>,
+    });
+    const build = stubServing(service);
+
+    const result = await service.resolveDownloadByPath('job', 'brokkr-discovery-mac-aabbccddeeff.img', '10.0.0.5');
+
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(result.initrdFile).toBe('/tmp/out.img');
+  });
+
+  it('refuses a discovery name that names no device, without building', async () => {
+    const service = makeService({ netplanAtom: { getLiveNetplan: vi.fn(async () => NETPLAN) } });
+    const build = stubServing(service);
+
+    const result = await service.resolveDownloadByPath('job', 'brokkr-discovery-mac-zzbbccddeeff.img', '10.0.0.5');
+
+    expect(build).not.toHaveBeenCalled();
+    expect(result.initrdFile).toBeNull();
+  });
+
+  it('refuses a MAC-keyed build when the caller holds a lease for a different MAC', async () => {
+    const leaseJson = JSON.stringify({
+      ip: '10.0.0.5',
+      mac: '11:22:33:44:55:66',
+      hostname: null,
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    });
+    const service = makeService({
+      cache: { get: vi.fn(async (key: string) => (key === 'dhcp:lease:10.0.0.5' ? leaseJson : null)) },
+    });
+    const build = stubServing(service);
+
+    const result = await service.resolveDownloadByPath('job', 'brokkr-discovery-mac-aabbccddeeff.img', '10.0.0.5');
+
+    expect(build).not.toHaveBeenCalled();
+    expect(result.initrdFile).toBeNull();
   });
 });

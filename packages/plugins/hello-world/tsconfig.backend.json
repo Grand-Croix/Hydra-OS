@@ -1,0 +1,14 @@
+{
+  "extends": "@repo/typescript-config/nestjs.json",
+  "compilerOptions": {
+    "outDir": "./dist/cjs",
+    "rootDir": ".",
+    "composite": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "tsBuildInfoFile": "./dist/cjs/tsconfig.backend.tsbuildinfo",
+    "module": "commonjs",
+    "moduleResolution": "node"
+  },
+  "include": ["manifest.ts", "plugin.ts", "contract.ts", "schemas.ts", "backend/**/*.ts"],
+  "exclude": ["node_modules", "dist", "database"]
+}

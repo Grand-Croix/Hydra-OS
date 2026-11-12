@@ -10,8 +10,15 @@ import {
   ServerLifecycleStatus,
   ServerPowerStatus,
 } from '@repo/database';
-import { LIFECYCLE_WATCHDOG_QUEUE, LifecycleJobRecord, PHONE_HOME_OPERATION } from '@repo/lifecycle';
-import type { JobCompletedData, JobResultData } from 'src/brokkr-bridge/types/queue.types';
+import type { JobResultEnvelope } from '@repo/hub-bridge-protocol';
+import {
+  DeviceTelemetrySync,
+  LIFECYCLE_WATCHDOG_QUEUE,
+  LifecycleJobRecord,
+  PHONE_HOME_OPERATION,
+} from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
+import type { JobCompletedData } from 'src/brokkr-bridge/types/queue.types';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import {
@@ -25,9 +32,9 @@ import { ReservationRecord } from 'src/reservations/reservation.record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LifecycleInboundService } from '../inbound/lifecycle-inbound.service';
 import { LifecycleService } from '../lifecycle.service';
-import { jobAt, makeMockClient } from './test-helpers';
+import { JOB_BLOCKED_DETAIL, jobAt, jobBlockedResult, makeMockClient } from './test-helpers';
 
-const stepResult = (over: Partial<JobResultData> = {}): JobResultData => ({
+const stepResult = (over: Partial<JobResultEnvelope> = {}): JobResultEnvelope => ({
   plan_id: 'job-1',
   step_name: 'prepare_storage',
   operation: 'Partition and format disks',
@@ -92,6 +99,10 @@ describe('LifecycleInboundService', () => {
 
     const moduleRef = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         LifecycleInboundService,
         { provide: PLUGIN_EVENT_BUS, useValue: eventBus },
         { provide: PrismaClient, useValue: prisma },
@@ -121,6 +132,37 @@ describe('LifecycleInboundService', () => {
     expect(job.data.phase).toBe(LifecycleJobPhase.RUNNING);
     expect(prisma.device.update).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('job_blocked records the lock wait with its holder and advances DISPATCHED → RUNNING', async () => {
+    const job = jobAt(LifecycleJobPhase.DISPATCHED, JobType.Reboot);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+
+    await expect(service.applyStepResult(jobBlockedResult())).resolves.toBe(true);
+
+    expect(appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobId: 'job-1',
+        stepName: 'lock_wait',
+        eventType: 'job_blocked',
+        status: 'blocked',
+        operation: JOB_BLOCKED_DETAIL,
+      }),
+    );
+    expect(job.data.phase).toBe(LifecycleJobPhase.RUNNING);
+    expect(prisma.device.update).not.toHaveBeenCalled();
+  });
+
+  it('job_blocked from a bridge that names no holder still records the wait', async () => {
+    const job = jobAt(LifecycleJobPhase.RUNNING, JobType.Reboot);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+
+    await service.applyStepResult(jobBlockedResult({ result: { lock_wait: { lock_key: 'device:123' } } }));
+
+    expect(appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: 'job_blocked', operation: 'waiting for device lock' }),
+    );
+    expect(job.data.phase).toBe(LifecycleJobPhase.RUNNING);
   });
 
   it('records a null operation when the step result carries no label', async () => {
@@ -207,7 +249,7 @@ describe('LifecycleInboundService', () => {
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
 
     await service.applyStepResult(
-      stepResult({ event_type: 'job_failed', status: 'failed', error: { message: 'boom' } }),
+      stepResult({ event_type: 'job_failed', status: 'failed', step_name: '__plan__', error: { message: 'boom' } }),
     );
 
     expect(job.data.phase).toBe(LifecycleJobPhase.FAILED);
@@ -243,7 +285,7 @@ describe('LifecycleInboundService', () => {
     });
 
     await service.applyStepResult(
-      stepResult({ event_type: 'job_failed', status: 'failed', error: { message: 'boom' } }),
+      stepResult({ event_type: 'job_failed', status: 'failed', step_name: '__plan__', error: { message: 'boom' } }),
     );
 
     expect(causes).toEqual([{ jobId: 'job-1' }, { jobId: 'job-1' }]);
@@ -271,7 +313,13 @@ describe('LifecycleInboundService', () => {
         await service.applyJobCompleted(jobCompleted({ saga_name: saga }));
       } else {
         await service.applyStepResult(
-          stepResult({ action_type: 'reboot', event_type: 'job_failed', status: 'failed', error: { message: 'x' } }),
+          stepResult({
+            action_type: 'reboot',
+            event_type: 'job_failed',
+            status: 'failed',
+            step_name: '__plan__',
+            error: { message: 'x' },
+          }),
         );
       }
     });
@@ -408,6 +456,7 @@ describe('LifecycleInboundService', () => {
         action_type: 'deprovision',
         event_type: 'job_failed',
         status: 'failed',
+        step_name: '__plan__',
         error: { message: 'wipe failed' },
       }),
     );
@@ -458,6 +507,7 @@ describe('LifecycleInboundService', () => {
         action_type: 'deprovision',
         event_type: 'job_failed',
         status: 'failed',
+        step_name: '__plan__',
         error: { message: 'wipe failed' },
       }),
     );
@@ -766,11 +816,91 @@ describe('LifecycleInboundService', () => {
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
 
     await service.applyStepResult(
-      stepResult({ action_type: 'deprovision', event_type: 'job_failed', status: 'failed' }),
+      stepResult({ action_type: 'deprovision', event_type: 'job_failed', status: 'failed', step_name: '__plan__' }),
     );
 
     expect(job.data.phase).toBe(LifecycleJobPhase.FAILED);
     expect(DeploymentRecord.clearScheduledInterruption).toHaveBeenCalledWith('dep-1', 'org-1');
+  });
+
+  it('regular-step job_failed while RUNNING is a no-op transition that still records the attempt', async () => {
+    const job = jobAt(LifecycleJobPhase.RUNNING);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+    vi.spyOn(LifecycleJobRecord, 'findOneUnscoped').mockResolvedValue(job);
+
+    await service.applyStepResult(
+      stepResult({ event_type: 'job_failed', status: 'failed', step_name: 'deploy_os', error: { message: 'retry' } }),
+    );
+
+    expect(job.data.phase).toBe(LifecycleJobPhase.RUNNING);
+    expect(appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: 'job_failed', stepName: 'deploy_os' }),
+    );
+    expect(prisma.device.update).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+
+    await service.applyJobCompleted(jobCompleted());
+
+    expect(job.data.phase).toBe(LifecycleJobPhase.AWAITING_PHONE_HOME);
+    expect(watchdogQueue.add).toHaveBeenCalledWith(
+      'phone-home-watchdog',
+      { jobId: 'job-1' },
+      expect.objectContaining({ jobId: 'job-1' }),
+    );
+
+    await service.applyPhoneHome('device-1');
+
+    expect(job.data.phase).toBe(LifecycleJobPhase.COMPLETED);
+    expect(eventBus.emit).toHaveBeenCalledWith('provision.completed', expect.objectContaining({ jobId: 'job-1' }));
+    expect(eventBus.emit).not.toHaveBeenCalledWith('provision.failed', expect.anything());
+  });
+
+  it('regular-step job_failed while DISPATCHED advances to RUNNING without failing the device', async () => {
+    const job = jobAt(LifecycleJobPhase.DISPATCHED);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+
+    await service.applyStepResult(
+      stepResult({ event_type: 'job_failed', status: 'failed', step_name: 'deploy_os', error: { message: 'retry' } }),
+    );
+
+    expect(job.data.phase).toBe(LifecycleJobPhase.RUNNING);
+    expect(appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: 'job_failed', stepName: 'deploy_os' }),
+    );
+    expect(prisma.device.update).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('__plan__ job_failed while RUNNING is terminal: fails the job, writes FAILED, emits provision.failed', async () => {
+    const job = jobAt(LifecycleJobPhase.RUNNING);
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+
+    await service.applyStepResult(
+      stepResult({
+        event_type: 'job_failed',
+        status: 'failed',
+        step_name: '__plan__',
+        error: { message: 'exhausted' },
+      }),
+    );
+
+    expect(job.data.phase).toBe(LifecycleJobPhase.FAILED);
+    expect(prisma.device.update).toHaveBeenCalledWith({
+      where: { id: 'device-1' },
+      data: {
+        lastJobId: 'job-1',
+        server: {
+          upsert: {
+            create: { lifecycleStatus: ServerLifecycleStatus.FAILED },
+            update: { lifecycleStatus: ServerLifecycleStatus.FAILED },
+          },
+        },
+      },
+    });
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      'provision.failed',
+      expect.objectContaining({ jobId: 'job-1', error: 'exhausted' }),
+    );
   });
 
   it('ignores a job.completed for a job still REQUESTED (result precedes dispatch)', async () => {
@@ -958,6 +1088,7 @@ describe('LifecycleInboundService', () => {
         action_type: 'inventory_collection',
         event_type: 'job_failed',
         status: 'failed',
+        step_name: '__plan__',
         error: { message: 'bmc unreachable' },
       }),
     );
@@ -992,6 +1123,7 @@ describe('LifecycleInboundService', () => {
         action_type: 'benchmarks',
         event_type: 'job_failed',
         status: 'failed',
+        step_name: '__plan__',
         error: { message: 'gpu stress run failed' },
       }),
     );

@@ -2,9 +2,7 @@ import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { CHANGELOG } from '@repo/domain-ui/hooks/catalog-tabs';
 import type { ServerTab } from '@repo/domain-ui/hooks/server-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { SummaryRow } from '@repo/ui/components/detail-section';
-import { MetadataCard } from '@repo/ui/components/metadata-card';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
@@ -14,6 +12,7 @@ import type { ReactNode } from 'react';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
 import { PrefixesCard } from '~/components/ipam/related-cards';
+import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
 import { TagsEditor } from '~/components/tags-editor';
 import { IpamDetailLayoutSkeleton } from '~/routes/_app/ipam/-detail-layout-skeleton';
@@ -47,7 +46,6 @@ export function VlanDetailLayout({ vlanId, children }: { vlanId: string; childre
         description={vlan.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={vlan.id} />
             <IpamStatusBadge status={vlan.status} />
             {vlan.zone ? <EntityChip kind="zone" id={vlan.zone.id} label={vlan.zone.name} /> : null}
             <span>Prefixes: {vlan.prefixCount}</span>
@@ -63,14 +61,34 @@ export function VlanDetailLayout({ vlanId, children }: { vlanId: string; childre
         }
         actions={
           <>
-            <ButtonLink variant="outline" size="sm" to="/ipam/vlans/$vlanId/edit" params={{ vlanId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink variant="destructive" size="sm" to="/ipam/vlans/$vlanId/delete" params={{ vlanId }}>
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </ButtonLink>
+            <PermittedAction resource="ipam" action="update">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="outline"
+                  size="sm"
+                  to="/ipam/vlans/$vlanId/edit"
+                  params={{ vlanId }}
+                >
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit
+                </ButtonLink>
+              )}
+            </PermittedAction>
+            <PermittedAction resource="ipam" action="delete">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="destructive"
+                  size="sm"
+                  to="/ipam/vlans/$vlanId/delete"
+                  params={{ vlanId }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </ButtonLink>
+              )}
+            </PermittedAction>
           </>
         }
       >
@@ -99,6 +117,8 @@ export function VlanOverview({ vlanId }: { vlanId: string }) {
           <SummaryRow label="Role">
             <IpamRoleBadge role={vlan.role} />
           </SummaryRow>
+          <SummaryRow label="Tag on servers">{vlan.tagServers ? 'Yes' : 'No'}</SummaryRow>
+          <SummaryRow label="Tag on bridges">{vlan.tagBridges ? 'Yes' : 'No'}</SummaryRow>
           <SummaryRow label="Description">{vlan.description}</SummaryRow>
         </FactCard>
         <FactCard icon={Link2} title="Assignment">
@@ -114,7 +134,6 @@ export function VlanOverview({ vlanId }: { vlanId: string }) {
           <SummaryRow label="Prefixes">{vlan.prefixCount}</SummaryRow>
         </FactCard>
       </div>
-      <MetadataCard id={vlan.id} createdAt={vlan.createdAt} updatedAt={vlan.updatedAt} />
     </div>
   );
 }

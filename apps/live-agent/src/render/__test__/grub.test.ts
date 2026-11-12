@@ -90,6 +90,24 @@ describe('renderGrubDefaults', () => {
     expect(out).toBe(GRUB_H100_PCI_REALLOC);
   });
 
+  it('appends ram params after the gpu args on both the serial and no-serial cmdlines', () => {
+    for (const serialPorts of [{ port: 'ttyS1' }, undefined]) {
+      const out = renderGrubDefaults({
+        grub: { gpuModel: 'NVIDIA RTX 5090', pciReallocOff: false, ramParams: { mem: '1248G' }, serialPorts },
+        roceIommu: false,
+      });
+      expect(out).toContain('GRUB_CMDLINE_LINUX="quiet splash nohibernate iommu=pt nvidia-drm.modeset=0 mem=1248G console=tty0');
+    }
+  });
+
+  it('leaves the cmdline untouched when ram params are empty', () => {
+    const out = renderGrubDefaults({
+      grub: { gpuModel: undefined, pciReallocOff: false, ramParams: {}, serialPorts: undefined },
+      roceIommu: false,
+    });
+    expect(out).toBe(GRUB_MINIMAL);
+  });
+
   it('detects gh200 case-insensitively', () => {
     for (const gpu of ['gh200', 'GH200', 'NVIDIA gh200 SXM']) {
       const out = renderGrubDefaults({

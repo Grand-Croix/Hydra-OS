@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { toDiagnosticDevice, type DiagnosticServer } from './-header-lines';
+import { showsPowerMenu, toDiagnosticDevice, type DiagnosticServer } from './-header-lines';
 
 const server = (overrides: Partial<DiagnosticServer> = {}): DiagnosticServer => ({
   id: '7f3a2c1e-9b0d-4e5f-a6c7-8d9e0f1a2b3c',
@@ -47,5 +47,28 @@ describe('toDiagnosticDevice', () => {
       false,
     );
     expect(toDiagnosticDevice(server({ status: undefined })).deployedOs).toBe(false);
+  });
+});
+
+describe('showsPowerMenu', () => {
+  it('offers the power menu on an inventory device', () => {
+    expect(showsPowerMenu(server())).toBe(true);
+    expect(showsPowerMenu(server({ status: { value: 'INVENTORY', label: 'Inventory' } }))).toBe(true);
+  });
+
+  it('hides the power menu once the device is provisioned or has no status', () => {
+    expect(showsPowerMenu(server({ status: { value: 'provisioned', label: 'Provisioned' } }))).toBe(false);
+    expect(showsPowerMenu(server({ status: { value: 'provisioning', label: 'Provisioning' } }))).toBe(false);
+    expect(showsPowerMenu(server({ status: undefined }))).toBe(false);
+  });
+
+  it('offers the power menu on an inventory device with no active deployment', () => {
+    expect(showsPowerMenu({ ...server(), deployment: null })).toBe(true);
+  });
+
+  it('hides the power menu while a deployment is active, whatever the status says', () => {
+    const deployment = { id: 'deployment-uuid-1' };
+    expect(showsPowerMenu({ ...server({ status: { value: 'queued', label: 'Queued' } }), deployment })).toBe(false);
+    expect(showsPowerMenu({ ...server(), deployment })).toBe(false);
   });
 });

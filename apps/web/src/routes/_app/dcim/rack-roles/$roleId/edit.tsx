@@ -9,18 +9,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
-
-const editSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  slug: z.string().min(1, 'Slug is required'),
-  color: z.string(),
-  description: z.string(),
-});
-
-type EditFormData = z.infer<typeof editSchema>;
+import { type RackRoleFormData, rackRoleEditFormSchema } from '../-rack-role-form';
 
 export const Route = createFileRoute('/_app/dcim/rack-roles/$roleId/edit')({
   staticData: { breadcrumb: 'Edit' },
@@ -44,8 +35,8 @@ function EditRackRolePage() {
 
   const role = data?.status === 200 ? data.body : null;
 
-  const { control, handleSubmit, reset } = useForm<EditFormData>({
-    resolver: zodResolver(editSchema),
+  const { control, handleSubmit, reset } = useForm<RackRoleFormData>({
+    resolver: zodResolver(rackRoleEditFormSchema),
     defaultValues: { name: '', slug: '', color: '', description: '' },
   });
 
@@ -69,7 +60,7 @@ function EditRackRolePage() {
   if (isLoading || isCapabilityPending || !isInstanceOperator) return <Skeleton className="h-64" />;
   if (!role) return null;
 
-  const onSubmit = async (formData: EditFormData) => {
+  const onSubmit = async (formData: RackRoleFormData) => {
     await updateMutation.mutateAsync({
       params: { id: roleId },
       body: {

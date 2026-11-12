@@ -78,6 +78,7 @@ function rawStatus(runId: string): string | undefined {
 beforeEach(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'lab-reconcile-'));
   vi.stubEnv('LOCAL_STATE', stateDir);
+  vi.stubEnv('DEVENV_STATE', stateDir);
   alive = new Set<number>();
   kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
     if (!alive.has(Math.abs(pid))) throw new Error(`ESRCH ${pid}`);
@@ -389,7 +390,7 @@ describe('RunLedgerService.reconcileOnBoot — orphaned is not failed', () => {
     seedRun({ run_id: 'kept' });
     const db = getDb();
 
-    expect(db.pragma('user_version', { simple: true })).toBe(4);
+    expect(db.pragma('user_version', { simple: true })).toBe(6);
     const indexes = db
       .prepare<[], { name: string }>(
         `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'runs' AND name LIKE 'idx_%'`,

@@ -1,0 +1,46 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildQuery } from '../table.js';
+
+const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
+  throw new Error('process.exit');
+});
+const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+afterEach(() => {
+  exitSpy.mockClear();
+  errorSpy.mockClear();
+});
+
+function expectRejected(flags: Parameters<typeof buildQuery>[0], option: string): void {
+  expect(() => buildQuery(flags)).toThrow('process.exit');
+  expect(exitSpy).toHaveBeenCalledWith(1);
+  expect(errorSpy.mock.calls.flat().join(' ')).toContain(option);
+}
+
+describe('buildQuery', () => {
+  it('accepts page and page-size within range', () => {
+    expect(buildQuery({ page: '3', pageSize: '100', json: false })).toEqual({ page: 3, pageSize: 100 });
+    expect(buildQuery({ page: '1', pageSize: '1', json: false })).toEqual({ page: 1, pageSize: 1 });
+  });
+
+  it.each(['abc', '0', '-1', '1.5', '2x', ''])('exits instead of fetching page 1 for --page %j', (page) => {
+    expectRejected({ page, pageSize: '20', json: false }, '--page');
+  });
+
+  it.each(['0', '101', '999', 'abc'])('exits instead of clamping --page-size %j', (pageSize) => {
+    expectRejected({ page: '1', pageSize, json: false }, '--page-size');
+  });
+
+  it('accepts sort terms in the documented grammar', () => {
+    expect(
+      buildQuery({ page: '1', pageSize: '20', json: false, sort: 'name, createdAt:desc,site.name:asc' }).sort,
+    ).toBe('name, createdAt:desc,site.name:asc');
+  });
+
+  it.each(['bogus:sideways', 'name:sideways', 'name:DESC', 'name:asc:desc', 'name,', 'na-me'])(
+    'exits instead of silently sorting ascending for --sort %j',
+    (sort) => {
+      expectRejected({ page: '1', pageSize: '20', json: false, sort }, '--sort');
+    },
+  );
+});

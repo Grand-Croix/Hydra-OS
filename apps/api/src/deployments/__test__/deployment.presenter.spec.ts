@@ -1,4 +1,5 @@
 import { HttpException } from '@nestjs/common';
+import { DeploymentSchema } from '@repo/api-client';
 import { AdminLifecycleRequestStatus, AdminLifecycleRequestType, LayerKind } from '@repo/database';
 import { mockDeploymentLifecycleActionWithUser } from 'src/prisma/fixtures';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +8,21 @@ import { createMockDeploymentAggregate } from './fixtures';
 
 describe('DeploymentPresenter', () => {
   describe('toResponse', () => {
+    it('fails a deployment with no project as a logged 500 naming the deployment', () => {
+      const aggregate = createMockDeploymentAggregate({ id: 'dep-orphan', deploymentProject: null });
+
+      const present = () => DeploymentPresenter.toResponse(aggregate);
+
+      expect(present).toThrow(HttpException);
+      expect(present).toThrow(
+        expect.objectContaining({
+          message: expect.stringContaining('dep-orphan'),
+          cause: expect.any(Error),
+          status: 500,
+        }),
+      );
+    });
+
     it('returns formatted deployment data', () => {
       const aggregate = createMockDeploymentAggregate({
         nickname: 'My GPU Server',
@@ -35,6 +51,8 @@ describe('DeploymentPresenter', () => {
         },
         networking: {
           ipv4: '1.2.3.4',
+          // Public-networked fixture device — no distinct private address.
+          privateIpv4: null,
           ipv6: '2001:db8::1',
           mac: '00:11:22:33:44:55',
         },
@@ -97,6 +115,28 @@ describe('DeploymentPresenter', () => {
         { id: 'l-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
         { id: 'l-2', slug: 'debian-bookworm', name: 'Debian Bookworm', family: 'base' },
       ]);
+    });
+
+    it('surfaces both the public and private IPv4 for a NAT-networked device', () => {
+      // deepMerge in the fixture replaces arrays wholesale, so the full
+      // interfaces array must be passed in the override.
+      const aggregate = createMockDeploymentAggregate({
+        server: {
+          device: {
+            networkType: 'NAT',
+            interfaces: [
+              {
+                mgmtOnly: false,
+                ipAddresses: [{ address: '10.0.0.5/24', natOutside: [{ address: '203.0.113.5/32' }] }],
+              },
+            ],
+          },
+        } as never,
+      });
+
+      const result = DeploymentPresenter.toResponse(aggregate);
+      expect(result.networking.ipv4).toBe('203.0.113.5');
+      expect(result.networking.privateIpv4).toBe('10.0.0.5');
     });
 
     it('resolves status as "queued" when device is stale relative to latest provision action', () => {
@@ -209,6 +249,28 @@ describe('DeploymentPresenter', () => {
     });
   });
 
+  describe('specs contract', () => {
+    it('parses against the contract for a server with no gpu, cpu, memory or storage rows', () => {
+      const aggregate = createMockDeploymentAggregate();
+      Object.assign(aggregate.server.device, { gpus: [], cpus: [], storageDrives: [], memoryConfig: null });
+
+      const result = DeploymentPresenter.toResponse(aggregate);
+
+      expect(result.specs.gpu).toEqual({ count: null, model: null });
+      expect(result.specs.storage.total).toBe(0);
+      const parsed = DeploymentSchema.shape.specs.safeParse(result.specs);
+      expect(parsed.error?.issues ?? []).toEqual([]);
+    });
+
+    it('parses against the contract for a fully enumerated server', () => {
+      const result = DeploymentPresenter.toResponse(createMockDeploymentAggregate());
+
+      expect(result.specs.gpu).toEqual({ count: 4, model: 'NVIDIA A100' });
+      const parsed = DeploymentSchema.shape.specs.safeParse(result.specs);
+      expect(parsed.error?.issues ?? []).toEqual([]);
+    });
+  });
+
   describe('appliedLayers', () => {
     const row = (slug: string, name: string, kind: LayerKind, groupSlug: string, groupName: string) => ({
       layer: { slug, name, kind, layerGroup: { slug: groupSlug, name: groupName } },
@@ -262,6 +324,23 @@ describe('DeploymentPresenter', () => {
         kind: LayerKind.COMPONENT,
         group: { slug: 'gpuDriver', name: 'GPU Driver' },
       });
+    });
+  });
+
+  describe('isPresentable', () => {
+    it('is presentable with a project', () => {
+      expect(DeploymentPresenter.isPresentable(createMockDeploymentAggregate())).toBe(true);
+    });
+
+    it('is not presentable without a project, and toResponse refuses it rather than dereferencing the missing `project`', () => {
+      const orphan = createMockDeploymentAggregate({ deploymentProjectId: null, deploymentProject: null });
+      expect(DeploymentPresenter.isPresentable(orphan)).toBe(false);
+      expect(() => DeploymentPresenter.toResponse(orphan)).toThrow(HttpException);
+    });
+
+    it('applies the same rule to the bare FK, so a caller without an aggregate cannot drift from it', () => {
+      expect(DeploymentPresenter.isPresentable({ deploymentProjectId: 'project-1' })).toBe(true);
+      expect(DeploymentPresenter.isPresentable({ deploymentProjectId: null })).toBe(false);
     });
   });
 

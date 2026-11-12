@@ -3,8 +3,17 @@ import {
   WEBVM_TERMINAL_HTML,
   WEBVM_TERMINAL_ISOLATION_HEADERS,
 } from '@hydrahost/plugin-webvm-terminal/server';
+import { BROWSER_SHARED_PACKAGES } from '@hydrahost/plugins-config/shared';
 import { REACT_SINGLETON_DEDUPE } from '@repo/vite-config/dedupe';
-import { DEV_PROXY_FORWARDING, devAllowedHosts, devBindHost, devStrictPort } from '@repo/vite-config/dev-server';
+import {
+  DEV_PROXY_FORWARDING,
+  devAllowedHosts,
+  devBindHost,
+  devEnvConfigStub,
+  devStrictPort,
+} from '@repo/vite-config/dev-server';
+import { pluginPackageLookup, serverOnlyImportReason } from '@repo/vite-config/plugin-import-guard';
+import { duplicateSharedPackages } from '@repo/vite-config/shared-package-guard';
 import tailwindcss from '@tailwindcss/vite';
 import { devtools } from '@tanstack/devtools-vite';
 import tanstackRouter from '@tanstack/router-plugin/vite';
@@ -19,7 +28,6 @@ const MANIFEST_PUBLIC_PATH = '/site.webmanifest';
 
 const webRequire = createRequire(import.meta.url);
 const pluginsConfigPkgPath = path.resolve(__dirname, '../../packages/plugins-config/package.json');
-const pluginsConfigRequire = createRequire(pluginsConfigPkgPath);
 const webImporter = path.resolve(__dirname, './src/main.tsx');
 
 function isInjectedWorkspaceId(id: string): boolean {
@@ -57,55 +65,6 @@ const optionalPrebundle = ['react-simple-maps'].filter((id) => {
 });
 
 const pluginsConfigPkg: unknown = JSON.parse(fs.readFileSync(pluginsConfigPkgPath, 'utf8'));
-
-function readInstalledPluginPkg(id: string): unknown | undefined {
-  try {
-    let dir = path.dirname(pluginsConfigRequire.resolve(id));
-    for (let i = 0; i < 8; i++) {
-      const candidate = path.join(dir, 'package.json');
-      if (fs.existsSync(candidate)) {
-        const pkg: unknown = JSON.parse(fs.readFileSync(candidate, 'utf8'));
-        if (typeof pkg === 'object' && pkg !== null && 'name' in pkg && pkg.name === id) {
-          return pkg;
-        }
-      }
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-
-function exportEntry(exportsField: object, key: string): unknown {
-  return Object.entries(exportsField).find(([entryKey]) => entryKey === key)?.[1];
-}
-
-function conditionImportPath(entry: unknown): string | undefined {
-  if (typeof entry === 'string') return entry;
-  if (typeof entry !== 'object' || entry === null) return undefined;
-  const importPath = exportEntry(entry, 'import');
-  return typeof importPath === 'string' ? importPath : undefined;
-}
-
-function pluginShipsEsmFrontend(pkg: unknown): boolean {
-  if (typeof pkg !== 'object' || pkg === null) return false;
-  if ('type' in pkg && pkg.type === 'module') return true;
-  if (!('exports' in pkg) || typeof pkg.exports !== 'object' || pkg.exports === null) return false;
-  const importPath =
-    conditionImportPath(exportEntry(pkg.exports, './frontend-manifest')) ??
-    conditionImportPath(exportEntry(pkg.exports, './frontend'));
-  return typeof importPath === 'string' && importPath.includes('dist/esm/');
-}
-
-// CJS plugin manifests stay in the plugins-config prebundle for named-export interop.
-// Plugins that already ship ESM frontend stay out so Vite loads the live module.
-const esmFrontendPluginPackages = optionalPluginPackageIds(pluginsConfigPkg).flatMap((id) => {
-  const pkg = readInstalledPluginPkg(id);
-  return pkg !== undefined && pluginShipsEsmFrontend(pkg) ? [id] : [];
-});
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -171,6 +130,37 @@ function webvmTerminalHeaders(): Plugin {
   };
 }
 
+// a shared package bundled twice gives a plugin chunk its own React or router, and its context lookups fail.
+function sharedPackageGuard(): Plugin {
+  return {
+    name: 'shared-package-guard',
+    apply: 'build',
+    generateBundle() {
+      const copies = [...duplicateSharedPackages(this.getModuleIds(), BROWSER_SHARED_PACKAGES)].map(
+        ([name, dirs]) => `shared package ${name} is bundled from ${dirs.length} copies: ${dirs.join(', ')}`,
+      );
+      if (copies.length > 0) this.error(copies.join('\n'));
+    },
+  };
+}
+
+// plugin frontend code ships to the browser, so a server-only import there fails the build instead of the page.
+function pluginImportGuard(): Plugin {
+  const pluginPackageOf = pluginPackageLookup();
+  return {
+    name: 'plugin-import-guard',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      const reason = serverOnlyImportReason(source);
+      if (reason !== undefined && importer !== undefined && pluginPackageOf(importer) !== undefined) {
+        this.error(`${importer} imports ${source}: ${reason}`);
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const brandName = (process.env.VITE_BRAND_NAME ?? env.VITE_BRAND_NAME)?.trim() || DEFAULT_BRAND_NAME;
@@ -184,6 +174,9 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       webvmTerminalHeaders(),
+      devEnvConfigStub(),
+      sharedPackageGuard(),
+      pluginImportGuard(),
     ],
     resolve: {
       alias: {
@@ -191,7 +184,7 @@ export default defineConfig(({ mode }) => {
         '~': path.resolve(__dirname, './src'),
       },
       dedupe: [
-        ...REACT_SINGLETON_DEDUPE,
+        ...new Set([...REACT_SINGLETON_DEDUPE, ...BROWSER_SHARED_PACKAGES]),
         // Injected workspace copies resolve from the workspace root, not apps/web/node_modules.
         '@repo/ui',
         'lucide-react',
@@ -204,6 +197,8 @@ export default defineConfig(({ mode }) => {
       include: [
         '@repo/database',
         '@hydrahost/plugin-sdk',
+        // the slot context must be one instance for the host and every plugin chunk.
+        '@hydrahost/plugin-sdk/react',
         // CJS plugin manifests only expose named exports after esbuild interop.
         '@hydrahost/plugins-config/frontend',
         '@tanstack/react-router',
@@ -214,7 +209,8 @@ export default defineConfig(({ mode }) => {
         ...optionalPrebundle,
       ],
       // Contract schemas must hot-reload with form changes; a pre-bundled copy can silently validate the old shape.
-      exclude: ['@repo/api-client', '@repo/cli', ...esmFrontendPluginPackages],
+      // plugin frontends stay out of the plugins-config prebundle, so dev serves their live modules.
+      exclude: ['@repo/api-client', '@repo/cli', ...optionalPluginPackageIds(pluginsConfigPkg)],
     },
     build: {
       commonjsOptions: {
@@ -224,11 +220,6 @@ export default defineConfig(({ mode }) => {
           /packages[\\/]api-client/,
           /packages[\\/]plugin-sdk/,
           /packages[\\/]plugins-config/,
-          /packages[\\/]plugins[\\/]hello-world/,
-          /packages[\\/]plugins[\\/]google-maps-geocoding/,
-          /packages[\\/]plugins[\\/]operator-hub/,
-          /packages[\\/]plugins[\\/]radar-geocoding/,
-          /packages[\\/]plugins[\\/]webvm-terminal/,
         ],
       },
       rollupOptions: {

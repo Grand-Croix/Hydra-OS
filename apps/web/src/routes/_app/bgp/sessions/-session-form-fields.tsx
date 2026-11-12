@@ -8,15 +8,13 @@ import type { Control } from 'react-hook-form';
 import {
   AsnCombobox,
   BgpPeerGroupCombobox,
+  CircuitCombobox,
   DeviceCombobox,
   IpAddressCombobox,
   PrefixListCombobox,
+  seedOption,
 } from '~/components/fk-comboboxes';
 import type { SessionFormData } from './-session-form';
-
-function seed(summary: { id: string; name: string } | null | undefined) {
-  return summary ? { value: summary.id, label: summary.name } : undefined;
-}
 
 function asnSeed(summary: AsnSummary | null | undefined) {
   return summary ? { value: summary.id, label: asnLabel(summary.asn) } : undefined;
@@ -29,8 +27,8 @@ export function SessionFormFields({ control, session }: { control: Control<Sessi
       <FormInput control={control} name="name" label="Name" placeholder="Ark-Transit-A" />
       <FormSelect control={control} name="status" label="Status" options={BGP_SESSION_STATUS_OPTIONS} />
       <FormTextarea control={control} name="description" label="Description" rows={3} className="sm:col-span-2" />
-      <DeviceCombobox control={control} name="deviceId" seedOption={seed(session?.device)} />
-      <BgpPeerGroupCombobox control={control} name="peerGroupId" seedOption={seed(session?.peerGroup)} />
+      <DeviceCombobox control={control} name="deviceId" seedOption={seedOption(session?.device)} />
+      <BgpPeerGroupCombobox control={control} name="peerGroupId" seedOption={seedOption(session?.peerGroup)} />
       <AsnCombobox control={control} name="localAsnId" label="Local ASN" seedOption={asnSeed(session?.localAsn)} />
       <IpAddressCombobox
         control={control}
@@ -53,13 +51,20 @@ export function SessionFormFields({ control, session }: { control: Control<Sessi
         control={control}
         name="prefixListInId"
         label="Prefix list in"
-        seedOption={seed(session?.prefixListIn)}
+        seedOption={seedOption(session?.prefixListIn)}
       />
       <PrefixListCombobox
         control={control}
         name="prefixListOutId"
         label="Prefix list out"
-        seedOption={seed(session?.prefixListOut)}
+        seedOption={seedOption(session?.prefixListOut)}
+      />
+      <CircuitCombobox
+        control={control}
+        name="circuitId"
+        noneLabel="None"
+        description="Transit circuit that carries this session."
+        seedOption={session?.circuit ? { value: session.circuit.id, label: session.circuit.cid } : undefined}
       />
     </div>
   );

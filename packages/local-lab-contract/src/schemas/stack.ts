@@ -6,17 +6,26 @@ import { ZoneStepSchema } from './zones';
 
 export { StackSlotSchema } from './common';
 
+export const StackOpSectionSchema = z.enum(['stack', 'fleet']);
+
 export const StackOpSchema = z.object({
   id: z.string().describe('Stable op id'),
   label: z.string().describe('Human label'),
   task: z.string().describe('Short prose summary of the underlying command sequence'),
   description: z.string().describe('What the op does, shown in the info popover'),
-  section: z.enum(['stack', 'fleet']).describe('Which control-center section owns the op'),
+  section: StackOpSectionSchema.describe('Which control-center section owns the op'),
   group: z.enum(['status', 'bringup', 'destructive']).describe('Category the op is shown under'),
   destructive: z.boolean().describe('Whether the op tears down / wipes state'),
   needsSudo: z.boolean().describe('Whether the op requires root (e.g. vbmcd on :623)'),
+  lanes: z
+    .array(StackOpSectionSchema)
+    .describe('Run lanes the op occupies; a running op blocks any other non-status op that shares a lane'),
 });
 export type StackOp = z.infer<typeof StackOpSchema>;
+
+/** The single-flight rule the server answers 409 for: two non-status ops conflict when they share a run lane. */
+export const opsShareLane = (a: Pick<StackOp, 'group' | 'lanes'>, b: Pick<StackOp, 'group' | 'lanes'>): boolean =>
+  a.group !== 'status' && b.group !== 'status' && a.lanes.some((lane) => b.lanes.includes(lane));
 
 /** Cross-process invariant: the lab reports `stale` while it is alive, but the case that matters is a
  *  recreation that never restores the API, so the client must apply the same bound during the outage. */
@@ -182,7 +191,11 @@ export const StackStateSchema = z.object({
 
 export const ProcessEnvVarSchema = z.object({
   key: z.string(),
-  value: z.string().describe('Masked to *** for secret keys unless the request passed ?reveal=true'),
+  value: z
+    .string()
+    .describe(
+      'A secret-named key shows as *** (with ?reveal=true, a ***sha256:<8hex> (len N) fingerprint, never the raw value). A connection-string value under any other key always has its userinfo masked as scheme://***@host..., even with ?reveal=true.',
+    ),
   secret: z.boolean().describe('Key matched the secret heuristic (password/token/secret/_key/DSN)'),
   origin: z
     .enum(['process', 'live-only'])
@@ -201,6 +214,8 @@ export const ProcessEnvSchema = z.object({
     .string()
     .optional()
     .describe('Why live was unavailable (macOS / sudo-owned / stopped), when source is configured'),
+  livePid: z.number().int().optional().describe('pid whose /proc environ was read (source=live)'),
+  liveComm: z.string().optional().describe('comm of that pid (source=live)'),
   vars: z.array(ProcessEnvVarSchema),
   driftKeys: z
     .array(z.string())
@@ -218,9 +233,11 @@ export const ApplyClassSchema = z
     'reload-spoke',
     'redeploy',
     'fleet-op',
+    'fleet-net',
     'rebind-recreate',
     'reslot',
-    'zone-apply',
+    'zone-seed',
+    'zone-roster',
     'datastore-reset',
   ])
   .describe(
@@ -237,8 +254,10 @@ export const APPLY_CLASS_RANK: Record<ApplyClass, number> = {
   'reload-spoke': 3,
   redeploy: 4,
   'fleet-op': 5,
-  'zone-apply': 5,
+  'fleet-net': 5,
+  'zone-seed': 5,
   'rebind-recreate': 6,
+  'zone-roster': 6,
   reslot: 7,
   'datastore-reset': 8,
 };
@@ -333,6 +352,10 @@ export const ConfigTreeEntrySchema = z.object({
     .optional()
     .describe('Environment variable holding this path outside the overlay; absent when nothing pins it'),
   secret: z.boolean().describe('The knob is declared sensitive, so `value` above is masked'),
+  portable: z
+    .boolean()
+    .optional()
+    .describe('A scenario bundle may carry this value: not secret, not slot- or host-specific. Absent means portable'),
 });
 export type ConfigTreeEntry = z.infer<typeof ConfigTreeEntrySchema>;
 
@@ -359,16 +382,20 @@ export const StackPendingSchema = z.object({
     .describe('False when the devenv eval seed failed. Every count below then reads null rather than zero.'),
   savedNotApplied: z
     .object({
-      paths: z.array(z.string()).describe('Canonical paths written to the overlay that the running stack has not read'),
+      paths: z
+        .array(z.string())
+        .describe('Canonical paths whose overlay value differs from what the last apply of their class read'),
       classes: z.array(ApplyClassSchema).describe('Distinct apply classes those paths declare'),
     })
-    .describe('Work already persisted and still waiting on an apply action'),
+    .describe(
+      'Work already persisted and still waiting on an apply action, measured against the applied snapshot on disk, so it survives a control-center restart',
+    ),
   strongestClass: ApplyClassSchema.nullable().describe(
     'Highest-ranked class among savedNotApplied, or null when clean',
   ),
   rebindArmed: z
     .boolean()
-    .describe('A port or lan.* change armed the recreate latch, so a plain reload cannot pick it up'),
+    .describe('A port, lan.* or osLayerCache change is pending, so a plain reload cannot pick it up'),
   restart: RestartStateSchema.describe('The detached-restart marker, so a failed or stale restart never reads as idle'),
   resetRequired: z
     .array(z.string())
@@ -376,13 +403,13 @@ export const StackPendingSchema = z.object({
   zoneSteps: z
     .array(ZoneStepSchema)
     .describe(
-      'Ordered steps the zone-seed op runs, for the row disclosure. Empty when no zone work is outstanding. Held server-side so the plan survives a page refresh.',
+      'Ordered steps the zone-seed op runs, for the row disclosure. Empty when no zone-seed work is outstanding.',
     ),
   unknownSince: z
     .string()
     .nullable()
     .describe(
-      'ISO timestamp of an overlay write this control center did not make, taken while it was running — so `savedNotApplied` cannot be trusted and a redeploy is the safe move. Null when this control center wrote every change since it started. A write made before it started is not reported, because that case is indistinguishable from a stack brought up with those values.',
+      'ISO timestamp of an overlay write the control center has not re-read yet, so `savedNotApplied` does not reflect it. The read that reports it starts the re-read; null once the overlay on disk is the one pending was measured from.',
     ),
 });
 export type StackPending = z.infer<typeof StackPendingSchema>;

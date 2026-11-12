@@ -1,10 +1,13 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { PortType } from '@repo/database';
+import { CableTerminationType, PortType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
+import { REAR_PORT_TABLE } from '@repo/device-domain';
+import { MAPPED_REAR_PORT_DELETE_MESSAGE } from '@repo/utils';
 import { DeviceRoleSummaryRowSchema, deviceRoleSummarySelect } from 'src/common/summary-select';
 import { z } from 'zod';
-import { listPortRecords, REAR_PORT_TABLE, type PortListQuery } from '../connected-endpoint/port-page.query';
+import { deleteUncabledPorts } from '../cable/port-delete';
+import { listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
 import { rearPortPaginationConfig } from './rear-port.pagination';
 
@@ -105,7 +108,12 @@ export class RearPortRecord extends createActiveRecord(RearPortPersistenceSchema
   static async deleteById(id: string): Promise<void> {
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
-    await record.delete();
+    await deleteUncabledPorts(CableTerminationType.REAR_PORT, [id], async (tx) => {
+      if ((await tx.frontPort.count({ where: { rearPortId: id } })) > 0) {
+        throw new ConflictException(MAPPED_REAR_PORT_DELETE_MESSAGE);
+      }
+      await record.delete({ tx });
+    });
   }
 
   private static async ensureNameUnique(deviceId: string, name: string, excludeId?: string) {

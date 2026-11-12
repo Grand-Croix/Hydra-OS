@@ -1,0 +1,468 @@
+{
+  "version": "atom-envelope-v1",
+  "comment": "Pattern A test-vector corpus locking the parse-then-serialize round-trip of bridge.schemas.atom_envelope.AtomEnvelope — the canonical wire shape every hub-rendered config atom is wrapped in (status, value | reason, written_at, request_id). The hub Zod source-of-truth lives at apps/api/src/common/redis/atom-envelope.types.ts; the Python Pydantic mirror MUST match field-for-field or the bridge will misparse every atom on Redis.\n\nEach ok-path vector encodes a JSON input string and the expected .model_dump(mode='json') output dict. Each reject vector encodes a JSON input string and the literal {raises: 'ValidationError'} sentinel.\n\nBranches covered:\n  1. status=ok with value shapes: string/dict/nested/list/int/float/bool/null/\n     empty-dict/empty-list/empty-string/unicode\n  2. status=failed with various reason strings: short/long/unicode/empty/with\n     null request_id\n  3. written_at extremes: 0, large unix ms; explicit-null + alt UUID request_id\n  4. Reject missing required: status, value (ok), reason (failed), written_at,\n     request_id key omission (Optional permits null value but not missing key)\n  5. Reject extra='forbid': unknown extra field on each variant\n  6. Reject bad discriminator: unknown 'pending', uppercase 'OK', null\n  7. Reject cross-variant fields: ok-with-reason, failed-with-value\n  8. Reject malformed types: written_at as string and as fractional float,\n     non-UUID request_id, non-string failed.reason\n\nTest-only; never loaded by production code.",
+  "rules": {
+    "round_trip": "JSON string -> TypeAdapter(AtomEnvelope).validate_json -> .model_dump(mode='json') -> compared against the captured expected dict. UUIDs are serialized as canonical hex strings in mode='json'.",
+    "discriminator": "status field is the discriminator. Only the literal lowercase strings 'ok' and 'failed' are accepted; any other value (including 'OK', null, or omission) fails validation.",
+    "extra_forbid": "Both AtomEnvelopeOk and AtomEnvelopeFailed declare extra='forbid', so any key outside their declared schema rejects. This includes cross-variant fields (ok with reason, failed with value).",
+    "request_id_key": "request_id is typed Optional[UUID] but the KEY is required. Setting it to JSON null is valid; omitting the key entirely fails validation.",
+    "reject_sentinel": "Reject vectors carry expected={'raises': 'ValidationError'} verbatim. Consumers compare exact dict equality."
+  },
+  "stats": {
+    "total": 39,
+    "ok": 22,
+    "reject": 17
+  },
+  "vectors": [
+    {
+      "name": "ok_value_string",
+      "group": "ok_value_shapes",
+      "notes": "value is a plain string (e.g. netplan yaml blob)",
+      "input": "{\"status\": \"ok\", \"value\": \"netplan-yaml-blob\", \"written_at\": 1730000000123, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": "netplan-yaml-blob",
+        "written_at": 1730000000123,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_dict",
+      "group": "ok_value_shapes",
+      "notes": "value is a flat dict (e.g. server-token cipher/signature/expires_at shape)",
+      "input": "{\"status\": \"ok\", \"value\": {\"cipher\": \"abc123\", \"signature\": \"def456\", \"expires_at\": 9999}, \"written_at\": 1730000000124, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": {
+          "cipher": "abc123",
+          "signature": "def456",
+          "expires_at": 9999
+        },
+        "written_at": 1730000000124,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_nested_dict",
+      "group": "ok_value_shapes",
+      "notes": "value is a deeply nested dict",
+      "input": "{\"status\": \"ok\", \"value\": {\"outer\": {\"inner\": {\"deep\": {\"deeper\": [1, 2, {\"k\": \"v\"}]}}}, \"list\": [{\"a\": 1}, {\"b\": 2}, {\"c\": null}]}, \"written_at\": 1730000000125, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": {
+          "outer": {
+            "inner": {
+              "deep": {
+                "deeper": [
+                  1,
+                  2,
+                  {
+                    "k": "v"
+                  }
+                ]
+              }
+            }
+          },
+          "list": [
+            {
+              "a": 1
+            },
+            {
+              "b": 2
+            },
+            {
+              "c": null
+            }
+          ]
+        },
+        "written_at": 1730000000125,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_list",
+      "group": "ok_value_shapes",
+      "notes": "value is a JSON list",
+      "input": "{\"status\": \"ok\", \"value\": [\"sda\", \"sdb\", \"sdc\"], \"written_at\": 1730000000126, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": [
+          "sda",
+          "sdb",
+          "sdc"
+        ],
+        "written_at": 1730000000126,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_int_scalar",
+      "group": "ok_value_shapes",
+      "notes": "value is an int scalar",
+      "input": "{\"status\": \"ok\", \"value\": 42, \"written_at\": 1730000000127, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": 42,
+        "written_at": 1730000000127,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_float_scalar",
+      "group": "ok_value_shapes",
+      "notes": "value is a float scalar",
+      "input": "{\"status\": \"ok\", \"value\": 3.14, \"written_at\": 1730000000128, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": 3.14,
+        "written_at": 1730000000128,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_bool_true",
+      "group": "ok_value_shapes",
+      "notes": "value is bool True",
+      "input": "{\"status\": \"ok\", \"value\": true, \"written_at\": 1730000000129, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": true,
+        "written_at": 1730000000129,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_bool_false",
+      "group": "ok_value_shapes",
+      "notes": "value is bool False",
+      "input": "{\"status\": \"ok\", \"value\": false, \"written_at\": 1730000000130, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": false,
+        "written_at": 1730000000130,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_null",
+      "group": "ok_value_shapes",
+      "notes": "value is literal null (Optional[object] permits None)",
+      "input": "{\"status\": \"ok\", \"value\": null, \"written_at\": 1730000000131, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": null,
+        "written_at": 1730000000131,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_empty_dict",
+      "group": "ok_value_shapes",
+      "notes": "value is an empty dict",
+      "input": "{\"status\": \"ok\", \"value\": {}, \"written_at\": 1730000000132, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": {},
+        "written_at": 1730000000132,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_empty_list",
+      "group": "ok_value_shapes",
+      "notes": "value is an empty list",
+      "input": "{\"status\": \"ok\", \"value\": [], \"written_at\": 1730000000133, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": [],
+        "written_at": 1730000000133,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_empty_string",
+      "group": "ok_value_shapes",
+      "notes": "value is the empty string",
+      "input": "{\"status\": \"ok\", \"value\": \"\", \"written_at\": 1730000000134, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": "",
+        "written_at": 1730000000134,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_value_unicode",
+      "group": "ok_value_shapes",
+      "notes": "value carries a unicode string with emoji",
+      "input": "{\"status\": \"ok\", \"value\": \"naïve résumé — 漢字 🚀\", \"written_at\": 1730000000135, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": "naïve résumé — 漢字 🚀",
+        "written_at": 1730000000135,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "failed_short_reason",
+      "group": "failed_reasons",
+      "notes": "minimal failed envelope with short reason",
+      "input": "{\"status\": \"failed\", \"reason\": \"device not found\", \"written_at\": 1730000000200, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "failed",
+        "reason": "device not found",
+        "written_at": 1730000000200,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "failed_long_reason",
+      "group": "failed_reasons",
+      "notes": "failed envelope with long descriptive reason",
+      "input": "{\"status\": \"failed\", \"reason\": \"render error: identifier bundle did not resolve to any known device and placeholder minting is disabled in this zone\", \"written_at\": 1730000000201, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "failed",
+        "reason": "render error: identifier bundle did not resolve to any known device and placeholder minting is disabled in this zone",
+        "written_at": 1730000000201,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "failed_unicode_reason",
+      "group": "failed_reasons",
+      "notes": "failed reason with unicode characters",
+      "input": "{\"status\": \"failed\", \"reason\": \"renderer 错误: 缺失字段\", \"written_at\": 1730000000202, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "failed",
+        "reason": "renderer 错误: 缺失字段",
+        "written_at": 1730000000202,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "failed_empty_reason",
+      "group": "failed_reasons",
+      "notes": "failed envelope with empty reason string (pydantic str default permits '')",
+      "input": "{\"status\": \"failed\", \"reason\": \"\", \"written_at\": 1730000000203, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "failed",
+        "reason": "",
+        "written_at": 1730000000203,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "failed_with_null_request_id",
+      "group": "failed_reasons",
+      "notes": "failed envelope with explicit-null request_id (Optional[UUID])",
+      "input": "{\"status\": \"failed\", \"reason\": \"device not found\", \"written_at\": 1730000000204, \"request_id\": null}",
+      "expected": {
+        "status": "failed",
+        "reason": "device not found",
+        "written_at": 1730000000204,
+        "request_id": null
+      }
+    },
+    {
+      "name": "written_at_zero",
+      "group": "written_at_extremes",
+      "notes": "written_at=0 (epoch) — int accepted",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": 0, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": "x",
+        "written_at": 0,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "written_at_large",
+      "group": "written_at_extremes",
+      "notes": "written_at=large unix ms (year 2100-ish)",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": 4102444800000, \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\"}",
+      "expected": {
+        "status": "ok",
+        "value": "x",
+        "written_at": 4102444800000,
+        "request_id": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    {
+      "name": "ok_request_id_null",
+      "group": "written_at_extremes",
+      "notes": "ok envelope with explicit-null request_id (Optional[UUID])",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": 1730000000400, \"request_id\": null}",
+      "expected": {
+        "status": "ok",
+        "value": "x",
+        "written_at": 1730000000400,
+        "request_id": null
+      }
+    },
+    {
+      "name": "ok_request_id_alt_uuid",
+      "group": "written_at_extremes",
+      "notes": "ok envelope with all-zero UUID — locks UUID stringification",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": 1730000000401, \"request_id\": \"00000000-0000-0000-0000-000000000000\"}",
+      "expected": {
+        "status": "ok",
+        "value": "x",
+        "written_at": 1730000000401,
+        "request_id": "00000000-0000-0000-0000-000000000000"
+      }
+    },
+    {
+      "name": "reject_missing_status",
+      "group": "reject_missing_required",
+      "notes": "discriminated union requires status",
+      "input": "{\"value\": \"x\", \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_ok_missing_value",
+      "group": "reject_missing_required",
+      "notes": "ok variant requires value",
+      "input": "{\"status\": \"ok\", \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_failed_missing_reason",
+      "group": "reject_missing_required",
+      "notes": "failed variant requires reason",
+      "input": "{\"status\": \"failed\", \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_ok_missing_written_at",
+      "group": "reject_missing_required",
+      "notes": "ok variant requires written_at",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_ok_missing_request_id_key",
+      "group": "reject_missing_required",
+      "notes": "request_id key MUST be present (Optional permits null value, not key omission)",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": 1}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_failed_missing_written_at",
+      "group": "reject_missing_required",
+      "notes": "failed variant requires written_at",
+      "input": "{\"status\": \"failed\", \"reason\": \"r\", \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_extra_field_on_ok",
+      "group": "reject_extra_forbid",
+      "notes": "extra='forbid' rejects unknown keys on AtomEnvelopeOk",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": 1, \"request_id\": null, \"extra\": \"nope\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_extra_field_on_failed",
+      "group": "reject_extra_forbid",
+      "notes": "extra='forbid' rejects unknown keys on AtomEnvelopeFailed",
+      "input": "{\"status\": \"failed\", \"reason\": \"r\", \"written_at\": 1, \"request_id\": null, \"extra\": \"nope\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_unknown_status_value",
+      "group": "reject_discriminator",
+      "notes": "discriminator only accepts 'ok' or 'failed'",
+      "input": "{\"status\": \"pending\", \"value\": \"x\", \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_status_uppercase",
+      "group": "reject_discriminator",
+      "notes": "discriminator is case-sensitive — 'OK' is not 'ok'",
+      "input": "{\"status\": \"OK\", \"value\": \"x\", \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_status_null",
+      "group": "reject_discriminator",
+      "notes": "discriminator cannot be null",
+      "input": "{\"status\": null, \"value\": \"x\", \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_ok_with_reason_field",
+      "group": "reject_cross_variant",
+      "notes": "ok variant has no 'reason' slot — extra='forbid' rejects",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"reason\": \"should not be here\", \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_failed_with_value_field",
+      "group": "reject_cross_variant",
+      "notes": "failed variant has no 'value' slot — extra='forbid' rejects",
+      "input": "{\"status\": \"failed\", \"reason\": \"r\", \"value\": \"should not be here\", \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_written_at_string",
+      "group": "reject_malformed_types",
+      "notes": "written_at must be int — string rejected",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": \"not-a-number\", \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_written_at_float",
+      "group": "reject_malformed_types",
+      "notes": "written_at must be strict int — float-with-fraction rejected by pydantic strict-int from json (json uses lax int coercion; we use a non-integer float)",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": 1.5, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_request_id_non_uuid",
+      "group": "reject_malformed_types",
+      "notes": "request_id must be UUID string or null",
+      "input": "{\"status\": \"ok\", \"value\": \"x\", \"written_at\": 1, \"request_id\": \"not-a-uuid\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_failed_reason_non_string",
+      "group": "reject_malformed_types",
+      "notes": "failed.reason must be str",
+      "input": "{\"status\": \"failed\", \"reason\": 42, \"written_at\": 1, \"request_id\": null}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    }
+  ]
+}

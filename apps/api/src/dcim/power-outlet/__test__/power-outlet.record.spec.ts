@@ -1,8 +1,10 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { FeedLegPhase, PowerOutletType } from '@repo/database';
+import { CableTerminationType, FeedLegPhase, PowerOutletType } from '@repo/database';
+import { POWER_OUTLET_TABLE } from '@repo/device-domain';
+import { CABLED_PORT_DELETE_MESSAGE } from '@repo/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listPortRecords, POWER_OUTLET_TABLE } from '../../connected-endpoint/port-page.query';
+import { listPortRecords } from '../../connected-endpoint/port-page.query';
 import { PowerOutletRecord } from '../power-outlet.record';
 
 vi.mock('../../connected-endpoint/port-page.query', async (importOriginal) => ({
@@ -85,7 +87,7 @@ describe('PowerOutletRecord', () => {
         query,
         expect.objectContaining({ searchableFields: ['name', 'description', 'device.name'] }),
         expect.any(Function),
-        [],
+        expect.any(Function),
       );
       expect(mockDelegate.findMany).toHaveBeenCalledWith({
         where: { id: { in: ['po-1'] }, device: { supplierId: supplierOrgId } },
@@ -98,7 +100,7 @@ describe('PowerOutletRecord', () => {
 
       await PowerOutletRecord.listPaginated({ feedSide: 'B' });
 
-      const conditions = list.mock.calls[0][4];
+      const conditions = list.mock.calls[0][4]?.([]);
       expect(conditions).toHaveLength(1);
       expect(conditions?.[0].values).toContain('B');
     });
@@ -252,6 +254,41 @@ describe('PowerOutletRecord', () => {
   });
 
   describe('deleteById', () => {
+    const cableTermination = { findFirst: vi.fn() };
+
+    beforeEach(() => {
+      const client = {
+        powerOutlet: mockDelegate,
+        powerPort: mockPowerPort,
+        device: mockDevice,
+        cableTermination,
+        $transaction: vi.fn(),
+      };
+      client.$transaction.mockImplementation((run: (tx: typeof client) => Promise<unknown>) => run(client));
+      ActiveRecordRegistry.configureForTest(client, () => ({
+        organizationId: supplierOrgId,
+        permissions: new Set(['dcim:read', 'dcim:create', 'dcim:update', 'dcim:delete']),
+      }));
+    });
+
+    it('refuses to delete a cabled power outlet and leaves it in place', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullOutlet);
+      cableTermination.findFirst.mockResolvedValue({ id: 'ct-1' });
+
+      await expect(PowerOutletRecord.deleteById('po-1')).rejects.toThrow(
+        new ConflictException(CABLED_PORT_DELETE_MESSAGE),
+      );
+
+      expect(cableTermination.findFirst).toHaveBeenCalledWith({
+        where: {
+          terminationType: CableTerminationType.POWER_OUTLET,
+          terminationId: { in: ['po-1'] },
+          cable: { deletedAt: null },
+        },
+        select: { id: true },
+      });
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
     it('deletes when the power outlet is visible to the caller (relation filter lands in delete WHERE)', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullOutlet);
       await PowerOutletRecord.deleteById('po-1');

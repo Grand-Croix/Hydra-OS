@@ -23,7 +23,7 @@ Examples:
   brokkr org remove-member <id> --json             One-shot with JSON output`,
     )
     .action(async (idArg: string | undefined, flags: { json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('member:delete');
       const client = getAuthenticatedClient();
       let membershipId = idArg;
 

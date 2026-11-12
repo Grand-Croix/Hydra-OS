@@ -22,7 +22,6 @@ import { resolveZonePrefix } from './resolve-zone-prefix.js';
 import { setAtomServedIps } from './atom-served-ips-holder.js';
 import { getDhcpLeaseCacheOrThrow, setDhcpLeaseCache } from './dhcp-lease-cache-holder.js';
 import { getDhcpRegistryRedisOrThrow, setDhcpRegistryRedis } from './dhcp-registry-redis-holder.js';
-import { setDhcpServerIdGetter } from './dhcp-server-id-holder.js';
 import { setDhcpStandbyHealthGetter } from './dhcp-standby-health-holder.js';
 
 export class RedisServiceLeaseCache implements RedisLeaseCache {
@@ -139,7 +138,6 @@ export function buildDhcpServerDeps(env: NodeJS.ProcessEnv = process.env): DhcpS
           await redisClient.set(liveKernelIp(ip), JSON.stringify(index), BOOT_MARKER_TTL_S);
         },
       });
-      setDhcpServerIdGetter(() => service?.getServerId() ?? '');
       setDhcpStandbyHealthGetter(() => service?.getStandbyHealth() ?? null);
       return service;
     },

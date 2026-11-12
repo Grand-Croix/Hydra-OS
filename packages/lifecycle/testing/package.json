@@ -1,0 +1,8 @@
+{
+  "//": "Subpath redirector so `@repo/lifecycle/testing` resolves under classic `node` moduleResolution (Nest apps), which ignores the package `exports` map. Points at the built CommonJS dist; types come from source.",
+  "name": "@repo/lifecycle-testing",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "../dist/device-telemetry-sync.testing.js",
+  "types": "../src/device-telemetry-sync.testing.ts"
+}

@@ -1,0 +1,355 @@
+{
+  "version": "render-request-envelope-v1",
+  "comment": "Pattern A test-vector corpus locking the parse-then-serialize round-trip of bridge.schemas.render_requests.RenderRequest — the bridge→hub render-request payload pushed onto the shared results:inbox queue when the bridge needs a config atom the hub has not yet written. Source-of-truth is the hub's Zod renderRequestSchema at apps/api/src/brokkr-bridge/types/render-request.types.ts; the Pydantic model mirrors it field-for-field.\n\nEach ok-path vector encodes a JSON input string and the expected .model_dump(mode='json') output dict. Each reject vector encodes a JSON input string and the literal {raises: 'ValidationError'} sentinel.\n\nBranches covered:\n  1. Happy: minimal envelope for each canonical domain literal\n     (device_record, server_token, netplan)\n  2. Happy: each RenderReason literal (missing, stale, explicit)\n  3. Happy: params shapes — flat / nested / empty-dict / with entity_id\n     folded inside (verifies the wire shape stays {domain, params: {entity_id:\n     ...}}, no top-level entity_id slot)\n  4. Happy: optional fields omitted or explicit-null\n  5. Reject: each required field missing (request_id / zone_id / bridge_id /\n     domain)\n  6. Reject: extra='forbid' — unknown top-level fields\n  7. Reject: malformed UUID strings (request_id non-uuid, empty, zone_id\n     non-uuid)\n  8. Reject: out-of-literal values for domain (case-sensitive) and reason\n  9. Reject: bad scalar types (bridge_id non-string, params non-dict)\n\nTest-only; never loaded by production code.",
+  "rules": {
+    "round_trip": "JSON string -> RenderRequest.model_validate_json -> .model_dump(mode='json') -> compared against the captured expected dict. UUIDs serialize as canonical hex strings in mode='json'. Optional fields not supplied default to None.",
+    "extra_forbid": "model_config = ConfigDict(extra='forbid'); any unknown top-level key fails. entity_id MUST be folded into params (which is Dict[str, object]); the envelope has no top-level entity_id slot.",
+    "domain_literal": "domain is Literal['device_record','server_token','netplan']. The check is case-sensitive; 'DEVICE_RECORD' rejects.",
+    "reason_literal": "reason is Optional[Literal['missing','stale','explicit']]. Other strings reject.",
+    "uuids_required": "request_id and zone_id are UUID-typed. Non-UUID strings (incl. empty) reject.",
+    "reject_sentinel": "Reject vectors carry expected={'raises': 'ValidationError'} verbatim."
+  },
+  "stats": {
+    "total": 27,
+    "ok": 13,
+    "reject": 14
+  },
+  "vectors": [
+    {
+      "name": "domain_device_record_minimal",
+      "group": "happy_domains",
+      "notes": "minimal envelope for the device_record domain (all required fields, optionals omitted)",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\"}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": null,
+        "params": null
+      }
+    },
+    {
+      "name": "domain_server_token_minimal",
+      "group": "happy_domains",
+      "notes": "minimal envelope for the server_token domain",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"server_token\"}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "server_token",
+        "reason": null,
+        "params": null
+      }
+    },
+    {
+      "name": "domain_netplan_minimal",
+      "group": "happy_domains",
+      "notes": "minimal envelope for the netplan domain",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"netplan\"}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "netplan",
+        "reason": null,
+        "params": null
+      }
+    },
+    {
+      "name": "reason_missing",
+      "group": "happy_reasons",
+      "notes": "envelope with reason=missing (one of the canonical RenderReason literals)",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"reason\": \"missing\"}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": "missing",
+        "params": null
+      }
+    },
+    {
+      "name": "reason_stale",
+      "group": "happy_reasons",
+      "notes": "envelope with reason=stale (one of the canonical RenderReason literals)",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"reason\": \"stale\"}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": "stale",
+        "params": null
+      }
+    },
+    {
+      "name": "reason_explicit",
+      "group": "happy_reasons",
+      "notes": "envelope with reason=explicit (one of the canonical RenderReason literals)",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"reason\": \"explicit\"}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": "explicit",
+        "params": null
+      }
+    },
+    {
+      "name": "params_flat",
+      "group": "happy_params_shapes",
+      "notes": "params with a flat key-value mapping (e.g. identifier bundle)",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"params\": {\"identifiers\": {\"mac\": \"aa-bb-cc-dd-ee-ff\"}, \"buildarch\": \"amd64\"}}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": null,
+        "params": {
+          "identifiers": {
+            "mac": "aa-bb-cc-dd-ee-ff"
+          },
+          "buildarch": "amd64"
+        }
+      }
+    },
+    {
+      "name": "params_nested",
+      "group": "happy_params_shapes",
+      "notes": "params with deeply nested structure (params is Dict[str, object])",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"params\": {\"outer\": {\"inner\": {\"deep\": [1, 2, {\"k\": \"v\"}]}}, \"list\": [{\"a\": 1}, {\"b\": 2}]}}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": null,
+        "params": {
+          "outer": {
+            "inner": {
+              "deep": [
+                1,
+                2,
+                {
+                  "k": "v"
+                }
+              ]
+            }
+          },
+          "list": [
+            {
+              "a": 1
+            },
+            {
+              "b": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "params_empty_dict",
+      "group": "happy_params_shapes",
+      "notes": "explicit empty-dict params — distinct from null-params (omitted)",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"params\": {}}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": null,
+        "params": {}
+      }
+    },
+    {
+      "name": "params_with_entity_id_folded",
+      "group": "happy_params_shapes",
+      "notes": "entity_id is folded INTO params by enqueue_render_request — verifies the on-wire envelope shape stays {domain, params: {entity_id: ...}}, no top-level entity_id slot",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"netplan\", \"reason\": \"missing\", \"params\": {\"entity_id\": \"abc-uuid\", \"phase\": \"live\"}}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "netplan",
+        "reason": "missing",
+        "params": {
+          "entity_id": "abc-uuid",
+          "phase": "live"
+        }
+      }
+    },
+    {
+      "name": "omit_reason_and_params",
+      "group": "happy_optional_omitted",
+      "notes": "reason and params both omitted — both default to None",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\"}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": null,
+        "params": null
+      }
+    },
+    {
+      "name": "explicit_null_reason_and_params",
+      "group": "happy_optional_omitted",
+      "notes": "reason=null and params=null explicitly (Optional permits null value)",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"reason\": null, \"params\": null}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-1",
+        "domain": "device_record",
+        "reason": null,
+        "params": null
+      }
+    },
+    {
+      "name": "bridge_id_long_string",
+      "group": "happy_optional_omitted",
+      "notes": "bridge_id is a plain str — no UUID constraint, longer values pass through",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-very-long-instance-id-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"domain\": \"server_token\"}",
+      "expected": {
+        "request_id": "550e8400-e29b-41d4-a716-446655440000",
+        "zone_id": "11111111-1111-4111-8111-111111111111",
+        "bridge_id": "bridge-very-long-instance-id-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "domain": "server_token",
+        "reason": null,
+        "params": null
+      }
+    },
+    {
+      "name": "reject_missing_request_id",
+      "group": "reject_missing_required",
+      "notes": "required field request_id omitted",
+      "input": "{\"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_missing_zone_id",
+      "group": "reject_missing_required",
+      "notes": "required field zone_id omitted",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_missing_bridge_id",
+      "group": "reject_missing_required",
+      "notes": "required field bridge_id omitted",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"domain\": \"device_record\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_missing_domain",
+      "group": "reject_missing_required",
+      "notes": "required field domain omitted",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_extra_top_level_field",
+      "group": "reject_extra_forbid",
+      "notes": "extra='forbid' rejects unknown top-level keys",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"entity_id\": \"should-be-inside-params\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_extra_unknown_top_level_field",
+      "group": "reject_extra_forbid",
+      "notes": "extra='forbid' rejects any unknown key, not just entity_id",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"novel_hub_field\": \"x\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_request_id_non_uuid",
+      "group": "reject_malformed_uuid",
+      "notes": "request_id must be a UUID string",
+      "input": "{\"request_id\": \"not-a-uuid\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_request_id_empty_string",
+      "group": "reject_malformed_uuid",
+      "notes": "empty string is not a valid UUID",
+      "input": "{\"request_id\": \"\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_zone_id_non_uuid",
+      "group": "reject_malformed_uuid",
+      "notes": "zone_id must be a UUID string",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"zone-not-uuid\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_unknown_domain",
+      "group": "reject_invalid_literal",
+      "notes": "domain is constrained to {device_record, server_token, netplan}",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"ipxe_url\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_uppercase_domain",
+      "group": "reject_invalid_literal",
+      "notes": "domain literal is case-sensitive",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"DEVICE_RECORD\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_unknown_reason",
+      "group": "reject_invalid_literal",
+      "notes": "reason is constrained to {missing, stale, explicit}",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"reason\": \"forced\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_bridge_id_non_string",
+      "group": "reject_bad_field_types",
+      "notes": "bridge_id must be str",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": 42, \"domain\": \"device_record\"}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    },
+    {
+      "name": "reject_params_non_dict",
+      "group": "reject_bad_field_types",
+      "notes": "params must be a dict or null — list rejected",
+      "input": "{\"request_id\": \"550e8400-e29b-41d4-a716-446655440000\", \"zone_id\": \"11111111-1111-4111-8111-111111111111\", \"bridge_id\": \"bridge-1\", \"domain\": \"device_record\", \"params\": [\"a\", \"b\"]}",
+      "expected": {
+        "raises": "ValidationError"
+      }
+    }
+  ]
+}

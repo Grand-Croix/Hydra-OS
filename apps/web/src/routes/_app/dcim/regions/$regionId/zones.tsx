@@ -1,6 +1,7 @@
 import type { ZoneListItem } from '@repo/api-client';
 import { ServerPagination } from '@repo/domain-ui/components/server-pagination';
 import { usePagination } from '@repo/domain-ui/hooks/use-pagination';
+import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { DataTable } from '@repo/ui/components/data-table';
 import { keepPreviousData } from '@tanstack/react-query';
@@ -8,6 +9,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Warehouse } from 'lucide-react';
 import { EntityChip } from '~/components/entity-chip';
+import { EntityPanel } from '~/components/entity-panel';
 import { tsr } from '~/lib/api';
 
 const columns: ColumnDef<ZoneListItem>[] = [
@@ -30,6 +32,7 @@ export const Route = createFileRoute('/_app/dcim/regions/$regionId/zones')({
 function RegionZones() {
   const { regionId } = Route.useParams();
   const { page, pageSize, setPage, setPageSize } = usePagination({ defaultPageSize: 20 });
+  const panel = useUrlPanel();
 
   const { data, isPending } = tsr.getZones.useQuery({
     queryKey: ['zones', 'region', regionId, page, pageSize],
@@ -49,11 +52,22 @@ function RegionZones() {
         <CardDescription>Zones assigned to this region by their primary address.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <DataTable columns={columns} data={rows} emptyMessage={isPending ? 'Loading…' : 'No zones in this region'} />
+        <DataTable
+          columns={columns}
+          data={rows}
+          emptyMessage={isPending ? 'Loading…' : 'No zones in this region'}
+          onRowClick={(row) => panel.openPanel(row.id)}
+        />
         {meta && meta.totalPages > 1 && (
           <ServerPagination meta={meta} onPageChange={setPage} pageSize={pageSize} onPageSizeChange={setPageSize} />
         )}
       </CardContent>
+      <EntityPanel
+        kind="zone"
+        id={panel.panelId}
+        onClose={panel.closePanel}
+        onStep={(delta) => panel.stepPanel(rows, delta)}
+      />
     </Card>
   );
 }

@@ -38,7 +38,7 @@ describe('AsnRecord', () => {
         bgpSession: mockSessionDelegate,
       },
       () => ({
-      organizationId: orgId,
+        organizationId: orgId,
         permissions: new Set(['network:read', 'network:create', 'network:update', 'network:delete']),
       }),
     );
@@ -71,6 +71,62 @@ describe('AsnRecord', () => {
           where: {
             organizationId: orgId,
             AND: [{ OR: [{ description: { contains: '65001', mode: 'insensitive' } }, { asn: 65001 }] }],
+          },
+        }),
+      );
+    });
+
+    it('matches a search typed the way pickers label an ASN', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+      await AsnRecord.listPaginated({ page: 1, search: 'AS65001' });
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [{ OR: [{ description: { contains: '65001', mode: 'insensitive' } }, { asn: 65001 }] }],
+          },
+        }),
+      );
+    });
+
+    it('matches a 4-byte asn searched in asdot notation', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+      await AsnRecord.listPaginated({ page: 1, search: 'AS1.10' });
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [{ OR: [{ description: { contains: '65546', mode: 'insensitive' } }, { asn: 65546 }] }],
+          },
+        }),
+      );
+    });
+
+    it('matches a 4-byte asn searched in the bare asdot form session chips show', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+      await AsnRecord.listPaginated({ page: 1, search: '64086.60910' });
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [{ OR: [{ description: { contains: '4200001006', mode: 'insensitive' } }, { asn: 4200001006 }] }],
+          },
+        }),
+      );
+    });
+
+    it('leaves a text search that merely starts with "as" untouched', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+      mockDelegate.count.mockResolvedValue(0);
+      await AsnRecord.listPaginated({ page: 1, search: 'aspen' });
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: orgId,
+            AND: [{ OR: [{ description: { contains: 'aspen', mode: 'insensitive' } }] }],
           },
         }),
       );

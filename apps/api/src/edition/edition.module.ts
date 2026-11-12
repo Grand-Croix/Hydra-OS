@@ -1,30 +1,24 @@
-import { DynamicModule, Global, Logger, Module, Provider } from '@nestjs/common';
-import { DesignationOperatorPolicy, OPERATOR_POLICY } from '../common/authz/operator-policy';
-import { SingleSupplyTenancyPolicy, SUPPLY_TENANCY_POLICY } from '../common/authz/supply-tenancy-policy';
-import { DefaultAllowedOrgTypesProvider } from '../organizations/allowed-org-types.provider';
+import { Global, Module } from '@nestjs/common';
+
+import { OPERATOR_POLICY } from '../common/authz/operator-policy';
+import { SUPPLY_TENANCY_POLICY } from '../common/authz/supply-tenancy-policy';
 import { ALLOWED_ORG_TYPES } from '../organizations/organizations.tokens';
+import { ZONE_TELEMETRY_POLICY } from '../zones/zone-telemetry-policy';
+import {
+  BoundOperatorPolicy,
+  BoundOrgTypePolicy,
+  BoundSupplyTenancyPolicy,
+  BoundZoneTelemetryPolicy,
+} from './bound-policies';
 
 @Global()
-@Module({})
-export class EditionModule {
-  static register(overrides?: Provider[]): DynamicModule {
-    if (overrides === undefined) {
-      new Logger('EditionModule').warn(
-        'register: overrides arrived undefined (likely a botched edition redaction); defaulting to core BOSS providers',
-      );
-      overrides = [];
-    } else if (!Array.isArray(overrides)) {
-      throw new Error('EditionModule.register: overrides must be a Provider[]');
-    }
-    return {
-      module: EditionModule,
-      providers: [
-        { provide: ALLOWED_ORG_TYPES, useClass: DefaultAllowedOrgTypesProvider },
-        { provide: OPERATOR_POLICY, useClass: DesignationOperatorPolicy },
-        { provide: SUPPLY_TENANCY_POLICY, useClass: SingleSupplyTenancyPolicy },
-        ...overrides,
-      ],
-      exports: [ALLOWED_ORG_TYPES, OPERATOR_POLICY, SUPPLY_TENANCY_POLICY],
-    };
-  }
-}
+@Module({
+  providers: [
+    { provide: ALLOWED_ORG_TYPES, useClass: BoundOrgTypePolicy },
+    { provide: OPERATOR_POLICY, useClass: BoundOperatorPolicy },
+    { provide: SUPPLY_TENANCY_POLICY, useClass: BoundSupplyTenancyPolicy },
+    { provide: ZONE_TELEMETRY_POLICY, useClass: BoundZoneTelemetryPolicy },
+  ],
+  exports: [ALLOWED_ORG_TYPES, OPERATOR_POLICY, SUPPLY_TENANCY_POLICY, ZONE_TELEMETRY_POLICY],
+})
+export class EditionModule {}

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from local import fleet as fleet_mod
+from local import process_utils
 from local.derived import managed_tag_for_slot
 
 
@@ -38,6 +39,7 @@ def test_tagged_domains_scoped_to_own_tag(monkeypatch):
         "unmanaged": "",
     }
     monkeypatch.setattr(fleet_mod, "virsh", _fake_virsh(domains))
+    monkeypatch.setattr(process_utils, "virsh", _fake_virsh(domains))
     assert fleet_mod.brokkr_tagged_domains("brokkr-local") == ["cpu-1"]
     assert fleet_mod.brokkr_tagged_domains("brokkr-local-s2") == ["s2-cpu-1"]
 
@@ -48,5 +50,6 @@ def test_tagged_domains_defaults_to_this_slots_tag(monkeypatch):
         "s2-cpu-1": _tag_xml("brokkr-local-s2"),
     }
     monkeypatch.setattr(fleet_mod, "virsh", _fake_virsh(domains))
-    monkeypatch.setattr(fleet_mod, "get_settings", lambda: SimpleNamespace(sim=SimpleNamespace(slot=2)))
+    monkeypatch.setattr(process_utils, "virsh", _fake_virsh(domains))
+    monkeypatch.setattr(process_utils, "get_settings", lambda: SimpleNamespace(sim=SimpleNamespace(slot=2)))
     assert fleet_mod.brokkr_tagged_domains() == ["s2-cpu-1"]

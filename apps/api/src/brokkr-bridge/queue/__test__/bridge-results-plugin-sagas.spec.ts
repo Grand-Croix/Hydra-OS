@@ -1,5 +1,7 @@
 import { PLUGIN_ENABLED_IDS, type PluginBridgeSagaResult } from '@hydrahost/plugin-sdk';
 import { Test, TestingModule } from '@nestjs/testing';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -77,6 +79,10 @@ async function buildConsumer(
   const error = vi.fn();
   const module: TestingModule = await Test.createTestingModule({
     providers: [
+      {
+        provide: DeviceTelemetrySync,
+        useValue: createDeviceTelemetrySyncMock(),
+      },
       { provide: BridgeResultsConsumer, useClass: TestableConsumer },
       ...(router === null ? [] : [{ provide: PluginBridgeResultRouter, useValue: router }]),
       ...(enabledPluginIds === null ? [] : [{ provide: PLUGIN_ENABLED_IDS, useValue: enabledPluginIds }]),

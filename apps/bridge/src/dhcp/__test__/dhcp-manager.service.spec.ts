@@ -1427,13 +1427,18 @@ describe('DhcpServerService AF_PACKET (L2) transport', () => {
     vi.restoreAllMocks();
   });
 
-  function buildAfpacketService(readAtomsOverride?: () => Promise<ReadonlyMap<string, DhcpAtomValue>>): {
+  function buildAfpacketService(
+    readAtomsOverride?: () => Promise<ReadonlyMap<string, DhcpAtomValue>>,
+    resolveIfindex?: (ifname: string) => number | null,
+  ): {
     service: DhcpServerService;
     packetSockets: Map<string, InMemoryPacketSocket>;
+    createdPacketSockets: Array<{ ifname: string; socket: InMemoryPacketSocket }>;
     sockets: FakeSocket[];
     replySockets: FakeSocket[];
   } {
     const packetSockets = new Map<string, InMemoryPacketSocket>();
+    const createdPacketSockets: Array<{ ifname: string; socket: InMemoryPacketSocket }> = [];
     const sockets: FakeSocket[] = [];
     const replySockets: FakeSocket[] = [];
     const ifindexByName: Record<string, number> = { eth0: ETH0_IFINDEX, eth1: 2 };
@@ -1457,11 +1462,13 @@ describe('DhcpServerService AF_PACKET (L2) transport', () => {
       createPacketSocket: (ifname: string) => {
         const ps = new InMemoryPacketSocket(ifindexByName[ifname] ?? 0, macByName[ifname]);
         packetSockets.set(ifname, ps);
+        createdPacketSockets.push({ ifname, socket: ps });
         return { kind: 'ok' as const, socket: ps };
       },
+      resolveIfindex,
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
-    return { service, packetSockets, sockets, replySockets };
+    return { service, packetSockets, createdPacketSockets, sockets, replySockets };
   }
 
   function clientFrame(payload: Buffer): Buffer {
@@ -1622,6 +1629,32 @@ describe('DhcpServerService AF_PACKET (L2) transport', () => {
     await flush();
 
     expect([...packetSockets.keys()].sort()).toEqual(['eth0', 'eth1']);
+
+    service.stop('job-1');
+    await expect(start).resolves.toBeUndefined();
+  });
+
+  it('reopens the packet socket when the interface ifindex changes under the same name', async () => {
+    vi.useFakeTimers();
+    const resolveIfindex = vi.fn((_ifname: string): number | null => ETH0_IFINDEX);
+    const { service, createdPacketSockets } = buildAfpacketService(undefined, resolveIfindex);
+    const start = service.start('job-1');
+    await flush();
+    vi.advanceTimersByTime(POLL_MS);
+    await flush();
+
+    const eth0Sockets = (): InMemoryPacketSocket[] =>
+      createdPacketSockets.filter((c) => c.ifname === 'eth0').map((c) => c.socket);
+    expect(eth0Sockets()).toHaveLength(1);
+    const first = eth0Sockets()[0]!;
+    const closeSpy = vi.spyOn(first, 'close');
+
+    resolveIfindex.mockReturnValue(7);
+    vi.advanceTimersByTime(POLL_MS);
+    await flush();
+
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(eth0Sockets()).toHaveLength(2);
 
     service.stop('job-1');
     await expect(start).resolves.toBeUndefined();

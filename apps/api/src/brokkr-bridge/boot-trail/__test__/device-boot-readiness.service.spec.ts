@@ -1,13 +1,12 @@
 import { type DeviceBootTrail, EMPTY_BOOT_HANDOFF } from '@repo/api-client';
 import { BaremetalRecord } from 'src/devices/baremetal.record';
-import { buildFallbackDhcpYaml } from 'src/devices/netplan/netplan-builders';
-import { derivePopulation, renderNetplanYaml } from 'src/devices/netplan/netplan-consolidated';
+import { planNetplan, WILDCARD_DHCP } from 'src/devices/netplan/render/netplan';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DeviceBootReadinessService } from '../device-boot-readiness.service';
 
-vi.mock('src/devices/netplan/netplan-consolidated', () => ({
-  renderNetplanYaml: vi.fn(() => 'network:\n  ethernets:\n    eth0:\n      addresses: [10.0.1.5/24]\n  version: 2\n'),
-  derivePopulation: vi.fn(() => 'flat'),
+vi.mock('src/devices/netplan/render/netplan', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('src/devices/netplan/render/netplan')>()),
+  planNetplan: vi.fn(() => ({ version: 2, ethernets: { eth0: { addresses: ['10.0.1.5/24'] } } })),
 }));
 
 const DEVICE = '22222222-2222-2222-2222-222222222222';
@@ -37,15 +36,20 @@ const trail = (over: Partial<DeviceBootTrail> = {}): DeviceBootTrail => ({
 
 function setup(opts: {
   trail?: DeviceBootTrail;
+  zoneId?: string | null;
   prefix?: { id: string; selection: 'containing' | 'primary' } | null;
   hubFindings?: Array<{ code: 'PXE-102' | 'PXE-104'; severity: 'error'; message: string }>;
   dhcpMode?: 'PROXY' | 'AUTHORITATIVE' | 'OFF' | null;
   bridges?: Array<Record<string, string>>;
   buildError?: Error;
-  interfaces?: Array<{ name: string; macAddress: string | null; ipAddresses: Array<{ address: string }> }>;
+  interfaces?: Array<{
+    name: string;
+    macAddress: string | null;
+    ipAddresses: Array<{ address: string; status?: 'DEPRECATED' }>;
+  }>;
 }) {
   vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({
-    data: { id: DEVICE, name: 'gpu-node-07', interfaces: [] },
+    data: { id: DEVICE, name: 'gpu-node-07', zoneId: opts.zoneId === undefined ? ZONE : opts.zoneId, interfaces: [] },
   } as unknown as BaremetalRecord);
   const bootTrail = { readForRecord: vi.fn().mockResolvedValue(opts.trail ?? trail()) };
   const prefixRepository = {
@@ -128,8 +132,11 @@ describe('DeviceBootReadinessService.evaluate', () => {
     expect(out.findings.map((f) => [f.code, f.source])).toEqual([['PXE-111', 'boot-trail']]);
   });
 
-  it('reports one PXE-107 from the trail when the device has no data MAC', async () => {
-    const { service, prefixReadiness } = setup({
+  it('raises ONB-01 beside the trail PXE-107 when the only addressed data interface has no MAC', async () => {
+    vi.mocked(planNetplan).mockReturnValueOnce(WILDCARD_DHCP);
+    const { service, prefixRepository, prefixReadiness } = setup({
+      dhcpMode: null,
+      interfaces: [{ name: 'eth0', macAddress: null, ipAddresses: [{ address: '192.168.200.100/24' }] }],
       trail: trail({
         pxeMac: null,
         zoneId: null,
@@ -144,13 +151,21 @@ describe('DeviceBootReadinessService.evaluate', () => {
       }),
     });
     const out = await service.evaluate(DEVICE);
+    expect(prefixRepository.findBootPrefixForDevice).toHaveBeenCalledWith(DEVICE, ZONE);
     expect(prefixReadiness.check).not.toHaveBeenCalled();
-    expect(out.findings.map((f) => [f.code, f.source])).toEqual([['PXE-107', 'boot-trail']]);
-    expect(out.evaluated).toEqual({ hubPrefix: false, bootTrail: false, bootedWithoutDhcp: false, gateway: false });
+    expect(out.findings.map((f) => [f.code, f.source])).toEqual([
+      ['ONB-01', 'hub-prefix'],
+      ['PXE-107', 'boot-trail'],
+    ]);
+    expect(out.findings[0]?.message).toBe(
+      'gpu-node-07 holds addresses on interfaces without a MAC (eth0), which the rendered netplan leaves out.',
+    );
+    expect(out.evaluated).toEqual({ hubPrefix: false, bootTrail: false, bootedWithoutDhcp: false, gateway: true });
   });
 
   it('reports one PXE-107 from the trail when the zone could not be resolved', async () => {
     const { service, prefixRepository, prefixReadiness } = setup({
+      zoneId: null,
       trail: trail({
         zoneId: null,
         trail: {
@@ -212,18 +227,18 @@ describe('DeviceBootReadinessService gateway dry-run', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('raises PXE-117 when the live netplan is the DHCP fallback on a prefix with no DHCP mode', async () => {
-    vi.mocked(renderNetplanYaml).mockReturnValueOnce(buildFallbackDhcpYaml());
+    vi.mocked(planNetplan).mockReturnValueOnce(WILDCARD_DHCP);
     const { service, prefixRepository, contextBuilder } = setup({ dhcpMode: null });
     const out = await service.evaluate(DEVICE);
     expect(contextBuilder.build).toHaveBeenCalledWith(DEVICE);
-    expect(renderNetplanYaml).toHaveBeenCalledWith({ device: { id: DEVICE, interfaces: [] } }, { phase: 'live' });
+    expect(planNetplan).toHaveBeenCalledWith({ device: { id: DEVICE, interfaces: [] } }, 'live');
     expect(prefixRepository.getDhcpConfig).toHaveBeenCalledWith(PREFIX);
     expect(out.findings.map((f) => [f.code, f.source, f.prefixId])).toEqual([['PXE-117', 'hub-prefix', PREFIX]]);
     expect(out.evaluated.gateway).toBe(true);
   });
 
   it('raises nothing when the fallback lands on a prefix the zone bridge serves', async () => {
-    vi.mocked(renderNetplanYaml).mockReturnValueOnce(buildFallbackDhcpYaml());
+    vi.mocked(planNetplan).mockReturnValueOnce(WILDCARD_DHCP);
     const { service } = setup({ dhcpMode: 'AUTHORITATIVE' });
     const out = await service.evaluate(DEVICE);
     expect(out.findings).toEqual([]);
@@ -231,7 +246,7 @@ describe('DeviceBootReadinessService gateway dry-run', () => {
   });
 
   it('raises PXE-117 when the fallback lands on a served prefix whose bridges answer no DHCP', async () => {
-    vi.mocked(renderNetplanYaml).mockReturnValueOnce(buildFallbackDhcpYaml());
+    vi.mocked(planNetplan).mockReturnValueOnce(WILDCARD_DHCP);
     const { service } = setup({
       dhcpMode: 'AUTHORITATIVE',
       bridges: [
@@ -252,7 +267,7 @@ describe('DeviceBootReadinessService gateway dry-run', () => {
   });
 
   it('raises ONB-01 from the same context when the addresses sit only on interfaces without a MAC', async () => {
-    vi.mocked(renderNetplanYaml).mockReturnValueOnce(buildFallbackDhcpYaml());
+    vi.mocked(planNetplan).mockReturnValueOnce(WILDCARD_DHCP);
     const { service } = setup({
       dhcpMode: null,
       interfaces: [
@@ -279,18 +294,17 @@ describe('DeviceBootReadinessService gateway dry-run', () => {
     expect(out.findings[0]?.message).toContain('enp0s2');
   });
 
-  it('leaves ONB-01 to the flat family and raises nothing for a bridge device with the same rows', async () => {
-    vi.mocked(derivePopulation).mockReturnValueOnce('bridge-default');
+  it('raises ONB-01 alone when the MAC-bearing NIC holds only a deprecated address', async () => {
+    vi.mocked(planNetplan).mockReturnValueOnce(WILDCARD_DHCP);
     const { service } = setup({
       dhcpMode: null,
       interfaces: [
-        { name: 'eth0', macAddress: MAC, ipAddresses: [] },
+        { name: 'eth0', macAddress: MAC, ipAddresses: [{ address: '192.168.200.99/24', status: 'DEPRECATED' }] },
         { name: 'enp0s2', macAddress: null, ipAddresses: [{ address: '192.168.200.100/24' }] },
       ],
     });
     const out = await service.evaluate(DEVICE);
-    expect(out.findings).toEqual([]);
-    expect(out.evaluated.gateway).toBe(true);
+    expect(out.findings.map((f) => f.code)).toEqual(['ONB-01']);
   });
 
   it('reports the dry-run as not evaluated and warns when the device context cannot be built', async () => {

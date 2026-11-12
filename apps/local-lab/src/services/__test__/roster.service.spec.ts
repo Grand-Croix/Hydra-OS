@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { vi } from 'vitest';
 
 import { PORTS } from '../../ports';
+import { NULL_OP_LEASE_GATE } from '../../runner/op-lease-gate';
 import { OverlayStoreService, type LabBridge } from '../overlay-store';
 import type { PcProcess, PcProcessConfig, ProcessComposeClient } from '../process-compose.client';
 import { RenderedConfigService } from '../rendered-config.service';
@@ -26,11 +27,11 @@ function makeRoster(procs: PcProcess[]) {
     ensureRunning: vi.fn(async () => undefined),
     ensureStopped: vi.fn(async () => undefined),
     tailError: vi.fn(() => undefined),
-    projectUpdate: vi.fn(async () => undefined),
+    projectUpdate: vi.fn(async () => ({ updated: [], added: [], removed: [] })),
     processInfo: vi.fn(async (_name: string): Promise<PcProcessConfig> => ({})),
   };
   const rendered = new RenderedConfigService(pc as unknown as ProcessComposeClient);
-  const overlay = new OverlayStoreService(rendered);
+  const overlay = new OverlayStoreService(rendered, NULL_OP_LEASE_GATE);
   const roster = new RosterService(pc as unknown as ProcessComposeClient, rendered, overlay);
   return { roster, pc, rendered, overlay };
 }
@@ -274,7 +275,7 @@ describe('RosterService — web-UI catalog markers + app links', () => {
     vi.useRealTimers();
   });
 
-  const writeCfg = (): string => {
+  const writeCfg = ({ docsDisabled = false }: { docsDisabled?: boolean } = {}): string => {
     const dir = mkdtempSync(join(tmpdir(), 'lab-webui-'));
     const cfgPath = join(dir, 'process-compose.yaml');
     writeFileSync(
@@ -312,6 +313,16 @@ describe('RosterService — web-UI catalog markers + app links', () => {
         '        port: 4300',
         '    environment:',
         '      - LAB_WEB_UI=Grafana',
+        '      - LAB_WEB_LOOPBACK=true',
+        '  docs:',
+        '    namespace: control',
+        '    description: Docs site',
+        `    disabled: ${docsDisabled}`,
+        '    readiness_probe:',
+        '      http_get:',
+        '        port: 20517',
+        '    environment:',
+        '      - LAB_WEB_UI=Docs',
         '      - LAB_WEB_LOOPBACK=true',
         '  postgres:',
         '    namespace: datastore',
@@ -436,6 +447,34 @@ describe('RosterService — web-UI catalog markers + app links', () => {
     const grafana = (await roster.listAppLinks()).find((l) => l.id === 'grafana');
 
     expect(grafana).toEqual({ id: 'grafana', label: 'Grafana', path: '/', port: 4300, ready: true, loopback: true });
+  });
+
+  it('lists the docs site from its catalog entry, on its slot port and loopback-only', async () => {
+    const { roster, rendered } = makeRoster([proc({ name: 'docs', status: 'Running', is_ready: 'Not Ready' })]);
+    vi.spyOn(rendered, 'renderedConfigPath').mockResolvedValue(writeCfg());
+
+    expect((await roster.listAppLinks()).find((l) => l.id === 'docs')).toEqual({
+      id: 'docs',
+      label: 'Docs',
+      path: '/',
+      port: 20517,
+      ready: false,
+      loopback: true,
+    });
+  });
+
+  it('marks the docs site ready once its readiness probe passes', async () => {
+    const { roster, rendered } = makeRoster([proc({ name: 'docs', status: 'Running', is_ready: 'Ready' })]);
+    vi.spyOn(rendered, 'renderedConfigPath').mockResolvedValue(writeCfg());
+
+    expect((await roster.listAppLinks()).find((l) => l.id === 'docs')?.ready).toBe(true);
+  });
+
+  it('omits the docs site while its process is disabled', async () => {
+    const { roster, rendered } = makeRoster([proc({ name: 'docs', status: 'Disabled' })]);
+    vi.spyOn(rendered, 'renderedConfigPath').mockResolvedValue(writeCfg({ docsDisabled: true }));
+
+    expect((await roster.listAppLinks()).some((l) => l.id === 'docs')).toBe(false);
   });
 
   it('omits a UI whose resolved port is outside the valid TCP range (never leaks past AppLinkSchema)', async () => {

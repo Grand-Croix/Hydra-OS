@@ -18,6 +18,7 @@ import { InitDagStrip } from '@/components/status/init-dag';
 import { StackStatusCard } from '@/components/status/stack-status-card';
 import { SummaryRow } from '@/components/status/summary-row';
 import { initFocusTask, streamPaths, type Service, type StackOp } from '@/contract';
+import { FLEET_OP } from '@/features/config/apply-model';
 import { ErrorBanner, errText } from '@/features/datastore/shared/error-banner';
 import { ZoneRuntimeTiles } from '@/features/runtime';
 import { tsr } from '@/lib/api';
@@ -25,7 +26,6 @@ import { errorMessage } from '@/lib/errors';
 import { fmtBytes } from '@/lib/format';
 import { reportControl } from '@/lib/report-control';
 import { useToast } from '@/lib/toast';
-import { useApplyConfirm } from '@/lib/use-apply-confirm';
 import { useLogStream } from '@/lib/use-log-stream';
 import { OPS_POLL_MS, useOps } from '@/lib/use-ops';
 import { useApiDown, usePoll } from '@/lib/use-poll';
@@ -61,7 +61,6 @@ const groupLabel = (g: string): string => GROUP_LABELS[g] ?? titleCase(g);
 export function StackPage() {
   const stream = useLogStream();
   const toast = useToast();
-  const { confirmApply } = useApplyConfirm();
   const [source, setSource] = useState<LogSource>(null);
   const [pane, setPane] = useState<'logs' | 'env'>('logs');
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
@@ -87,9 +86,9 @@ export function StackPage() {
     (opId, runId) => {
       setSource({ kind: 'op', opId });
       setSelectedRun(runId);
-      stream.open(streamPaths.run(runId));
     },
     (msg) => toast.error(msg),
+    stream,
   );
   // A recreation op kills this API mid-run, dropping the stream and emptying the pane; the run's log
   // is persisted, so re-open it once the API answers rather than losing the run that rebuilt the stack.
@@ -234,19 +233,9 @@ export function StackPage() {
         ? 'already up'
         : null;
 
-  // fleet-apply can wipe a node disk (apply auto-passes --allow-data-loss); gate every launch
-  // through the same confirm the banner/Settings use — the op-list button must not bypass it.
-  const launchOp = async (op: StackOp) => {
-    if (op.id === 'fleet-apply') {
-      const { proceed, allowDataLoss } = await confirmApply();
-      if (!proceed) return;
-      ops.onOpClick(op, allowDataLoss);
-      return;
-    }
-    ops.onOpClick(op);
-  };
   const byGroup = (g: StackOp['group']) => ops.opList.filter((o) => o.group === g);
-  const opListProps = { activeOp: ops.activeOp, disabled: ops.isPending, gatedText, onOpClick: launchOp };
+  const fleetPending = state.data?.status === 200 ? state.data.body.fleetPending : undefined;
+  const opListProps = { activeOp: ops.activeOp, disabled: ops.isPending, gatedText, onOpClick: ops.onOpClick };
   // Mutating sections (bring-up / destructive) are hard-locked while a lifecycle op runs; the
   // read-only Status section stays live.
   const mutatingOpProps = {
@@ -285,16 +274,11 @@ export function StackPage() {
 
         <div data-tour="stack-status" className="space-y-4">
           <SectionHeading>Status</SectionHeading>
-          {state.data?.status === 200 && state.data.body.fleetPending && (
+          {fleetPending && (
             <PendingBanner
-              pending={state.data.body.fleetPending}
-              busy={ops.runningOpIds.has('fleet-apply')}
-              onApply={() => {
-                // fleet-apply is a 'fleet'-section op, so it's absent from this page's section-filtered
-                // opList — resolve it from the unfiltered list so the banner's Apply actually launches.
-                const it = ops.allOps.find((o) => o.id === 'fleet-apply');
-                if (it) void launchOp(it);
-              }}
+              pending={fleetPending}
+              busy={ops.runningOpIds.has(FLEET_OP[fleetPending.severity])}
+              onApply={() => void ops.launch(FLEET_OP[fleetPending.severity])}
             />
           )}
           <StackStatusCard

@@ -6,10 +6,8 @@ import type {
   PluginForceDiscoveryResult,
   PluginRequestDeviceHealthCheckRequest,
   PluginRequestDeviceHealthCheckResult,
-  PluginRunBenchmarksRequest,
-  PluginRunBenchmarksResult,
-  PluginRunInferenceBenchmarksRequest,
-  PluginRunInferenceBenchmarksResult,
+  PluginRunGpuValidationRequest,
+  PluginRunGpuValidationResult,
 } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable } from '@nestjs/common';
 import { HealthCheckDispatcher } from 'src/heartbeat-monitor/health-check-dispatcher';
@@ -29,27 +27,15 @@ export class HostPluginDeviceOpsRequests implements PluginDeviceOpsRequests {
     return this.deviceOps.forceDiscovery(input.deviceId);
   }
 
-  async requestRunBenchmarks(input: PluginRunBenchmarksRequest): Promise<PluginRunBenchmarksResult> {
-    const result = await this.deviceOps.runBenchmarks(input.deviceId);
+  async requestRunGpuValidation(input: PluginRunGpuValidationRequest): Promise<PluginRunGpuValidationResult> {
+    const result = await this.deviceOps.runGpuValidation(input.deviceId, {
+      profile: input.profile,
+      tiers: input.tiers,
+    });
     if ('skipped' in result) {
       return { enqueued: false, skipped: true };
     }
-    return {
-      enqueued: true,
-      planId: result.plan_id,
-      gpuBurnRunId: result.gpu_burn_run_id,
-      ncclRunId: result.nccl_run_id,
-    };
-  }
-
-  async requestRunInferenceBenchmarks(
-    input: PluginRunInferenceBenchmarksRequest,
-  ): Promise<PluginRunInferenceBenchmarksResult> {
-    const result = await this.deviceOps.runInferenceBenchmarks(input.deviceId, input.suites);
-    if ('skipped' in result) {
-      return { enqueued: false, skipped: true };
-    }
-    return { enqueued: true, planId: result.plan_id, testRunIds: result.test_run_ids };
+    return { enqueued: true, planId: result.plan_id, testRunId: result.test_run_id };
   }
 
   async requestActivateRescueMode(input: PluginActivateRescueModeRequest): Promise<void> {

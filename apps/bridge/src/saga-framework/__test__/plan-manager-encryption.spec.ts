@@ -4,7 +4,11 @@ import { AtRestEncryptor } from '@repo/crypto';
 
 import { PlanManagerService, type RedisLike, serializeLifecyclePlan } from '../plan-manager.service.js';
 import type { LifecyclePlan, LifecyclePlanStep } from '../plan.types.js';
+import { collectStepResults } from '../saga-runner.service.js';
+import { clearSagaRegistry, registerSagaDef } from '../saga-registry.js';
 import { JobStatus } from '../state.types.js';
+
+import { PROVISION_SAGA } from './builtin-sagas.fixture.js';
 
 class MemoryRedis implements RedisLike {
   readonly values = new Map<string, string>();
@@ -118,6 +122,65 @@ describe('plan payload encryption', () => {
     expect(JSON.parse(redis.values.get(`${PREFIX}:plan:old`) ?? '{}')).toMatchObject({
       metadata: { original_payload: { device_id: 'device-old' } },
     });
+  });
+});
+
+describe('plan step result encryption', () => {
+  const PUBKEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlanResultLeakCheck operator@lab';
+  const OS_TOKEN = 'deployment-os-token-plan-result-leak-check';
+  const DEADLINE = { deadline_at_ms: 1_800_000_600_000, budget_ms: 600_000 };
+
+  beforeEach(() => registerSagaDef(PROVISION_SAGA));
+  afterEach(() => clearSagaRegistry());
+
+  async function provisionPlan(service: PlanManagerService): Promise<void> {
+    await service.createPlanFromSaga({
+      planId: 'prov-1',
+      deviceId: 'device-1',
+      jobClass: PROVISION_SAGA.name,
+      sagaDef: PROVISION_SAGA,
+      metadata: { saga_name: PROVISION_SAGA.name, original_payload: { lifecycle_data: { pubkeys: [PUBKEY] } } },
+    });
+    await service.updateStepStatus({
+      planId: 'prov-1',
+      stepName: 'resolve_deploy_target',
+      status: JobStatus.COMPLETED,
+      result: { os_payload: { pubkeys: [PUBKEY], server_token: { deployment_os_token: OS_TOKEN } }, disk_layouts: [] },
+    });
+    await service.updateStepStatus({
+      planId: 'prov-1',
+      stepName: 'wait_for_dhcp_offer',
+      status: JobStatus.RUNNING,
+      result: DEADLINE,
+    });
+  }
+
+  it('keeps payload values from a flagged step result out of the stored plan', async () => {
+    const redis = new MemoryRedis();
+    const encryptor = new AtRestEncryptor(Buffer.alloc(32, 1).toString('base64'), () => Buffer.alloc(12, 2));
+    await provisionPlan(manager(redis, encryptor));
+
+    const raw = redis.values.get(`${PREFIX}:plan:prov-1`) ?? '';
+    expect(raw).not.toContain(PUBKEY);
+    expect(raw).not.toContain(OS_TOKEN);
+    const stored: { steps: Record<string, unknown>[] } = JSON.parse(raw);
+    const resolve = stored.steps.find((s) => s.step_name === 'resolve_deploy_target');
+    expect(resolve).toMatchObject({ result: null, _enc_result: expect.any(String) });
+    // the hub reads wait-step deadlines from the plan without the key
+    expect(stored.steps.find((s) => s.step_name === 'wait_for_dhcp_offer')).toMatchObject({ result: DEADLINE });
+  });
+
+  it('decrypts a flagged step result for the steps that read it after a restart', async () => {
+    const redis = new MemoryRedis();
+    const encryptor = new AtRestEncryptor(Buffer.alloc(32, 1).toString('base64'), () => Buffer.alloc(12, 2));
+    await provisionPlan(manager(redis, encryptor));
+
+    const reloaded = await manager(redis, encryptor).getPlan('prov-1');
+    if (reloaded === null) throw new Error('plan prov-1 was not persisted');
+    expect(collectStepResults(reloaded)).toMatchObject({
+      resolve_deploy_target: { os_payload: { pubkeys: [PUBKEY], server_token: { deployment_os_token: OS_TOKEN } } },
+    });
+    expect(reloaded.steps.find((s) => s.step_name === 'resolve_deploy_target')).not.toHaveProperty('_enc_result');
   });
 });
 

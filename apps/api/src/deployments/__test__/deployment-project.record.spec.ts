@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
+import { Prisma } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeploymentProjectRecord } from '../deployment-project.record';
 
@@ -116,6 +117,55 @@ describe('DeploymentProjectRecord', () => {
           where: { organizationId: 'other-org', isDefault: true, deletedAt: null },
         }),
       );
+    });
+  });
+
+  describe('findOrCreateDefaultUnscoped', () => {
+    const p2002 = () => new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' });
+
+    it('returns the existing default without creating one', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullProject);
+
+      await expect(DeploymentProjectRecord.findOrCreateDefaultUnscoped('other-org')).resolves.toBe(fullProject);
+      expect(mockDelegate.create).not.toHaveBeenCalled();
+    });
+
+    it('creates a default project for the org when none exists', async () => {
+      mockDelegate.findFirst.mockResolvedValue(null);
+      mockDelegate.create.mockResolvedValue(fullProject);
+
+      await expect(DeploymentProjectRecord.findOrCreateDefaultUnscoped('other-org')).resolves.toBe(fullProject);
+      expect(mockDelegate.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { name: 'Default Project', isDefault: true, organization: { connect: { id: 'other-org' } } },
+        }),
+      );
+    });
+
+    it('returns the concurrent winner when the create loses the unique-default race', async () => {
+      const winner = { ...fullProject, id: 'winner' };
+      mockDelegate.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(winner);
+      mockDelegate.create.mockRejectedValue(p2002());
+
+      await expect(DeploymentProjectRecord.findOrCreateDefaultUnscoped('other-org')).resolves.toBe(winner);
+      expect(mockDelegate.findFirst).toHaveBeenCalledTimes(2);
+    });
+
+    it('rethrows a create failure that is not a unique violation', async () => {
+      const failure = new Error('db down');
+      mockDelegate.findFirst.mockResolvedValue(null);
+      mockDelegate.create.mockRejectedValue(failure);
+
+      await expect(DeploymentProjectRecord.findOrCreateDefaultUnscoped('other-org')).rejects.toBe(failure);
+      expect(mockDelegate.findFirst).toHaveBeenCalledTimes(1);
+    });
+
+    it('rethrows the unique violation when no winner can be re-found', async () => {
+      const failure = p2002();
+      mockDelegate.findFirst.mockResolvedValue(null);
+      mockDelegate.create.mockRejectedValue(failure);
+
+      await expect(DeploymentProjectRecord.findOrCreateDefaultUnscoped('other-org')).rejects.toBe(failure);
     });
   });
 

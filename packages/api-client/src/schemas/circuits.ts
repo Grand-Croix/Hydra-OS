@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { connectionFields } from './dcim';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
+import { SlugSchema } from './slug';
 import {
   CircuitTypeSummarySchema,
   OrganizationSummarySchema,
@@ -19,6 +20,16 @@ export type { CircuitStatus };
 
 export const CircuitTerminationSideSchema = zodEnumFromPrisma(CircuitTerminationSide);
 export type { CircuitTerminationSide };
+
+const CIRCUIT_CATALOG_NAME_MAX = 100;
+export const CIRCUIT_CATALOG_NAME_MESSAGE = `Name must be ${CIRCUIT_CATALOG_NAME_MAX} characters or fewer`;
+
+/** Provider and circuit type name rule, shared by the hub and admin request schemas and their forms. */
+export const CircuitCatalogNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Name is required')
+  .max(CIRCUIT_CATALOG_NAME_MAX, CIRCUIT_CATALOG_NAME_MESSAGE);
 
 export const ProviderSchema = z.object({
   id: z.string().uuid().describe('Provider UUID'),
@@ -38,16 +49,16 @@ export const ProviderSchema = z.object({
 export type Provider = z.infer<typeof ProviderSchema>;
 
 export const CreateProviderRequestSchema = z.object({
-  name: z.string().min(1).describe('Provider name'),
-  slug: z.string().min(1).describe('Provider slug'),
+  name: CircuitCatalogNameSchema.describe('Provider name'),
+  slug: SlugSchema,
   description: z.string().trim().optional().describe('Provider description'),
   comments: z.string().trim().optional().describe('Provider comments'),
 });
 export type CreateProviderRequest = z.infer<typeof CreateProviderRequestSchema>;
 
 export const UpdateProviderRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Provider name'),
-  slug: z.string().min(1).optional().describe('Provider slug'),
+  name: CircuitCatalogNameSchema.optional().describe('Provider name'),
+  slug: z.string().trim().min(1).optional().describe('Provider slug'),
   description: z.string().trim().nullable().optional().describe('Provider description'),
   comments: z.string().trim().nullable().optional().describe('Provider comments'),
 });
@@ -111,16 +122,16 @@ export const CircuitTypeSchema = z.object({
 export type CircuitType = z.infer<typeof CircuitTypeSchema>;
 
 export const CreateCircuitTypeRequestSchema = z.object({
-  name: z.string().min(1).describe('Circuit type name'),
-  slug: z.string().min(1).describe('Circuit type slug'),
+  name: CircuitCatalogNameSchema.describe('Circuit type name'),
+  slug: SlugSchema,
   color: z.string().trim().optional().describe('Circuit type display color (hex or named)'),
   description: z.string().trim().optional().describe('Circuit type description'),
 });
 export type CreateCircuitTypeRequest = z.infer<typeof CreateCircuitTypeRequestSchema>;
 
 export const UpdateCircuitTypeRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Circuit type name'),
-  slug: z.string().min(1).optional().describe('Circuit type slug'),
+  name: CircuitCatalogNameSchema.optional().describe('Circuit type name'),
+  slug: z.string().trim().min(1).optional().describe('Circuit type slug'),
   color: z.string().trim().nullable().optional().describe('Circuit type display color (hex or named)'),
   description: z.string().trim().nullable().optional().describe('Circuit type description'),
 });
@@ -184,6 +195,11 @@ export const CircuitSchema = z.object({
   organizationId: z.string().uuid().nullable().describe('Owning organization UUID'),
   organization: OrganizationSummarySchema.nullable().describe('Owning organization'),
   terminations: z.array(CircuitTerminationSchema).describe('A and Z terminations, ordered by side'),
+  bgpSessionCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("BGP sessions on this circuit visible to the caller's organization"),
   tags: z.array(TagSummarySchema).describe('Tags assigned to this circuit, ordered by name'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),

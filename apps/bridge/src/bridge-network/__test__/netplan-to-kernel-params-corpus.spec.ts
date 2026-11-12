@@ -21,7 +21,7 @@ interface KernelParamsCorpus {
 
 const corpus = loadCorpus<KernelParamsCorpus>({
   name: 'netplan-to-kernel-params-v1',
-  sha256: '5d7feb8e3d6ac2d2844e703903b0f04cdd58f0fc3717c8403f96d038bcb4f124',
+  sha256: '4e6c67c3976673436a237840a6105b451abd0238d1e851339869adecc5d7cb38',
   minVectors: { vectors: 40 },
 });
 

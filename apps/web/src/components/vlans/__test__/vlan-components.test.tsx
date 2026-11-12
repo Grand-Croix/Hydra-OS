@@ -25,6 +25,9 @@ vi.mock('~/components/tag-filter', () => ({
   useTagIdParam: () => [],
 }));
 vi.mock('~/components/tags-editor', () => ({ TagsEditor: () => <div>tags editor</div> }));
+vi.mock('~/hooks/use-permissions', () => ({
+  usePermissions: () => ({ can: () => true, isLoading: false, permissions: new Set<string>() }),
+}));
 vi.mock('~/components/entity-panel', () => ({ EntityPanel: () => null }));
 vi.mock('../use-vlan', () => ({ useVlan }));
 
@@ -47,6 +50,8 @@ const vlan: Vlan = {
   description: 'Storage fabric',
   status: 'ACTIVE',
   role: 'MANAGEMENT',
+  tagServers: false,
+  tagBridges: true,
   organizationId: '22222222-2222-4222-8222-222222222222',
   vrfId: '33333333-3333-4333-8333-333333333333',
   vrf: { id: '33333333-3333-4333-8333-333333333333', name: 'tenant-9-114-134' },
@@ -55,7 +60,7 @@ const vlan: Vlan = {
   vlanGroupId: '55555555-5555-4555-8555-555555555555',
   vlanGroup: { id: '55555555-5555-4555-8555-555555555555', name: 'phx-access' },
   prefixCount: 2,
-  tags: [{ id: '66666666-6666-4666-8666-666666666666', name: 'fabric', color: '9e9e9e' }],
+  tags: [{ id: '66666666-6666-4666-8666-666666666666', name: 'fabric', slug: 'fabric', color: '9e9e9e' }],
   createdAt: new Date('2026-10-01T00:00:00Z'),
   updatedAt: new Date('2026-10-02T00:00:00Z'),
   deletedAt: null,
@@ -160,6 +165,16 @@ describe('VlanOverview', () => {
     expect(screen.getByText('Storage fabric')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /phx-access/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /tenant-9-114-134/ })).toBeInTheDocument();
+  });
+
+  // an untagged side renders the address on the parent nic, so the overview must say which side it is
+  it('shows which side tags the vlan', async () => {
+    useVlan.mockReturnValue({ item: vlan, isPending: false });
+
+    renderInApp(<VlanOverview vlanId={vlan.id} />);
+
+    expect((await screen.findByText('Tag on servers')).parentElement).toHaveTextContent('No');
+    expect(screen.getByText('Tag on bridges').parentElement).toHaveTextContent('Yes');
   });
 });
 

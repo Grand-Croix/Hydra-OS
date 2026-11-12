@@ -33,6 +33,7 @@ export const deviceDataSchema = z.object({
   netplan: z.string().nullish(),
   gpu_model: z.string().nullish(),
   purge_ttys: z.boolean().default(false),
+  ram_params: z.record(z.string(), z.string()).nullish(),
   serial_port: z.string().nullish(),
   serial_baud: z.number().int().nullish(),
   device_type: z.string().nullish(),

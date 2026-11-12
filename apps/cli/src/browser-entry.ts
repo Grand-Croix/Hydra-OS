@@ -1,3 +1,5 @@
+import chalk, { chalkStderr } from 'chalk';
+
 import { generateStaticBashCompletion } from './completion/static-bash.js';
 import { createProgram } from './program.js';
 
@@ -5,27 +7,47 @@ export function getBashCompletionScript(): string {
   return generateStaticBashCompletion(createProgram());
 }
 
+export interface BrokkrCommandIO {
+  stdout: (str: string) => void;
+  stderr: (str: string) => void;
+}
+
 export interface BrokkrCommandOptions {
   cols?: number;
   rows?: number;
+  /** False when the guest shell redirects or pipes the stream; defaults to true. */
+  stdoutIsTTY?: boolean;
+  stderrIsTTY?: boolean;
 }
 
 export interface BrokkrCommandHandle {
-  done: Promise<void>;
+  /** Resolves with the command's exit status. */
+  done: Promise<number>;
   sendInput: (data: string) => void;
   kill: () => void;
 }
 
+function exitCodeOf(err: unknown): number | undefined {
+  if (err && typeof err === 'object' && 'exitCode' in err && typeof err.exitCode === 'number') return err.exitCode;
+  return undefined;
+}
+
 export function runBrokkrCommand(
   args: string[],
-  write: (str: string) => void,
+  io: BrokkrCommandIO,
   options?: BrokkrCommandOptions,
 ): BrokkrCommandHandle {
   const proc = globalThis.process as unknown as Record<string, unknown>;
   const { stdout, stderr, stdin } = globalThis.process;
+  const stdoutIsTTY = options?.stdoutIsTTY ?? true;
+  const stderrIsTTY = options?.stderrIsTTY ?? true;
 
-  (stdout as unknown as Record<string, unknown>).isTTY = true;
-  (stderr as unknown as Record<string, unknown>).isTTY = true;
+  (stdout as unknown as Record<string, unknown>).isTTY = stdoutIsTTY;
+  (stderr as unknown as Record<string, unknown>).isTTY = stderrIsTTY;
+  // The shim's FORCE_COLOR=3 outranks isTTY in chalk, so escapes would land in redirected files.
+  // Commands print default-chalk strings to both streams (fail() goes to stderr), so it needs both.
+  chalk.level = stdoutIsTTY && stderrIsTTY ? 3 : 0;
+  chalkStderr.level = stderrIsTTY ? 3 : 0;
   if (options?.cols) {
     (stdout as unknown as Record<string, unknown>).columns = options.cols;
     (stderr as unknown as Record<string, unknown>).columns = options.cols;
@@ -41,14 +63,15 @@ export function runBrokkrCommand(
   const origError = console.error;
   const origExit = globalThis.process.exit;
 
-  const writeProxy = ((str: unknown) => {
-    write(String(str));
-    return true;
-  }) as typeof stdout.write;
-  stdout.write = writeProxy;
-  stderr.write = writeProxy;
-  console.log = (...a: unknown[]) => write(a.join(' ') + '\n');
-  console.error = (...a: unknown[]) => write(a.join(' ') + '\n');
+  const writeProxy = (write: (str: string) => void) =>
+    ((str: unknown) => {
+      write(String(str));
+      return true;
+    }) as typeof stdout.write;
+  stdout.write = writeProxy(io.stdout);
+  stderr.write = writeProxy(io.stderr);
+  console.log = (...a: unknown[]) => io.stdout(a.join(' ') + '\n');
+  console.error = (...a: unknown[]) => io.stderr(a.join(' ') + '\n');
 
   type Listener = (...args: unknown[]) => void;
   type Writable = { _write?: (chunk: string, enc: string, cb: () => void) => void };
@@ -140,7 +163,7 @@ export function runBrokkrCommand(
     inputQueue.length = 0;
   };
 
-  const done = (async () => {
+  const done = (async (): Promise<number> => {
     try {
       const isTui = args.length === 0 || (args.length === 1 && args[0] === 'tui');
 
@@ -169,15 +192,20 @@ export function runBrokkrCommand(
       } else {
         const program = createProgram();
         program.configureOutput({
-          writeOut: (str: string) => write(str),
-          writeErr: (str: string) => write(str),
+          writeOut: (str: string) => io.stdout(str),
+          writeErr: (str: string) => io.stderr(str),
         });
         program.exitOverride();
         await program.parseAsync(['node', 'brokkr', ...args], { from: 'node' });
       }
+      return 0;
     } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'exitCode' in err) return;
-      write(`\x1b[31mError: ${err instanceof Error ? err.message : String(err)}\x1b[0m\n`);
+      // process.exit() and commander's exitOverride both throw with the status to report.
+      const exitCode = exitCodeOf(err);
+      if (exitCode !== undefined) return exitCode;
+      const message = `Error: ${err instanceof Error ? err.message : String(err)}`;
+      io.stderr(stderrIsTTY ? `\x1b[31m${message}\x1b[0m\n` : `${message}\n`);
+      return 1;
     } finally {
       restore();
     }

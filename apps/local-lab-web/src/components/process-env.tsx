@@ -27,7 +27,12 @@ export function ProcessEnvPane({ name }: { name: string }) {
               'rounded px-1.5 py-0.5 text-[10px] tracking-wide uppercase',
               body.source === 'live' ? 'bg-status-online/15 text-status-online' : 'bg-hover-bg text-text-muted',
             ].join(' ')}
-            title={body.note ?? (body.source === 'live' ? 'read from /proc/<pid>/environ' : '')}
+            title={
+              body.note ??
+              (body.source === 'live'
+                ? `read from /proc/${body.livePid ?? '<pid>'}/environ${body.liveComm ? ` (${body.liveComm})` : ''}`
+                : '')
+            }
           >
             {body.source}
           </span>

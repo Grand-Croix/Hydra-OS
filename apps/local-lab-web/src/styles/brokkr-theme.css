@@ -117,7 +117,9 @@
    THEME VARIATIONS
    ============================================ */
 
-/* Hydra Dark - same as base (default) */
+/* Hydra Dark - same as base (default). The :root arm keeps it the base under @repo/ui, whose
+   axis files set the same token names on :root outside any layer and so outrank @theme. */
+:root,
 [data-theme='hydra-dark'] {
   --color-bg-primary: #0c0a17;
   --color-bg-secondary: #141120;
@@ -144,6 +146,7 @@
   --color-sidebar-primary-foreground: #0c0a17;
   --color-sidebar-accent-foreground: #0c0a17;
   --color-logo-bg: #0c0a17;
+  --color-sidebar-foreground: var(--color-text-muted);
 }
 
 /* Gold Theme (legacy default) */

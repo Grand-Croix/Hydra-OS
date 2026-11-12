@@ -9,6 +9,9 @@ const BASE = {
   domain: 'netplan',
 };
 
+const withoutKey = (omitted: keyof typeof BASE) =>
+  Object.fromEntries(Object.entries(BASE).filter(([key]) => key !== omitted));
+
 describe('renderRequestSchema', () => {
   it('parses a valid envelope with the required fields only', () => {
     const result = renderRequestSchema.safeParse(BASE);
@@ -25,8 +28,7 @@ describe('renderRequestSchema', () => {
   });
 
   it('rejects when request_id is missing', () => {
-    const { request_id: _omit, ...rest } = BASE;
-    const result = renderRequestSchema.safeParse(rest);
+    const result = renderRequestSchema.safeParse(withoutKey('request_id'));
     expect(result.success).toBe(false);
   });
 
@@ -36,8 +38,7 @@ describe('renderRequestSchema', () => {
   });
 
   it('rejects when domain is missing', () => {
-    const { domain: _omit, ...rest } = BASE;
-    const result = renderRequestSchema.safeParse(rest);
+    const result = renderRequestSchema.safeParse(withoutKey('domain'));
     expect(result.success).toBe(false);
   });
 

@@ -10,6 +10,8 @@ const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 export const OWNER_EMAIL = 'brokkr@brokkr.local';
 export const OWNER_PASSWORD = 'brokkr';
+export const SUPPLY_EMAIL = 'supply@brokkr.local';
+export const SUPPLY_PASSWORD = 'brokkr';
 export const TEST_PASSWORD = 'verify-user-password';
 export const RESET_PASSWORD = 'verify-reset-password';
 export const WRONG_PASSWORD = 'wrong-password-value';
@@ -123,8 +125,17 @@ export async function isEmailVerified(user: TestUser): Promise<boolean> {
   return isRecord(sessionUser) && sessionUser.emailVerified === true;
 }
 
-export async function signIn(app: App, screen: Screen, email: string, password: Secret): Promise<void> {
+export async function signIn(
+  app: App,
+  screen: Screen,
+  email: string,
+  password: Secret,
+  options: { timeout?: number } = {},
+): Promise<void> {
   await app.open('/auth/login');
+  if (options.timeout !== undefined) {
+    await expect(screen.getByLabel('Email Address')).toBeVisible({ timeout: options.timeout });
+  }
   await submitLogin(screen, email, password);
 }
 
@@ -252,7 +263,7 @@ function byte(buffer: Buffer, index: number): number {
   return value;
 }
 
-async function waitForEmailMatch(email: string, subject: RegExp, pattern: RegExp): Promise<string> {
+export async function waitForEmailMatch(email: string, subject: RegExp, pattern: RegExp): Promise<string> {
   const deadline = Date.now() + 10_000;
   let lastProblem = 'no matching email arrived';
   while (Date.now() < deadline) {

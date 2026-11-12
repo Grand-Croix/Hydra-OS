@@ -13,6 +13,7 @@ import {
   type SnmpWalkRequest,
 } from '../monitoring.schema';
 
+import { apiDoc } from '../../docs/api-doc.js';
 import { createSnmpMonitoringService, SnmpMonitoringError } from './snmp.service';
 
 class SnmpTimeoutError extends Error {
@@ -66,6 +67,21 @@ function pickSnmpParams<T extends Record<string, unknown>>(
   }
   return out;
 }
+
+apiDoc({
+  method: 'post',
+  path: '/api/monitoring/snmp/get',
+  summary: 'SNMP GET',
+  request: { name: 'SnmpGetRequest', schema: snmpGetRequestSchema },
+  responses: { 200: { name: 'SnmpResponse', schema: snmpResponseSchema, description: 'SNMP varbinds' } },
+});
+apiDoc({
+  method: 'post',
+  path: '/api/monitoring/snmp/walk',
+  summary: 'SNMP walk',
+  request: { name: 'SnmpWalkRequest', schema: snmpWalkRequestSchema },
+  responses: { 200: { name: 'SnmpResponse', schema: snmpResponseSchema, description: 'SNMP varbinds' } },
+});
 
 @Controller()
 export class MonitoringSnmpController {

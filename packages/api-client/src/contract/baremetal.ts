@@ -5,6 +5,8 @@ import {
   CommissionServerRequestSchema,
   CreateReservationInviteRequestSchema,
   EditReservationInviteRequestSchema,
+  PowerServerRequestSchema,
+  PowerServerResponseSchema,
   ProvisionBaremetalResponseSchema,
   ProvisionServerRequestSchema,
   ServerFilterOptionsQuerySchema,
@@ -21,7 +23,7 @@ import { PaginationQuerySchema, createPaginatedResponseSchema } from '../schemas
 import { DeviceReservationInviteSchema } from '../schemas/reservation-invites';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
-import { authedErrorResponses, authedRoleGatedErrorResponses } from './responses';
+import { authedErrorResponses, authedRoleGatedErrorResponses, maintenanceGatedErrorResponses } from './responses';
 
 const c = initContract();
 
@@ -36,7 +38,7 @@ export const baremetalRoutes = c.router({
     },
     summary: 'Get paginated baremetal devices for the current organization',
     description:
-      'Returns a paginated list of all baremetal devices belonging to the authenticated organization. Supports filtering by device role and lifecycle status.',
+      'Returns a paginated list of all baremetal devices belonging to the authenticated organization. Supports filtering by device role and displayed Status label.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -129,6 +131,24 @@ export const baremetalRoutes = c.router({
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
+  powerServer: {
+    method: 'POST',
+    path: '/servers/:deviceId/power',
+    pathParams: z.object({ deviceId: z.string().describe('Identifier of the device to power') }),
+    body: PowerServerRequestSchema,
+    responses: {
+      ...authedRoleGatedErrorResponses,
+      200: PowerServerResponseSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      ...maintenanceGatedErrorResponses,
+    },
+    summary: 'Power on, off, or cycle an inventory device',
+    description:
+      'Enqueues the bridge power saga for a device in inventory, the same saga the deployment power routes use, and returns the lifecycle job id. A device outside inventory, one with an active deployment (queued or running), or one already changing power state, is refused; use the deployment power routes for a deployed device.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
   updateServerListing: {
     method: 'PATCH',
     path: '/servers/:deviceId/listing',
@@ -154,6 +174,7 @@ export const baremetalRoutes = c.router({
     responses: {
       ...authedRoleGatedErrorResponses,
       200: ServerSchema,
+      400: ErrorResponseSchema,
       404: ErrorResponseSchema,
     },
     summary: 'Update nickname for a baremetal device',
@@ -170,6 +191,7 @@ export const baremetalRoutes = c.router({
     responses: {
       ...authedRoleGatedErrorResponses,
       200: ServerUpdateResponseSchema,
+      400: ErrorResponseSchema,
       404: ErrorResponseSchema,
     },
     summary: 'Update baremetal device info (nickname, eco mode, PXE target)',
@@ -221,6 +243,7 @@ export const baremetalRoutes = c.router({
       ...authedRoleGatedErrorResponses,
       200: ProvisionBaremetalResponseSchema,
       404: ErrorResponseSchema,
+      ...maintenanceGatedErrorResponses,
     },
     summary: 'Provision a baremetal device',
     description:
@@ -254,10 +277,11 @@ export const baremetalRoutes = c.router({
       201: DeviceReservationInviteSchema,
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
     summary: 'Create a reservation invite for demand customer',
     description:
-      'Creates a new reservation invite for one or more devices, specifying pricing, contract terms, and a buyer email. The invite can be accepted by the buyer to start a reservation.',
+      'Creates a new reservation invite for one or more devices, specifying pricing, contract terms, and a buyer email. The invite can be accepted by the buyer to start a reservation. Returns 409 when the server already has an active invite or its latest burn-in failed.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -270,9 +294,11 @@ export const baremetalRoutes = c.router({
       ...authedErrorResponses,
       200: DeviceReservationInviteSchema,
       404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
     summary: 'Edit a reservation invite',
-    description: 'Updates the pricing, contract terms, or device list for an existing pending reservation invite.',
+    description:
+      'Updates the pricing, contract terms, or device list for an existing pending reservation invite. Returns 409 when a listed server has another active invite or an added server failed its latest burn-in.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

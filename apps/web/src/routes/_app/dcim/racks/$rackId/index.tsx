@@ -1,29 +1,15 @@
-import { deviceRoleLabel, RackSpaceBar, RackStatusBadge } from '@repo/domain-ui/components/rack-views';
+import { RackSpaceBar, RackStatusBadge } from '@repo/domain-ui/components/rack-views';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { SummaryRow } from '@repo/ui/components/detail-section';
 import { FactCard } from '@repo/ui/components/fact-card';
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { PackageOpen, Pencil, Ruler } from 'lucide-react';
+import { DeviceRoleCountRows } from '~/components/devices/device-role-counts';
 import { entityIcon } from '~/components/entity-chip';
-import { useRack } from '~/components/racks/use-rack';
+import { useRack, useRackActions } from '~/components/racks/use-rack';
 import { SummaryChip } from '~/components/summary-chips';
 
 const RackIcon = entityIcon('rack');
-
-// Roles with a hub list page; the others stay plain counts until their pages exist.
-const UNRACKED_LIST_PATHS: Partial<
-  Record<
-    string,
-    '/dcim/switches' | '/dcim/routers' | '/dcim/pdus' | '/dcim/cdus' | '/dcim/patch-panels' | '/dcim/rack-brushes'
-  >
-> = {
-  Switch: '/dcim/switches',
-  Router: '/dcim/routers',
-  PDU: '/dcim/pdus',
-  CDU: '/dcim/cdus',
-  PatchPanel: '/dcim/patch-panels',
-  RackBrush: '/dcim/rack-brushes',
-};
 
 export const Route = createFileRoute('/_app/dcim/racks/$rackId/')({
   component: RackOverview,
@@ -32,6 +18,7 @@ export const Route = createFileRoute('/_app/dcim/racks/$rackId/')({
 function RackOverview() {
   const { rackId } = Route.useParams();
   const { item: rack } = useRack(rackId);
+  const actions = useRackActions();
   if (!rack) return null;
 
   return (
@@ -41,16 +28,19 @@ function RackOverview() {
           icon={RackIcon}
           title="Rack"
           action={
-            <ButtonLink
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2"
-              to="/dcim/racks/$rackId/edit"
-              params={{ rackId }}
-            >
-              <Pencil className="mr-1 h-3 w-3" />
-              Edit
-            </ButtonLink>
+            actions.showsEdit && (
+              <ButtonLink
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2"
+                to="/dcim/racks/$rackId/edit"
+                params={{ rackId }}
+                disabled={actions.disabled}
+              >
+                <Pencil className="mr-1 h-3 w-3" />
+                Edit
+              </ButtonLink>
+            )
           }
         >
           <SummaryRow label="Zone">
@@ -70,8 +60,6 @@ function RackOverview() {
           </SummaryRow>
           <SummaryRow label="Facility ID">{rack.facilityId}</SummaryRow>
           <SummaryRow label="Description">{rack.description}</SummaryRow>
-          <SummaryRow label="Serial">{rack.serial}</SummaryRow>
-          <SummaryRow label="Asset tag">{rack.assetTag}</SummaryRow>
           <SummaryRow label="Space">
             <RackSpaceBar rack={rack} detailed className="w-72" />
           </SummaryRow>
@@ -83,28 +71,11 @@ function RackOverview() {
             <SummaryRow label="Devices">{rack.deviceCount}</SummaryRow>
           </FactCard>
           <FactCard icon={PackageOpen} title="Unracked in this zone">
-            {rack.unrackedInZone.length > 0 ? (
-              rack.unrackedInZone.map(({ role, count }) => {
-                const listPath = role && UNRACKED_LIST_PATHS[role];
-                return (
-                  <SummaryRow key={role ?? 'none'} label={deviceRoleLabel(role)}>
-                    {listPath ? (
-                      <Link
-                        to={listPath}
-                        search={{ filters: `zone:eq:${rack.zone.name}|unracked:eq:Yes` }}
-                        className="text-primary hover:underline"
-                      >
-                        {count}
-                      </Link>
-                    ) : (
-                      count
-                    )}
-                  </SummaryRow>
-                );
-              })
-            ) : (
-              <p className="text-text-muted text-sm">Every device in this zone is racked.</p>
-            )}
+            <DeviceRoleCountRows
+              counts={rack.unrackedInZone}
+              filters={`zone:eq:${rack.zone.name}|unracked:eq:Yes`}
+              emptyMessage="Every device in this zone is racked."
+            />
           </FactCard>
         </div>
       </div>

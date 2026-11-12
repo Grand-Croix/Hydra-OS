@@ -1,17 +1,17 @@
-import { TagObjectTypeSchema, type TagWithCounts } from '@repo/api-client';
+import type { TagWithCounts } from '@repo/api-client';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
-import { TAG_OBJECT_TYPES, TAG_OBJECT_TYPE_LABELS, TagCountCell } from '@repo/domain-ui/components/tag-counts';
+import { TAG_OBJECT_TYPES, TagCountCell } from '@repo/domain-ui/components/tag-counts';
+import { enumFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
-import { Combobox } from '@repo/ui/components/combobox';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TagChip } from '@repo/ui/components/tag-chip';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { keepPreviousData } from '@tanstack/react-query';
-import { createFileRoute, useLocation } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { EmptyCell } from '~/components/empty-cell';
 import { entityIcon } from '~/components/entity-chip';
@@ -19,7 +19,7 @@ import { EntityPanel } from '~/components/entity-panel';
 import { tsr } from '~/lib/api';
 
 const TagIcon = entityIcon('tag');
-const ALL_TYPES = 'all';
+const filterFields = [enumFilter('objectType', 'Object type', TAG_OBJECT_TYPES)];
 
 const columns: ServerColumnDef<TagWithCounts>[] = [
   {
@@ -73,19 +73,18 @@ export const Route = createFileRoute('/_app/tags/')({
 
 function TagsPage() {
   useDocumentTitle('Tags');
-  const table = useServerTable<TagWithCounts>({ name: 'tags', columns });
-  const search: Record<string, unknown> = useLocation().search;
-  const objectType = TagObjectTypeSchema.safeParse(search.objectType).data;
+  const table = useServerTable<TagWithCounts>({ name: 'tags', columns, filterFields });
 
   const { data, isPending, isLoading, isFetching } = tsr.listTags.useQuery({
-    queryKey: ['tags', table.query, objectType],
-    queryData: { query: { ...table.query, objectType } },
+    queryKey: ['tags', table.query],
+    queryData: { query: table.query },
     placeholderData: keepPreviousData,
   });
 
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
-  const isBlankSlate = !isLoading && !isFetching && rows.length === 0 && !table.search && !objectType;
+  const isBlankSlate =
+    !isLoading && !isFetching && meta?.totalItems === 0 && !table.search && table.activeFilters.length === 0;
 
   const createButton = (
     <ButtonLink to="/tags/create">
@@ -126,25 +125,6 @@ function TagsPage() {
               searchLabel="Search tags"
               searchableFields={['Name', 'Slug', 'Description']}
               emptyMessage="No tags found"
-              toolbar={
-                <Combobox
-                  options={[
-                    { value: ALL_TYPES, label: 'All object types' },
-                    ...TAG_OBJECT_TYPES.map((type) => ({ value: type, label: TAG_OBJECT_TYPE_LABELS[type].plural })),
-                  ]}
-                  value={objectType ?? ALL_TYPES}
-                  setValue={(value) =>
-                    table.updateSearch((prev) => ({
-                      ...prev,
-                      objectType: value && value !== ALL_TYPES ? value : undefined,
-                      page: undefined,
-                    }))
-                  }
-                  placeholder="Object type"
-                  triggerClassName="w-[200px]"
-                  hideIcon
-                />
-              }
               onRowClick={(row) => table.openPanel(row.id)}
             />
           </CardContent>

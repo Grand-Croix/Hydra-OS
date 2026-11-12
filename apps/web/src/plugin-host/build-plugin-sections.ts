@@ -2,7 +2,7 @@ import type { SidebarNavContribution } from '@hydrahost/plugin-sdk';
 import { isRecord } from '@repo/utils';
 import { Puzzle } from 'lucide-react';
 
-import type { NavFlatSection } from '@repo/ui/lib/nav';
+import type { NavSection } from '@repo/ui/lib/nav';
 
 import { contributionAllowed } from './contribution-permission';
 import { wrapPluginIcon } from './safe-plugin-icon';
@@ -15,8 +15,8 @@ export function buildPluginSections(
   entries: ReadonlyArray<{ pluginId: string; contribution: unknown }>,
   can: (resource: string, action: string) => boolean,
   isLoadingPermissions: boolean,
-): NavFlatSection[] {
-  const bySection = new Map<string, NavFlatSection>();
+): NavSection[] {
+  const bySection = new Map<string, NavSection>();
   for (const entry of entries) {
     if (!isSidebarNavContribution(entry.contribution)) continue;
     const c = entry.contribution;
@@ -32,7 +32,14 @@ export function buildPluginSections(
     } else if (c.sectionIcon && section.icon === Puzzle) {
       section.icon = sectionIcon;
     }
-    section.items.push({ title: c.label, url: c.to, icon: leafIcon, external: c.external, popup: c.popup });
+    section.items.push({
+      title: c.label,
+      url: c.to,
+      icon: leafIcon,
+      external: c.external,
+      popup: c.popup,
+      tabs: c.tabs?.map((tab) => ({ title: tab.label, url: tab.to })),
+    });
   }
   return [...bySection.values()];
 }

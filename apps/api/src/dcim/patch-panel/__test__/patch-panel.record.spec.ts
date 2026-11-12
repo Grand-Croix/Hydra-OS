@@ -53,7 +53,7 @@ describe('PatchPanelRecord', () => {
       rackUnitHeight: 1,
     },
     supplier: { id: orgId, name: 'Acme Supply' },
-    zone: { id: 'zone-1', name: 'PHX1', region: null },
+    zone: { id: 'zone-1', name: 'PHX1', uuidSuffix: 'abcde', region: null },
     deviceModel: null,
     rackAssignment: null,
     _count: {
@@ -68,8 +68,9 @@ describe('PatchPanelRecord', () => {
   };
 
   const queryRaw = vi.fn();
+  const executeRaw = vi.fn();
   const transaction = vi.fn();
-  const client = { device: mockDelegate, $queryRaw: queryRaw, $transaction: transaction };
+  const client = { device: mockDelegate, $queryRaw: queryRaw, $executeRaw: executeRaw, $transaction: transaction };
 
   const configure = (permissions: Set<string>) =>
     ActiveRecordRegistry.configureForTest(client, () => ({
@@ -143,6 +144,19 @@ describe('PatchPanelRecord', () => {
       expect(transaction).toHaveBeenCalledTimes(1);
       expect(mockDelegate.update).toHaveBeenCalledTimes(1);
       expect(mockDelegate.update.mock.invocationCallOrder[0]).toBeLessThan(queryRaw.mock.invocationCallOrder[0]);
+    });
+
+    it('soft-deletes its remaining cables after the connected-cable check, in the same transaction', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullPatchPanel);
+      mockDelegate.update.mockResolvedValue({ ...fullPatchPanel, deletedAt: new Date() });
+
+      await PatchPanelRecord.decommissionByDeviceId(deviceId);
+
+      const [[sql, ports]] = executeRaw.mock.calls;
+      expect(sql.join('')).toContain('UPDATE "Cable"');
+      expect(ports.values).toContainEqual([deviceId]);
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(executeRaw.mock.invocationCallOrder[0]).toBeGreaterThan(queryRaw.mock.invocationCallOrder[0]);
     });
 
     it('throws NotFoundException without counting cables when no live patch panel matches', async () => {

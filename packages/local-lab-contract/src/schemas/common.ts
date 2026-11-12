@@ -94,7 +94,7 @@ export const StackSlotSchema = z
   );
 
 export const AppLinkSchema = z.object({
-  id: z.string().describe('process-compose process id backing this UI (e.g. hub-web, grafana, mailpit)'),
+  id: z.string().describe('process-compose process id backing this UI (e.g. hub-web, grafana, mailpit, docs)'),
   label: z.string().describe('Human label from the process\'s LAB_WEB_UI marker (e.g. "Hub", "Hub Swagger")'),
   port: z
     .number()
@@ -106,7 +106,11 @@ export const AppLinkSchema = z.object({
     .string()
     .regex(/^\//, 'path must start with /')
     .describe('URL path to open — the LAB_WEB_PATH marker, default "/"'),
-  ready: z.boolean().describe('Whether the backing process is running and passing its readiness probe'),
+  ready: z
+    .boolean()
+    .describe(
+      'Whether the backing process is running and passing its readiness probe; for `docs`, whether its port accepts a loopback connection',
+    ),
   loopback: z
     .boolean()
     .describe(

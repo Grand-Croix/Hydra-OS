@@ -14,4 +14,9 @@ export const apiKeysPaginationConfig = createPaginationConfig<ApiKeyField>({
     expiresAt: 'expiresAt',
   },
   defaultSort: [{ field: 'createdAt', direction: 'desc' }],
+  advancedFilterFields: {
+    // `name` is nullable, so `neq` must keep unnamed keys that SQL NOT ILIKE would drop.
+    name: { prismaField: 'name', type: 'string', nullable: true },
+    createdByEmail: { prismaField: 'user.email', type: 'string' },
+  },
 });

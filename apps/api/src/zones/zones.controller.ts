@@ -35,6 +35,14 @@ export class ZonesController {
     });
   }
 
+  @TsRestHandler(contract.getZoneInventory)
+  async getZoneInventory() {
+    return tsRestHandler(contract.getZoneInventory, async ({ params }) => ({
+      status: 200 as const,
+      body: await this.zonesService.getZoneInventory(params.zoneId),
+    }));
+  }
+
   @TsRestHandler(contract.updateZoneName)
   async updateZoneName() {
     return tsRestHandler(contract.updateZoneName, async ({ params, body }) => {

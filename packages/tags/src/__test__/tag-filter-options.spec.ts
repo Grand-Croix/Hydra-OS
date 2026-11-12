@@ -18,13 +18,26 @@ function build(counts: Array<{ tagId: string; count: number }>, tags: Array<Reco
 describe('tagFilterOptions', () => {
   it('returns every tag used on the type with its count, in two queries and without a page cap', async () => {
     const counts = Array.from({ length: 150 }, (_, i) => ({ tagId: `tag-${i}`, count: i + 1 }));
-    const tags = counts.map(({ tagId }) => ({ id: tagId, name: tagId, color: null, organizationId: 'org-1' }));
+    const tags = counts.map(({ tagId }) => ({
+      id: tagId,
+      name: tagId,
+      slug: tagId,
+      color: null,
+      organizationId: 'org-1',
+    }));
     const { prisma, assignments, repo } = build(counts, tags);
 
     const options = await tagFilterOptions(assignments, repo, 'INTERFACE', 'org-1');
 
     expect(options).toHaveLength(150);
-    expect(options[149]).toEqual({ id: 'tag-149', name: 'tag-149', color: null, organizationId: 'org-1', count: 150 });
+    expect(options[149]).toEqual({
+      id: 'tag-149',
+      name: 'tag-149',
+      slug: 'tag-149',
+      color: null,
+      organizationId: 'org-1',
+      count: 150,
+    });
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     expect(prisma.tag.findMany).toHaveBeenCalledTimes(1);
     expect(prisma.tag.findMany.mock.calls[0][0].where.id.in).toHaveLength(150);

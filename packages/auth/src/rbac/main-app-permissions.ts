@@ -10,6 +10,12 @@ export const MAIN_APP_PERMISSIONS: PermissionDefinition[] = [
     description: 'Grant, remove, and transfer owner access',
     audit: 'mutating',
   },
+  {
+    resource: 'organization',
+    action: 'configure-sso',
+    description: 'Configure organization single sign-on',
+    audit: 'mutating',
+  },
 
   { resource: 'member', action: 'read', description: 'View organization members', audit: 'read-only' },
   { resource: 'member', action: 'delete', description: 'Remove members from the organization', audit: 'mutating' },

@@ -65,6 +65,17 @@ def _first_existing(candidates: list[Path]) -> Path | None:
     return None
 
 
+def pkg_hint(apt: str, dnf: str, pacman: str) -> str:
+    """One install hint per supported Linux package manager, since the host may run any of them."""
+    return f"apt install {apt} / dnf install {dnf} / pacman -S {pacman}"
+
+
+def qemu_system_pkg_hint(arch: HostArch) -> str:
+    if arch == "arm64":
+        return pkg_hint("qemu-system-arm", "qemu-system-aarch64", "qemu-system-aarch64")
+    return pkg_hint("qemu-system-x86", "qemu-system-x86", "qemu-system-x86")
+
+
 def detect_qemu_emulator() -> Path:
     """Locate the qemu binary for the host arch, falling back to PATH."""
     arch = host_arch()
@@ -81,7 +92,7 @@ def detect_qemu_emulator() -> Path:
         return Path(on_path)
     raise RuntimeError(
         f"qemu binary {binary!r} not found. Install qemu "
-        f"({'brew install qemu' if host_os() == 'macos' else 'apt install qemu-system-x86 qemu-system-arm'})."
+        f"({'brew install qemu' if host_os() == 'macos' else qemu_system_pkg_hint(arch)})."
     )
 
 
@@ -126,9 +137,9 @@ def detect_edk2_code() -> Path:
     if host_os() == "macos":
         install_hint = "enter the devenv shell (direnv) — Nix provides qemu + firmware"
     elif arch == "amd64":
-        install_hint = "apt install ovmf / dnf install edk2-ovmf / pacman -S edk2-ovmf"
+        install_hint = pkg_hint("ovmf", "edk2-ovmf", "edk2-ovmf")
     else:
-        install_hint = "apt install qemu-efi-aarch64 / dnf install edk2-aarch64 / pacman -S edk2-aarch64"
+        install_hint = pkg_hint("qemu-efi-aarch64", "edk2-aarch64", "edk2-aarch64")
     raise RuntimeError(
         f"UEFI firmware ({arch}) not found in any standard location. Install ovmf/aavmf ({install_hint})."
     )
@@ -187,7 +198,7 @@ def _domcaps_ok(virttype: str) -> bool:
     # non-zero exit. Without this the documented kvm fallback never runs and `task status` crashes.
     try:
         return cmd_succeeds(
-            "virsh",
+            s.paths.virsh_bin,
             "--connect",
             s.paths.libvirt_uri,
             "domcapabilities",

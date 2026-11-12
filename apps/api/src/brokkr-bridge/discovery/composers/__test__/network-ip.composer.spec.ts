@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { makeCollectorContext } from '../../collectors/__test__/collector-test-helpers';
 import type { CollectorContext } from '../../collectors/collector.types';
 import { NetworkIpComposer } from '../network-ip.composer';
 
@@ -38,6 +41,20 @@ describe('NetworkIpComposer', () => {
     const mutation = await composer.compose(ctx);
     expect(mutation.upserts?.interfaces).toEqual([{ name: 'eno1', ipAddresses: ['10.0.0.5/24'] }]);
     expect(mutation.upserts?.natMappings).toBeUndefined();
+  });
+
+  it('writes no address rows for the NICs ghw_net flags virtual', async () => {
+    const run = (name: string) =>
+      JSON.parse(
+        readFileSync(
+          resolve(__dirname, '../../__test__/fixtures/21f0bdeb-ebc5-4dbd-88b1-b680463aa509/run2', `${name}.json`),
+          'utf8',
+        ),
+      );
+    const mutation = await composer.compose(makeCollectorContext({ ip_a: run('ip_a'), ghw_net: run('ghw_net') }));
+    expect(mutation.upserts?.interfaces).toEqual([
+      { name: 'eno8303', ipAddresses: ['10.0.99.1/22', '2001:db8::1/64'] },
+    ]);
   });
 
   it('emits no NAT mapping when the public IP is directly on a local interface', async () => {

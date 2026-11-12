@@ -1,13 +1,17 @@
-import { BadRequestException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import type { CreateReservationInviteRequest, EditReservationInviteRequest } from '@repo/api-client';
 import { Prisma } from '@repo/database';
 import type { PaginationQuery } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
-import { hardwareSummaryInclude } from '@repo/device-domain';
+import { hardwareSummaryInclude, unhealthyDeviceIds } from '@repo/device-domain';
+import { reservationInviteLockKey } from '@repo/utils';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { reservationInvitesPaginationConfig } from './reservation-invites.pagination';
+
+export const ACTIVE_INVITE_MESSAGE = 'This server already has an active reservation invite';
+export const UNHEALTHY_SERVER_MESSAGE = 'This server is unhealthy and cannot accept reservation invites';
 
 const ReservationInvitePersistenceSchema = z.object({
   id: z.string(),
@@ -64,17 +68,13 @@ export class ReservationInviteRecord extends createActiveRecord(
     this.set({ dateAccepted: new Date() });
   }
 
-  static async findActiveByIdOrThrowUnscoped(id: string): Promise<ReservationInviteRecord> {
+  static async findByIdOrThrowUnscoped(id: string): Promise<ReservationInviteRecord> {
     const delegate = this._unscopedDelegate();
     const row = await delegate.findUnique({ where: { id } });
     if (!row) {
       throw new NotFoundException('Reservation invite not found');
     }
-    const record: ReservationInviteRecord = this.fromRow(row);
-    if (!record.isActive) {
-      throw new BadRequestException('Reservation invite is not active');
-    }
-    return record;
+    return this.fromRow(row);
   }
 
   static async softDeleteIfActiveUnscoped(id: string): Promise<boolean> {
@@ -215,6 +215,51 @@ export class ReservationInviteRecord extends createActiveRecord(
     });
   }
 
+  // Per-server advisory locks serialise concurrent creates and edits, so two invites can't both pass the checks.
+  // Edit passes only the servers it adds, so an invite whose server later failed its burn-in can still be edited.
+  private static async applyInviteGuards(
+    tx: Prisma.TransactionClient,
+    serverIds: string[],
+    healthCheckedDeviceIds: string[],
+    exceptInviteId?: string,
+  ): Promise<void> {
+    await ReservationInviteRecord.lockServersForInvite(tx, serverIds);
+    await ReservationInviteRecord.assertNoOtherActiveInvite(tx, serverIds, exceptInviteId);
+    await ReservationInviteRecord.assertDevicesHealthy(tx, healthCheckedDeviceIds);
+  }
+
+  private static async lockServersForInvite(tx: Prisma.TransactionClient, serverIds: string[]): Promise<void> {
+    for (const serverId of [...serverIds].sort()) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${reservationInviteLockKey(serverId)}))`;
+    }
+  }
+
+  private static async assertNoOtherActiveInvite(
+    tx: Prisma.TransactionClient,
+    serverIds: string[],
+    exceptInviteId?: string,
+  ): Promise<void> {
+    const invited = await tx.serversInReservationInvite.findFirst({
+      where: {
+        serverId: { in: serverIds },
+        reservationInvite: {
+          dateAccepted: null,
+          dateDeleted: null,
+          dateExpires: { gt: new Date() },
+          ...(exceptInviteId ? { id: { not: exceptInviteId } } : {}),
+        },
+      },
+      select: { serverId: true },
+    });
+    if (invited) throw new ConflictException(ACTIVE_INVITE_MESSAGE);
+  }
+
+  private static async assertDevicesHealthy(tx: Prisma.TransactionClient, deviceIds: string[]): Promise<void> {
+    if ((await unhealthyDeviceIds(deviceIds, tx)).length > 0) {
+      throw new ConflictException(UNHEALTHY_SERVER_MESSAGE);
+    }
+  }
+
   static async createInviteWithDeviceLinks(dto: CreateInviteDto): Promise<ReservationInviteAggregate> {
     if (dto.dateExpires < new Date()) {
       throw new InvalidExpirationDateException();
@@ -223,6 +268,7 @@ export class ReservationInviteRecord extends createActiveRecord(
     return ActiveRecordRegistry.client.$transaction(async (tx) => {
       const delegate = this._unscopedDelegate(tx);
       const serverIds = await ReservationInviteRecord.resolveServerIdsByDeviceIds(dto.deviceIds);
+      await ReservationInviteRecord.applyInviteGuards(tx, serverIds, dto.deviceIds);
       const created = await delegate.create({
         data: {
           id: randomUUID(),
@@ -266,6 +312,17 @@ export class ReservationInviteRecord extends createActiveRecord(
       }
 
       const serverIds = await ReservationInviteRecord.resolveServerIdsByDeviceIds(dto.deviceIds);
+      const linked = await tx.serversInReservationInvite.findMany({
+        where: { reservationInviteId: id },
+        select: { serverId: true },
+      });
+      const linkedServerIds = new Set(linked.map((link) => link.serverId));
+      await ReservationInviteRecord.applyInviteGuards(
+        tx,
+        serverIds,
+        dto.deviceIds.filter((_, index) => !linkedServerIds.has(serverIds[index] ?? '')),
+        id,
+      );
 
       const updated = await delegate.update({
         where: { id },

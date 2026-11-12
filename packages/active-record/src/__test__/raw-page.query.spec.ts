@@ -44,6 +44,8 @@ describe('rawConditions advanced filters', () => {
       vid: { prismaField: 'vid', type: 'number' },
       memory: { prismaField: 'memory', type: 'number', valueMultiplier: 1024 },
       createdAt: { prismaField: 'createdAt', type: 'date' },
+      enabled: { prismaField: 'enabled', type: 'boolean' },
+      zoneId: { prismaField: 'zoneId', type: 'string', allowNone: true },
     },
   };
   const relations = { zone: 'z' };
@@ -83,11 +85,36 @@ describe('rawConditions advanced filters', () => {
     expect(rawConditions('v', { filters: 'owner:eq:x|status:eq:GONE|vid:eq:abc' }, advanced, relations)).toEqual([]);
   });
 
+  it('compares a yes/no pill with a boolean column', () => {
+    const [yes] = rawConditions('v', { filters: 'enabled:eq:Yes' }, advanced, relations);
+    const [notYes] = rawConditions('v', { filters: 'enabled:neq:Yes' }, advanced, relations);
+
+    expect(yes.sql).toBe('(v."enabled" = ?)');
+    expect(yes.values).toEqual([true]);
+    expect(notYes.values).toEqual([false]);
+  });
+
   it('escapes the contains pattern', () => {
     const [condition] = rawConditions('v', { filters: 'zone:contains:a%b' }, advanced, relations);
 
     expect(condition.sql).toBe(`z."name"::text ILIKE ? ESCAPE '\\'`);
     expect(condition.values).toEqual(['%a\\%b%']);
+  });
+
+  it('selects unset rows for eq:__none__ and negates them for neq:__none__ on an allowNone field', () => {
+    const [eq] = rawConditions('v', { filters: 'zoneId:eq:__none__' }, advanced, relations);
+    const [neq] = rawConditions('v', { filters: 'zoneId:neq:__none__' }, advanced, relations);
+
+    expect(eq.sql).toBe(`((v."zoneId" IS NULL OR v."zoneId"::text = ''))`);
+    expect(eq.values).toEqual([]);
+    expect(neq.sql).toBe(`NOT (v."zoneId" IS NULL OR v."zoneId"::text = '')`);
+  });
+
+  it('treats __none__ as a literal value on a field that does not allow it', () => {
+    const [condition] = rawConditions('v', { filters: 'zone:eq:__none__' }, advanced, relations);
+
+    expect(condition.sql).toBe('(lower(z."name"::text) = ?)');
+    expect(condition.values).toEqual(['__none__']);
   });
 });
 

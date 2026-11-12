@@ -1,3 +1,4 @@
+import { StorageLayoutsSchema, type StorageLayouts } from '@repo/api-client';
 import {
   Deployment,
   DeviceTestRun,
@@ -10,14 +11,12 @@ import {
   TeeCapability,
 } from '@repo/database';
 import { hardwareEligibleLayerSlugs, LAYER_SLUGS } from '@repo/layers';
-import {
-  getBillingFrequencyHours,
-  HOURS_IN_MONTH,
-  HOURS_IN_WEEK,
-  isRecord,
-  mapStatusToDeploymentStatus,
-} from '@repo/utils';
+import { getBillingFrequencyHours, HOURS_IN_MONTH, HOURS_IN_WEEK, mapStatusToDeploymentStatus } from '@repo/utils';
 import { DeviceSpecColumns, DeviceSpecHelper } from './device-spec.helper';
+
+// `Server.storageLayouts` stays `{}` until discovery finds disks; missing keys present as empty and a
+// blob the contract rejects presents as no layouts, so the response always satisfies StorageLayouts.
+const StoredStorageLayoutsSchema = StorageLayoutsSchema.partial();
 
 type PriceTier = {
   perGpu: number | null;
@@ -30,25 +29,6 @@ type StorageLayoutDiskGroup = {
   file_system: string;
   group: string;
   mountpoint: string;
-};
-
-type StorageLayoutConfig = {
-  disks: Array<{ wwn?: string | null; name: string; serial?: string | null }>;
-  disk_type: string;
-  capabilities: string[];
-  num_disks: number;
-  size_per_disk: number;
-  disk_group_name: string;
-  file_systems?: string[];
-};
-
-type StorageLayouts = {
-  configs: StorageLayoutConfig[];
-  default: {
-    os_disks_group?: StorageLayoutDiskGroup | null;
-    data_disks_groups?: StorageLayoutDiskGroup[] | null;
-    cold_storage_disks_groups?: StorageLayoutDiskGroup[] | null;
-  };
 };
 
 export type ReservationWithInvite = Reservation & {
@@ -71,7 +51,6 @@ export type ServerSpecsInput = Partial<DeviceSpecColumns> & {
   cpuPhysicalCount?: number | null;
   hourlyPrice?: unknown;
   floorHourlyPrice?: unknown;
-  teeEnabled?: boolean | null;
   server?: {
     storageLayouts?: unknown;
     teeEnabled?: boolean | null;
@@ -153,11 +132,9 @@ export class ServerSpecHelper extends DeviceSpecHelper {
   }
 
   static storageLayouts(device: ServerSpecsInput): StorageLayouts {
-    const layouts = device.server?.storageLayouts;
-    if (isRecord(layouts) && Array.isArray(layouts.configs) && isRecord(layouts.default)) {
-      return layouts as StorageLayouts;
-    }
-    return { configs: [], default: {} };
+    const parsed = StoredStorageLayoutsSchema.safeParse(device.server?.storageLayouts ?? {});
+    if (!parsed.success) return { configs: [], default: {} };
+    return { configs: parsed.data.configs ?? [], default: parsed.data.default ?? {} };
   }
 
   static defaultDiskLayouts(device: ServerSpecsInput) {

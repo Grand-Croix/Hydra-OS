@@ -141,6 +141,16 @@ describe.skipIf(!connectionString)('event-log browse (integration, live DB)', ()
     expect(page.data.map((row) => row.actionKey)).not.toContain('prefix.create');
   });
 
+  it('returns no system rows for an explicit actorType=SYSTEM unless system actors are included', async () => {
+    const withoutFlag = await runAs(['event-log:access'], () => service.list(q({ actorType: 'SYSTEM' })));
+    const withFlag = await runAs(['event-log:access'], () =>
+      service.list(q({ actorType: 'SYSTEM', includeSystemActors: true })),
+    );
+
+    expect(withoutFlag.data).toEqual([]);
+    expect(withFlag.data.map((row) => row.actionKey)).toEqual(['prefix.create']);
+  });
+
   it('filters by action key', async () => {
     const page = await runAs(['event-log:access'], () => service.list(q({ actionKey: 'member.removed' })));
 

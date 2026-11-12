@@ -28,6 +28,8 @@ import { ALLOWED_ORG_TYPES } from './organizations.tokens';
 
 const ORGANIZATION_SETTINGS_FIELDS = ['name', 'logo', 'email', 'country', 'metadata'] as const;
 
+export const MAX_OWNED_ORGANIZATIONS = 10;
+
 const TENANT_TYPE_BY_REQUEST: Record<CreateOrganizationRequest['type'], TenantType> = {
   DemandCustomer: TenantType.DemandCustomer,
   SupplyCustomer: TenantType.SupplyCustomer,
@@ -57,13 +59,23 @@ export class OrganizationsService {
       throw new ForbiddenException(`Organizations of type "${dto.type}" cannot be created on this instance.`);
     }
 
-    const organization = await this.organizationsRepository.createOrganization({
-      name: dto.name,
-      tenantType: requestedType,
-    });
-
     const ownerRoleId = await this.membershipsRepository.requireSystemRoleId(OrganizationMembershipRole.Owner);
-    await this.membershipsRepository.create(organization.id, userId, OrganizationMembershipRole.Owner, ownerRoleId);
+    const organization = await this.prisma.$transaction(async (tx) => {
+      // Per-user lock plus the in-transaction Owner membership keep concurrent creates from all passing the cap.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`org_create:${userId}`}))`;
+      const owned = await this.membershipsRepository.countLiveOwnedOrganizations(userId, ownerRoleId, tx);
+      if (owned >= MAX_OWNED_ORGANIZATIONS) {
+        throw new ConflictException(
+          `Organization limit reached (${MAX_OWNED_ORGANIZATIONS}). Contact support to raise it.`,
+        );
+      }
+      const created = await this.organizationsRepository.createOrganization(
+        { name: dto.name, tenantType: requestedType },
+        tx,
+      );
+      await this.membershipsRepository.create(created.id, userId, OrganizationMembershipRole.Owner, ownerRoleId, tx);
+      return created;
+    });
 
     this.eventBus.emit('organization.created', {
       id: organization.id,
@@ -71,11 +83,7 @@ export class OrganizationsService {
       tenantType: organization.tenantType,
     });
 
-    await DeploymentProjectRecord.createWithRelations({
-      name: 'Default Project',
-      isDefault: true,
-      organizationId: organization.id,
-    });
+    await DeploymentProjectRecord.findOrCreateDefaultUnscoped(organization.id);
 
     return organization;
   }

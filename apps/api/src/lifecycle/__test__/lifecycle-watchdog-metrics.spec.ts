@@ -3,7 +3,8 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { Test } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { JobType, LifecycleJobPhase, ServerLifecycleStatus } from '@repo/database';
-import { LIFECYCLE_WATCHDOG_QUEUE, LifecycleJobRecord } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LIFECYCLE_WATCHDOG_QUEUE, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -54,6 +55,10 @@ describe('LifecycleInboundService — brokkr.lifecycle.watchdog_timeouts', () =>
 
     const moduleRef = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         LifecycleInboundService,
         { provide: PLUGIN_EVENT_BUS, useValue: eventBus },
         { provide: PrismaClient, useValue: prisma },

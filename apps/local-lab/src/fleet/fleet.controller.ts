@@ -114,7 +114,7 @@ export class FleetController {
   @LabRoute({ capability: 'admin' })
   putConfig() {
     return tsRestHandler(contract.putFleetConfig, async ({ body }) => {
-      const rejected = this.fleet.putConfig({
+      const rejected = await this.fleet.putConfig({
         nodes: body.nodes,
         bmcDefaults: body.bmcDefaults,
         defaults: body.defaults,

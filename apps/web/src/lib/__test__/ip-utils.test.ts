@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { cidrContainsIpv4, cidrMaskLength, findContainingPrefix, isValidIpv4, stripHostMask } from '../ip-utils';
+import {
+  cidrContainsIpv4,
+  cidrMaskLength,
+  findContainingPrefix,
+  hostHttpsUrl,
+  isValidIpv4,
+  stripHostMask,
+} from '../ip-utils';
 
 describe('stripHostMask', () => {
   it('removes a trailing host mask', () => {
@@ -9,6 +16,16 @@ describe('stripHostMask', () => {
 
   it('returns bare addresses unchanged', () => {
     expect(stripHostMask('10.0.0.5')).toBe('10.0.0.5');
+  });
+});
+
+describe('hostHttpsUrl', () => {
+  it('drops the mask so the link targets the host, not the prefix', () => {
+    expect(hostHttpsUrl('10.0.0.5/24')).toBe('https://10.0.0.5');
+  });
+
+  it('brackets IPv6 hosts, which a URL authority requires', () => {
+    expect(hostHttpsUrl('2001:db8::5/64')).toBe('https://[2001:db8::5]');
   });
 });
 

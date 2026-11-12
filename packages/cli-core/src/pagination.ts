@@ -1,4 +1,5 @@
 import type { Command } from 'commander';
+import { fail } from './output.js';
 
 const MAX_PAGE_SIZE = 100;
 
@@ -53,13 +54,32 @@ Sort grammar:
 Search grammar:
   --search "text"                              Free text, max 200 chars, case-insensitive.`;
 
+const SORT_TERM = /^[A-Za-z0-9_.]+(:(asc|desc))?$/;
+
+function parsePositiveInt(value: string, option: string, max?: number): number {
+  const n = /^\d+$/.test(value.trim()) ? parseInt(value, 10) : 0;
+  if (n < 1 || (max !== undefined && n > max)) {
+    fail(
+      `${option} must be a whole number ${max === undefined ? 'of at least 1' : `from 1 to ${max}`}, got "${value}"`,
+    );
+  }
+  return n;
+}
+
+function validateSort(sort: string): string {
+  for (const term of sort.split(',')) {
+    if (!SORT_TERM.test(term.trim())) {
+      fail(`--sort term "${term.trim()}" must be "field" or "field:asc|desc"`);
+    }
+  }
+  return sort;
+}
+
 export function buildQuery(flags: PaginationFlags): PaginationQuery {
-  const page = parseInt(flags.page, 10);
-  const pageSize = parseInt(flags.pageSize, 10);
   return {
-    page: Number.isNaN(page) || page < 1 ? 1 : page,
-    pageSize: Number.isNaN(pageSize) || pageSize < 1 ? 20 : Math.min(pageSize, MAX_PAGE_SIZE),
-    ...(flags.sort ? { sort: flags.sort } : {}),
+    page: parsePositiveInt(flags.page, '--page'),
+    pageSize: parsePositiveInt(flags.pageSize, '--page-size', MAX_PAGE_SIZE),
+    ...(flags.sort ? { sort: validateSort(flags.sort) } : {}),
     ...(flags.search ? { search: flags.search.slice(0, 200) } : {}),
     ...(flags.filters ? { filters: flags.filters } : {}),
   };

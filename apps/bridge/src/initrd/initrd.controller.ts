@@ -6,6 +6,7 @@ import { sendFileAttachment } from '../common/send-file.js';
 import { getJobId } from '../logger/context/job-id.context.js';
 import { logError } from '../logger/logger.service.js';
 
+import { apiDoc } from '../docs/api-doc.js';
 import { initrdDownloadParamsSchema } from './download.schema.js';
 import { InitrdOrchestrationService } from './initrd-orchestration.service.js';
 
@@ -35,6 +36,7 @@ interface NodeServerResponse {
 interface InitrdRequest {
   headers: Record<string, string | string[] | undefined>;
   ip?: string;
+  method?: string;
 }
 
 function fileStreamSink(reply: InitrdReply): {
@@ -69,6 +71,22 @@ function fileStreamSink(reply: InitrdReply): {
     end(cb?: () => void): unknown;
   };
 }
+
+apiDoc({
+  method: 'get',
+  path: '/api/initrd',
+  summary: 'Download an initrd build',
+  query: { name: 'InitrdDownloadParams', schema: initrdDownloadParamsSchema },
+  contentType: 'application/octet-stream',
+  responses: { 200: 'Initrd image' },
+});
+apiDoc({
+  method: 'get',
+  path: '/api/initrd/<buildName>',
+  summary: 'Download an initrd build by name',
+  contentType: 'application/octet-stream',
+  responses: { 200: 'Initrd image' },
+});
 
 @Controller()
 export class InitrdController {
@@ -105,7 +123,7 @@ export class InitrdController {
   ): Promise<void> {
     try {
       const clientIp = extractClientIpFromRequest(req.headers, req.ip ?? null);
-      const resolved = await this.orchestration.resolveDownloadByPath(getJobId(), buildName, clientIp);
+      const resolved = await this.orchestration.resolveDownloadByPath(getJobId(), buildName, clientIp, req.method);
       if (resolved.invalidBuildName) {
         await reply.status(400).send({ error: INVALID_BUILD_TYPE_MESSAGE });
         return;
@@ -119,6 +137,7 @@ export class InitrdController {
         mimeType: OCTET_STREAM,
         // Per-device discovery/rescue images embed live secrets — never cache.
         noStore: resolved.secretBearing,
+        trailer: resolved.appendix ?? undefined,
       });
     } catch (error) {
       void logError(`initrd download failed: ${getErrorMessage(error)} (buildName=${buildName})`, {

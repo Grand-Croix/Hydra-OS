@@ -1,8 +1,15 @@
+import { Field, FieldDescription, FieldLabel } from '@repo/ui/components/field';
 import type { ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 
 import { ProvenanceChips } from '@/components/config/provenance-chips';
-import type { FieldProvenance } from '@/lib/config-tree';
+import { IconButton } from '@/components/ui/icon-button';
+import { fieldState } from '@/features/config/draft-model';
+import { knobAnchor } from '@/features/config/knob-location';
+import { useConfigDraft } from '@/lib/config-draft';
+import { fieldProvenance } from '@/lib/config-tree';
+import { useConfigModel } from '@/lib/use-config-model';
+import { useScrollIntoViewOnMount } from '@/lib/use-scroll-into-view';
 
 /** The sidebar's active-leaf bar, turned vertical. Outside the control, so it competes with neither
  *  the focus border nor the danger tint. */
@@ -16,18 +23,13 @@ function ChangedGutter({ on }: { on: boolean }) {
 }
 
 export interface ConfigFieldProps {
-  /** Null when the config model does not declare this path. The field still renders and says so. */
-  prov: FieldProvenance | null;
+  /** The canonical path. Provenance, the draft state and the anchor are all read by it. */
   path: string;
   label: string;
   /** The short machine name an operator greps for, shown beside the label. */
   tag?: string;
   description?: string;
   danger?: boolean;
-  anchor: string;
-  /** Set when the form holds an unsaved edit for this path, so the row can mark it before any save. */
-  dirty?: boolean;
-  onRevert?: () => void;
   children: (control: { disabled: boolean; id: string }) => ReactNode;
 }
 
@@ -35,50 +37,49 @@ export interface ConfigFieldProps {
  *  identity kept showing while the toggle claimed otherwise. Default off for every other consumer. */
 export const ChangedOnlyContext = createContext(false);
 
-export function ConfigField({
-  prov,
-  path,
-  label,
-  tag,
-  description,
-  danger,
-  anchor,
-  dirty,
-  onRevert,
-  children,
-}: ConfigFieldProps) {
+/** The `@repo/ui` field primitives every `@repo/ui/form/*` input renders, without its react-hook-form
+ *  Controller: the draft map is this form's state, and a second store would drift from it. */
+export function ConfigField({ path, label, tag, description, danger, children }: ConfigFieldProps) {
   const changedOnly = useContext(ChangedOnlyContext);
-  const changed = dirty === true || prov?.overridden === true;
-  if (changedOnly && prov?.overridden !== true) return null;
-  const canRevert = Boolean(onRevert) && prov?.overridden === true && !prov.locked && prov.revertTo !== null;
+  const store = useConfigDraft();
+  const entry = useConfigModel().entry(path);
+  const anchor = knobAnchor(path);
+  useScrollIntoViewOnMount(anchor);
+  const prov = fieldProvenance(entry);
+  const state = fieldState(path, store.draft, entry);
+  if (changedOnly && !state.changed) return null;
 
   // The label wraps only its own text: a control nested inside a <label> inherits the whole row as its
   // accessible name, which made the revert button announce the entire field.
   const controlId = `${anchor}-input`;
+  const revert = () => (state.dirty ? store.clear(path) : store.set(path, null));
 
   return (
     <div id={anchor} className="flex scroll-mt-4 gap-2">
-      <ChangedGutter on={changed} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <ChangedGutter on={state.changed} />
+      <Field className="min-w-0 flex-1 gap-0.5 [&>*]:w-auto">
         <span className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <label htmlFor={controlId} className={danger ? 'text-status-offline' : 'text-text-muted'}>
+          <FieldLabel
+            htmlFor={controlId}
+            className={`font-sans text-[11px] font-normal tracking-normal normal-case ${danger ? 'text-status-offline' : 'text-text-muted'}`}
+          >
             {label}
-          </label>
+          </FieldLabel>
           {tag && <span className="text-text-label font-mono">{tag}</span>}
           {danger && (
             <span className="text-status-offline" title="changing this weakens a production-path check">
               ⚠
             </span>
           )}
-          {canRevert && (
-            <button
-              type="button"
-              onClick={onRevert}
-              className="text-accent/80 hover:text-accent"
-              title={`revert to ${prov?.revertTo}`}
+          {state.canRevert && (
+            <IconButton
+              label={`Revert ${label}`}
+              onClick={revert}
+              className="text-accent/80 hover:text-accent text-[11px]"
+              title={state.revertTo === null ? 'revert' : `revert to ${state.revertTo}`}
             >
               revert
-            </button>
+            </IconButton>
           )}
           {prov ? (
             <ProvenanceChips prov={prov} />
@@ -92,12 +93,14 @@ export function ConfigField({
           )}
         </span>
         {children({ disabled: prov?.locked === true, id: controlId })}
-        {description && <span className="text-text-dim text-[10px] leading-snug">{description}</span>}
-        {prov?.overridden === true && prov.revertTo !== null && (
-          <span className="text-text-dim font-mono text-[10px]">was {prov.revertTo}</span>
+        {description && (
+          <FieldDescription className="text-text-dim text-[10px] leading-snug">{description}</FieldDescription>
+        )}
+        {state.changed && state.revertTo !== null && (
+          <span className="text-text-dim font-mono text-[10px]">was {state.revertTo}</span>
         )}
         {prov?.locked && <span className="text-status-warning/70 text-[10px]">{prov.lockReason}</span>}
-      </div>
+      </Field>
     </div>
   );
 }

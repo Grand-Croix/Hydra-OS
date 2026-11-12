@@ -15,8 +15,25 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('~/lib/api', () => ({ tsr: { createRegion: { useMutation: useCreateMutation } } }));
 vi.mock('~/hooks/use-is-instance-operator', () => ({ useIsInstanceOperator }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { toast } from 'sonner';
 import { CreateRegionPage } from './create';
+
+const BOUNDARY = {
+  type: 'MultiPolygon',
+  coordinates: [
+    [
+      [
+        [-10, 35],
+        [40, 35],
+        [40, 60],
+        [-10, 60],
+        [-10, 35],
+      ],
+    ],
+  ],
+};
 
 function renderPage() {
   const queryClient = new QueryClient();
@@ -33,6 +50,7 @@ describe('CreateRegionPage', () => {
   const mutateAsync = vi.fn();
 
   beforeEach(() => {
+    vi.mocked(toast.error).mockReset();
     navigate.mockReset();
     mutateAsync.mockReset().mockResolvedValue({ status: 201 });
     useCreateMutation.mockReturnValue({ mutateAsync, isPending: false });
@@ -71,6 +89,9 @@ describe('CreateRegionPage', () => {
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'EMEA' } });
     fireEvent.change(screen.getByLabelText('Priority'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText('Boundary (GeoJSON MultiPolygon)'), {
+      target: { value: JSON.stringify(BOUNDARY) },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Create Region' }));
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/dcim/regions' }));
@@ -83,10 +104,21 @@ describe('CreateRegionPage', () => {
         priority: 50,
         centroidLat: 0,
         centroidLng: 0,
-        boundary: { type: 'MultiPolygon', coordinates: [] },
+        boundary: BOUNDARY,
       },
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['regions'] });
+  });
+
+  it('tells the operator the boundary needs a polygon and skips the request', async () => {
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'EMEA' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Region' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Boundary needs at least one polygon'));
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('keeps the form and skips the request when the boundary is not a MultiPolygon', async () => {

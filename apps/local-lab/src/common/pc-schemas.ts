@@ -102,6 +102,7 @@ const KnobCatalogEntrySchema = z
     editable: z.boolean().default(true),
     danger: z.boolean().default(false),
     secret: z.boolean().default(false),
+    portable: z.boolean().default(true),
     alias: z.array(z.string()).default([]),
     overrideFrom: z.string().nullish(),
   })

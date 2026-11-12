@@ -13,6 +13,7 @@ import {
   type GetJobAllocationsParams,
   type GetJobParams,
   type GetNodeParams,
+  type GetVariableParams,
   NomadDeregisterJobResponseSchema,
   NomadDispatchJobResponseSchema,
   NomadEvaluationStatusSchema,
@@ -25,8 +26,11 @@ import {
   NomadPlanJobResponseSchema,
   NomadSubmitJobResponseSchema,
   NomadValidateJobResponseSchema,
+  type NomadVariable,
+  NomadVariableSchema,
   type ParseJobParams,
   type PlanJobParams,
+  type PutVariableParams,
   type SubmitParsedJobParams,
   type ValidateJobParams,
 } from './types/nomad-api';
@@ -35,6 +39,11 @@ type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /** Default log tail size in bytes for single-shot alloc log reads. */
 export const DEFAULT_LOG_OFFSET_BYTES = 16_384;
+
+/** Variable paths contain meaningful slashes; encode each segment, keep the separators. */
+function encodeVariablePath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
 
 /** Config-driven Nomad HTTP client (no Vault/Prisma). Adapted from prior Brokkr hub Nomad client. */
 @Injectable()
@@ -87,11 +96,17 @@ export class NomadClient {
     });
   }
 
-  async submitParsedJob({ job, namespace = this.config.namespace }: SubmitParsedJobParams) {
+  /** Submission (Nomad >= 1.6) stores the HCL source + variables so the UI Job Spec tab renders them. */
+  async submitParsedJob({ job, namespace = this.config.namespace, source, variables }: SubmitParsedJobParams) {
     return this.request({
       method: 'POST',
       path: `/v1/jobs?namespace=${encodeURIComponent(namespace)}`,
-      body: { Job: job },
+      body: {
+        Job: job,
+        ...(source
+          ? { Submission: { Source: source, Format: 'hcl2', ...(variables ? { Variables: variables } : {}) } }
+          : {}),
+      },
       schema: NomadSubmitJobResponseSchema,
     });
   }
@@ -169,6 +184,30 @@ export class NomadClient {
       method: 'GET',
       path: `/v1/node/${encodeURIComponent(nodeId)}`,
       schema: NomadNodeDetailSchema,
+    });
+  }
+
+  /** Read one Nomad Variable; returns null when it does not exist (404). Items are sensitive. */
+  async getVariable({ path, namespace = this.config.namespace }: GetVariableParams): Promise<NomadVariable | null> {
+    try {
+      return await this.request({
+        method: 'GET',
+        path: `/v1/var/${encodeVariablePath(path)}?namespace=${encodeURIComponent(namespace)}`,
+        schema: NomadVariableSchema,
+      });
+    } catch (error) {
+      if (error instanceof NomadHttpError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  /** Create-or-replace one Nomad Variable's Items. No CAS: a CAS conflict body would echo values. */
+  async putVariable({ path, items, namespace = this.config.namespace }: PutVariableParams): Promise<NomadVariable> {
+    return this.request({
+      method: 'PUT',
+      path: `/v1/var/${encodeVariablePath(path)}?namespace=${encodeURIComponent(namespace)}`,
+      body: { Items: items },
+      schema: NomadVariableSchema,
     });
   }
 

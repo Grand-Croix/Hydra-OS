@@ -47,6 +47,7 @@ interface FakeDeps {
     mintOrReuseDevice: Mock<(...args: any[]) => any>;
     mintOrReuseDiscovery: Mock<(...args: any[]) => any>;
   };
+  agentBootstrap?: boolean;
 }
 
 function makeDeps(overrides: Partial<FakeDeps> = {}): FakeDeps {
@@ -72,6 +73,7 @@ function makeDeps(overrides: Partial<FakeDeps> = {}): FakeDeps {
       mintOrReuseDevice: vi.fn(async () => 'test-agent-token'),
       mintOrReuseDiscovery: vi.fn(async () => 'test-agent-token'),
     },
+    agentBootstrap: overrides.agentBootstrap,
   };
 }
 
@@ -558,7 +560,12 @@ describe('BrokkrDiscoveryInitrdService.buildBrokkrDiscoveryInitrd — agent toke
     await rm(tmpRoot, { recursive: true, force: true });
   });
 
-  async function buildImage(rescueKeys: string | null) {
+  async function buildImage(
+    rescueKeys: string | null,
+    agentBootstrap = false,
+    deviceId = 'dev-1',
+    deviceData: Record<string, unknown> = { id: 'dev-1' },
+  ) {
     const utils = new CommonInitrdUtils('test-job');
     const files = new Map<string, string>();
     vi.spyOn(utils, 'executeInitrdBuild').mockImplementation(async (initrdDir: string, outputFile: string) => {
@@ -569,10 +576,10 @@ describe('BrokkrDiscoveryInitrdService.buildBrokkrDiscoveryInitrd — agent toke
       }
       await writeFile(outputFile, Buffer.from('img'));
     });
-    const deps = makeDeps();
+    const deps = makeDeps({ agentBootstrap });
     const service = new BrokkrDiscoveryInitrdService('test-job', deps, utils);
 
-    await service.buildBrokkrDiscoveryInitrd('test-job', 'dev-1', { id: 'dev-1' }, null, '192.0.2.50', rescueKeys);
+    await service.buildBrokkrDiscoveryInitrd('test-job', deviceId, deviceData, null, '192.0.2.50', rescueKeys);
     return { deps, files };
   }
 
@@ -601,5 +608,30 @@ describe('BrokkrDiscoveryInitrdService.buildBrokkrDiscoveryInitrd — agent toke
     expect(deps.agentTokens.mintOrReuseDevice).toHaveBeenCalledWith('dev-1', 'test-job');
     expect(files.get('brokkr/opt/brokkr/agent.yaml')).toContain('token: "test-agent-token"');
     expect(files.get('brokkr/root/.ssh/authorized_keys')).not.toContain('AAAADEPLOY');
+  });
+
+  it('mints no token and points the agent config at the bootstrap file when bootstrap images are on', async () => {
+    const { deps, files } = await buildImage(null, true);
+
+    expect(deps.agentTokens.mintOrReuseDevice).not.toHaveBeenCalled();
+    expect(deps.agentTokens.mintOrReuseDiscovery).not.toHaveBeenCalled();
+    expect(files.get('brokkr/opt/brokkr/agent.yaml')).toContain('bootstrap_token_file: "/opt/brokkr/bootstrap.token"');
+    expect(files.get('brokkr/opt/brokkr/agent.yaml')).not.toContain('token: "');
+    expect([...files.values()].some((content) => content.includes('test-agent-token'))).toBe(false);
+    expect([...files.keys()].some((path) => path.endsWith('bootstrap.token'))).toBe(false);
+  });
+
+  it('mints no discovery token into a MAC-keyed image when bootstrap images are on', async () => {
+    const { deps, files } = await buildImage(null, true, NIL_DEVICE_ID, { id: NIL_DEVICE_ID, mac: 'aa:bb:cc:dd:ee:ff' });
+
+    expect(deps.agentTokens.mintOrReuseDiscovery).not.toHaveBeenCalled();
+    expect(files.get('brokkr/opt/brokkr/agent.yaml')).toContain('bootstrap_token_file:');
+    expect([...files.values()].some((content) => content.includes('test-agent-token'))).toBe(false);
+  });
+
+  it('renders no agent config into a rescue image when bootstrap images are on', async () => {
+    const { files } = await buildImage('ssh-ed25519 AAAADEPLOY renter@host', true);
+
+    expect([...files.keys()].filter((path) => path.includes('agent.yaml'))).toEqual([]);
   });
 });

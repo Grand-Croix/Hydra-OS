@@ -245,7 +245,7 @@ export function DiskLayoutPicker({
       }}
     >
       <div className="space-y-1">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Node</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Node</span>
         <NodeChips nodes={nodes} isSelected={(i) => node === i} onToggle={setNode} />
       </div>
 
@@ -261,7 +261,7 @@ export function DiskLayoutPicker({
 
       {cat && !loading && configs.length > 0 && (
         <div className="space-y-3">
-          <label className="text-text-muted text-[11px] tracking-wide uppercase">Configure a layout</label>
+          <span className="text-text-muted text-[11px] tracking-wide uppercase">Configure a layout</span>
           {configs.map((c) => {
             const r = rows[c.disk_group_name];
             if (!r) return null;

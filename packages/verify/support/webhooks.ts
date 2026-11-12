@@ -32,7 +32,7 @@ export const LISTING_EVENT = 'DEVICE_LISTING_UPDATED';
 export const OTHER_LISTING_EVENT = 'DEVICE_LISTING_CREATED';
 
 export function webhookUrl(label: string): string {
-  return `https://${label}-${Date.now().toString(36)}.example.com/hooks`;
+  return `https://example.com/hooks/${label}-${Date.now().toString(36)}`;
 }
 
 export async function createWebhook(

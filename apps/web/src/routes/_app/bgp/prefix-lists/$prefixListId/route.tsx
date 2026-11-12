@@ -4,7 +4,6 @@ import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { PREFIX_LIST_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
@@ -59,7 +58,6 @@ function PrefixListLayout() {
         description={list.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={list.id} />
             {list.family && <PrefixListFamilyBadge family={list.family} />}
             <Badge variant="secondary">Rules {list.rules.length}</Badge>
             <Badge variant="secondary">Sessions {list.sessionCount}</Badge>

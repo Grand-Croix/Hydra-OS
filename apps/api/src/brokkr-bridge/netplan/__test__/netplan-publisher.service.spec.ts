@@ -229,4 +229,66 @@ describe('NetplanPublisherService', () => {
       expect(mockWriterSet).not.toHaveBeenCalled();
     });
   });
+
+  describe('refreshForDevice', () => {
+    const zoneRow = (networkType: 'FLAT' | 'VPC' | null, zoneId: string | null = 'zone-1') => ({
+      zoneId,
+      zone: networkType === null ? null : { networkType },
+    });
+
+    it('rewrites live only on a flat zone, mirroring what provisioning publishes', async () => {
+      mockDeviceFindUnique.mockResolvedValueOnce(zoneRow('FLAT'));
+      mockRenderForDevice.mockResolvedValueOnce(LIVE_YAML);
+
+      const result = await service.refreshForDevice(DEVICE_UUID);
+
+      expect(result).toEqual({ live: { written: true }, deploy: null });
+      expect(mockWriterSet).toHaveBeenCalledTimes(1);
+      expect(mockWriterSet).toHaveBeenCalledWith('zone-1', DEVICE_UUID, 'live', LIVE_YAML);
+    });
+
+    it('rewrites live then deploy on a VPC zone', async () => {
+      mockDeviceFindUnique.mockResolvedValueOnce(zoneRow('VPC'));
+      mockRenderForDevice.mockResolvedValueOnce(LIVE_YAML).mockResolvedValueOnce(DEPLOY_YAML);
+
+      const result = await service.refreshForDevice(DEVICE_UUID);
+
+      expect(result).toEqual({ live: { written: true }, deploy: { written: true } });
+      expect(mockWriterSet).toHaveBeenNthCalledWith(1, 'zone-1', DEVICE_UUID, 'live', LIVE_YAML);
+      expect(mockWriterSet).toHaveBeenNthCalledWith(2, 'zone-1', DEVICE_UUID, 'deploy', DEPLOY_YAML);
+    });
+
+    it('renders with the override still winning, so it pushes what the spoke should apply', async () => {
+      mockDeviceFindUnique.mockResolvedValueOnce(zoneRow('FLAT'));
+      mockRenderForDevice.mockResolvedValueOnce(LIVE_YAML);
+
+      await service.refreshForDevice(DEVICE_UUID);
+
+      expect(mockRenderForDevice).toHaveBeenCalledWith(DEVICE_UUID, 'live');
+    });
+
+    it('reports a stale skip rather than throwing', async () => {
+      mockDeviceFindUnique.mockResolvedValueOnce(zoneRow('FLAT'));
+      mockRenderForDevice.mockResolvedValueOnce(LIVE_YAML);
+      mockWriterSet.mockResolvedValueOnce({ written: false, reason: 'stale' });
+
+      const result = await service.refreshForDevice(DEVICE_UUID);
+
+      expect(result).toEqual({ live: { written: false, reason: 'stale' }, deploy: null });
+    });
+
+    it('rejects a zoneless device instead of writing to an empty redis prefix', async () => {
+      mockDeviceFindUnique.mockResolvedValueOnce(zoneRow(null, null));
+
+      await expect(service.refreshForDevice(DEVICE_UUID)).rejects.toThrow(/has no zone/);
+      expect(mockWriterSet).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown device as not found', async () => {
+      mockDeviceFindUnique.mockResolvedValueOnce(null);
+
+      await expect(service.refreshForDevice(DEVICE_UUID)).rejects.toThrow(/not found/);
+      expect(mockWriterSet).not.toHaveBeenCalled();
+    });
+  });
 });

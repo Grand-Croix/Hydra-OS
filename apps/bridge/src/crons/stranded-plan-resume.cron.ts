@@ -1,5 +1,5 @@
 import { getBullmqConfig } from '../bullmq/bullmq.config.js';
-import { makeJobId } from '../bullmq/job-id.js';
+import { resolveSagaJobId } from '../bullmq/job-id.js';
 import { BullmqQueueService } from '../bullmq/queue.service.js';
 import { getLeaderService } from '../leader-election/leader-election.service.js';
 import { logInfo } from '../logger/logger.service.js';
@@ -22,7 +22,7 @@ export function registerStrandedPlanResumeCron(planManager: PlanManagerService, 
       });
       for (const plan of plans) {
         if (signal.aborted) break;
-        const jobId = plan.jobId ?? makeJobId(plan.deviceId, `${plan.sagaName}-${plan.planId}`);
+        const jobId = resolveSagaJobId(plan);
         if (await queue.jobExistsInQueue(jobId, plan.planId)) continue;
         if (signal.aborted) break;
         const enqueued = await queue.enqueueSagaJob({

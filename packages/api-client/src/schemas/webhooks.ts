@@ -50,7 +50,7 @@ export function isPublicHttpsUrl(urlString: string): boolean {
   return true;
 }
 
-const webhookEndpoint = z.string().url({ message: 'Endpoint must be a valid URL' }).refine(isPublicHttpsUrl, {
+const webhookEndpoint = z.string().trim().url({ message: 'Endpoint must be a valid URL' }).refine(isPublicHttpsUrl, {
   message: 'Endpoint must be a public HTTPS URL — private IPs, localhost, and non-HTTPS schemes are not allowed',
 });
 

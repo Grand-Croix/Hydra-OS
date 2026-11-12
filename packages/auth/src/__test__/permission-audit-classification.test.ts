@@ -49,6 +49,10 @@ describe('permission audit classification', () => {
     expect(isMutatingPermission(MAIN_APP_PERMISSIONS, 'device:update')).toBe(true);
   });
 
+  it('classifies organization sso configuration as mutating', () => {
+    expect(isMutatingPermission(MAIN_APP_PERMISSIONS, 'organization:configure-sso')).toBe(true);
+  });
+
   it('never exposes the audit field through listAllPermissions', () => {
     const service = new RbacService({} as never, { permissions: MAIN_APP_PERMISSIONS, systemRoles: [] });
 

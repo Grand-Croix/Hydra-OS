@@ -1,10 +1,11 @@
 import type { AdvancedFilterFieldType, PaginatedResult, PaginationConfig, PaginationQuery } from './paginate';
 import {
-  absentRelationWanted,
+  OPERATORS_BY_FILTER_TYPE,
   buildPaginatedResponse,
   defaultSortTerms,
   parseFiltersString,
   resolvePageSize,
+  yesNoWanted,
 } from './paginate';
 
 type SortPair = { fieldPath: string; direction: 'asc' | 'desc'; nullsLast: boolean };
@@ -38,9 +39,12 @@ function matchesOperator(
   rawValue: string,
   fieldType: AdvancedFilterFieldType,
 ): boolean {
-  if (fieldType === 'absent') {
-    const absent = absentRelationWanted(operator, rawValue);
-    return absent !== null && absent === (fieldValue === null || fieldValue === undefined);
+  if (fieldType === 'absent' || fieldType === 'boolean') {
+    const wanted = yesNoWanted(operator, rawValue);
+    if (wanted === null) return false;
+    return fieldType === 'boolean'
+      ? fieldValue === wanted
+      : wanted === (fieldValue === null || fieldValue === undefined);
   }
   if (fieldValue === null || fieldValue === undefined) return false;
 
@@ -160,7 +164,10 @@ export function paginateArray<T>(items: T[], query: PaginationQuery, config: Pag
     for (const filter of parsed) {
       const fieldConfig = config.advancedFilterFields[filter.field];
       if (!fieldConfig) continue;
-      if (fieldConfig.allowedValues && filter.operator === 'eq' && !fieldConfig.allowedValues.includes(filter.value)) {
+      // Mirror paginateQuery: drop operators the field's type cannot honour and out-of-range
+      // values for every operator, so one filter string means the same thing on both engines.
+      if (!OPERATORS_BY_FILTER_TYPE[fieldConfig.type].includes(filter.operator)) continue;
+      if (fieldConfig.allowedValues && !fieldConfig.allowedValues.includes(filter.value)) {
         continue;
       }
       if (filter.operator === 'eq') {
@@ -213,7 +220,7 @@ export function paginateArray<T>(items: T[], query: PaginationQuery, config: Pag
       .filter(Boolean)) {
       const [field, dir] = pair.split(':');
       if (!field) continue;
-      const raw = sortableFields[field];
+      const raw = Object.prototype.hasOwnProperty.call(sortableFields, field) ? sortableFields[field] : undefined;
       if (!raw) continue;
       const { fieldPath, nullsLast } = resolveSortableField(raw);
       sortPairs.push({

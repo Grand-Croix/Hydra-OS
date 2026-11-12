@@ -143,3 +143,16 @@ seed_stack() {
   [ ! -e "$SANDBOX/tmp/brokkr-dev-s7" ]
   [ ! -e "$XDG_STATE_HOME/brokkr-local/stacks/stack-7.json" ]
 }
+
+@test "release keeps the claim and the sim state when the fleet nuke fails" {
+  seed_stack 7
+  printf '#!/usr/bin/env bash\necho "python $*" >> "$MOCKLOG"\nexit 1\n' >"$MOCKBIN/python"
+  run bash devenv/scripts/stack-release.sh
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"slot 7 stays claimed"* ]]
+  [ -e "$XDG_STATE_HOME/brokkr-local/stacks/stack-7.json" ]
+  [ -e "$HOME/.local/share/local-s7" ]
+  [ -e "$DEVENV_STATE/stack-slot-applied" ]
+  run grep -F 'stack-wipe-data' "$MOCKLOG"
+  [ "$status" -ne 0 ]
+}

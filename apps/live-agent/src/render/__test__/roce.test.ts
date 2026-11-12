@@ -27,26 +27,20 @@ describe('renderRoceUserDataExtras when disabled', () => {
 });
 
 describe('renderRoceUserDataExtras when enabled', () => {
-  it('emits the 5 expected write_files entries', () => {
+  it('emits the 2 expected write_files entries', () => {
     const out = renderRoceUserDataExtras({ roce: ENABLED });
-    expect(out.writeFiles).toHaveLength(5);
+    expect(out.writeFiles).toHaveLength(2);
     expect(out.writeFiles.map((f) => f.path)).toEqual([
       '/etc/apt/preferences.d/doca-pin',
       '/etc/systemd/system/hydra-roce-qos.service',
-      '/etc/systemd/system/hydra-acs-disable.service',
-      '/etc/systemd/system/hydra-roce-ecmp.service',
-      '/usr/local/sbin/hydra-roce-ecmp.sh',
     ]);
   });
 
-  it('uses 0755 for the shell script and 0644 for config files', () => {
+  it('uses 0644 for the config files', () => {
     const out = renderRoceUserDataExtras({ roce: ENABLED });
     const byPath = Object.fromEntries(out.writeFiles.map((f) => [f.path, f.permissions]));
     expect(byPath['/etc/apt/preferences.d/doca-pin']).toBe('0644');
     expect(byPath['/etc/systemd/system/hydra-roce-qos.service']).toBe('0644');
-    expect(byPath['/etc/systemd/system/hydra-acs-disable.service']).toBe('0644');
-    expect(byPath['/etc/systemd/system/hydra-roce-ecmp.service']).toBe('0644');
-    expect(byPath['/usr/local/sbin/hydra-roce-ecmp.sh']).toBe('0755');
   });
 
   it('embeds the bundled assets byte-identical to the originals', () => {
@@ -54,9 +48,23 @@ describe('renderRoceUserDataExtras when enabled', () => {
     const byPath = Object.fromEntries(out.writeFiles.map((f) => [f.path, f.content]));
     expect(byPath['/etc/apt/preferences.d/doca-pin']).toBe(DOCA_APT_PIN);
     expect(byPath['/etc/systemd/system/hydra-roce-qos.service']).toBe(HYDRA_ROCE_QOS_SERVICE);
-    expect(byPath['/etc/systemd/system/hydra-acs-disable.service']).toBe(HYDRA_ACS_DISABLE_SERVICE);
-    expect(byPath['/etc/systemd/system/hydra-roce-ecmp.service']).toBe(HYDRA_ROCE_ECMP_SERVICE);
-    expect(byPath['/usr/local/sbin/hydra-roce-ecmp.sh']).toBe(HYDRA_ROCE_ECMP_SH);
+  });
+
+  it('leaves the ACS unit out of the fragment because deploy.applyRoceChrootConfig installs it', () => {
+    const out = renderRoceUserDataExtras({ roce: ENABLED });
+    expect(out.writeFiles.map((f) => f.path)).not.toContain('/etc/systemd/system/hydra-acs-disable.service');
+    expect(out.writeFiles.map((f) => f.content)).not.toContain(HYDRA_ACS_DISABLE_SERVICE);
+  });
+
+  // A second installer of the same files would drift from the chroot step's copy and, when the fragment's
+  // write_files survives cloud-init's list replacement, overwrite it on the provisioning boot.
+  it('leaves the ECMP unit and script out of the fragment because deploy.applyRoceChrootConfig installs them', () => {
+    const out = renderRoceUserDataExtras({ roce: ENABLED });
+    const paths = out.writeFiles.map((f) => f.path);
+    expect(paths).not.toContain('/etc/systemd/system/hydra-roce-ecmp.service');
+    expect(paths).not.toContain('/usr/local/sbin/hydra-roce-ecmp.sh');
+    expect(out.writeFiles.map((f) => f.content)).not.toContain(HYDRA_ROCE_ECMP_SERVICE);
+    expect(out.writeFiles.map((f) => f.content)).not.toContain(HYDRA_ROCE_ECMP_SH);
   });
 
   it('emits the 5 expected runcmd entries in order', () => {
@@ -106,5 +114,15 @@ describe('bundled RoCE static assets (sanity)', () => {
     expect(HYDRA_ROCE_ECMP_SH).toMatch(/^#!\/bin\/bash/);
     expect(HYDRA_ROCE_ECMP_SH).toContain('rail_a');
     expect(HYDRA_ROCE_ECMP_SH).toContain('rail_b');
+  });
+
+  // The script and the unit bound the same wait from two files that can't share a constant. If the unit's
+  // TimeoutStartSec drops to or below the script's wait, systemd kills the oneshot mid-wait on a slow-link boot
+  // and the ECMP routes are never installed.
+  it("hydra-roce-ecmp.service's TimeoutStartSec leaves headroom over the script's default link wait", () => {
+    const waitDefault = Number(/HYDRA_ROCE_ECMP_WAIT_S:-(\d+)\}/.exec(HYDRA_ROCE_ECMP_SH)?.[1]);
+    const timeoutStartSec = Number(/^TimeoutStartSec=(\d+)$/m.exec(HYDRA_ROCE_ECMP_SERVICE)?.[1]);
+    expect(waitDefault).toBeGreaterThan(0);
+    expect(timeoutStartSec).toBeGreaterThan(waitDefault + 60);
   });
 });

@@ -1,3 +1,5 @@
+import { testOperatorFile } from './hydraos-test-config';
+
 const defaults: Record<string, string> = {
   NODE_ENV: 'test',
   HH_ENV: 'test',
@@ -17,3 +19,5 @@ const defaults: Record<string, string> = {
 for (const [key, value] of Object.entries(defaults)) {
   process.env[key] ??= value;
 }
+
+process.env.HYDRAOS_CONFIG = testOperatorFile();

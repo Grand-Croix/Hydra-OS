@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Base image with pnpm
-FROM node:24-slim AS base
+FROM node:24.22-slim AS base
 ENV PNPM_HOME="/pnpm"
 # pnpm 11 installs global bins into $PNPM_HOME/bin and refuses `add -g` unless that exact
 # directory is on PATH; pnpm 8 used $PNPM_HOME itself. Both are listed so either resolves.
@@ -12,6 +12,12 @@ RUN corepack enable && corepack install -g pnpm@11.21.0
 # install mid-build that reaches the registry and prunes the layer below it. That layer is the
 # authority here; a build must never re-resolve dependencies.
 ENV pnpm_config_verify_deps_before_run=false
+
+# community plugins: docker buildx build --build-context operator-plugins=<root dir> replaces this stage.
+# the marker keeps the COPY cache key apart from a build context's: an empty stage reuses the last root copied.
+FROM scratch AS operator-plugins
+COPY <<EOF /.no-operator-root
+EOF
 
 # Stage 1: Prune the monorepo for api and web workspaces
 FROM base AS pruner
@@ -45,6 +51,14 @@ RUN pnpm install --frozen-lockfile
 # Copy source code and build
 COPY --from=pruner /app/out/full/ .
 
+# the operator root; without a build context it holds no package.json, and the install below does nothing.
+COPY --from=operator-plugins / /app/plugins/
+RUN if [ -f /app/plugins/package.json ]; then \
+      { test -f /app/plugins/pnpm-workspace.yaml || { echo "the operator root has no pnpm-workspace.yaml; run pnpm plugins:root init" >&2; exit 1; }; } && \
+      rm -rf /app/plugins/node_modules /app/plugins/.hydraos && \
+      pnpm --dir /app/plugins install --frozen-lockfile; \
+    fi
+
 # Generate Prisma client and build both api and web apps
 # Bump Node heap from the default ~2GB — `nest build` (tsc) OOMs on the api package otherwise.
 ENV NODE_OPTIONS="--max-old-space-size=4096"
@@ -65,7 +79,7 @@ RUN --mount=type=secret,id=turbo_token --mount=type=secret,id=turbo_sig --mount=
 
 # Rewrite workspace exports from dev src/*.ts to built dist — before the deploy
 # stage and runner copies so both inherit the corrected manifests.
-RUN node -e "const fs=require('fs'); const targets=['./packages/database/package.json','./packages/auth/package.json','./packages/utils/package.json','./packages/active-record/package.json','./packages/crypto/package.json','./packages/lifecycle/package.json','./packages/telemetry/package.json']; for (const p of targets){const pkg=JSON.parse(fs.readFileSync(p,'utf8')); pkg.main='./dist/index.js'; pkg.types='./dist/index.d.ts'; if(pkg.exports && pkg.exports['.']){pkg.exports['.'].import='./dist/index.js'; pkg.exports['.'].require='./dist/index.js'; pkg.exports['.'].types='./dist/index.d.ts';} fs.writeFileSync(p, JSON.stringify(pkg, null, 2)+'\n');}"
+RUN node -e "const fs=require('fs'); const targets=['./packages/database/package.json','./packages/auth/package.json','./packages/sso/package.json','./packages/utils/package.json','./packages/active-record/package.json','./packages/crypto/package.json','./packages/lifecycle/package.json','./packages/telemetry/package.json']; for (const p of targets){const pkg=JSON.parse(fs.readFileSync(p,'utf8')); pkg.main='./dist/index.js'; pkg.types='./dist/index.d.ts'; if(pkg.exports && pkg.exports['.']){pkg.exports['.'].import='./dist/index.js'; pkg.exports['.'].require='./dist/index.js'; pkg.exports['.'].types='./dist/index.d.ts';} fs.writeFileSync(p, JSON.stringify(pkg, null, 2)+'\n');}"
 
 # `pnpm deploy --prod` materializes apps/api + its full workspace dep graph into
 # /api-deploy, so new api deps land in the image automatically (a missed COPY once
@@ -74,7 +88,10 @@ RUN node -e "const fs=require('fs'); const targets=['./packages/database/package
 RUN pnpm --config.trustLockfile=true --filter=api deploy --prod /api-deploy && \
     test -f /api-deploy/dist/main.js && \
     test -d /api-deploy/node_modules/@repo/database/generated && \
-    node -e "['@repo/lifecycle','@repo/telemetry','@repo/database','@repo/auth','@repo/active-record','@repo/crypto','@repo/utils','@repo/api-client','@hydrahost/plugins-config'].forEach(m=>{const r=require.resolve(m,{paths:['/api-deploy']}); if(!r.endsWith('.js')) throw new Error(m+' resolves to non-JS: '+r);}); require(require.resolve('@hydrahost/plugins-config',{paths:['/api-deploy']}))"
+    HYDRAOS_PLUGIN_ROOT=/app/plugins node -e "['@repo/lifecycle','@repo/telemetry','@repo/database','@repo/auth','@repo/sso','@repo/active-record','@repo/crypto','@repo/hub-bridge-protocol','@repo/utils','@repo/api-client','@repo/stack-core','@hydrahost/plugins-config'].forEach(m=>{const r=require.resolve(m,{paths:['/api-deploy']}); if(!r.endsWith('.js')) throw new Error(m+' resolves to non-JS: '+r);}); require(require.resolve('@hydrahost/plugins-config',{paths:['/api-deploy']})).loadPluginsConfig(undefined,{strict:true})"
+
+# only a root with a package.json reaches the runner, so an image built without one keeps the same /app tree.
+RUN mkdir -p /operator-root && if [ -f /app/plugins/package.json ]; then cp -a /app/plugins /operator-root/plugins; fi
 
 # Stage 4: Production runner
 FROM base AS runner
@@ -96,6 +113,7 @@ USER nestjs
 # The api and its full workspace-dependency forest, self-contained (see the deploy above).
 COPY --from=installer --chown=nestjs:nodejs /api-deploy ./apps/api
 COPY --from=installer --chown=nestjs:nodejs /app/apps/web/dist ./apps/web/dist
+COPY --from=installer --chown=nestjs:nodejs /operator-root/ ./
 
 # Copy workspace packages
 COPY --from=installer --chown=nestjs:nodejs /app/packages/api-client/dist ./packages/api-client/dist
@@ -104,6 +122,8 @@ COPY --from=installer --chown=nestjs:nodejs /app/packages/database/dist ./packag
 COPY --from=installer --chown=nestjs:nodejs /app/packages/database/package.json ./packages/database/package.json
 COPY --from=installer --chown=nestjs:nodejs /app/packages/auth/dist ./packages/auth/dist
 COPY --from=installer --chown=nestjs:nodejs /app/packages/auth/package.json ./packages/auth/package.json
+COPY --from=installer --chown=nestjs:nodejs /app/packages/sso/dist ./packages/sso/dist
+COPY --from=installer --chown=nestjs:nodejs /app/packages/sso/package.json ./packages/sso/package.json
 COPY --from=installer --chown=nestjs:nodejs /app/packages/utils/dist ./packages/utils/dist
 COPY --from=installer --chown=nestjs:nodejs /app/packages/utils/package.json ./packages/utils/package.json
 COPY --from=installer --chown=nestjs:nodejs /app/packages/active-record/dist ./packages/active-record/dist
@@ -129,10 +149,10 @@ COPY --from=installer --chown=nestjs:nodejs /app/node_modules ./node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/api-client/node_modules ./packages/api-client/node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/database/node_modules ./packages/database/node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/auth/node_modules ./packages/auth/node_modules
+COPY --from=installer --chown=nestjs:nodejs /app/packages/sso/node_modules ./packages/sso/node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/utils/node_modules ./packages/utils/node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/active-record/node_modules ./packages/active-record/node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/crypto/node_modules ./packages/crypto/node_modules
-COPY --from=installer --chown=nestjs:nodejs /app/packages/plugin-sdk/node_modules ./packages/plugin-sdk/node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/plugin-runtime/node_modules ./packages/plugin-runtime/node_modules
 # pnpm strict mode: workspace packages have their deps symlinked inside
 # their own node_modules, NOT hoisted to root /app/node_modules. Each
@@ -158,10 +178,14 @@ COPY --from=pruner --chown=nestjs:nodejs /app/LICENSE /app/NOTICE /app/THIRD-PAR
 WORKDIR /app/apps/api
 
 ENV NODE_ENV=production
+# The lowest hydraos config layer: the managed build names its preset, the open-source build none.
+ARG HYDRAOS_BASE_PRESET=""
+ENV HYDRAOS_BASE_PRESET=$HYDRAOS_BASE_PRESET
+# the operator root from the build context; an image built without one has no /app/plugins.
+ENV HYDRAOS_PLUGIN_ROOT=/app/plugins
 
 # Public SPA config — injected at runtime by docker-entrypoint.sh into env-config.js.
 ENV STRIPE_PUBLISHABLE_KEY=""
-ENV RADAR_PUBLISHABLE_KEY=""
 # Docs site URL override; empty falls back to the SPA default (https://brokkr.hydrahost.com/).
 ENV BROKKR_DOCS_URL=""
 

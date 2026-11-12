@@ -64,6 +64,27 @@ export class ZoneCryptoRepository {
             })),
           });
         }
+        const staleZoneSecrets = await tx.zoneSecret.findMany({
+          where: { zoneId, keyGen: { lt: enrollment.generation }, invalidatedAt: null },
+          select: { id: true, purpose: true, kind: true, version: true, keyGen: true },
+        });
+        if (staleZoneSecrets.length > 0) {
+          await tx.zoneSecret.updateMany({
+            where: { id: { in: staleZoneSecrets.map((row) => row.id) } },
+            data: { invalidatedAt: now },
+          });
+          await tx.deviceSecretAuditEvent.createMany({
+            data: staleZoneSecrets.map((row) => ({
+              zoneId,
+              event: DeviceSecretAuditEventType.INVALIDATED,
+              zoneSecretPurpose: row.purpose,
+              kind: row.kind,
+              version: row.version,
+              actorType: DeviceSecretActorType.SYSTEM,
+              payload: { cause: 'ZONE_REENROLLED', sealedKeyGen: row.keyGen, currentKeyGen: enrollment.generation },
+            })),
+          });
+        }
         return enrollment;
       });
     } catch (error) {

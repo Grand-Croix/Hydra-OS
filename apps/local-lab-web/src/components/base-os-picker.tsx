@@ -157,7 +157,7 @@ export function BaseOsPicker({
       )}
 
       <div className="flex items-center gap-2">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Split</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Split</span>
         {(['round-robin', 'contiguous'] as SplitMode[]).map((mode) => (
           <button
             key={mode}

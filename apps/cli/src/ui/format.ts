@@ -12,9 +12,11 @@ export function formatSizeGB(sizeInGB: number | null): string {
   return `${sizeInGB} GB`;
 }
 
+// sizeGB is the summed capacity across all `count` drives (per the api-client contract), not a per-drive size —
+// divide before formatting or a 2x1TB array prints as "2x 2TB".
 export function formatStorageLine(count: number | null, sizeGB: number | null, type: string): string | null {
   if (!count || !sizeGB) return null;
-  return `${count}x ${formatSizeGB(sizeGB)} ${type}`;
+  return `${count}x ${formatSizeGB(sizeGB / count)} ${type}`;
 }
 
 export function centsToDollars(cents: number | null): string {

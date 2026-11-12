@@ -1,6 +1,6 @@
 import { keepPreviousData } from '@tanstack/react-query';
 import { createFileRoute, Link, Outlet, useNavigate } from '@tanstack/react-router';
-import { ExternalLink, Key, MoreHorizontal, Plus, Rocket, Trash2 } from 'lucide-react';
+import { ExternalLink, KeyRound, MoreHorizontal, Plus, Rocket, Trash2 } from 'lucide-react';
 import { useMemo } from 'react';
 
 import type { ApiKeyWithCreator } from '@repo/api-client';
@@ -26,7 +26,7 @@ import { tsr } from '~/lib/api';
 import { BRAND_NAME } from '~/lib/branding';
 
 export const Route = createFileRoute('/_app/organizations/api-keys')({
-  staticData: { breadcrumb: 'API Keys', description: 'Create and manage API keys for programmatic access' },
+  staticData: { breadcrumb: 'API Keys' },
   component: ApiKeysPage,
 });
 
@@ -37,7 +37,7 @@ const apiKeyBaseColumns: ServerColumnDef<ApiKeyWithCreator>[] = [
     sortField: 'name',
     cell: ({ row }) => (
       <div className="flex items-center gap-2 overflow-hidden">
-        <Key className="text-muted-foreground h-4 w-4 shrink-0" />
+        <KeyRound className="text-muted-foreground h-4 w-4 shrink-0" />
         <span className="font-medium">{row.original.name || 'Unnamed Key'}</span>
       </div>
     ),
@@ -146,7 +146,7 @@ function ApiKeysPage() {
   const meta = apiKeys?.status === 200 ? apiKeys.body.meta : undefined;
 
   return (
-    <>
+    <div className="space-y-4">
       <Alert>
         <Rocket className="h-4 w-4" />
         <AlertTitle>{BRAND_NAME} API v1 is here!</AlertTitle>
@@ -170,7 +170,10 @@ function ApiKeysPage() {
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle>API Keys</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <KeyRound className="h-5 w-5" />
+                API Keys
+              </CardTitle>
               <CardDescription>Manage API keys for programmatic access to your organization.</CardDescription>
             </div>
             {canCreate && (
@@ -188,7 +191,7 @@ function ApiKeysPage() {
             <BootScreen />
           ) : !isFetching && meta && meta.totalItems === 0 && !table.search ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
-              <Key className="text-muted-foreground mb-4 h-12 w-12" />
+              <KeyRound className="text-muted-foreground mb-4 h-12 w-12" />
               <h3 className="text-lg font-medium">No API Keys</h3>
               <p className="text-muted-foreground mt-1 max-w-sm text-sm">
                 Create an API key to access your organization&apos;s resources programmatically.
@@ -220,6 +223,6 @@ function ApiKeysPage() {
         </CardContent>
       </Card>
       <Outlet />
-    </>
+    </div>
   );
 }

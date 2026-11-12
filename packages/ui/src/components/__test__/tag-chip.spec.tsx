@@ -2,7 +2,7 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { TagChip } from '../tag-chip';
+import { TagChip, TagChipButton } from '../tag-chip';
 
 window.scrollTo = vi.fn();
 
@@ -17,5 +17,15 @@ describe('TagChip', () => {
     const link = await screen.findByRole('link', { name: /Cabling Red/ });
     expect(link).toHaveAttribute('href', '/tags/t1');
     expect(link).toHaveStyle({ borderLeftColor: '#ff0000' });
+  });
+});
+
+describe('TagChipButton', () => {
+  it('exposes the full name as a hover title so a truncated tag stays readable', () => {
+    const long = 'customer-acme-rack-42-row-b-cabling-audit-pending-replacement (global)';
+    render(<TagChipButton name={long} state="assigned" onClick={vi.fn()} />);
+
+    expect(screen.getByText(long)).toHaveAttribute('title', long);
+    expect(screen.getByRole('button', { name: `Remove tag ${long}` })).toBeInTheDocument();
   });
 });

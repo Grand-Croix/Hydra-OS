@@ -9,6 +9,8 @@ vi.mock('node:child_process', async (orig) => ({
 }));
 
 import { type RunSection, type RunStatus } from '../../contract';
+import { stackEnv } from '../../ports';
+import { NULL_OP_LEASE_GATE } from '../../runner/op-lease-gate';
 import { type RunState } from '../../runner/runner.service';
 import { FleetOpRegistry } from '../fleet-op-registry';
 import { FleetVerifyService } from '../fleet-verify.service';
@@ -56,15 +58,22 @@ function makeRunner(stackRuns: StackRunEntry[] = []) {
         nodeIndex: null,
       }),
     ),
-    spawnPty: vi.fn(() => Promise.resolve(0)),
+    spawnPty: vi.fn((_run: RunState, _cmd: string, _argv: string[]): Promise<number | null> => Promise.resolve(0)),
     emit: vi.fn(),
     finalize: vi.fn(),
   };
 }
 
-function makeVerify(runner: ReturnType<typeof makeRunner>, registry?: FleetOpRegistry) {
-  const reg = registry ?? new FleetOpRegistry(runner as never);
-  return new FleetVerifyService(runner as never, reg);
+const DESIRED = '/state/run/fleet.desired.yaml';
+
+function makeVerify(
+  runner: ReturnType<typeof makeRunner>,
+  registry?: FleetOpRegistry,
+  desired: string | null = DESIRED,
+) {
+  const reg = registry ?? new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
+  const rendered = { renderDesiredFleetYaml: vi.fn(() => Promise.resolve(desired)) };
+  return new FleetVerifyService(runner as never, reg, rendered as never);
 }
 
 describe('FleetVerifyService.verify', () => {
@@ -130,6 +139,17 @@ describe('FleetVerifyService.verify', () => {
     expect(budgetAt).toBeGreaterThanOrEqual(0);
     expect(argv[budgetAt + 1]).toBe('120');
     expect(opts.timeout).toBeGreaterThan(120_000);
+  });
+
+  it('runs the verifier against this slot endpoints and storage tree', async () => {
+    execFileMock.mockImplementation((_c, _a, _o, cb) => cb(null, { stdout: HEALTHY, stderr: '' }));
+    await makeVerify(makeRunner()).verify();
+
+    const [, , opts] = execFileMock.mock.calls[0];
+    expect(opts.env).toMatchObject(stackEnv());
+    expect(opts.env).toHaveProperty('BRIDGE_ENDPOINT');
+    expect(opts.env).toHaveProperty('BRIDGE_PERSISTENT_STORAGE');
+    expect(opts.env.PATH).toBe(process.env.PATH);
   });
 
   it('throws when the engine emits malformed JSON', async () => {
@@ -199,12 +219,59 @@ describe('FleetVerifyService.heal', () => {
       expect.anything(),
       'python',
       expect.arrayContaining(['--probe-budget-seconds', '120']),
+      expect.anything(),
     );
+  });
+
+  it('runs the healer against this slot endpoints and storage tree', async () => {
+    const runner = makeRunner();
+    const svc = makeVerify(runner);
+
+    svc.heal();
+    await vi.waitFor(() => expect(runner.finalize).toHaveBeenCalled());
+
+    expect(runner.spawnPty).toHaveBeenCalledWith(
+      expect.anything(),
+      'python',
+      expect.anything(),
+      expect.objectContaining({
+        ...stackEnv(),
+        BRIDGE_ENDPOINT: expect.any(String),
+        BRIDGE_PERSISTENT_STORAGE: expect.any(String),
+      }),
+    );
+  });
+
+  it('hands the healer the saved config render so a saved-but-not-applied edit trips the drift refusal', async () => {
+    const runner = makeRunner();
+    const svc = makeVerify(runner);
+
+    svc.heal();
+    await vi.waitFor(() => expect(runner.finalize).toHaveBeenCalled());
+
+    const [, , argv] = runner.spawnPty.mock.calls[0];
+    expect(argv.slice(argv.indexOf('--heal'))).toEqual(['--heal', '--source', DESIRED]);
+    expect(runner.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      '\r\n[heal] rendering the saved fleet config to check it for drift…\r\n',
+    );
+  });
+
+  it('fails the heal without spawning when the saved config cannot be rendered', async () => {
+    const runner = makeRunner();
+    const svc = makeVerify(runner, undefined, null);
+
+    svc.heal();
+    await vi.waitFor(() => expect(runner.finalize).toHaveBeenCalled());
+
+    expect(runner.spawnPty).not.toHaveBeenCalled();
+    expect(runner.finalize).toHaveBeenCalledWith(expect.anything(), 1);
+    expect(() => svc.heal()).not.toThrow();
   });
 
   it('propagates a 409 when the fleet lease is already held', () => {
     const runner = makeRunner();
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     registry.acquire({ kind: 'fleet' }, 'reset cpu-1');
     const svc = makeVerify(runner, registry);
 

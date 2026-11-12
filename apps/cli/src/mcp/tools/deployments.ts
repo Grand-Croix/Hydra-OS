@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { DeploymentProjectNameSchema } from '@repo/api-client';
 import { z } from 'zod';
 import type { CliApiClient } from '../../core/client.js';
 import { getDeployment, listDeploymentProjects, listDeployments } from '../../core/deployments/deployments.js';
@@ -141,7 +142,7 @@ export function registerDeploymentTools(server: McpServer) {
   server.tool(
     'create_deployment_project',
     'Create a new deployment project.',
-    { name: z.string().min(1).describe('Project name') },
+    { name: DeploymentProjectNameSchema },
     (args) => withClient((client) => createDeploymentProject(client, args.name)),
   );
 

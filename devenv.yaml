@@ -3,7 +3,7 @@
 # allowUnfree matches flake.nix (config.allowUnfree) for the validated closure.
 inputs:
   nixpkgs:
-    url: github:NixOS/nixpkgs/c69ae8fb8faeb3472fd11234ba55a70ac3601f9b
+    url: github:NixOS/nixpkgs/36173dbc6ff2b383c4d03b002fd1ea58e2e4dbcd
   # backs the git-hooks integration (devenv/modules/dx.nix). Its hook modules + tools
   # resolve against our pinned nixpkgs, as does the prek runner devenv defaults to.
   git-hooks:

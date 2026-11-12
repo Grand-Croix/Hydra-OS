@@ -91,7 +91,7 @@ export interface BootReadinessTransport {
 
 type PxeNode = RosterNode & { pxeMac: string };
 
-// a VM boots off the simulator's own bootptab, so only a machine with a PXE MAC has a hub prefix or a bridge trail to check
+// a node without a PXE MAC (a dormant vm) is never expected to boot, so it has no hub prefix or bridge trail to check
 const hasPxeMac = (n: RosterNode): n is PxeNode => n.pxeMac !== null && n.pxeMac.trim() !== '';
 
 // the card renders detail alone, so the code and severity lead it; `code` and `ref` are for a UI that links

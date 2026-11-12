@@ -1,3 +1,4 @@
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
@@ -5,6 +6,7 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { createFileRoute } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
+import { CIRCUIT_GROUP_TABS } from '~/lib/listing-tabs';
 import { CircuitsTable } from '../-circuits-table';
 
 const CircuitIcon = entityIcon('circuit');
@@ -29,7 +31,9 @@ function CircuitsPage() {
         title="Circuits"
         description="Provider circuits with the zone or provider network each side ends on."
         actions={createButton}
-      />
+      >
+        <ListingTabs tabs={CIRCUIT_GROUP_TABS} />
+      </PageHeader>
       <CircuitsTable
         blankSlate={
           <Card>

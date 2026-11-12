@@ -28,6 +28,7 @@ export const cablePanel = definePanel<DcimCable>(entityIcon('cable'), {
   useItem: useCable,
   title: cableLabel,
   status: (cable) => <CableStatusBadge status={cable.status} />,
+  counts: (cable) => [{ label: 'Terminations', value: cable.terminationCount }],
   sections: (cable) => (
     <>
       <DetailSection icon={Info} title="Cable">

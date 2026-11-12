@@ -43,7 +43,16 @@ export const TERMINATION_KINDS = {
   CIRCUIT_TERMINATION: 'circuitTermination',
 } as const satisfies Record<DcimCableTerminationType, string>;
 
-type DeviceChipKind = 'server' | 'bridge' | 'switch' | 'router' | 'pdu' | 'cdu' | 'patchPanel' | 'rackBrush' | 'device';
+export type DeviceChipKind =
+  | 'server'
+  | 'bridge'
+  | 'switch'
+  | 'router'
+  | 'pdu'
+  | 'cdu'
+  | 'patchPanel'
+  | 'rackBrush'
+  | 'device';
 
 const DEVICE_KIND_BY_ROLE: Partial<Record<string, DeviceChipKind>> = {
   Server: 'server',

@@ -34,6 +34,31 @@ export type NomadSubmitJobResponse = z.infer<typeof NomadSubmitJobResponseSchema
 export const NomadDeregisterJobResponseSchema = NomadSubmitJobResponseSchema;
 export type NomadDeregisterJobResponse = z.infer<typeof NomadDeregisterJobResponseSchema>;
 
+/** GET/PUT /v1/var/:path — Items hold the variable's key/value pairs (values are sensitive). */
+export const NomadVariableSchema = z
+  .object({
+    Namespace: z.string().optional(),
+    Path: z.string(),
+    Items: z.record(z.string()),
+    CreateIndex: z.number().optional(),
+    ModifyIndex: z.number().optional(),
+  })
+  .passthrough();
+export type NomadVariable = z.infer<typeof NomadVariableSchema>;
+
+export const GetVariableParamsSchema = z.object({
+  path: z.string(),
+  namespace: z.string().optional(),
+});
+export type GetVariableParams = z.infer<typeof GetVariableParamsSchema>;
+
+export const PutVariableParamsSchema = z.object({
+  path: z.string(),
+  items: z.record(z.string()),
+  namespace: z.string().optional(),
+});
+export type PutVariableParams = z.infer<typeof PutVariableParamsSchema>;
+
 export const NomadDispatchJobResponseSchema = z.object({
   DispatchedJobID: z.string(),
   EvalID: z.string(),
@@ -213,6 +238,9 @@ export type PlanJobParams = z.infer<typeof PlanJobParamsSchema>;
 export const SubmitParsedJobParamsSchema = z.object({
   job: NomadParsedJobSchema,
   namespace: z.string().optional(),
+  // Original HCL + serialized variables for the register `Submission` (Nomad keeps both).
+  source: z.string().optional(),
+  variables: z.string().optional(),
 });
 export type SubmitParsedJobParams = z.infer<typeof SubmitParsedJobParamsSchema>;
 

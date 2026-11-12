@@ -9,6 +9,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { DISCOVERY_IMAGE_FILES, DISCOVERY_ISO_FILE } from '@repo/utils';
 import { getErrorMessage } from '../common/error-utils.js';
 import { JobIdService } from '../common/job-id.service.js';
+import { apiDoc } from '../docs/api-doc.js';
 import { inventoryDiscoveryImages, type FileStat } from '../startup/discovery-image-assert.js';
 import {
   DISCOVERY_FETCH_RECORDER,
@@ -84,6 +85,46 @@ function firstHeaderValue(value: string | string[] | undefined): string | null {
   if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
   return null;
 }
+
+const discoveryFileResponses = {
+  200: 'Discovery boot file',
+  206: 'Requested byte range of the discovery boot file',
+};
+
+apiDoc({
+  method: 'get',
+  path: '/api/discovery/inventory',
+  summary: 'Inventory of the served discovery boot files',
+  responses: {
+    200: {
+      name: 'DiscoveryInventoryResponse',
+      schema: discoveryInventoryResponseSchema,
+      description: 'Per flavor and architecture file inventory',
+    },
+  },
+});
+apiDoc({
+  method: 'get',
+  path: '/api/discovery',
+  summary: 'Download a discovery boot file of the full flavor',
+  query: { name: 'DiscoveryDownloadParams', schema: discoveryDownloadParamsSchema },
+  contentType: 'application/octet-stream',
+  responses: discoveryFileResponses,
+});
+apiDoc({
+  method: 'get',
+  path: '/api/discovery/<flavor>/<arch>/<filename>',
+  summary: 'Download a discovery boot file of a flavor',
+  contentType: 'application/octet-stream',
+  responses: discoveryFileResponses,
+});
+apiDoc({
+  method: 'get',
+  path: '/api/discovery/<arch>/<filename>',
+  summary: 'Download a discovery boot file of the full flavor',
+  contentType: 'application/octet-stream',
+  responses: discoveryFileResponses,
+});
 
 @Controller()
 export class DiscoveryController {

@@ -4,7 +4,7 @@
 import { getLeaderService } from '../leader-election/leader-election.service.js';
 import { buildMonitoringConfig } from '../monitoring/monitoring.config.js';
 
-import { getBmcSecretSourceOrThrow } from './bmc-secret-source-holder.js';
+import { getDeviceSecretSourceOrThrow } from './device-secret-source-holder.js';
 import { getTelegrafCacheOrThrow } from './telegraf-cache-holder.js';
 import { configureTelegrafFactory } from './telegraf-singleton.js';
 
@@ -19,7 +19,7 @@ export function configureTelegrafForBridge(env: NodeJS.ProcessEnv = process.env)
   configureTelegrafFactory({
     env,
     cacheProvider: getTelegrafCacheOrThrow,
-    secretSourceProvider: getBmcSecretSourceOrThrow,
+    secretSourceProvider: getDeviceSecretSourceOrThrow,
     leaderServiceProvider: getLeaderService,
   });
 }

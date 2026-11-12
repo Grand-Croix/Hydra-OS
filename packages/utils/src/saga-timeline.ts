@@ -16,7 +16,18 @@ import { HUB_STEP_GROUPS, type SagaPlanManifest, type SagaPlanStep } from './ste
 /** `open` while the job runs or is not known; `completed` once it succeeded; `ended` when it failed or stopped. */
 export type SagaJobState = 'open' | 'completed' | 'ended';
 export type ExecutionStatus = 'complete' | 'running' | 'failed' | 'retried' | 'stopped' | 'waiting';
-export type TimelineStatus = 'complete' | 'running' | 'failed' | 'stopped' | 'waiting' | 'upcoming' | 'not_run';
+// the fold never emits skipped: a producer with an explicit skip semantic sets it on a step it chose not to run
+export const TIMELINE_STATUSES = [
+  'complete',
+  'running',
+  'failed',
+  'stopped',
+  'skipped',
+  'waiting',
+  'upcoming',
+  'not_run',
+] as const;
+export type TimelineStatus = (typeof TIMELINE_STATUSES)[number];
 export type RunStatus = 'running' | 'failed' | 'stopped' | 'complete';
 
 export interface TimelineEvent extends SagaStepEvent {
@@ -295,13 +306,15 @@ function plannedSteps(
   return [...ordered, ...tail];
 }
 
-function aggregateStatus(steps: readonly TimelineStep[]): TimelineStatus {
+// skipped is a non-failing end like complete: a group reads skipped only when every step was skipped
+export function aggregateStatus(steps: readonly TimelineStep[]): TimelineStatus {
   const has = (status: TimelineStatus) => steps.some((step) => step.status === status);
   if (has('failed')) return 'failed';
   if (has('stopped')) return 'stopped';
   if (has('running') || has('waiting')) return 'running';
   if (steps.every((step) => step.status === 'upcoming')) return 'upcoming';
   if (steps.every((step) => step.status === 'not_run')) return 'not_run';
+  if (steps.every((step) => step.status === 'skipped')) return 'skipped';
   if (has('not_run')) return 'stopped';
   return has('upcoming') ? 'running' : 'complete';
 }

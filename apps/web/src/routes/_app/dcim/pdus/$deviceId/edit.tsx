@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { PduVoltageTypeFormInputSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -20,7 +21,7 @@ const editSchema = z.object({
   description: z.string(),
   outletCount: wholeNumber,
   ratedAmperage: wholeNumber,
-  voltageType: z.string(),
+  voltageType: PduVoltageTypeFormInputSchema,
   powerStatus: z.enum(['', 'On', 'Off']),
 });
 
@@ -104,7 +105,7 @@ function EditPduPage() {
         description: formData.description,
         outletCount: toNum(formData.outletCount),
         ratedAmperage: toNum(formData.ratedAmperage),
-        voltageType: formData.voltageType === '' ? null : formData.voltageType,
+        voltageType: formData.voltageType || null,
         powerStatus: formData.powerStatus === '' ? null : formData.powerStatus,
       },
     });

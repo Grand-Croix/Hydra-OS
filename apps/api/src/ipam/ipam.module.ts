@@ -4,6 +4,7 @@ import { DnsConfigModule } from 'src/brokkr-bridge/dns/dns-config.module';
 import { NetplanModule } from 'src/brokkr-bridge/netplan/netplan.module';
 import { VrrpReconcilerService } from 'src/brokkr-bridge/vrrp/vrrp-reconciler.service';
 import { VrrpModule } from 'src/brokkr-bridge/vrrp/vrrp.module';
+import { CascadeDeleteModule } from 'src/common/cascade-delete/cascade-delete.module';
 import { PrismaModule } from 'src/prisma';
 import { TagModule } from 'src/tags/tag.module';
 import { IpamChangelogController } from './changelog/changelog.controller';
@@ -37,7 +38,7 @@ import { VrfRepository } from './vrf/vrf.repository';
 import { VrfService } from './vrf/vrf.service';
 
 @Module({
-  imports: [PrismaModule, VrrpModule, DhcpConfigModule, DnsConfigModule, NetplanModule, TagModule],
+  imports: [PrismaModule, VrrpModule, DhcpConfigModule, DnsConfigModule, NetplanModule, TagModule, CascadeDeleteModule],
   controllers: [
     VrfController,
     PrefixController,

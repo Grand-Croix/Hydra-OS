@@ -7,6 +7,8 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/hydra-roce-ecmp.sh
+# The script waits up to 180 s for the east-west links; leave headroom over that.
+TimeoutStartSec=300
 
 [Install]
 WantedBy=multi-user.target

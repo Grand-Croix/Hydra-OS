@@ -1,4 +1,5 @@
 import { IpamPrefix } from '@repo/api-client';
+import { BadRequestException } from '@nestjs/common';
 import type { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import type { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
 import type { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
@@ -28,7 +29,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     gatewayIpId: null,
     vrrpVipId: null,
     prefixRoleId: null,
-    enableVlanTag: false,
     description: null,
     associatedPrefixId: null,
     bondParameters: null,
@@ -103,7 +103,7 @@ describe('PrefixService DHCP auto-enable on PRIMARY/MANAGEMENT role', () => {
     repo.ensureVrf.mockResolvedValue(undefined);
     repo.ensureZone.mockResolvedValue(undefined);
     repo.ensurePrefixRole.mockResolvedValue(undefined);
-    repo.getDhcpConfig.mockResolvedValue({ dhcpMode: null });
+    repo.getDhcpConfig.mockResolvedValue({ dhcpMode: null, dhcpRelayAgentIp: null });
     repo.getDnsOverride.mockResolvedValue({ serveDns: null, upstreamOverride: [] });
     repo.createWithConflictGuard.mockImplementation(async (entity) => ({
       ...(entity.state as IpamPrefix),
@@ -296,6 +296,18 @@ describe('PrefixService DHCP auto-enable on PRIMARY/MANAGEMENT role', () => {
       await service.updatePrefix(PREFIX_ID, { zoneId: null });
 
       expect(repo.autoEnableAuthoritativeDhcp).not.toHaveBeenCalled();
+    });
+
+    it('rejects clearing the zone while a DHCP relay agent IP lingers (dhcpMode OFF)', async () => {
+      repo.restore.mockResolvedValue(makePrefix({ zoneId: ZONE_ID }));
+      repo.getDhcpConfig.mockResolvedValue({ dhcpMode: 'OFF', dhcpRelayAgentIp: '10.0.1.1' });
+
+      await expect(service.updatePrefix(PREFIX_ID, { zoneId: null })).rejects.toThrow(
+        new BadRequestException(
+          'Cannot remove the zone from a prefix with a DHCP relay agent IP. Clear the relay agent IP first, then remove the zone.',
+        ),
+      );
+      expect(repo.updateWithConflictGuard).not.toHaveBeenCalled();
     });
   });
 });

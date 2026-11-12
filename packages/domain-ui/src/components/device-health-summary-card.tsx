@@ -65,6 +65,11 @@ export function DeviceHealthSummaryCard({
             ICMP does not answer; the BMC is reachable over IPMI or Redfish.
           </p>
         )}
+        {summary.checks?.pxeLinkClean === false && (
+          <p className="text-sm">
+            PXE transfers to this device are losing packets; check its cable, optic and switch port.
+          </p>
+        )}
         {message && <p className="text-muted-foreground text-sm">{message}</p>}
       </CardContent>
     </Card>

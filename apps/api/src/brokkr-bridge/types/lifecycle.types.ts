@@ -1,3 +1,5 @@
+import type { RamParams } from '@repo/utils';
+
 export interface ProvisionLifecycleData {
   hostname: string;
   diskLayouts: Array<Record<string, unknown>>;
@@ -13,6 +15,7 @@ export interface ProvisionDeviceData {
   netplan: string | null;
   gpu_model: string | null;
   purge_ttys: boolean;
+  ram_params: RamParams | null;
   serial_port: string | null;
   serial_baud: number | null;
   device_type: string | null;

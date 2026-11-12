@@ -89,4 +89,23 @@ describe('buildPluginSections', () => {
     const [onlyFirst] = buildPluginSections([first], canBillingRead, false);
     expect(section?.icon).toBe(onlyFirst?.icon);
   });
+
+  it("carries an entry's tab pages onto its leaf", () => {
+    const operator = {
+      pluginId: 'operator-hub',
+      contribution: {
+        label: 'Operator',
+        to: '/plugins/operator-hub/deployments',
+        section: 'Business',
+        tabs: [
+          { label: 'All Deployments', to: '/plugins/operator-hub/deployments' },
+          { label: 'Users', to: '/plugins/operator-hub/users' },
+        ],
+      },
+    };
+    expect(buildPluginSections([operator], denyAll, false)[0]?.items[0]?.tabs).toEqual([
+      { title: 'All Deployments', url: '/plugins/operator-hub/deployments' },
+      { title: 'Users', url: '/plugins/operator-hub/users' },
+    ]);
+  });
 });

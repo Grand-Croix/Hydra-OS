@@ -10,6 +10,8 @@ export const Route = createFileRoute('/_app/dcim/racks/$rackId/metadata')({
 
 function RackMetadata() {
   const rack = parentRoute.useLoaderData();
+  if (!rack) return null;
+
   return (
     <MetadataFacts
       id={rack.id}

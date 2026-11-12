@@ -49,7 +49,7 @@ describe('listCablePage', () => {
     await run({ pageSize: 20 }, null);
     const { page } = lastQueries();
     expect(sqlText(page)).not.toContain('bool_and');
-    expect(sqlText(page)).not.toContain('WHERE');
+    expect(sqlText(page)).toContain('WHERE c."deletedAt" IS NULL');
   });
 
   it('pages with LIMIT/OFFSET from page and pageSize', async () => {

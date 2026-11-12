@@ -32,7 +32,7 @@ export function ConfigOverview() {
 
   return (
     <div className="space-y-5">
-      <ApplyBar model={{ seeded: body?.seeded ?? true, overridden: overriddenCount(entries), total: entries.length }} />
+      <ApplyBar model={{ overridden: overriddenCount(entries), total: entries.length }} />
 
       {err && <div className="text-status-offline text-sm">failed to load the config model — {err}</div>}
       {!err && !body && <div className="text-text-dim text-xs">loading…</div>}
@@ -122,7 +122,12 @@ function OverriddenLine({ row, area }: { row: OverriddenRow; area: ConfigArea })
         {source.label}
       </span>
       {areaIsBuilt(area) ? (
-        <Link to={row.route} hash={row.anchor} className="text-accent/80 hover:text-accent shrink-0">
+        <Link
+          to={row.route}
+          hash={row.anchor}
+          aria-label={`Open ${entry.label}`}
+          className="text-accent/80 hover:text-accent shrink-0"
+        >
           open →
         </Link>
       ) : (

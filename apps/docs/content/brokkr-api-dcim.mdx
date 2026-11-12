@@ -31,6 +31,7 @@ The `/servers` surface manages your bare-metal fleet through its full lifecycle.
 | `GET`   | `/servers/:deviceId/eco-mode`          | Whether automatic power saving when idle is enabled.                       |
 | `POST`  | `/servers/commission`                  | Commission a discovered device using its BMC credentials.                  |
 | `POST`  | `/servers/:deviceId/collect-inventory` | Run hardware discovery collection (asynchronous; returns a stable job id). |
+| `POST`  | `/servers/:deviceId/power`             | Power on, off, or cycle an inventory server; returns the lifecycle job id. |
 | `PATCH` | `/servers/:deviceId`                   | Update nickname, eco mode, or the per-device PXE boot firmware override.   |
 | `PATCH` | `/servers/:deviceId/nickname`          | Update the nickname alone. Narrower than the general update above.         |
 | `PATCH` | `/servers/:deviceId/listing`           | Update marketplace pricing, visibility, and interruptible-only acceptance. |

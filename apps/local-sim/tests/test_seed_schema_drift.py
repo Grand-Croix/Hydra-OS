@@ -18,31 +18,6 @@ _FIXTURE_FLEET = Path(__file__).resolve().parent / "fixtures" / "fleet.yml"
 
 _GENERATORS = sorted(p.name for p in _SQL_SEED.glob("*.py"))
 _STATIC_SQL = sorted(p.name for p in _SQL_SEED.glob("*.sql"))
-_OS_CATALOG = "40-os-catalog.py"
-
-_OS_MANIFEST = {
-    "version": "drift-gate",
-    "groups": [{"slug": "os", "name": "OS", "selection_type": "SINGLE_SELECT"}],
-    "layers": [
-        {
-            "name": "ubuntu-2404",
-            "group": "os",
-            "kind": "base",
-            "display_name": "Ubuntu 24.04",
-            "version": "24.04",
-            "family": "ubuntu",
-            "os_distro": "ubuntu",
-            "os_codename": "noble",
-            "os_version": "24.04",
-            "arch": "amd64",
-            "sha256": "a" * 64,
-            "url": "https://example.test/img",
-            "size": 123,
-            "built_at": "2026-01-01T00:00:00Z",
-            "built_by_pipeline_id": 1,
-        }
-    ],
-}
 
 
 def _load(filename: str):
@@ -60,12 +35,8 @@ def fixture_fleet(monkeypatch):
 
 
 @pytest.fixture
-def generated_sql(monkeypatch):
+def generated_sql():
     def generate(filename: str) -> str:
-        if filename == _OS_CATALOG:
-            import local.seed.os_catalog as os_catalog
-
-            monkeypatch.setattr(os_catalog, "fetch_manifest", lambda: _OS_MANIFEST)
         return strip_sql_literals(_load(filename).generate())
 
     return generate

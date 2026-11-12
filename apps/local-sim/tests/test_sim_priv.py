@@ -298,6 +298,224 @@ def test_vmnet_hostip_invalid_netmask():
 _IS_LINUX = sys.platform.startswith("linux")
 
 
+@pytest.mark.skipif(not _IS_LINUX, reason="bridge-del is linux-only")
+@pytest.mark.parametrize("cidr", ["bogus", "10.0.0.0/33", "999.1.1.1/24", "10.0.0.0"])
+def test_bridge_del_refuses_any_invalid_cidr_among_many(cidr):
+    p = _run("bridge-del", "br-brokkr", "192.168.200.0/24", cidr)
+    assert p.returncode != 0
+    assert "invalid IPv4 CIDR" in p.stderr
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="bridge-attach is linux-only")
+@pytest.mark.parametrize(
+    ("bridge", "tap", "pattern"), [("br-brokkr", "eth0", "vnet<N>"), ("virbr0", "vnet161", "br-*")]
+)
+def test_bridge_attach_refuses_a_non_vnet_tap_and_a_non_br_bridge(bridge, tap, pattern):
+    p = _run("bridge-attach", bridge, tap)
+    assert p.returncode != 0
+    assert pattern in p.stderr
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="bridge-attach is linux-only")
+@pytest.mark.parametrize("args", [("br-brokkr",), ("br-brokkr", "vnet161", "vnet162")])
+def test_bridge_attach_wrong_arity_rejected(args):
+    p = _run("bridge-attach", *args)
+    assert p.returncode == 64
+    assert "usage:" in p.stderr
+
+
+@pytest.mark.skipif(_IS_LINUX, reason="bridge-attach is accepted on linux")
+def test_bridge_attach_rejected_off_linux():
+    p = _run("bridge-attach", "br-brokkr", "vnet161")
+    assert p.returncode != 0
+    assert "linux-only" in p.stderr
+
+
+def test_nat_list_only_reads_the_two_chains():
+    block = _verb_block(HELPER.read_text(), "nat-list")
+    assert '"$ipt" -t nat -S POSTROUTING' in block
+    assert '"$ipt" -S FORWARD' in block
+    assert not re.search(r"\s-[ADI]\s", block)
+
+
+def test_nat_del_keeps_a_masquerade_another_bridge_still_forwards():
+    block = _verb_block(HELPER.read_text(), "nat-del")
+    assert '"$ipt" -S FORWARD' in block
+    assert block.index('"$ipt" -S FORWARD') < block.index('_nat_masq "$ipt" -D "$cidr"')
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="nat-list is linux-only")
+def test_nat_list_rejects_arguments():
+    p = _run("nat-list", "192.168.200.0/24")
+    assert p.returncode == 64
+    assert "usage:" in p.stderr
+
+
+@pytest.mark.skipif(_IS_LINUX, reason="nat-list is accepted on linux")
+def test_nat_list_rejected_off_linux():
+    p = _run("nat-list")
+    assert p.returncode != 0
+    assert "linux-only" in p.stderr
+
+
+@pytest.mark.skipif(_IS_LINUX, reason="nat-check is accepted on linux")
+def test_nat_check_rejected_off_linux():
+    p = _run("nat-check", "192.168.200.0/24")
+    assert p.returncode != 0
+    assert "linux-only" in p.stderr
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="nat-check is linux-only")
+@pytest.mark.parametrize("args", [(), ("192.168.200.0/24", "10.10.0.0/24")])
+def test_nat_check_wrong_arity_rejected(args):
+    p = _run("nat-check", *args)
+    assert p.returncode == 64
+    assert "usage:" in p.stderr
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="nat-check is linux-only")
+@pytest.mark.parametrize("cidr", ["bogus", "192.168.200.0/0", "999.1.1.1/24", "192.168.200.0"])
+def test_nat_check_refuses_an_invalid_cidr(cidr):
+    p = _run("nat-check", cidr)
+    assert p.returncode != 0
+    assert "invalid IPv4 CIDR" in p.stderr
+
+
+def _verb_block(src: str, verb: str) -> str:
+    m = re.search(rf"^{re.escape(verb)}\)\n(.*?)^  ;;$", src, re.S | re.M)
+    assert m, f"no {verb} verb in {HELPER}"
+    return m.group(1)
+
+
+@pytest.mark.parametrize(
+    ("verb", "op"),
+    [
+        ("bridge-nat", "-C"),
+        ("bridge-nat", "-A"),
+        ("bridge-del", "-D"),
+        ("nat-check", "-C"),
+        ("nat-del", "-C"),
+        ("nat-del", "-D"),
+    ],
+)
+def test_nat_verbs_share_the_single_masquerade_rule_spec(verb, op):
+    src = HELPER.read_text()
+    assert src.count("-j MASQUERADE") == 1
+    block = _verb_block(src, verb)
+    assert f'_nat_masq "$ipt" {op} "$cidr"' in block
+    assert "POSTROUTING" not in block
+
+
+def test_nat_check_absent_exit_matches_the_python_consumer():
+    from local.network import NAT_CHECK_ABSENT
+
+    m = re.search(r"^\s*1\) exit (\d+) ;;$", _verb_block(HELPER.read_text(), "nat-check"), re.M)
+    assert m, f"no nat-check absent exit in {HELPER}"
+    assert int(m.group(1)) == NAT_CHECK_ABSENT
+
+
+_FAKE_IPTABLES = r"""#!/usr/bin/env python3
+import os, sys
+
+state = os.environ["FAKE_IPTABLES_STATE"]
+args = sys.argv[1:]
+table = "filter"
+if args[:1] == ["-t"]:
+    table, args = args[1], args[2:]
+op, chain, rest = args[0], args[1], args[2:]
+if op not in ("-C", "-D"):
+    sys.exit(2)
+rule = " ".join([table, chain, *rest])
+with open(state) as f:
+    rules = f.read().splitlines()
+if rule not in rules:
+    sys.exit(1)
+if op == "-D":
+    rules.remove(rule)
+with open(state, "w") as f:
+    f.write("".join(r + "\n" for r in rules))
+"""
+
+
+def _run_with_fake_net_tools(tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
+    """Run the real helper with iptables and ip resolved to fakes: only ``_abs`` is swapped, so
+    dispatch, validation and the verb body are the shipped code."""
+    src = HELPER.read_text()
+    m = re.search(r"^_abs\(\) \{\n.*?^\}\n", src, re.S | re.M)
+    assert m, f"no _abs in {HELPER}"
+    fake_abs = (
+        "_abs() {\n"
+        "  local c\n"
+        '  for c in "$@"; do [ -x "$FAKE_BIN/${c##*/}" ] && { printf \'%s\' "$FAKE_BIN/${c##*/}"; return 0; }; done\n'
+        '  for c in "$@"; do [ -x "$c" ] && { printf \'%s\' "$c"; return 0; }; done\n'
+        '  die "required tool not found (tried: $*)" 70\n'
+        "}\n"
+    )
+    script = tmp_path / "sim-priv.sh"
+    script.write_text(src[: m.start()] + fake_abs + src[m.end() :])
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "iptables").write_text(_FAKE_IPTABLES)
+    (fake_bin / "ip").write_text("#!/usr/bin/env bash\nexit 1\n")  # `ip link show`: no such bridge
+    for tool in fake_bin.iterdir():
+        tool.chmod(0o755)
+    env = _env(FAKE_BIN=str(fake_bin), FAKE_IPTABLES_STATE=str(tmp_path / "rules"))
+    return subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=env)
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="bridge-del is linux-only")
+def test_bridge_del_removes_every_copy_of_the_bridge_rules(tmp_path):
+    cidr = "192.168.200.0/24"
+    masq = f"nat POSTROUTING -s {cidr} ! -d {cidr} -j MASQUERADE"
+    fwd_in = f"filter FORWARD -i br-brokkr -s {cidr} -j ACCEPT"
+    fwd_out = "filter FORWARD -o br-brokkr -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+    unrelated = "nat POSTROUTING -s 10.10.0.0/24 ! -d 10.10.0.0/24 -j MASQUERADE"
+    seeded = [masq, masq, masq, fwd_in, fwd_in, fwd_out, fwd_out, unrelated]
+    (tmp_path / "rules").write_text("".join(r + "\n" for r in seeded))
+
+    p = _run_with_fake_net_tools(tmp_path, "bridge-del", "br-brokkr", cidr)
+
+    assert p.returncode == 0, p.stderr
+    assert (tmp_path / "rules").read_text().splitlines() == [unrelated]
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="bridge-del is linux-only")
+def test_bridge_del_refuses_a_non_bridge_name():
+    p = _run("bridge-del", "eth0", "192.168.200.0/24", "10.10.0.0/24")
+    assert p.returncode != 0
+    assert "br-*" in p.stderr
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="nat-del is linux-only")
+def test_nat_del_refuses_a_non_bridge_name():
+    p = _run("nat-del", "eth0", "192.168.200.0/24")
+    assert p.returncode != 0
+    assert "br-*" in p.stderr
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="nat-del is linux-only")
+@pytest.mark.parametrize("cidr", ["bogus", "10.0.0.0/33", "999.1.1.1/24", "10.0.0.0"])
+def test_nat_del_refuses_an_invalid_cidr(cidr):
+    p = _run("nat-del", "br-brokkr", cidr)
+    assert p.returncode != 0
+    assert "invalid IPv4 CIDR" in p.stderr
+
+
+@pytest.mark.skipif(not _IS_LINUX, reason="nat-del is linux-only")
+@pytest.mark.parametrize("args", [("br-brokkr",), ("br-brokkr", "192.168.200.0/24", "10.10.0.0/24")])
+def test_nat_del_wrong_arity_rejected(args):
+    p = _run("nat-del", *args)
+    assert p.returncode == 64
+    assert "usage:" in p.stderr
+
+
+@pytest.mark.skipif(_IS_LINUX, reason="nat-del is accepted on linux")
+def test_nat_del_rejected_off_linux():
+    p = _run("nat-del", "br-brokkr", "192.168.200.0/24")
+    assert p.returncode != 0
+    assert "linux-only" in p.stderr
+
+
 def test_cap_net_bind_wrong_arity_rejected(home_work):
     p = _run("cap-net-bind", str(home_work / "node"))
     assert p.returncode == 64

@@ -1,20 +1,33 @@
 import { config as baseConfig } from '@repo/eslint-config/base';
 import { nestJsConfig } from '@repo/eslint-config/nest-js';
+import { pluginFrontendImports } from '@repo/eslint-config/plugin-frontend';
 import { reactConfig } from '@repo/eslint-config/react';
+
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { scanBridgeFiles } = require('./apps/bridge/tools/tiers.cjs');
+
+const coreFiles = scanBridgeFiles({ skipUnclassified: true })
+  .filter((file) => file.category === 'core')
+  .map((file) => `apps/bridge/src/${file.path}`);
 
 export default [
   ...nestJsConfig.map((config) => ({
     ...config,
     files: ['apps/api/**/*.{ts,js}'],
   })),
-  ...reactConfig.map((config) => ({
-    ...config,
-    files: [
-      'apps/web/**/*.{ts,tsx,js,jsx}',
-      'packages/ui/**/*.{ts,tsx,js,jsx}',
-      'packages/plugin-sdk/**/*.{ts,tsx,js,jsx}',
-    ],
-  })),
+  // the plugin frontend block keeps its own files: re-targeted onto apps/web it would ban node: in vite.config.ts.
+  ...reactConfig
+    .filter((config) => config !== pluginFrontendImports)
+    .map((config) => ({
+      ...config,
+      files: [
+        'apps/web/**/*.{ts,tsx,js,jsx}',
+        'packages/ui/**/*.{ts,tsx,js,jsx}',
+        'packages/plugin-sdk/**/*.{ts,tsx,js,jsx}',
+      ],
+    })),
   ...baseConfig.map((config) => ({
     ...config,
     files: ['packages/plugins/**/*.{ts,tsx,js,jsx}'],
@@ -60,6 +73,20 @@ export default [
               message: 'plugin-sdk testing helpers are spec-only.',
             },
           ],
+        },
+      ],
+    },
+  },
+  pluginFrontendImports,
+  {
+    files: coreFiles.length ? coreFiles : ['apps/bridge/src/constants.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'process',
+          property: 'env',
+          message: 'Core files must not access process.env directly. Inject configuration instead.',
         },
       ],
     },

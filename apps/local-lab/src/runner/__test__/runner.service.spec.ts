@@ -159,13 +159,14 @@ describe('RunnerService with a throwing sink', () => {
     const boom = (): never => {
       throw new Error('ledger down');
     };
-    const sink: RunSink = { onCreate: boom, onSpawn: boom, onOutput: boom, onFinalize: boom };
+    const sink: RunSink = { onCreate: boom, onSpawn: boom, onOutput: boom, onExpectRestart: boom, onFinalize: boom };
     const svc = new RunnerService(sink);
 
     const run = svc.create({ section: 'test', opId: 'smoke', label: 'throwing-sink' });
 
     expect(run.runId).toBeTruthy();
     expect(() => svc.emit(run, 'hello')).not.toThrow();
+    expect(() => svc.expectRestart(run)).not.toThrow();
     expect(() => svc.finalize(run, 0)).not.toThrow();
     expect(run.status).toBe('passed');
     expect(svc.stream(run.runId).backlog).toBe('hello');
@@ -178,6 +179,7 @@ describe('RunnerService with a throwing sink', () => {
         throw new Error('ledger down');
       },
       onOutput: () => undefined,
+      onExpectRestart: () => undefined,
       onFinalize: () => undefined,
     };
     const svc = new RunnerService(sink);

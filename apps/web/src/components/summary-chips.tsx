@@ -1,4 +1,4 @@
-import type { AsnSummary, CableEndCircuit, DeviceRoleSummary, IpAddressSummary } from '@repo/api-client';
+import type { AsnSummary, CircuitSummary, DeviceRoleSummary, IpAddressSummary } from '@repo/api-client';
 import { deviceKindForRole } from '@repo/domain-ui/components/tag-counts';
 import { asdot, asnLabel } from '@repo/utils';
 import type { ReactNode } from 'react';
@@ -23,14 +23,18 @@ export function DeviceChip({ summary, empty = <EmptyCell /> }: ChipProps<DeviceR
   return summary ? <EntityChip kind={deviceKindForRole(summary.role)} id={summary.id} label={summary.name} /> : empty;
 }
 
+export function CircuitChip({ summary, empty = <EmptyCell /> }: ChipProps<CircuitSummary>) {
+  return summary ? <EntityChip kind="circuit" id={summary.id} label={summary.cid} /> : empty;
+}
+
 export function EndOwnerChip({
   end,
   empty = <EmptyCell />,
 }: {
-  end: { device: DeviceRoleSummary | null; circuit: CableEndCircuit | null } | null;
+  end: { device: DeviceRoleSummary | null; circuit: CircuitSummary | null } | null;
   empty?: ReactNode;
 }) {
-  if (end?.circuit) return <EntityChip kind="circuit" id={end.circuit.id} label={end.circuit.cid} />;
+  if (end?.circuit) return <CircuitChip summary={end.circuit} />;
   return <DeviceChip summary={end?.device ?? null} empty={empty} />;
 }
 

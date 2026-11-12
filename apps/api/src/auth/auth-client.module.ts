@@ -1,13 +1,23 @@
 import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
-import { createAuthClient, type EmailVerificationOtpType, type SecondaryStorage } from '@repo/auth';
+import { createAuthClient, type EmailVerificationOtpType, type SecondaryStorage, type SignInEvent } from '@repo/auth';
+import { RequestSource } from '@repo/database';
+import { createSsoOidcDiscovery, type SsoOidcDiscovery } from '@repo/sso';
 import { ContextModule } from 'src/common/context/context.module';
+import { ContextService } from 'src/common/context/context.service';
 import { BYPASS_MIN_PASSWORD_LENGTH, resolveAuthBypassPolicy } from 'src/common/local-simulation';
 import { EmailModule } from 'src/email/email.module';
 import { EmailService } from 'src/email/email.service';
+import { EventLogService } from 'src/event-log/event-log.service';
+import type { EventLogWrite } from 'src/event-log/event-log.types';
+import { MembershipCoreModule } from 'src/organizations/membership-core.module';
+import { OrganizationSsoRepositoryModule } from 'src/organizations/sso/organization-sso-repository.module';
+import { SsoRoleMappingModule } from 'src/organizations/sso/sso-role-mapping.module';
 import { PrismaModule } from 'src/prisma';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { AuthRepository } from './auth.repo';
 import { createRedisSecondaryStorage, type RedisSecondaryStorageHandle } from './redis-secondary-storage';
+import { SsoProvisioningService } from './sso-provisioning.service';
+import { getSsoSecretPepper } from './sso-secret-pepper';
 
 const AUTH_SESSION_CACHE_HANDLE = 'AUTH_SESSION_CACHE_HANDLE';
 
@@ -26,11 +36,16 @@ export function toWebOriginResetLink(url: string, env: NodeJS.ProcessEnv = proce
   }
 }
 
-const sendVerificationOtpLogger = new Logger('AuthClientModule');
+const authClientModuleLogger = new Logger('AuthClientModule');
+
+const expiresAtUtc = (expiresIn: number) => new Date(Date.now() + expiresIn * 1000).toUTCString();
 
 // The OTP callback only hands the plugin the address; the greeting name and human-readable expiry
 // are looked up/derived here. Extracted so both can be tested without booting better-auth.
-export function buildSendVerificationOtp(prismaClient: PrismaClient, emailService: EmailService) {
+export function buildSendVerificationOtp(
+  prismaClient: PrismaClient,
+  emailService: { send: Pick<EmailService['send'], 'emailVerification'> },
+) {
   return async ({
     email,
     otp,
@@ -45,7 +60,7 @@ export function buildSendVerificationOtp(prismaClient: PrismaClient, emailServic
     // Only email-verification is generated today; skip loudly if a future flow routes another type here
     // through the plugin's single callback, so it can't silently send a mis-themed verification email.
     if (type !== 'email-verification') {
-      sendVerificationOtpLogger.warn(`ignoring unsupported OTP type '${type}'; no email template is wired for it`);
+      authClientModuleLogger.warn(`ignoring unsupported OTP type '${type}'; no email template is wired for it`);
       return;
     }
     const user = await prismaClient.user.findUnique({ where: { email }, select: { firstName: true } });
@@ -53,12 +68,67 @@ export function buildSendVerificationOtp(prismaClient: PrismaClient, emailServic
       email,
       code: otp,
       firstName: user?.firstName || 'there',
-      expirationDate: new Date(Date.now() + expiresIn * 1000).toUTCString(),
+      expirationDate: expiresAtUtc(expiresIn),
     });
   };
 }
 
-export function deriveTrustedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+export function buildSendExistingAccountNotice(emailService: {
+  send: Pick<EmailService['send'], 'existingAccountSignUp'>;
+}) {
+  return async ({ user }: { user: { email: string; name: string } }) => {
+    await emailService.send.existingAccountSignUp({
+      email: user.email,
+      firstName: user.name?.split(' ')[0] || 'there',
+    });
+  };
+}
+
+export function buildSendSignUpCode(emailService: { send: Pick<EmailService['send'], 'signUpCode'> }) {
+  return async ({ email, code, expiresIn }: { email: string; code: string; expiresIn: number }) => {
+    await emailService.send.signUpCode({
+      email,
+      code,
+      expirationDate: expiresAtUtc(expiresIn),
+    });
+  };
+}
+
+export function isUnverifiedSignUpAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.AUTH_ALLOW_UNVERIFIED_SIGNUP === 'true';
+}
+
+/** Best-effort so a logging failure never turns a successful sign-in into a 500; skipped when the user
+ *  has no organization yet (nothing for EventLogWrite's required tenant field to attribute to). */
+export function buildOnSignIn(eventLog: EventLogService, contextService: ContextService) {
+  return async (event: SignInEvent): Promise<void> => {
+    if (!event.organizationId) return;
+
+    const write: EventLogWrite = {
+      organizationId: event.organizationId,
+      tier: 'EVIDENCE',
+      durability: 'BEST_EFFORT',
+      resource: 'session',
+      action: 'signed-in',
+      actionKey: 'session.signed-in',
+      actorType: RequestSource.UI,
+      actorId: event.userId,
+      actorLabel: event.email,
+      apiKeyId: null,
+      apiKeyLabel: null,
+      ...contextService.requestFields(),
+      targetId: event.userId,
+      targetLabel: event.email,
+      outcome: 'SUCCEEDED',
+      requestId: contextService.requestId ?? null,
+      metadata: { mechanism: event.mechanism, twoFactorVerified: event.twoFactorVerified },
+    };
+
+    await eventLog.recordBestEffort(write);
+  };
+}
+
+function deriveConfiguredOrigins(env: NodeJS.ProcessEnv): string[] {
   const origins: string[] = [];
 
   for (const candidate of [env.BASE_URL?.trim(), env.WEB_BASE_URL?.trim()]) {
@@ -77,15 +147,79 @@ export function deriveTrustedOrigins(env: NodeJS.ProcessEnv = process.env): stri
       .filter(Boolean),
   );
 
-  origins.push('http://localhost:5173', 'http://localhost:3000');
+  return origins;
+}
 
-  return [...new Set(origins)];
+export function deriveTrustedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...new Set([...deriveConfiguredOrigins(env), 'http://localhost:5173', 'http://localhost:3000'])];
+}
+
+export function deriveSsoDiscoveryTrustedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...new Set(deriveConfiguredOrigins(env))];
+}
+
+export function buildAuthClient(
+  prismaClient: PrismaClient,
+  emailService: {
+    canDeliver: EmailService['canDeliver'];
+    send: Pick<EmailService['send'], 'passwordReset' | 'emailVerification' | 'existingAccountSignUp' | 'signUpCode'>;
+  },
+  sessionCache: SecondaryStorage | null,
+  ssoProvisioning: Pick<SsoProvisioningService, 'provision'>,
+  eventLogService: EventLogService,
+  contextService: ContextService,
+) {
+  const bypass = resolveAuthBypassPolicy();
+  const allowUnverifiedSignUp = isUnverifiedSignUpAllowed();
+  if (allowUnverifiedSignUp) {
+    authClientModuleLogger.warn(
+      'AUTH_ALLOW_UNVERIFIED_SIGNUP is true: password sign-up creates accounts without proving email ownership, and the email-verification gate at password sign-in is disabled, including for existing unverified accounts.',
+    );
+  } else if (!emailService.canDeliver() && !bypass.relaxEmailVerification) {
+    authClientModuleLogger.warn(
+      'Email delivery is unavailable (no transport configured, or IS_LOCAL=true without EMAIL_LOCAL_DELIVERY=true) and AUTH_ALLOW_UNVERIFIED_SIGNUP is not true: password sign-up is disabled.',
+    );
+  }
+  return createAuthClient({
+    prismaClient,
+    secondaryStorage: sessionCache ?? undefined,
+    relaxOrigins: bypass.relaxOrigins,
+    trustedOrigins: deriveTrustedOrigins(),
+    minPasswordLength: bypass.relaxPasswordPolicy ? BYPASS_MIN_PASSWORD_LENGTH : undefined,
+    relaxBreachCheck: bypass.relaxPasswordPolicy,
+    relaxEmailVerification: bypass.relaxEmailVerification,
+    allowUnverifiedSignUp,
+    isEmailDeliveryAvailable: () => emailService.canDeliver(),
+    sendSignUpCode: buildSendSignUpCode(emailService),
+    relaxRateLimit: bypass.relaxRateLimit,
+    ssoSecretPepper: getSsoSecretPepper(),
+    ssoProvisionUser: (data) => ssoProvisioning.provision(data),
+    sendResetPassword: async ({ user, url }) => {
+      const firstName = user.name?.split(' ')[0] || 'there';
+      await emailService.send.passwordReset({
+        email: user.email,
+        firstName,
+        url: toWebOriginResetLink(url),
+      });
+    },
+    sendExistingAccountNotice: buildSendExistingAccountNotice(emailService),
+    sendVerificationOtp: buildSendVerificationOtp(prismaClient, emailService),
+    onSignIn: buildOnSignIn(eventLogService, contextService),
+  });
 }
 
 @Module({
-  imports: [PrismaModule, ContextModule, EmailModule],
+  imports: [
+    PrismaModule,
+    ContextModule,
+    EmailModule,
+    MembershipCoreModule,
+    SsoRoleMappingModule,
+    OrganizationSsoRepositoryModule,
+  ],
   providers: [
     AuthRepository,
+    SsoProvisioningService,
     {
       provide: AUTH_SESSION_CACHE_HANDLE,
       useFactory: (): RedisSecondaryStorageHandle | null => createRedisSecondaryStorage() ?? null,
@@ -97,32 +231,26 @@ export function deriveTrustedOrigins(env: NodeJS.ProcessEnv = process.env): stri
     },
     {
       provide: 'AUTH_CLIENT',
-      useFactory: (prismaClient: PrismaClient, emailService: EmailService, sessionCache: SecondaryStorage | null) => {
-        const bypass = resolveAuthBypassPolicy();
-        return createAuthClient({
-          prismaClient,
-          secondaryStorage: sessionCache ?? undefined,
-          relaxOrigins: bypass.relaxOrigins,
-          trustedOrigins: deriveTrustedOrigins(),
-          minPasswordLength: bypass.relaxPasswordPolicy ? BYPASS_MIN_PASSWORD_LENGTH : undefined,
-          relaxBreachCheck: bypass.relaxPasswordPolicy,
-          relaxEmailVerification: bypass.relaxEmailVerification,
-          relaxRateLimit: bypass.relaxRateLimit,
-          sendResetPassword: async ({ user, url }) => {
-            const firstName = user.name?.split(' ')[0] || 'there';
-            await emailService.send.passwordReset({
-              email: user.email,
-              firstName,
-              url: toWebOriginResetLink(url),
-            });
-          },
-          sendVerificationOtp: buildSendVerificationOtp(prismaClient, emailService),
-        });
-      },
-      inject: [PrismaClient, EmailService, 'AUTH_SESSION_CACHE'],
+      useFactory: buildAuthClient,
+      inject: [
+        PrismaClient,
+        EmailService,
+        'AUTH_SESSION_CACHE',
+        SsoProvisioningService,
+        EventLogService,
+        ContextService,
+      ],
+    },
+    {
+      provide: 'SSO_OIDC_DISCOVERY',
+      useFactory: (): SsoOidcDiscovery =>
+        createSsoOidcDiscovery({
+          trustedOrigins: deriveSsoDiscoveryTrustedOrigins(),
+          trustAllOrigins: resolveAuthBypassPolicy().relaxOrigins,
+        }),
     },
   ],
-  exports: ['AUTH_CLIENT', 'AUTH_SESSION_CACHE', AuthRepository],
+  exports: ['AUTH_CLIENT', 'AUTH_SESSION_CACHE', 'SSO_OIDC_DISCOVERY', AuthRepository],
 })
 export class AuthClientModule implements OnModuleDestroy {
   constructor(

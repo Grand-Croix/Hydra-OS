@@ -1,4 +1,4 @@
-import { CreateWebhookRequestSchema, WebhookStatsSchema } from '../webhooks';
+import { CreateWebhookRequestSchema, UpdateWebhookRequestSchema, WebhookStatsSchema } from '../webhooks';
 
 function withEndpoint(endpoint: string) {
   return CreateWebhookRequestSchema.safeParse({
@@ -34,6 +34,20 @@ describe('webhook endpoint SSRF guard', () => {
     ['ipv6-mapped private (hex)', 'https://[::ffff:c0a8:0101]/hooks'],
   ])('rejects %s', (_label, endpoint) => {
     expect(withEndpoint(endpoint).success).toBe(false);
+  });
+});
+
+describe('webhook endpoint whitespace', () => {
+  const padded = '  https://example.com/hooks  ';
+
+  it.each([
+    ['create', CreateWebhookRequestSchema],
+    ['update', UpdateWebhookRequestSchema],
+  ])('%s stores the endpoint without surrounding spaces', (_label, schema) => {
+    const parsed = schema.safeParse({ endpoint: padded, events: ['DEVICE_LISTING_UPDATED'] });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.endpoint).toBe('https://example.com/hooks');
   });
 });
 

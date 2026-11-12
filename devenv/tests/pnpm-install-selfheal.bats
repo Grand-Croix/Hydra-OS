@@ -100,6 +100,72 @@ pnpm_install_calls() {
   [ "$(pnpm_install_calls)" -eq 1 ]
 }
 
+mock_pnpm_logging_version() {
+  mock_bin node 'echo 11.21.0'
+  mock_bin pnpm 'printf "%s\n" "$*" >>"$PNPM_LOG"; if [ "$1" = --version ]; then echo 0.0.0; fi; exit 0'
+}
+
+@test "a current node_modules skips the install without asking pnpm its version" {
+  mock_pnpm_logging_version
+  fresh_modules_dir
+  linked_turbo
+  install_run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"node_modules up-to-date; skipping install"* ]]
+  [ "$(grep -c -- '--version' "$PNPM_LOG" || true)" -eq 0 ]
+}
+
+@test "a pnpm version skew still refuses an install that must run" {
+  mock_pnpm_logging_version
+  install_run
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"this checkout pins pnpm 11.21.0, your shell has 0.0.0"* ]]
+  [ "$(pnpm_install_calls)" -eq 0 ]
+}
+
+older_modules_dir() {
+  fresh_modules_dir
+  touch -t 202101010000 "$FIXTURE/node_modules/.modules.yaml"
+}
+
+@test "a built package.json under dist does not force an install" {
+  older_modules_dir
+  linked_turbo
+  mkdir -p "$FIXTURE/packages/database/dist"
+  printf '{"type":"commonjs"}\n' >"$FIXTURE/packages/database/dist/package.json"
+  install_run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"node_modules up-to-date; skipping install"* ]]
+  [ "$(pnpm_install_calls)" -eq 0 ]
+}
+
+@test "a workspace member package.json newer than .modules.yaml forces an install" {
+  older_modules_dir
+  linked_turbo
+  mkdir -p "$FIXTURE/packages/plugins/example"
+  printf '{"name":"example"}\n' >"$FIXTURE/packages/plugins/example/package.json"
+  install_run
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"node_modules up-to-date; skipping install"* ]]
+  [ "$(pnpm_install_calls)" -eq 1 ]
+}
+
+workspace_member_manifests() {
+  awk '/^packages:/ { on = 1; next }
+    on && /^[[:space:]]*-/ { sub(/^[[:space:]]*-[[:space:]]*/, ""); gsub(/['"'"'"[:space:]]/, ""); print $0 "/package.json"; next }
+    on { exit }' "$ROOT/pnpm-workspace.yaml" | sort
+}
+
+probe_manifests() {
+  grep -E '^[[:space:]]*newer_pkg=\$\(find ' "$ROOT/devenv/scripts/brokkr-pnpm-install.sh" |
+    grep -oE '[^[:space:](]+/package\.json' | sort
+}
+
+@test "the install-skip probe globs match the pnpm-workspace.yaml members" {
+  [ -n "$(workspace_member_manifests)" ]
+  [ "$(probe_manifests)" = "$(workspace_member_manifests)" ]
+}
+
 @test "a purge that succeeds still retries the install once" {
   mock_pnpm 1
   mkdir -p "$FIXTURE/node_modules"

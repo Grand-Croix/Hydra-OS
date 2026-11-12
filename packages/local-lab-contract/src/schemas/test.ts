@@ -72,7 +72,7 @@ export const StepParamSpecSchema = z.object({
   kind: z.enum(['string', 'json']).describe('Input kind: a plain string or a JSON value (object/array)'),
   optional: z.boolean().describe('Whether the param may be omitted'),
 });
-export const StepSpecSchema = z.object({
+export const PlanStepSpecSchema = z.object({
   id: z.string().describe('Registered step id (provision, verify-os, …)'),
   label: z.string().describe('Human label shown in the builder'),
   params: z.array(StepParamSpecSchema).describe('Editable params this step accepts'),
@@ -91,13 +91,13 @@ export const PlanJsonSchema = z.object({
   steps: z.array(PlanStepJsonSchema).describe('Ordered steps the plan runs on one device'),
 });
 export const PlanCatalogSchema = z.object({
-  steps: z.array(StepSpecSchema).describe('The assemblable step palette for the builder'),
+  steps: z.array(PlanStepSpecSchema).describe('The assemblable step palette for the builder'),
   presets: z
     .array(z.object({ id: z.string().describe('Scenario id the preset derives from'), plan: PlanJsonSchema }))
     .describe('Ready-made plans to clone and edit'),
   fullSuite: PlanJsonSchema.describe('A comprehensive sequence covering every non-HA scenario on one node'),
 });
-export type StepSpec = z.infer<typeof StepSpecSchema>;
+export type PlanStepSpec = z.infer<typeof PlanStepSpecSchema>;
 export type PlanJson = z.infer<typeof PlanJsonSchema>;
 export type PlanStepJson = z.infer<typeof PlanStepJsonSchema>;
 export type PlanCatalog = z.infer<typeof PlanCatalogSchema>;

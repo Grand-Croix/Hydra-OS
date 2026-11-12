@@ -160,6 +160,11 @@ _valid_cidr() {
   [[ $plen =~ ^[0-9]+$ ]] && [ "$plen" -ge 1 ] && [ "$plen" -le 32 ]
 }
 
+# <iptables> <-C|-A|-D> <cidr>: the one masquerade rule bridge-nat installs, bridge-del removes and nat-check probes
+_nat_masq() {
+  "$1" -t nat "$2" POSTROUTING -s "$3" ! -d "$3" -j MASQUERADE
+}
+
 # Escape regex metacharacters so `pkill -f` matches the path literally (covers BRE + ERE).
 _ere_escape() {
   printf '%s' "$1" | "$SED" 's/[][(){}.^$*+?|\\]/\\&/g'
@@ -440,6 +445,25 @@ bridge-ensure)
   "$ipbin" addr add "$gw/$plen" dev "$name" 2>/dev/null || true # re-add of an existing addr is a harmless EEXIST
   ;;
 
+bridge-attach)
+  # re-enslave a running guest's tap to the recreated data-plane bridge, never stealing one another bridge owns
+  is_macos && die "refuse: bridge-attach is linux-only"
+  [ $# -eq 2 ] || die "usage: bridge-attach <bridge> <tap>" 64
+  br="$1"
+  tap="$2"
+  [[ $br =~ ^br-[A-Za-z0-9_-]+$ ]] || die "refuse: bridge name must match br-*: $br"
+  [[ $tap =~ ^vnet[0-9]+$ ]] || die "refuse: tap name must match vnet<N>: $tap"
+  [ -d "/sys/class/net/$tap" ] || die "refuse: no such tap: $tap"
+  [ -d "/sys/class/net/$br/bridge" ] || die "refuse: not a bridge: $br"
+  if [ -e "/sys/class/net/$tap/master" ]; then
+    owner=$(basename -- "$(cd -P "/sys/class/net/$tap/master" && pwd)")
+    [ "$owner" = "$br" ] && exit 0
+    die "refuse: $tap is enslaved to $owner, not $br"
+  fi
+  ipbin=$(_abs /usr/sbin/ip /sbin/ip /bin/ip)
+  "$ipbin" link set "$tap" master "$br"
+  ;;
+
 bridge-nat)
   # l2 bridge masquerade rules (Linux)
   is_macos && die "refuse: bridge-nat is linux-only"
@@ -457,8 +481,7 @@ bridge-nat)
   ipt=$(_abs /usr/sbin/iptables /sbin/iptables /usr/bin/iptables)
   sc=$(_abs /usr/sbin/sysctl /sbin/sysctl)
   "$sc" -w net.ipv4.ip_forward=1 >/dev/null
-  "$ipt" -t nat -C POSTROUTING -s "$cidr" ! -d "$cidr" -j MASQUERADE 2>/dev/null ||
-    "$ipt" -t nat -A POSTROUTING -s "$cidr" ! -d "$cidr" -j MASQUERADE
+  _nat_masq "$ipt" -C "$cidr" 2>/dev/null || _nat_masq "$ipt" -A "$cidr"
   # Scope the inbound accept to the data-plane subnet (anti-spoof; matches what libvirt's
   # <forward mode='nat'/> did) rather than accepting any src arriving on the bridge.
   "$ipt" -C FORWARD -i "$br" -s "$cidr" -j ACCEPT 2>/dev/null ||
@@ -468,29 +491,74 @@ bridge-nat)
   ;;
 
 bridge-del)
+  # one cidr per network generation the bridge carried, so a cidr change tears down the old rules too
   is_macos && die "refuse: bridge-del is linux-only"
-  { [ $# -eq 1 ] || [ $# -eq 2 ]; } || die "usage: bridge-del <name> [cidr]" 64
+  [ $# -ge 1 ] || die "usage: bridge-del <name> [cidr...]" 64
   name="$1"
+  shift
   case "$name" in br-[A-Za-z0-9_-]*) ;; *) die "refuse: bridge name must match br-*: $name" ;; esac
+  # Same anchored validation as bridge-nat, for every cidr before any rule is touched — never hand
+  # an unvalidated string to iptables, even on the delete path (the validate-before-touch invariant).
+  for cidr in "$@"; do
+    _valid_cidr "$cidr" || die "invalid IPv4 CIDR: $cidr"
+  done
   ipt=$(_abs /usr/sbin/iptables /sbin/iptables /usr/bin/iptables)
-  "$ipt" -D FORWARD -o "$name" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true
-  if [ $# -eq 2 ]; then
-    cidr="$2"
-    # Same anchored validation as bridge-nat — never hand an unvalidated string to iptables,
-    # even on the delete path (keeps the helper's validate-before-touch invariant).
-    case "$cidr" in */*)
-      net="${cidr%/*}"
-      plen="${cidr#*/}"
-      ;;
-    *) die "refuse: not a CIDR: $cidr" ;; esac
-    _valid_ipv4 "$net" || die "invalid CIDR network: $cidr"
-    { [[ $plen =~ ^[0-9]+$ ]] && [ "$plen" -ge 1 ] && [ "$plen" -le 32 ]; } || die "refuse: bad prefixlen in CIDR: $cidr"
+  # Each -D removes one match, and bridge-nat's -C-then-add is not atomic, so a rule can be
+  # installed more than once: delete until none is left.
+  while "$ipt" -D FORWARD -o "$name" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null; do :; done
+  for cidr in "$@"; do
     # -s "$cidr" mirrors the scoped FORWARD accept bridge-nat installs.
-    "$ipt" -D FORWARD -i "$name" -s "$cidr" -j ACCEPT 2>/dev/null || true
-    "$ipt" -t nat -D POSTROUTING -s "$cidr" ! -d "$cidr" -j MASQUERADE 2>/dev/null || true
-  fi
+    while "$ipt" -D FORWARD -i "$name" -s "$cidr" -j ACCEPT 2>/dev/null; do :; done
+    while _nat_masq "$ipt" -D "$cidr" 2>/dev/null; do :; done
+  done
   ipbin=$(_abs /usr/sbin/ip /sbin/ip /bin/ip)
   if "$ipbin" link show "$name" >/dev/null 2>&1; then "$ipbin" link del "$name"; fi
+  ;;
+
+nat-del)
+  # remove one (bridge, cidr) pair's rules bridge-nat installed, leaving the bridge and every other pair alone
+  is_macos && die "refuse: nat-del is linux-only"
+  [ $# -eq 2 ] || die "usage: nat-del <bridge> <cidr>" 64
+  br="$1"
+  cidr="$2"
+  case "$br" in br-[A-Za-z0-9_-]*) ;; *) die "refuse: bridge name must match br-*: $br" ;; esac
+  _valid_cidr "$cidr" || die "invalid IPv4 CIDR: $cidr"
+  ipt=$(_abs /usr/sbin/iptables /sbin/iptables /usr/bin/iptables)
+  if "$ipt" -C FORWARD -i "$br" -s "$cidr" -j ACCEPT 2>/dev/null; then
+    "$ipt" -D FORWARD -i "$br" -s "$cidr" -j ACCEPT
+  fi
+  # the masquerade is per cidr, not per bridge: a sibling bridge that still forwards this cidr keeps it
+  forward=$("$ipt" -S FORWARD)
+  case "$forward" in
+  *"-s $cidr -i br-"*) ;;
+  *) if _nat_masq "$ipt" -C "$cidr" 2>/dev/null; then _nat_masq "$ipt" -D "$cidr"; fi ;;
+  esac
+  ;;
+
+nat-list)
+  # read-only: the raw rules of the two chains bridge-nat writes; network.parse_nat_rules keeps only its shapes
+  is_macos && die "refuse: nat-list is linux-only"
+  [ $# -eq 0 ] || die "usage: nat-list" 64
+  ipt=$(_abs /usr/sbin/iptables /sbin/iptables /usr/bin/iptables)
+  "$ipt" -t nat -S POSTROUTING
+  "$ipt" -S FORWARD
+  ;;
+
+nat-check)
+  # read-only probe of the rule bridge-nat installs: exit 0 when present, 3 when absent, so a caller
+  # can tell an absent rule from sudo refusing -n (exit 1); any other iptables failure dies 70.
+  is_macos && die "refuse: nat-check is linux-only"
+  [ $# -eq 1 ] || die "usage: nat-check <cidr>" 64
+  cidr="$1"
+  _valid_cidr "$cidr" || die "invalid IPv4 CIDR: $cidr"
+  ipt=$(_abs /usr/sbin/iptables /sbin/iptables /usr/bin/iptables)
+  rc=0
+  _nat_masq "$ipt" -C "$cidr" 2>/dev/null || rc=$?
+  case "$rc" in
+  0) ;;
+  1) exit 3 ;;
+  *) die "iptables -C failed (exit $rc)" 70 ;;
+  esac
   ;;
 
 cap-net-bind)

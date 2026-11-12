@@ -284,6 +284,7 @@ export class FleetPowerService {
   private async vmMachines(roster: RosterNode[]): Promise<Machine[]> {
     if (roster.length === 0) return [];
     const states = await this.powerStates();
+    const seeds = new Map(this.topology.nodeSeeds().map((n) => [n.name, n.seed]));
     const configured: Machine[] = roster.map((n) => ({
       name: n.name,
       kind: n.kind,
@@ -291,13 +292,14 @@ export class FleetPowerService {
       configured: true,
       deviceId: n.deviceId,
       bmc: null,
+      seed: seeds.get(n.name) ?? null,
     }));
     const names = roster.map((n) => n.name);
     const orphanCandidates = [...states.entries()].filter(([n]) => !names.includes(n));
     const orphanFlags = await Promise.all(orphanCandidates.map(([n]) => this.isBrokkrManaged(n)));
     const orphans: Machine[] = orphanCandidates
       .filter((_, i) => orphanFlags[i])
-      .map(([name, power]) => ({ name, kind: 'vm', power, configured: false, deviceId: null, bmc: null }));
+      .map(([name, power]) => ({ name, kind: 'vm', power, configured: false, deviceId: null, bmc: null, seed: null }));
     return [...configured, ...orphans];
   }
 

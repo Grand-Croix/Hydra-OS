@@ -38,11 +38,21 @@ function build(authType: AuthType, ownerCapable = true) {
     grantOwnerAccess: vi.fn().mockResolvedValue({}),
     revokeOwnerAccess: vi.fn().mockResolvedValue({}),
     transferOwnership: vi.fn().mockResolvedValue({}),
+    assignRoleToMember: vi.fn().mockResolvedValue({}),
   };
   const logger = { log: vi.fn() };
   const eventLog = { recordInTransaction: vi.fn().mockResolvedValue(undefined) };
-  const service = new OrganizationRolesService(context as never, rbac as never, eventLog as never, logger as never);
-  return { service, context, rbac, logger, eventLog };
+  const prisma = { member: { findUnique: vi.fn().mockResolvedValue(null) } };
+  const ssoRepository = { findLockGateInfo: vi.fn().mockResolvedValue(null) };
+  const service = new OrganizationRolesService(
+    context as never,
+    rbac as never,
+    eventLog as never,
+    logger as never,
+    prisma as never,
+    ssoRepository as never,
+  );
+  return { service, context, rbac, logger, eventLog, prisma, ssoRepository };
 }
 
 describe('OrganizationRolesService owner-management gates', () => {
@@ -73,5 +83,39 @@ describe('OrganizationRolesService owner-management gates', () => {
     for (const [message] of logger.log.mock.calls) {
       expect(() => JSON.parse(message)).not.toThrow();
     }
+  });
+});
+
+describe('OrganizationRolesService SSO role lock', () => {
+  it("rejects assignToMember when the member's role is managed by the organization's IdP role mapping", async () => {
+    const { service, rbac, prisma, ssoRepository } = build(AuthType.Session);
+    prisma.member.findUnique.mockResolvedValue({ user: { email: 'person@acme.com' } });
+    ssoRepository.findLockGateInfo.mockResolvedValue({
+      domain: 'acme.com',
+      enabled: true,
+      rolesClaimName: 'roles',
+      roleMappingCount: 1,
+    });
+
+    await expect(service.assignToMember('member-1', 'role-2')).rejects.toThrow(
+      "This member's role is managed by the organization's identity provider role mapping and must be changed there",
+    );
+    expect(rbac.assignRoleToMember).not.toHaveBeenCalled();
+  });
+
+  it('allows assignToMember when no SSO provider locks the role', async () => {
+    const { service, rbac, prisma } = build(AuthType.Session);
+    prisma.member.findUnique.mockResolvedValue({ userId: 'target', user: { email: 'person@acme.com' } });
+    rbac.assignRoleToMember.mockResolvedValue({ id: 'member-1' });
+
+    await service.assignToMember('member-1', 'role-2');
+
+    expect(rbac.assignRoleToMember).toHaveBeenCalledWith(
+      'org-1',
+      'member-1',
+      'role-2',
+      { userId: 'actor', permissions: expect.any(Set) },
+      expect.any(Function),
+    );
   });
 });

@@ -1,7 +1,7 @@
 import { PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Deployment, DeploymentLifecycleActionType, JobType } from '@repo/database';
+import { Deployment, DeploymentLifecycleActionType, DeviceRole, JobType } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { EmailService } from 'src/email/email.service';
@@ -37,6 +37,9 @@ export class DeviceNotificationsService {
     context: TransitionContext = { cause: null, occurredAt: null },
   ) {
     if (this.hydraHostEnv !== 'prod') {
+      return;
+    }
+    if (context.cause?.revert) {
       return;
     }
 
@@ -113,6 +116,14 @@ export class DeviceNotificationsService {
         return;
       }
 
+      // Qualify creates a real open deployment on a role=null host. Tickets are for
+      // customer-facing Server failures; commissioning stays role=null until Acknowledge.
+      const role = deviceAndSupplier.device.role;
+      if (role !== DeviceRole.Server) {
+        this.logger.log(`Skipping device.failed for ${deviceId} — role is ${role ?? 'null'}, not Server`);
+        return;
+      }
+
       const activeDeployment = deviceAndSupplier.device.deployments[0] ?? null;
       const primaryIp = this.getPrimaryIp(deviceAndSupplier);
 
@@ -175,6 +186,7 @@ export class DeviceNotificationsService {
       case JobType.Benchmarks:
       case JobType.InferenceBenchmarks:
       case JobType.Enrichment:
+      case JobType.GpuValidation:
         return 'status_failed';
       default: {
         // Compile error here means a new JobType needs a failure class.

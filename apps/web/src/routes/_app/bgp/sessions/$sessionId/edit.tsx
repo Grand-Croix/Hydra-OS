@@ -36,6 +36,8 @@ function EditBgpSessionPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['bgp-sessions'] }),
       queryClient.invalidateQueries({ queryKey: ['bgp-session', sessionId] }),
+      queryClient.invalidateQueries({ queryKey: ['circuit'] }),
+      queryClient.invalidateQueries({ queryKey: ['circuits'] }),
       router.invalidate(),
     ]);
     goBack();

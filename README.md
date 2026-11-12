@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/brokkr-white.png" />
-    <img alt="Brokkr" src="brand/brokkr-primary.png" width="420" />
+    <source media="(prefers-color-scheme: dark)" srcset="brand/hydra-white.png" />
+    <img alt="Hydra" src="brand/hydra-primary.png" width="420" />
   </picture>
 </p>
 
@@ -16,7 +16,7 @@ Brokkr is **hub-and-spoke**:
 - **Device agent** (`apps/live-agent`, package `live-agent`) — runs on each device, holds a persistent gRPC session to its zone's bridges, and executes named operations.
 - **Shared protocol** (`packages/bridge-agent-protocol`) — the Zod schemas for every bridge↔agent operation; the single source of truth for request/response shapes.
 
-Results flow hub-ward through a shared `results:inbox` queue. See [`docs/architecture.md`](./docs/architecture.md) for diagrams (product topology, the local-dev stack, and the bring-up DAG).
+Results flow hub-ward through a shared `results:inbox` queue. See [`docs/architecture.md`](./docs/architecture.md) for diagrams (product topology, the local-dev stack, and the bring-up DAG), and [`docs/architecture/`](./docs/architecture/) for the deploy-side models of record (the pipeline, the sandbox, the preview and rc instances).
 
 **Deploying Brokkr on your own infrastructure?** Start with the [self-hosting guide](apps/docs/content/self-host/docker-compose.mdx), a Docker Compose walkthrough covering the hub, HTTPS, zones, spokes, and adding machines. The [Getting started](#getting-started) section below is the local _development_ environment, which is a different thing.
 
@@ -79,7 +79,7 @@ The flow: **run the bootstrap once → your shell auto-loads the toolchain → `
 One command does everything below — verify the host, install `git`, Nix, direnv, devenv and the virt stack, clone the repo into `./boss`, and bring the whole stack up:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Brokkr/master/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Hydra-OS/master/install.sh | sh
 ```
 
 It asks once, up front, before it needs `sudo`, and it prints exactly what it will do. It is idempotent — if a step fails, or Linux asks you to log back in for your new group membership, re-run the same command and it resumes.
@@ -88,16 +88,16 @@ It asks once, up front, before it needs `sudo`, and it prints exactly what it wi
 
 Tune it with environment variables (or flags, via `| sh -s -- --no-up`):
 
-| Variable          | Flag       | Default                                    | What it does                       |
-| ----------------- | ---------- | ------------------------------------------ | ---------------------------------- |
-| `BROKKR_REPO_URL` | `--repo`   | `https://github.com/Hydra-Host/Brokkr.git` | Clone a fork or another remote     |
-| `BROKKR_REPO_REF` | `--ref`    | the default branch                         | Clone a branch or tag              |
-| `BROKKR_DIR`      | `--dir`    | `./boss`                                   | Clone somewhere else               |
-| `BROKKR_NO_UP=1`  | `--no-up`  | unset                                      | Stop once the environment is ready |
-| `BROKKR_YES=1`    | `--yes`    | unset                                      | Never prompt (unattended)          |
-| `BROKKR_LOG`      | `--log`    | `~/.local/state/brokkr-local/logs/`        | Write the run log somewhere else   |
-| `BROKKR_NO_LOG=1` | `--no-log` | unset                                      | Write no run log                   |
-| `BROKKR_LOG_KEEP` |            | `10`                                       | Number of run logs to keep         |
+| Variable          | Flag       | Default                                      | What it does                       |
+| ----------------- | ---------- | -------------------------------------------- | ---------------------------------- |
+| `BROKKR_REPO_URL` | `--repo`   | `https://github.com/Hydra-Host/Hydra-OS.git` | Clone a fork or another remote     |
+| `BROKKR_REPO_REF` | `--ref`    | the default branch                           | Clone a branch or tag              |
+| `BROKKR_DIR`      | `--dir`    | `./boss`                                     | Clone somewhere else               |
+| `BROKKR_NO_UP=1`  | `--no-up`  | unset                                        | Stop once the environment is ready |
+| `BROKKR_YES=1`    | `--yes`    | unset                                        | Never prompt (unattended)          |
+| `BROKKR_LOG`      | `--log`    | `~/.local/state/brokkr-local/logs/`          | Write the run log somewhere else   |
+| `BROKKR_NO_LOG=1` | `--no-log` | unset                                        | Write no run log                   |
+| `BROKKR_LOG_KEEP` |            | `10`                                         | Number of run logs to keep         |
 
 Every run also writes a log to `~/.local/state/brokkr-local/logs/install-<timestamp>.log`, with `latest.log` pointing at the newest and the 10 newest kept. It holds the same narrative plus devenv's **complete** output, including the lines the terminal view filters out, so a run that fails leaves something to attach to a bug report.
 
@@ -112,8 +112,8 @@ The installer never handles a credential. Pointing it at a private remote reuses
 
 ```bash
 # 1. Clone the repo
-git clone https://github.com/Hydra-Host/Brokkr.git
-cd Brokkr
+git clone https://github.com/Hydra-Host/Hydra-OS.git
+cd Hydra-OS
 
 # 2. One-time host bootstrap (idempotent). Installs Nix + direnv + devenv, wires the direnv
 #    shell hook, runs `direnv allow`, and installs the OS-level virt stack (libvirt/qemu;
@@ -129,7 +129,7 @@ exec $SHELL
 # 4. Enter the repo — direnv auto-loads the devenv and builds the toolchain (first run is slow,
 #    a few minutes; later entries are instant). If direnv says the .envrc is untrusted, run
 #    `direnv allow` (the bootstrap normally does this for you).
-cd Brokkr
+cd Hydra-OS
 
 # 5. Onboarding (idempotent): creates your SSH key if absent (used for discovery SSH into the
 #    sim VMs); in a polyrepo layout it also clones the hub checkout. In this monorepo the hub
@@ -295,6 +295,25 @@ The schema is **multi-file** under `packages/database/prisma/models/`. Run `pnpm
 
 > There is no `pnpm setup` / root `docker compose` flow and no root `docker-compose.yml`. Use the devenv environment above for local infra.
 
+### Rolling deploys
+
+During a rolling deploy the old and the new build answer behind the same host, so a browser can get `index.html` from one build and request a hashed `/assets/*` file that only the other build has. Both Nest apps (hub and admin) serve their built SPA so that this version skew heals on its own:
+
+| Response                                                                              | Status | `Cache-Control`                       |
+| ------------------------------------------------------------------------------------- | ------ | ------------------------------------- |
+| A hashed file under `/assets/`                                                        | 200    | `public, max-age=31536000, immutable` |
+| A missing file under `/assets/` (a small JSON body, never `index.html`)               | 404    | `no-store`                            |
+| `index.html`, at `/` and as the fallback for client routes like `/servers/123`        | 200    | `no-cache`                            |
+| Other files from `public/` (`theme-init.js`, `env-config.js`, `boot-guard.js`, icons) | 200    | `no-cache`                            |
+
+In the browser, `public/boot-guard.js` loads before the entry bundle. When the entry module fails to load, it fetches the entry with `cache: 'reload'` to replace any cached 404, then reloads the page. It does this once per tab, tracked in `sessionStorage`. If the tab has already used that reload, or the fetch fails, it shows "A new version is available." with a Reload button. A lazy route or plugin chunk that fails to load fires `vite:preloadError`, and the same script reloads the page once per tab for it, tracked under a separate key so a boot reload and a chunk reload don't use up each other's.
+
+None of this needs proxy or CDN configuration. These optional settings make the skew window smaller:
+
+- Don't cache 4xx responses at the CDN or reverse proxy, or make it honour the origin's `Cache-Control: no-store`.
+- Enable sticky sessions during a rollout, so one browser keeps talking to one build.
+- Keep canary instances out of the load balancer until they are promoted, so they take no traffic before the old instances stop.
+
 ## Common commands
 
 | Command                           | Description                                                                             |
@@ -345,17 +364,20 @@ const mutation = tsr.createPost.useMutation();
 Built with [Better Auth](https://www.better-auth.com/) (`packages/auth`): email/password, multi-tenant organizations, and a global `UnifiedIdentityGuard` on the hub.
 
 ```typescript
-import { signIn, signUp, signOut, useSession } from '@repo/auth/client';
+import { signIn, signOut, useSession, requestSignUpCode, completeSignUp } from '@repo/auth/client';
 
-await signUp.email({ email, password, name });
+await requestSignUpCode({ email });
+await completeSignUp({ email, code, password, firstName, lastName });
 await signIn.email({ email, password });
 const { data: session } = useSession();
 ```
 
 ```bash
 BETTER_AUTH_SECRET="your-secret-key-min-32-chars"   # openssl rand -base64 32
-BETTER_AUTH_URL="http://localhost:3000"
+BASE_URL="http://localhost:3000"                    # the hub's public origin (CORS + auth origin)
 ```
+
+Organizations can additionally enable OIDC single sign-on against their own identity provider (Okta, Entra, Google, authentik, ...). Owners configure it under Organization settings → SSO — enabling SSO is a data operation, no redeploy. See [`docs/sso.md`](./docs/sso.md).
 
 ## Local simulation flag (`LOCAL_SIMULATION_ENABLED`)
 
@@ -404,8 +426,8 @@ the repository, create a branch, and open a pull request against the default
 branch:
 
 ```bash
-git clone https://github.com/<your-fork>/Brokkr.git
-cd Brokkr
+git clone https://github.com/<your-fork>/Hydra-OS.git
+cd Hydra-OS
 git checkout -b my-change
 # make your changes, then push your branch and open a Pull Request
 ```

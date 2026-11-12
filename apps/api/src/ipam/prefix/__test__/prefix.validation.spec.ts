@@ -1,9 +1,11 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '@repo/database';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { captureSql, type CapturedSql } from '../../__test__/sql-capture';
 import { PrefixRepository } from '../prefix.repository';
 
 class TestContextService extends ContextService {
@@ -13,6 +15,15 @@ class TestContextService extends ContextService {
 }
 
 const ORG_ID = '11111111-1111-1111-1111-111111111111';
+
+const refusedCast = (message: string) =>
+  new Prisma.PrismaClientKnownRequestError('raw query failed', {
+    code: 'P2010',
+    clientVersion: 'test',
+    meta: {
+      driverAdapterError: { name: 'DriverAdapterError', cause: { originalCode: '22P02', originalMessage: message } },
+    },
+  });
 
 class TestVipRepository extends PrefixRepository {
   runValidateVrrpVip(vrrpVipId: string) {
@@ -103,16 +114,40 @@ describe('PrefixRepository validation methods', () => {
     expect(result).toBe('10.0.0.0/24');
   });
 
-  it('normalizePrefix rejects invalid CIDR', async () => {
-    const queryRawSpy = vi.fn().mockRejectedValueOnce(new Error('invalid input syntax for type cidr'));
+  it('normalizePrefix clears host bits through ::inet::cidr once the plain ::cidr cast refuses them', async () => {
+    const queryRawSpy = vi
+      .fn()
+      .mockRejectedValueOnce(refusedCast('invalid cidr value: "10.0.0.5/24"'))
+      .mockResolvedValueOnce([{ normalized: '10.0.0.0/24' }]);
     const moduleRef = await createModule(queryRawSpy);
     const repo = moduleRef.get(PrefixRepository);
 
-    await expect(repo.normalizePrefix('not-a-cidr')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(repo.normalizePrefix('10.0.0.5/24')).resolves.toBe('10.0.0.0/24');
+    expect(JSON.stringify(queryRawSpy.mock.calls[0])).not.toContain('::inet');
+    expect(JSON.stringify(queryRawSpy.mock.calls[1])).toContain('::inet::cidr');
+  });
+
+  it('normalizePrefix rejects invalid CIDR only after both casts fail', async () => {
+    const queryRawSpy = vi.fn().mockRejectedValue(refusedCast('invalid input syntax for type cidr'));
+    const moduleRef = await createModule(queryRawSpy);
+    const repo = moduleRef.get(PrefixRepository);
+
+    await expect(repo.normalizePrefix('not-a-cidr')).rejects.toThrow(new BadRequestException('Invalid CIDR prefix'));
+    expect(queryRawSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('normalizePrefix surfaces a database failure instead of reporting it as an invalid CIDR', async () => {
+    const outage = new Error('connect ECONNREFUSED');
+    const queryRawSpy = vi.fn().mockRejectedValue(outage);
+    const moduleRef = await createModule(queryRawSpy);
+    const repo = moduleRef.get(PrefixRepository);
+
+    await expect(repo.normalizePrefix('10.0.0.0/24')).rejects.toBe(outage);
+    expect(queryRawSpy).toHaveBeenCalledTimes(1);
   });
 
   it('normalizePrefix rejects when query returns empty', async () => {
-    const queryRawSpy = vi.fn().mockResolvedValueOnce([]);
+    const queryRawSpy = vi.fn().mockResolvedValue([]);
     const moduleRef = await createModule(queryRawSpy);
     const repo = moduleRef.get(PrefixRepository);
 
@@ -288,22 +323,10 @@ describe('PrefixRepository validation methods', () => {
   });
 
   it('ensureNoCreateConflict throws ConflictException on overlapping prefix', async () => {
-    const queryRawSpy = vi.fn().mockResolvedValueOnce([{ id: 'overlap-1', prefix: '10.0.0.0/16' }]);
-
-    const moduleRef = await createModule(queryRawSpy);
-    const repo = moduleRef.get(PrefixRepository);
-
-    const { PrefixEntity } = await import('../prefix.entity');
-    const entity = PrefixEntity.create({ prefix: '10.0.0.0/24' }, ORG_ID, '10.0.0.0/24');
-
-    await expect(repo.ensureNoCreateConflict(entity)).rejects.toBeInstanceOf(ConflictException);
-  });
-
-  it('ensureNoCreateConflict throws ConflictException on exact duplicate prefix', async () => {
     const queryRawSpy = vi
       .fn()
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: 'dup-1', prefix: '10.0.0.0/24' }]);
+      .mockResolvedValueOnce([{ id: 'overlap-1', prefix: '10.0.0.0/16' }]);
 
     const moduleRef = await createModule(queryRawSpy);
     const repo = moduleRef.get(PrefixRepository);
@@ -311,7 +334,21 @@ describe('PrefixRepository validation methods', () => {
     const { PrefixEntity } = await import('../prefix.entity');
     const entity = PrefixEntity.create({ prefix: '10.0.0.0/24' }, ORG_ID, '10.0.0.0/24');
 
-    await expect(repo.ensureNoCreateConflict(entity)).rejects.toBeInstanceOf(ConflictException);
+    await expect(repo.ensureNoCreateConflict(entity)).rejects.toThrow('Prefix overlaps existing prefix 10.0.0.0/16');
+  });
+
+  it('ensureNoCreateConflict throws ConflictException on exact duplicate prefix', async () => {
+    const queryRawSpy = vi.fn().mockResolvedValueOnce([{ id: 'dup-1', prefix: '10.0.0.0/24' }]);
+
+    const moduleRef = await createModule(queryRawSpy);
+    const repo = moduleRef.get(PrefixRepository);
+
+    const { PrefixEntity } = await import('../prefix.entity');
+    const entity = PrefixEntity.create({ prefix: '10.0.0.0/24' }, ORG_ID, '10.0.0.0/24');
+
+    const conflict = repo.ensureNoCreateConflict(entity);
+    await expect(conflict).rejects.toBeInstanceOf(ConflictException);
+    await expect(conflict).rejects.toThrow('Prefix already exists in this VRF');
   });
 
   it('ensureNoCreateConflict passes when no overlap and no duplicate', async () => {
@@ -324,6 +361,45 @@ describe('PrefixRepository validation methods', () => {
     const entity = PrefixEntity.create({ prefix: '10.0.0.0/24' }, ORG_ID, '10.0.0.0/24');
 
     await expect(repo.ensureNoCreateConflict(entity)).resolves.toBeUndefined();
+  });
+
+  it('ensureNoCreateConflict exempts the designated parent chain from the overlap query', async () => {
+    const captured: CapturedSql[] = [];
+    const queryRawSpy = vi.fn((first: TemplateStringsArray, ...rest: unknown[]) => {
+      captured.push(captureSql(first, rest));
+      return Promise.resolve([]);
+    });
+
+    const moduleRef = await createModule(queryRawSpy);
+    const repo = moduleRef.get(PrefixRepository);
+
+    const { PrefixEntity } = await import('../prefix.entity');
+    const entity = PrefixEntity.create({ prefix: '10.0.1.0/24', parentId: 'parent-1' }, ORG_ID, '10.0.1.0/24');
+
+    await expect(repo.ensureNoCreateConflict(entity)).resolves.toBeUndefined();
+    const overlap = captured[1];
+    expect(overlap.sql).toMatch(
+      /NOT EXISTS \(\s*SELECT 1\s+FROM "Prefix" parent\s+WHERE parent\.id = \?\s+AND p\.prefix >>= parent\.prefix\s*\)/,
+    );
+    expect(overlap.values).toContain('parent-1');
+  });
+
+  it('ensureNoCreateConflict keeps every overlapping prefix in play when no parent is designated', async () => {
+    const captured: CapturedSql[] = [];
+    const queryRawSpy = vi.fn((first: TemplateStringsArray, ...rest: unknown[]) => {
+      captured.push(captureSql(first, rest));
+      return Promise.resolve([]);
+    });
+
+    const moduleRef = await createModule(queryRawSpy);
+    const repo = moduleRef.get(PrefixRepository);
+
+    const { PrefixEntity } = await import('../prefix.entity');
+    const entity = PrefixEntity.create({ prefix: '10.0.1.0/24' }, ORG_ID, '10.0.1.0/24');
+
+    await repo.ensureNoCreateConflict(entity);
+    expect(captured).toHaveLength(2);
+    expect(captured[1].sql).not.toContain('NOT EXISTS');
   });
 
   it('reports invalid gateway when IP is outside the prefix', async () => {

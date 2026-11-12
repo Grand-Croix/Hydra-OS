@@ -20,12 +20,15 @@ The manifest is a cross-repo contract with a pinned schema. The importer accepts
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `schema_version`                                          | Must be `7`. Any other value fails the import.                                                         |
 | `version`, `env`                                          | Release version and environment (`dev`, `stg`, or `prod`). Together they identify one immutable build. |
-| `generated_at`, `pipeline_id`                             | Build provenance.                                                                                      |
-| `promoted_from`, `promoted_at`, `promoted_by_pipeline_id` | Present on promoted releases (optional).                                                               |
+| `generated_at`                                            | When the pipeline wrote the manifest.                                                                  |
+| `pipeline_id`, `promoted_from`, `promoted_by_pipeline_id` | Build provenance (optional). The importer accepts each field absent or `null`.                         |
+| `promoted_at`                                             | Present on promoted releases (optional).                                                               |
 | `groups[]`                                                | UI groups (`slug`, `name`, `SINGLE_SELECT` or `MULTI_SELECT`).                                         |
 | `layers[]`                                                | One entry per layer artifact.                                                                          |
 
 Each `layers[]` entry carries the artifact identity (`kind`, `name`, `sha256`, `size`, `filename`, `url`), its target (`os_distro`, `os_version`, `os_codename`, `arch`), and catalog metadata (`group`, `family`, `display_name`, `requires[]`). The `arch` value is `amd64` or `arm64`. Kinds are constrained: `base` entries must have `group: baseOS`, `legacy` entries `group: legacy`, and `component` entries one of the component-capable groups. Read [The Layer Model](/os-builds/layers) for the layer kinds and [Customizations](/os-builds/customizations) for how `groups` and `requires[]` drive the provisioning form.
+
+The per-entry build provenance, `source_version` and `built_by_pipeline_id`, is optional too. The importer accepts each field absent or `null` and stores no value for it.
 
 ## The blob store
 

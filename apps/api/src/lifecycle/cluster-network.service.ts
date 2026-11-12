@@ -1,23 +1,26 @@
 import {
-  ClusterProviderRegistry,
-  EastWestProviderRegistry,
   PLUGIN_EVENT_BUS,
   type ClusterAttachResult,
   type ClusterNetworkProvider,
   type PluginEventBus,
 } from '@hydrahost/plugin-sdk';
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { ZoneInfinibandPartitionManager, ZoneNetworkType } from '@repo/database';
+import { BadRequestException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ZoneEastWestNetworkType, ZoneInfinibandPartitionManager, ZoneNetworkType } from '@repo/database';
 
 import { Logger } from '../common/decorators/logger.decorator';
 import { getErrorMessage } from '../common/error-utils';
 import { LoggerService } from '../logger/logger.service';
+import { HOST_CONTRACT_REGISTRY, type HostContractRegistry } from '../plugin-host/host-contract-registry';
 import { PrismaClient } from '../prisma/prisma.client';
+
+const EAST_WEST_FABRIC = 'hydraos/east-west-fabric/v1';
+const SDN_PROVIDER = 'hydraos/sdn-provider/v1';
+const EAST_WEST_KEYS: readonly string[] = Object.values(ZoneEastWestNetworkType);
 
 interface ClusterNetworkTarget {
   zoneId: string;
   organizationId: string;
-  provider: string;
+  provider: ClusterNetworkProvider;
 }
 
 export interface ClusterNetworkAttachOutcome {
@@ -31,6 +34,7 @@ export class ClusterNetworkService {
     private readonly prisma: PrismaClient,
     @Inject(PLUGIN_EVENT_BUS) private readonly eventBus: PluginEventBus,
     @Logger(ClusterNetworkService.name) private readonly logger: LoggerService,
+    @Inject(HOST_CONTRACT_REGISTRY) private readonly contracts: HostContractRegistry,
   ) {}
 
   // The east-west fabric attaches first, so its refusal lands before any SDN state exists; a later SDN failure undoes it.
@@ -46,18 +50,20 @@ export class ClusterNetworkService {
   }
 
   // Each detach is independent: a lookup error on one side must not leave the other side's membership behind.
-  async detach(deploymentId: string, deviceId: string): Promise<void> {
+  // propagateClientErrors lets a deliberate provider refusal (4xx) escape; outages still never block the wipe.
+  async detach(deploymentId: string, deviceId: string, options?: { propagateClientErrors?: boolean }): Promise<void> {
     try {
       await this.detachSdn(deploymentId, deviceId);
     } catch (error) {
       this.logger.error(
         `SDN detach failed for device ${deviceId} (deployment ${deploymentId}): ${getErrorMessage(error)}`,
       );
+      if (options?.propagateClientErrors && error instanceof HttpException && error.getStatus() < 500) throw error;
     }
     await this.detachEastWest(deploymentId, deviceId);
   }
 
-  // Fail-closed on a provider error (dispatch/provision fails); clusterable with no SDN provider registered (BOSS without the plugin) warns and proceeds rather than bricking provisions.
+  // Fail-closed on a provider error or an ambiguous provider choice; a clusterable device with no SDN provider enabled (BOSS without the plugin) provisions without cluster networking.
   private async attachSdn(deploymentId: string, deviceId: string): Promise<void> {
     const target = await this.resolveTarget(deploymentId, deviceId, {
       requireDeployment: true,
@@ -65,16 +71,7 @@ export class ClusterNetworkService {
     });
     if (!target) return;
 
-    const provider = ClusterProviderRegistry.resolve(target.provider);
-    if (!provider) {
-      this.logger.warn(
-        `Device ${deviceId} is clusterable in zone ${target.zoneId} but no SDN provider ` +
-          `'${target.provider}' is registered — provisioning without cluster networking.`,
-      );
-      return;
-    }
-
-    const result = await provider.attach({
+    const result = await target.provider.attach({
       deploymentId,
       deviceId,
       organizationId: target.organizationId,
@@ -95,16 +92,15 @@ export class ClusterNetworkService {
     });
     if (!target) return;
 
-    const provider = ClusterProviderRegistry.resolve(target.provider);
-    if (!provider) return;
-
-    // A detach failure must never block the wipe: a stranded device with tenant data is worse than leaked SDN/IPAM state an operator can reclaim.
+    // A detach failure must never block the wipe: a stranded device with tenant data is worse than leaked SDN/IPAM
+    // state an operator can reclaim. Deliberate operator-actionable refusals rethrow for detach() to optionally propagate.
     try {
-      await provider.detach({ deploymentId, deviceId, organizationId: target.organizationId });
+      await target.provider.detach({ deploymentId, deviceId, organizationId: target.organizationId });
     } catch (error) {
       this.logger.error(
         `SDN detach failed for device ${deviceId} (deployment ${deploymentId}): ${getErrorMessage(error)}`,
       );
+      if (error instanceof HttpException && error.getStatus() < 500) throw error;
       return;
     }
 
@@ -116,7 +112,7 @@ export class ClusterNetworkService {
   }
 
   // Keyed on the zone's east-west type and only when brokkr is that zone's partition manager, independent of the SDN
-  // provider above. With no fabric provider registered this returns before any query.
+  // provider above. With no fabric provider bound this returns before any query.
   private async attachEastWest(deploymentId: string, deviceId: string): Promise<ClusterAttachResult | null> {
     const target = await this.resolveEastWestTarget(deploymentId, deviceId, true);
     if (!target) return null;
@@ -146,7 +142,7 @@ export class ClusterNetworkService {
     deviceId: string,
     requireDeployment: boolean,
   ): Promise<{ provider: ClusterNetworkProvider; zoneId: string; organizationId: string } | null> {
-    if (EastWestProviderRegistry.isEmpty()) return null;
+    if (EAST_WEST_KEYS.every((key) => this.contracts.provider(EAST_WEST_FABRIC, key) === undefined)) return null;
 
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId },
@@ -154,7 +150,7 @@ export class ClusterNetworkService {
     });
     const eastWestNetworkType = device?.zone?.eastWestNetworkType;
     if (!device?.zoneId || !eastWestNetworkType) return null;
-    const provider = EastWestProviderRegistry.resolve(eastWestNetworkType);
+    const provider = this.contracts.get(EAST_WEST_FABRIC, eastWestNetworkType);
     if (!provider) return null;
     if (device.zone?.infinibandPartitionManager !== ZoneInfinibandPartitionManager.BROKKR) {
       this.logger.log(
@@ -216,43 +212,65 @@ export class ClusterNetworkService {
       return null;
     }
 
-    let provider: string | undefined;
-    if (options.operation === 'detach') {
-      const clusterDeployment = await this.prisma.clusterDeployment.findFirst({
-        where: { deploymentId },
-        select: { cluster: { select: { provider: true } } },
-      });
-      provider = clusterDeployment?.cluster.provider;
-      if (!provider) {
-        const registered = ClusterProviderRegistry.list();
-        provider = registered.length === 1 ? registered[0].provider : undefined;
-        if (!provider) {
-          if (registered.length > 1) {
-            this.logger.warn(
-              `Multiple SDN providers registered (${registered.map((p) => p.provider).join(', ')}); ` +
-                `cannot select one for detach of device ${deviceId} without cluster membership.`,
-            );
-          }
-          return null;
-        }
-        this.logger.warn(
-          `No cluster membership for deployment ${deploymentId}; falling back to provider '${provider}' for detach cleanup`,
-        );
-      }
-    } else {
-      const registered = ClusterProviderRegistry.list();
-      provider = registered.length === 1 ? registered[0].provider : undefined;
-      if (!provider) {
-        if (registered.length > 1) {
-          this.logger.warn(
-            `Multiple SDN providers registered (${registered.map((p) => p.provider).join(', ')}); ` +
-              `cannot select one for device ${deviceId} without a Zone.sdnProvider discriminator.`,
-          );
-        }
-        return null;
-      }
-    }
+    const provider =
+      options.operation === 'detach'
+        ? await this.detachProvider(deploymentId, deviceId)
+        : this.attachProvider(deviceId, device.zoneId);
+    if (!provider) return null;
 
     return { zoneId: device.zoneId, organizationId: deployment.customerId, provider };
+  }
+
+  // no zone stores an sdn choice, so an attach with several enabled providers cannot pick one and fails.
+  private attachProvider(deviceId: string, zoneId: string): ClusterNetworkProvider | null {
+    const choice = this.contracts.choose(SDN_PROVIDER, null);
+    if (choice.status === 'off') return null;
+    if (choice.status === 'required') {
+      throw new Error(
+        `Device ${deviceId} is clusterable in zone ${zoneId}, and ${choice.candidates.length} SDN providers are ` +
+          `enabled (${choice.candidates.join(', ')}). No provision can pick one. Disable all but one SDN provider plugin.`,
+      );
+    }
+    if (choice.status === 'missing') {
+      throw new Error(`SDN provider '${choice.pluginId}' is not enabled, so device ${deviceId} cannot attach.`);
+    }
+    // the provider writes Cluster.provider from its own name, and a detach finds the provider by plugin id
+    if (choice.implementation.provider !== choice.pluginId) {
+      throw new Error(
+        `SDN provider plugin ${choice.pluginId} names its clusters '${choice.implementation.provider}'. ` +
+          `The names must match, or a detach of device ${deviceId} cannot find its provider.`,
+      );
+    }
+    return choice.implementation;
+  }
+
+  private async detachProvider(deploymentId: string, deviceId: string): Promise<ClusterNetworkProvider | null> {
+    const clusterDeployment = await this.prisma.clusterDeployment.findFirst({
+      where: { deploymentId },
+      select: { cluster: { select: { provider: true } } },
+    });
+    const stored = clusterDeployment?.cluster.provider ?? null;
+    const choice = this.contracts.choose(SDN_PROVIDER, stored);
+    if (choice.status === 'off') return null;
+    if (choice.status === 'required') {
+      this.logger.warn(
+        `Multiple SDN providers registered (${choice.candidates.join(', ')}); ` +
+          `cannot select one for detach of device ${deviceId} without cluster membership.`,
+      );
+      return null;
+    }
+    if (choice.status === 'missing') {
+      this.logger.warn(
+        `SDN provider '${choice.pluginId}' of deployment ${deploymentId} is not registered. ` +
+          `Skipping the SDN detach of device ${deviceId}. The wipe continues.`,
+      );
+      return null;
+    }
+    if (stored === null) {
+      this.logger.warn(
+        `No cluster membership for deployment ${deploymentId}; falling back to provider '${choice.pluginId}' for detach cleanup`,
+      );
+    }
+    return choice.implementation;
   }
 }

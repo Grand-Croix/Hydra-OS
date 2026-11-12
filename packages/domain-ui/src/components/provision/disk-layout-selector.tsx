@@ -1,6 +1,7 @@
 import { ENCRYPT_RESTRICTED_MOUNTPOINTS, SUPPORTED_DISK_FORMATS } from '@repo/api-client';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Checkbox } from '@repo/ui/components/checkbox';
+import { FieldError } from '@repo/ui/components/field';
 import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
@@ -9,9 +10,11 @@ import { useEffect, useMemo } from 'react';
 import {
   type Control,
   type FieldValues,
+  get,
   type Path,
   type PathValue,
   type UseFormSetValue,
+  useFormState,
   useWatch,
 } from 'react-hook-form';
 import type { z } from 'zod';
@@ -178,6 +181,19 @@ export function validateDiskLayoutPresence(diskLayouts: readonly unknown[], ctx:
   ctx.addIssue({ code: 'custom', message: NO_DISK_LAYOUT_MESSAGE, path: ['diskLayouts'] });
 }
 
+// An issue on the array itself lands under `.root` once row fields are registered (react-hook-form),
+// and on the array error itself when none are.
+export function arrayLevelErrorMessages(error: unknown): string[] {
+  if (!error || typeof error !== 'object') return [];
+  const messages: string[] = [];
+  if ('message' in error && typeof error.message === 'string') messages.push(error.message);
+  const root = 'root' in error ? error.root : undefined;
+  if (root && typeof root === 'object' && 'message' in root && typeof root.message === 'string') {
+    messages.push(root.message);
+  }
+  return messages;
+}
+
 export function applyDirectModeToSubmission<T extends { config: string; mountpoint: string }>(layouts: T[]): T[] {
   const directRow = layouts.find((l) => l.config === 'direct');
   if (!directRow) return layouts;
@@ -220,6 +236,9 @@ export function DiskLayoutSelector<T extends FieldValues = FieldValues>({
     | DiskLayoutFormValues[]
     | undefined;
 
+  const { errors } = useFormState({ control });
+  const arrayErrors = arrayLevelErrorMessages(get(errors, 'diskLayouts'));
+
   const directIndex = useMemo(() => diskLayouts?.findIndex((l) => l?.config === 'direct') ?? -1, [diskLayouts]);
   const directModeActive = directIndex >= 0;
   const directMountpoint = directIndex >= 0 ? diskLayouts?.[directIndex]?.mountpoint : undefined;
@@ -251,6 +270,7 @@ export function DiskLayoutSelector<T extends FieldValues = FieldValues>({
         <CardDescription>Choose one layout for each disk type</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        {arrayErrors.length > 0 && <FieldError errors={arrayErrors.map((message) => ({ message }))} />}
         {storageLayouts.configs.map((layout: StorageLayoutConfig, index: number) => {
           const { disk_group_name, disk_type, size_per_disk, disks } = layout;
           const current = diskLayouts?.[index];

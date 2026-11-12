@@ -41,6 +41,7 @@ export class BgpSessionController {
         peerGroupId: body.peerGroupId,
         prefixListInId: body.prefixListInId,
         prefixListOutId: body.prefixListOutId,
+        circuitId: body.circuitId,
       }),
     }));
   }

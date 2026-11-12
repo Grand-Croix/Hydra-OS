@@ -2,7 +2,7 @@
 
 import { z } from 'zod';
 
-import { CONTROL_CENTER_URL } from './spoke-ha';
+import { CONTROL_CENTER_URL } from './control-center';
 
 const MachineRowSchema = z.object({ name: z.string(), deviceId: z.string().nullable() });
 

@@ -83,4 +83,20 @@ describe('brokkr_live.ipxe.njk (real template) — serial console on the kernel 
     expect(out).toContain('console=ttyS0,115200n8 \\');
     expect(out).not.toContain('ttyAMA0');
   });
+
+  it('keeps only the vga console for a purge_ttys device so a board with a dead uart interrupt cannot block boot on serial writes', async () => {
+    const out = await realRenderer().render_discovery(args({ serial_port: 'ttyS1', purge_ttys: true }));
+
+    expect(out).toContain('console=tty0 \\');
+    expect(out).not.toMatch(/console=ttyS|earlycon=|earlyprintk=/);
+  });
+});
+
+describe('brokkr_live.ipxe.njk (real template) — station network params', () => {
+  it('reads the station ip from the booting nic, since the embedded autoexec populates an ipmi block that a bare ${ip} resolves to', async () => {
+    const out = await realRenderer().render_discovery(args());
+
+    expect(out).toContain('bdi.station_ip=${netX/ip} \\');
+    expect(out).not.toContain('${ip}');
+  });
 });

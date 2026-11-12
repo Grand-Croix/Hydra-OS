@@ -24,6 +24,7 @@ import {
   SwitchFacts,
   switchRoleSummary,
 } from '@repo/domain-ui/components/device-views';
+import type { ServerTab } from '@repo/domain-ui/hooks/server-tabs';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
 import { keepPreviousData, type QueryClient } from '@tanstack/react-query';
@@ -32,6 +33,7 @@ import type { ReactNode } from 'react';
 import { EmptyCell } from '~/components/empty-cell';
 import type { EntityKind } from '~/components/entity-chip';
 import { tsr } from '~/lib/api';
+import { loadDetailItem } from '~/lib/load-detail';
 
 export type RoleDevice = Switch | Router | Pdu | Cdu | PatchPanel | RackBrush;
 
@@ -64,11 +66,12 @@ export interface DeviceRoleConfig<D extends RoleDevice> {
   facts(device: D): ReactNode;
   useList(query: RoleListQuery): RoleList<D>;
   useItem(deviceId: string): { item: D | null; isPending: boolean };
-  load(queryClient: QueryClient, deviceId: string): Promise<D>;
+  load(queryClient: QueryClient, deviceId: string): Promise<D | null>;
   listPath: string;
   detail(deviceId: string): LinkOptions;
   edit(deviceId: string): LinkOptions;
   decommission(deviceId: string): LinkOptions;
+  extraTabs?: readonly ServerTab[];
 }
 
 function listResult<D>(
@@ -121,6 +124,7 @@ export const SWITCH_ROLE: DeviceRoleConfig<Switch> = {
     { field: 'switchRole', label: 'Switch role', type: 'enum', options: SWITCH_ROLE_OPTIONS.map((o) => o.value) },
   ],
   facts: (device) => <SwitchFacts {...device} />,
+  extraTabs: [{ name: 'SNMP Credentials', segment: 'snmp-credentials' }],
   useList: (query) => {
     const result = tsr.listSwitches.useQuery({
       queryKey: listKey(SWITCH_KEYS, query),
@@ -136,14 +140,11 @@ export const SWITCH_ROLE: DeviceRoleConfig<Switch> = {
     });
     return { item: data?.status === 200 ? data.body : null, isPending };
   },
-  load: async (queryClient, deviceId) => {
-    const response = await queryClient.fetchQuery({
+  load: (queryClient, deviceId) =>
+    loadDetailItem(queryClient, 'switch', {
       queryKey: [SWITCH_KEYS.itemKey, deviceId],
       queryFn: () => tsr.getSwitchById.query({ params: { deviceId } }),
-    });
-    if (response.status !== 200) throw new Error('Failed to load switch');
-    return response.body;
-  },
+    }),
   listPath: '/dcim/switches',
   detail: (deviceId) => linkOptions({ to: '/dcim/switches/$deviceId', params: { deviceId } }),
   edit: (deviceId) => linkOptions({ to: '/dcim/switches/$deviceId/edit', params: { deviceId } }),
@@ -177,14 +178,11 @@ export const ROUTER_ROLE: DeviceRoleConfig<Router> = {
     });
     return { item: data?.status === 200 ? data.body : null, isPending };
   },
-  load: async (queryClient, deviceId) => {
-    const response = await queryClient.fetchQuery({
+  load: (queryClient, deviceId) =>
+    loadDetailItem(queryClient, 'router', {
       queryKey: [ROUTER_KEYS.itemKey, deviceId],
       queryFn: () => tsr.getRouterById.query({ params: { deviceId } }),
-    });
-    if (response.status !== 200) throw new Error('Failed to load router');
-    return response.body;
-  },
+    }),
   listPath: '/dcim/routers',
   detail: (deviceId) => linkOptions({ to: '/dcim/routers/$deviceId', params: { deviceId } }),
   edit: (deviceId) => linkOptions({ to: '/dcim/routers/$deviceId/edit', params: { deviceId } }),
@@ -204,6 +202,7 @@ export const PDU_ROLE: DeviceRoleConfig<Pdu> = {
   roleColumn: textColumn<Pdu>('Outlets', outletSummary),
   extraFilterFields: [],
   facts: (device) => <PduFacts {...device} />,
+  extraTabs: [{ name: 'SNMP Credentials', segment: 'snmp-credentials' }],
   useList: (query) => {
     const result = tsr.listPdus.useQuery({
       queryKey: listKey(PDU_KEYS, query),
@@ -219,14 +218,11 @@ export const PDU_ROLE: DeviceRoleConfig<Pdu> = {
     });
     return { item: data?.status === 200 ? data.body : null, isPending };
   },
-  load: async (queryClient, deviceId) => {
-    const response = await queryClient.fetchQuery({
+  load: (queryClient, deviceId) =>
+    loadDetailItem(queryClient, 'PDU', {
       queryKey: [PDU_KEYS.itemKey, deviceId],
       queryFn: () => tsr.getPduById.query({ params: { deviceId } }),
-    });
-    if (response.status !== 200) throw new Error('Failed to load PDU');
-    return response.body;
-  },
+    }),
   listPath: '/dcim/pdus',
   detail: (deviceId) => linkOptions({ to: '/dcim/pdus/$deviceId', params: { deviceId } }),
   edit: (deviceId) => linkOptions({ to: '/dcim/pdus/$deviceId/edit', params: { deviceId } }),
@@ -260,14 +256,11 @@ export const CDU_ROLE: DeviceRoleConfig<Cdu> = {
     });
     return { item: data?.status === 200 ? data.body : null, isPending };
   },
-  load: async (queryClient, deviceId) => {
-    const response = await queryClient.fetchQuery({
+  load: (queryClient, deviceId) =>
+    loadDetailItem(queryClient, 'CDU', {
       queryKey: [CDU_KEYS.itemKey, deviceId],
       queryFn: () => tsr.getCduById.query({ params: { deviceId } }),
-    });
-    if (response.status !== 200) throw new Error('Failed to load CDU');
-    return response.body;
-  },
+    }),
   listPath: '/dcim/cdus',
   detail: (deviceId) => linkOptions({ to: '/dcim/cdus/$deviceId', params: { deviceId } }),
   edit: (deviceId) => linkOptions({ to: '/dcim/cdus/$deviceId/edit', params: { deviceId } }),
@@ -302,14 +295,11 @@ export const PATCH_PANEL_ROLE: DeviceRoleConfig<PatchPanel> = {
     });
     return { item: data?.status === 200 ? data.body : null, isPending };
   },
-  load: async (queryClient, deviceId) => {
-    const response = await queryClient.fetchQuery({
+  load: (queryClient, deviceId) =>
+    loadDetailItem(queryClient, 'patch panel', {
       queryKey: [PATCH_PANEL_KEYS.itemKey, deviceId],
       queryFn: () => tsr.getPatchPanelById.query({ params: { deviceId } }),
-    });
-    if (response.status !== 200) throw new Error('Failed to load patch panel');
-    return response.body;
-  },
+    }),
   listPath: '/dcim/patch-panels',
   detail: (deviceId) => linkOptions({ to: '/dcim/patch-panels/$deviceId', params: { deviceId } }),
   edit: (deviceId) => linkOptions({ to: '/dcim/patch-panels/$deviceId/edit', params: { deviceId } }),
@@ -344,14 +334,11 @@ export const RACK_BRUSH_ROLE: DeviceRoleConfig<RackBrush> = {
     });
     return { item: data?.status === 200 ? data.body : null, isPending };
   },
-  load: async (queryClient, deviceId) => {
-    const response = await queryClient.fetchQuery({
+  load: (queryClient, deviceId) =>
+    loadDetailItem(queryClient, 'rack brush', {
       queryKey: [RACK_BRUSH_KEYS.itemKey, deviceId],
       queryFn: () => tsr.getRackBrushById.query({ params: { deviceId } }),
-    });
-    if (response.status !== 200) throw new Error('Failed to load rack brush');
-    return response.body;
-  },
+    }),
   listPath: '/dcim/rack-brushes',
   detail: (deviceId) => linkOptions({ to: '/dcim/rack-brushes/$deviceId', params: { deviceId } }),
   edit: (deviceId) => linkOptions({ to: '/dcim/rack-brushes/$deviceId/edit', params: { deviceId } }),

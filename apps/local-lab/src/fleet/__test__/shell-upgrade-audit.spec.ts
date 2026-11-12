@@ -39,9 +39,16 @@ afterEach(() => {
 const upgrade = (path: string, peer: string, headers: IncomingHttpHeaders = {}) =>
   attemptUpgrade(store, path, peer, headers);
 
+const asHost = (): IncomingHttpHeaders => {
+  vi.stubEnv('LAB_HOST_TOKEN', 'host-token');
+  return { 'sec-websocket-protocol': `${WS_TOKEN_PROTOCOL}, host-token` };
+};
+
 describe('ws upgrade audit on attach', () => {
-  it('records the fleet console attach of a loopback peer', async () => {
-    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1')).resolves.toBe('HTTP/1.1 101 Switching Protocols');
+  it('records the fleet console attach of a loopback peer holding the host token', async () => {
+    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1', asHost())).resolves.toBe(
+      'HTTP/1.1 101 Switching Protocols',
+    );
 
     expect(onlyRow()).toMatchObject({
       method: 'WS',
@@ -53,14 +60,15 @@ describe('ws upgrade audit on attach', () => {
       run_id: null,
       origin_ip: '127.0.0.1',
       origin_loopback: 1,
-      origin_token: 0,
+      origin_token: 1,
+      origin_principal: 'host',
       error: null,
     });
     expect(JSON.parse(onlyRow().params!)).toEqual({ node: 'cn1' });
   });
 
   it('records the test terminal under its own handler name', async () => {
-    await expect(upgrade('/api/tests/term?runId=missing', '127.0.0.1')).resolves.toBe(
+    await expect(upgrade('/api/tests/term?runId=missing', '127.0.0.1', asHost())).resolves.toBe(
       'HTTP/1.1 101 Switching Protocols',
     );
 
@@ -144,6 +152,13 @@ describe('ws upgrade audit on denial', () => {
     expect(onlyRow().error).toMatch(/subprotocol/);
   });
 
+  it('records a loopback peer that presents no token, for want of host-exec', async () => {
+    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1')).resolves.toBe('destroyed');
+
+    expect(onlyRow()).toMatchObject({ outcome: 'denied', origin_loopback: 1, origin_token: 0 });
+    expect(onlyRow().error).toMatch(/host-exec/);
+  });
+
   it('records a loopback peer whose forwarded chain carries a non-loopback hop', async () => {
     await expect(
       upgrade('/api/fleet/shell?node=cn1', '127.0.0.1', { 'x-forwarded-for': '10.0.0.5, 127.0.0.1' }),
@@ -153,7 +168,7 @@ describe('ws upgrade audit on denial', () => {
   });
 
   it('records an upgrade to a path neither terminal serves', async () => {
-    await expect(upgrade('/api/nope', '127.0.0.1')).resolves.toBe('destroyed');
+    await expect(upgrade('/api/nope', '127.0.0.1', asHost())).resolves.toBe('destroyed');
 
     expect(onlyRow()).toMatchObject({
       method: 'WS',
@@ -171,7 +186,9 @@ describe('ws upgrade audit write failure', () => {
       throw new Error('database is locked');
     });
 
-    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1')).resolves.toBe('HTTP/1.1 101 Switching Protocols');
+    await expect(upgrade('/api/fleet/shell?node=cn1', '127.0.0.1', asHost())).resolves.toBe(
+      'HTTP/1.1 101 Switching Protocols',
+    );
   });
 
   it('still destroys a denied socket when the audit write throws', async () => {

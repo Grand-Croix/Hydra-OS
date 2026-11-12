@@ -1,20 +1,26 @@
-import { load as loadYaml } from 'js-yaml';
+import { ConflictException } from '@nestjs/common';
+import { dump as dumpYaml, load as loadYaml } from 'js-yaml';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, vi } from 'vitest';
 
-import type { FleetPlanes } from '@repo/local-lab-contract';
+import { APPLY_SATISFIES, type FleetPlanes } from '@repo/local-lab-contract';
 
+import { STACK_SLOT } from '../../ports';
+import { NULL_OP_LEASE_GATE, type OpLeaseGate } from '../../runner/op-lease-gate';
 import { NULL_RUN_SINK } from '../../runner/run-sink';
-import { VM_ONLY } from '../applied-manifest';
-import { RunnerService } from '../../runner/runner.service';
+import { RunnerService, type RunState } from '../../runner/runner.service';
+import { ScenarioLeaseService } from '../../scenario/run/scenario-lease.service';
 import { SudoService } from '../../sudo/sudo.service';
+import { VM_ONLY } from '../applied-manifest';
 import { OverlayStoreService } from '../overlay-store';
-import type { PcProcess, PcProcessConfig, ProcessComposeClient } from '../process-compose.client';
+import type { PcProcess, PcProcessConfig, ProcessComposeClient, ProjectUpdate } from '../process-compose.client';
 import { RedeployService } from '../redeploy.service';
 import { RenderedConfigService, type CatalogEntry } from '../rendered-config.service';
+import { NULL_RESTART_LAUNCHER } from '../restart-launcher';
+import { StackRegistryClient } from '../stack-registry-client';
 import { StackRestartService } from '../stack-restart.service';
 import { useScratchState } from './isolated-state';
 
@@ -94,7 +100,38 @@ const withApplied = (planes: FleetPlanes): void => {
   writeFileSync(join(dir, 'state', 'run', 'fleet-applied.json'), JSON.stringify(manifest));
 };
 
-function makeService(procs: PcProcess[]) {
+useScratchState();
+
+const registryHolding = (slot: number): StackRegistryClient => {
+  const dir = mkdtempSync(join(tmpdir(), 'stack-registry-'));
+  writeFileSync(
+    join(dir, `stack-${slot}.json`),
+    JSON.stringify({ slot, checkout: process.env.DEVENV_ROOT, pcDaemonPid: 0, state: 'up' }),
+  );
+  return new StackRegistryClient(dir);
+};
+
+const writeBringUp = async (
+  procs: PcProcess[],
+  processInfo: (name: string) => Promise<PcProcessConfig>,
+): Promise<string> => {
+  const processes: Record<string, Record<string, unknown>> = {};
+  for (const { name } of procs) {
+    const info = await processInfo(name);
+    processes[name] = {
+      command: info.command,
+      environment: info.environment ?? [],
+      namespace: info.namespace,
+      depends_on: info.dependsOn ?? {},
+    };
+  }
+  const path = join(mkdtempSync(join(tmpdir(), 'lab-bringup-')), 'process-compose.yaml');
+  writeFileSync(path, dumpYaml({ processes }));
+  return path;
+};
+
+function makeService(procs: PcProcess[], registry?: StackRegistryClient, gate: OpLeaseGate = NULL_OP_LEASE_GATE) {
+  const processInfo = vi.fn(async (_name: string): Promise<PcProcessConfig> => ({}));
   const pc = {
     list: vi.fn(async () => procs.filter((p) => p.status !== 'Disabled')),
     listAll: vi.fn(async () => procs),
@@ -105,19 +142,52 @@ function makeService(procs: PcProcess[]) {
     stop: vi.fn(async () => undefined),
     ensureRunning: vi.fn(async () => undefined),
     ensureStopped: vi.fn(async () => undefined),
-    tailError: vi.fn(() => undefined),
-    projectUpdate: vi.fn(async () => undefined),
-    processInfo: vi.fn(async (_name: string): Promise<PcProcessConfig> => ({})),
+    tailError: vi.fn((): string | undefined => undefined),
+    taskLogDir: vi.fn((): string => join(tmpdir(), 'lab-no-task-logs')),
+    socketMtimeMs: vi.fn((): number | null => null),
+    tailFileLast: vi.fn((path: string): string | undefined => readFileSync(path, 'utf8').trim().split('\n').pop()),
+    projectUpdate: vi.fn(async (_path: string): Promise<ProjectUpdate> => ({ updated: [], added: [], removed: [] })),
+    processInfo,
+    projectConfigFiles: vi.fn(async () => [await writeBringUp(procs, processInfo)]),
   };
   const rendered = new RenderedConfigService(pc as unknown as ProcessComposeClient);
-  const overlay = new OverlayStoreService(rendered);
+  const overlay = new OverlayStoreService(rendered, NULL_OP_LEASE_GATE, registry);
   vi.spyOn(overlay, 'planes').mockReturnValue(VM_ONLY);
   const sudo = new SudoService();
   const runner = new RunnerService(NULL_RUN_SINK);
-  const stackRestart = new StackRestartService(sudo, runner);
-  const svc = new RedeployService(pc as unknown as ProcessComposeClient, rendered, overlay, runner, stackRestart);
+  const stackRestart = new StackRestartService(sudo, runner, NULL_RESTART_LAUNCHER, {
+    finalizeFromMarker: () => false,
+  });
+  const svc = new RedeployService(pc as unknown as ProcessComposeClient, rendered, overlay, runner, stackRestart, gate);
   return { svc, pc, rendered, overlay, sudo, runner, stackRestart };
 }
+
+describe('RedeployService — the scenario stack lease', () => {
+  const leased = () => {
+    const lease = new ScenarioLeaseService();
+    lease.acquire({ kind: 'stack', scenarioRunId: 'sr1', label: 'netris-agent-upgrade', nodeIndex: null });
+    return makeService([proc({ name: 'x', status: 'Running', is_ready: 'Ready' })], undefined, lease);
+  };
+
+  it('refuses a redeploy, a group reload and a process control for any caller but the lease holder', async () => {
+    const { svc, pc, runner } = leased();
+    const create = vi.spyOn(runner, 'create');
+
+    expect(() => svc.redeploy()).toThrow("scenario run 'netris-agent-upgrade' (sr1)");
+    expect(() => svc.reloadGroup('hub', 'other-run')).toThrow(ConflictException);
+    await expect(svc.control('x', 'restart')).rejects.toBeInstanceOf(ConflictException);
+    expect(create).not.toHaveBeenCalled();
+    expect(pc.restart).not.toHaveBeenCalled();
+  });
+
+  it('admits the scenario run that holds the stack lease', async () => {
+    const { svc, pc, rendered } = leased();
+    vi.spyOn(rendered, 'dependsGraph').mockResolvedValue({});
+
+    await expect(svc.control('x', 'restart', 'sr1')).resolves.toMatchObject({ ok: true });
+    expect(pc.restart).toHaveBeenCalledWith('x');
+  });
+});
 
 describe('RedeployService.control — start is idempotent', () => {
   it('does not restart a healthy running process on a start action', async () => {
@@ -155,6 +225,56 @@ describe('RedeployService.control — start is idempotent', () => {
     expect(res.detail).toMatch(/redis is not ready/);
     expect(pc.start).not.toHaveBeenCalled();
     expect(pc.restart).not.toHaveBeenCalled();
+  });
+});
+
+describe('RedeployService.control — the detail when a process does not come up', () => {
+  const failedSeedLogs = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'lab-task-logs-'));
+    writeFileSync(join(dir, 'sim:seed.log'), 'psql: connection refused\n');
+    writeFileSync(join(dir, 'sim:seed.status'), '1\n');
+    return dir;
+  };
+
+  it('names the failed init task when a process that never started left empty logs', async () => {
+    const { svc, pc, rendered } = makeService([proc({ name: 'x', status: 'Completed', is_ready: '-' })]);
+    vi.spyOn(rendered, 'dependsGraph').mockResolvedValue({});
+    const dir = failedSeedLogs();
+    pc.taskLogDir.mockReturnValue(dir);
+    pc.socketMtimeMs.mockReturnValue(1_000);
+    vi.useFakeTimers();
+    try {
+      const pending = svc.control('x', 'start');
+      await vi.advanceTimersByTimeAsync(15_000);
+      const res = await pending;
+
+      expect(res).toEqual({
+        ok: false,
+        detail: 'x did not come up — init task sim:seed exited 1 — psql: connection refused',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a fresh failed init task wins over a stale process-log line', async () => {
+    const { svc, pc, rendered } = makeService([proc({ name: 'x', status: 'Completed', is_ready: '-' })]);
+    vi.spyOn(rendered, 'dependsGraph').mockResolvedValue({});
+    const dir = failedSeedLogs();
+    pc.taskLogDir.mockReturnValue(dir);
+    pc.socketMtimeMs.mockReturnValue(1_000);
+    pc.tailError.mockReturnValue('old crash from the last run');
+    vi.useFakeTimers();
+    try {
+      const pending = svc.control('x', 'start');
+      await vi.advanceTimersByTimeAsync(15_000);
+      const res = await pending;
+
+      expect(res.detail).toContain('init task sim:seed exited 1');
+      expect(res.detail).not.toContain('old crash from the last run');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -199,36 +319,51 @@ describe('RedeployService — telemetry apply coalescing', () => {
 
   const setup = async () => {
     process.env.DEVENV_ROOT = mkdtempSync(join(tmpdir(), 'lab-telemetry-'));
-    const { svc, pc, overlay } = makeService([]);
+    const { svc, pc, overlay, runner } = makeService([]);
     await overlay.reseed();
+    overlay.recordApplied(APPLY_SATISFIES['datastore-reset'], 'run-0');
     const apply = vi
-      .spyOn(svc as unknown as { applyTelemetry: (enable: boolean, defer: boolean) => Promise<void> }, 'applyTelemetry')
-      .mockResolvedValue();
-    return { svc, pc, overlay, apply, dir: process.env.DEVENV_ROOT };
+      .spyOn(
+        svc as unknown as { applyTelemetry: (enable: boolean, defer: boolean) => Promise<boolean> },
+        'applyTelemetry',
+      )
+      .mockResolvedValue(true);
+    return { svc, pc, overlay, apply, runner, dir: process.env.DEVENV_ROOT };
   };
 
   it('serialises concurrent applies and reconciles to the last-written value', async () => {
     const { overlay, apply } = await setup();
-    let releaseFirst!: () => void;
-    apply.mockImplementationOnce(() => new Promise<void>((r) => (releaseFirst = r)));
+    let releaseFirst!: (ok: boolean) => void;
+    apply.mockImplementationOnce(() => new Promise<boolean>((r) => (releaseFirst = r)));
 
     overlay.setStackConfig({ entries: { 'telemetry.enable': 'true' } });
     overlay.setStackConfig({ entries: { 'telemetry.enable': 'false' } });
 
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenNthCalledWith(1, true, false);
+    expect(apply).toHaveBeenNthCalledWith(1, true, false, expect.anything());
 
-    releaseFirst();
+    releaseFirst(true);
     await new Promise((r) => setTimeout(r, 0));
 
     expect(apply).toHaveBeenCalledTimes(2);
-    expect(apply).toHaveBeenNthCalledWith(2, false, false);
+    expect(apply).toHaveBeenNthCalledWith(2, false, false, expect.anything());
+  });
+
+  it('records each apply as a ledger run that fails when a stage failed', async () => {
+    const { overlay, apply, runner } = await setup();
+    apply.mockResolvedValueOnce(false);
+
+    overlay.setStackConfig({ entries: { 'telemetry.enable': 'true' } });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(runner.list('stack').map((r) => [r.opId, r.status])).toEqual([['telemetry-apply', 'failed']]);
   });
 
   it('defers the hub/spoke reload when a save both disables telemetry and rebinds a port', async () => {
     process.env.DEVENV_ROOT = mkdtempSync(join(tmpdir(), 'lab-telemetry-'));
     const { pc, rendered, overlay } = makeService([proc({ name: 'hub-api' }), proc({ name: 'spoke' })]);
     await overlay.reseed();
+    overlay.recordApplied(APPLY_SATISFIES['datastore-reset'], 'run-0');
     const applyOverlay = vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
 
     overlay.setStackConfig({ entries: { 'telemetry.enable': 'true' } });
@@ -242,7 +377,7 @@ describe('RedeployService — telemetry apply coalescing', () => {
     overlay.setStackConfig({ entries: { 'telemetry.enable': 'false', 'ports.postgres': '5555' } });
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(overlay.pendingClasses()).toContain('rebind-recreate');
     expect(pc.ensureStopped).toHaveBeenCalledTimes(4);
     expect(applyOverlay).not.toHaveBeenCalled();
     expect(pc.restart).not.toHaveBeenCalled();
@@ -251,46 +386,107 @@ describe('RedeployService — telemetry apply coalescing', () => {
 });
 
 describe('RedeployService.applyTelemetry — sink lifecycle', () => {
-  const applyTelemetry = (svc: RedeployService, enable: boolean, deferReload = false) =>
-    (svc as unknown as { applyTelemetry: (e: boolean, d: boolean) => Promise<void> }).applyTelemetry(
-      enable,
-      deferReload,
-    );
-
   const roster = () => [
     proc({ name: 'hub-api' }),
     proc({ name: 'hub-api-1' }),
     proc({ name: 'hub-web' }),
     proc({ name: 'hub-admin' }),
+    proc({ name: 'hub-web-admin' }),
     proc({ name: 'spoke' }),
     proc({ name: 'spoke-zone2' }),
+    proc({ name: 'spoke-watch' }),
     proc({ name: 'spoke-telegraf' }),
+    proc({ name: 'spoke-telegraf-manager' }),
   ];
 
-  it('starts the sink by name and reloads hub-api + spokes (not hub-web/hub-admin/telegraf)', async () => {
-    const { svc, pc, rendered } = makeService(roster());
-    vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
+  const makeTelemetryService = (procs: PcProcess[] = roster(), graph: Record<string, string[]> = {}) => {
+    const made = makeService(procs);
+    vi.spyOn(made.rendered, 'catalog').mockResolvedValue(
+      catalogOf(Object.fromEntries(procs.map((p) => [p.name, p.name.startsWith('hub') ? 'hub' : 'spoke']))),
+    );
+    vi.spyOn(made.rendered, 'dependsGraph').mockResolvedValue(graph);
+    vi.spyOn(made.rendered, 'applyOverlay').mockResolvedValue(null);
+    vi.spyOn(made.overlay, 'labBridges').mockReturnValue([
+      { proc: 'spoke', zone: 'sim-zone', replica: 0, port: 8000, grpc: 9082 },
+      { proc: 'spoke-zone2', zone: 'zone2', replica: 0, port: 8100, grpc: 9182 },
+    ]);
+    return made;
+  };
 
-    await applyTelemetry(svc, true);
+  const applyTelemetry = async (
+    { svc, runner }: Pick<ReturnType<typeof makeService>, 'svc' | 'runner'>,
+    enable: boolean,
+    deferReload = false,
+  ): Promise<{ ok: boolean; run: RunState }> => {
+    const run = runner.create({ section: 'stack', opId: 'telemetry-apply', label: 'telemetry apply' });
+    const ok = await (
+      svc as unknown as { applyTelemetry: (e: boolean, d: boolean, r: RunState) => Promise<boolean> }
+    ).applyTelemetry(enable, deferReload, run);
+    return { ok, run };
+  };
 
-    expect(pc.ensureRunning).toHaveBeenCalledTimes(4);
-    for (const n of ['otel-collector', 'tempo', 'loki', 'grafana']) expect(pc.ensureRunning).toHaveBeenCalledWith(n);
-    expect(pc.stop).not.toHaveBeenCalled();
-    expect(pc.restartAndWait).toHaveBeenCalledWith('hub-api');
-    expect(pc.restartAndWait).toHaveBeenCalledWith('hub-api-1');
-    expect(pc.restartAndWait).toHaveBeenCalledWith('spoke');
-    expect(pc.restartAndWait).toHaveBeenCalledWith('spoke-zone2');
-    expect(pc.restartAndWait).not.toHaveBeenCalledWith('hub-web');
-    expect(pc.restartAndWait).not.toHaveBeenCalledWith('hub-admin');
-    expect(pc.restartAndWait).not.toHaveBeenCalledWith('spoke-telegraf');
-    expect(pc.restartAndWait).toHaveBeenCalledTimes(4);
+  it('starts the sink by name', async () => {
+    const made = makeTelemetryService();
+
+    await applyTelemetry(made, true);
+
+    expect(made.pc.ensureRunning).toHaveBeenCalledTimes(4);
+    for (const n of ['otel-collector', 'tempo', 'loki', 'grafana']) {
+      expect(made.pc.ensureRunning).toHaveBeenCalledWith(n);
+    }
+    expect(made.pc.stop).not.toHaveBeenCalled();
+  });
+
+  it('restarts hub-web, hub-admin and hub-web-admin after hub-api in dependency order', async () => {
+    const made = makeTelemetryService(roster(), {
+      'hub-web': ['hub-api'],
+      'hub-admin': ['hub-api'],
+      'hub-web-admin': ['hub-admin'],
+    });
+
+    const { ok, run } = await applyTelemetry(made, true);
+
+    const order = made.pc.restartAndWait.mock.calls.map(([name]) => name);
+    expect(order).toEqual(expect.arrayContaining(['hub-api', 'hub-api-1', 'hub-web', 'hub-admin', 'hub-web-admin']));
+    expect(order.indexOf('hub-api')).toBeLessThan(order.indexOf('hub-web'));
+    expect(order.indexOf('hub-api')).toBeLessThan(order.indexOf('hub-admin'));
+    expect(order.indexOf('hub-admin')).toBeLessThan(order.indexOf('hub-web-admin'));
+    expect(order).toEqual(expect.arrayContaining(['spoke', 'spoke-zone2']));
+    expect(ok).toBe(true);
+    expect(run.status).toBe('running');
+  });
+
+  it('fails the telemetry-apply run naming a hub process the overlay apply left down', async () => {
+    const procs = roster().map((p) => (p.name === 'hub-web' ? { ...p, status: 'Skipped' } : p));
+    const made = makeTelemetryService(procs);
+    made.pc.restartAndWait.mockImplementation(async (name: string) => name !== 'hub-web');
+    vi.spyOn(made.runner, 'spawn').mockResolvedValue(0);
+
+    const { ok, run } = await applyTelemetry(made, true);
+
+    const log = run.lines.join('');
+    expect(ok).toBe(false);
+    expect(run.status).toBe('failed');
+    expect(log).toContain('hub-web');
+    expect(log).toContain('did not restart: hub-web');
+    expect(log).toContain('telemetry apply: sink started');
+  });
+
+  it('never restarts spoke-watch or the telegraf siblings on a telemetry apply', async () => {
+    const made = makeTelemetryService();
+
+    await applyTelemetry(made, true);
+
+    for (const n of ['spoke-watch', 'spoke-telegraf', 'spoke-telegraf-manager']) {
+      expect(made.pc.restartAndWait).not.toHaveBeenCalledWith(n);
+    }
   });
 
   it('scopes its overlay apply to the sink and the processes it reloads', async () => {
-    const { svc, rendered } = makeService(roster());
-    const overlay = vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
+    const made = makeTelemetryService();
+    const overlay = vi.spyOn(made.rendered, 'applyOverlay');
 
-    await applyTelemetry(svc, true);
+    await applyTelemetry(made, true);
 
     expect(overlay).toHaveBeenCalledWith(undefined, {
       kind: 'namespaces',
@@ -299,10 +495,10 @@ describe('RedeployService.applyTelemetry — sink lifecycle', () => {
   });
 
   it('stops the sink when disabling (tolerantly, via ensureStopped)', async () => {
-    const { svc, pc, rendered } = makeService([proc({ name: 'hub-api' })]);
-    vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
+    const made = makeTelemetryService([proc({ name: 'hub-api' })]);
+    const { pc } = made;
 
-    await applyTelemetry(svc, false);
+    await applyTelemetry(made, false);
 
     expect(pc.ensureStopped).toHaveBeenCalledTimes(4);
     for (const n of ['otel-collector', 'tempo', 'loki', 'grafana']) expect(pc.ensureStopped).toHaveBeenCalledWith(n);
@@ -310,10 +506,11 @@ describe('RedeployService.applyTelemetry — sink lifecycle', () => {
   });
 
   it('when deferred, stops the sink on disable but holds the hub/spoke reload + overlay', async () => {
-    const { svc, pc, rendered } = makeService(roster());
-    const overlay = vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
+    const made = makeTelemetryService();
+    const { pc } = made;
+    const overlay = vi.spyOn(made.rendered, 'applyOverlay');
 
-    await applyTelemetry(svc, false, true);
+    await applyTelemetry(made, false, true);
 
     expect(pc.ensureStopped).toHaveBeenCalledTimes(4);
     expect(pc.restart).not.toHaveBeenCalled();
@@ -323,10 +520,11 @@ describe('RedeployService.applyTelemetry — sink lifecycle', () => {
   });
 
   it('skips the hub/spoke reload when applyOverlay fails', async () => {
-    const { svc, pc, rendered } = makeService(roster());
-    vi.spyOn(rendered, 'applyOverlay').mockRejectedValue(new Error('nix eval failed'));
+    const made = makeTelemetryService();
+    const { pc } = made;
+    vi.spyOn(made.rendered, 'applyOverlay').mockRejectedValue(new Error('nix eval failed'));
 
-    await applyTelemetry(svc, true);
+    await applyTelemetry(made, true);
 
     expect(pc.ensureRunning).toHaveBeenCalledTimes(4);
     expect(pc.restart).not.toHaveBeenCalled();
@@ -334,10 +532,11 @@ describe('RedeployService.applyTelemetry — sink lifecycle', () => {
   });
 
   it('when deferred, an enable is a no-op (waits for the Redeploy)', async () => {
-    const { svc, pc, rendered } = makeService(roster());
-    const overlay = vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
+    const made = makeTelemetryService();
+    const { pc } = made;
+    const overlay = vi.spyOn(made.rendered, 'applyOverlay');
 
-    await applyTelemetry(svc, true, true);
+    await applyTelemetry(made, true, true);
 
     expect(pc.ensureRunning).not.toHaveBeenCalled();
     expect(pc.stop).not.toHaveBeenCalled();
@@ -464,25 +663,27 @@ describe('RedeployService — overlay apply is abort-on-throw', () => {
     const { svc, rendered, overlay } = makeService([proc({ name: 'spoke' }), proc({ name: 'hub-api' })]);
     vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
     vi.spyOn(rendered, 'catalog').mockResolvedValue(catalogOf({ 'hub-api': 'hub', spoke: 'spoke' }));
-    const cleared = vi.spyOn(overlay, 'clearSatisfiedBy');
+    const recorded = vi.spyOn(overlay, 'recordApplied');
+    const before = { 'stackDefaults.hub.LOG_LEVEL': 'warn' };
+    vi.spyOn(overlay, 'overlayEntries').mockReturnValueOnce(before).mockReturnValue({});
 
     const run = svc.reloadGroup('hub');
     await new Promise((r) => setTimeout(r, 10));
 
     expect(run.status).toBe('passed');
-    expect(cleared).toHaveBeenCalledWith('reload-hub');
+    expect(recorded).toHaveBeenCalledWith(APPLY_SATISFIES['reload-hub'], run.runId, before);
   });
 
   it('reloadGroup names the spoke class for a spoke reload', async () => {
     const { svc, rendered, overlay } = makeService([proc({ name: 'spoke' }), proc({ name: 'hub-api' })]);
     vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
     vi.spyOn(rendered, 'catalog').mockResolvedValue(catalogOf({ 'hub-api': 'hub', spoke: 'spoke' }));
-    const cleared = vi.spyOn(overlay, 'clearSatisfiedBy');
+    const recorded = vi.spyOn(overlay, 'recordApplied');
 
-    svc.reloadGroup('spoke');
+    const run = svc.reloadGroup('spoke');
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(cleared).toHaveBeenCalledWith('reload-spoke');
+    expect(recorded).toHaveBeenCalledWith(APPLY_SATISFIES['reload-spoke'], run.runId, expect.any(Object));
   });
 
   it('reloadGroup clears nothing when the group never came back', async () => {
@@ -490,13 +691,13 @@ describe('RedeployService — overlay apply is abort-on-throw', () => {
     vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
     vi.spyOn(rendered, 'catalog').mockResolvedValue(catalogOf({ 'hub-api': 'hub' }));
     pc.restartAndWait.mockResolvedValue(false);
-    const cleared = vi.spyOn(overlay, 'clearSatisfiedBy');
+    const recorded = vi.spyOn(overlay, 'recordApplied');
 
     const run = svc.reloadGroup('hub');
     await new Promise((r) => setTimeout(r, 10));
 
     expect(run.status).toBe('failed');
-    expect(cleared).not.toHaveBeenCalled();
+    expect(recorded).not.toHaveBeenCalled();
   });
 
   it('redeploy attempts every service even when one never comes back', async () => {
@@ -572,7 +773,7 @@ describe('RedeployService — overlay apply is abort-on-throw', () => {
   });
 });
 
-describe('RedeployService — rebind path delegates to StackRestartService', () => {
+describe('RedeployService — a pending recreate delegates to StackRestartService', () => {
   const origDevenvRoot = process.env.DEVENV_ROOT;
   beforeEach(() => {
     process.env.DEVENV_ROOT = mkdtempSync(join(tmpdir(), 'lab-rebind-'));
@@ -585,46 +786,204 @@ describe('RedeployService — rebind path delegates to StackRestartService', () 
     delete process.env.LOCAL_STATE;
   });
 
-  it('delegates with the bind reason and no wipe, then clears the latch and passes the run', async () => {
+  it('delegates a pending rebind with no wipe, hands the runner what it satisfies and records nothing at launch', async () => {
     const { svc, overlay, stackRestart } = makeService([]);
-    overlay.armRebindPending();
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['reload-hub', 'rebind-recreate']);
+    const captured = { 'hub.watch': 'false' };
+    vi.spyOn(overlay, 'overlayEntries').mockReturnValue(captured);
+    const recorded = vi.spyOn(overlay, 'recordApplied');
     const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
 
     const run = svc.redeploy();
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(detach).toHaveBeenCalledWith(run, expect.objectContaining({ reason: 'datastore/LAN bind changed' }));
+    expect(detach).toHaveBeenCalledWith(run, expect.objectContaining({ reason: 'rebind-recreate pending' }));
     expect(detach.mock.calls[0][1].wipe).toBeUndefined();
+    expect(detach.mock.calls[0][1].applies).toEqual({ classes: APPLY_SATISFIES['rebind-recreate'], captured });
     expect(spawnMock).not.toHaveBeenCalled();
-    expect(run.status).toBe('passed');
-    expect(overlay.isRebindPending()).toBe(false);
+    expect(run.status).toBe('running');
+    expect(recorded).not.toHaveBeenCalled();
   });
 
-  it('forwards the slot-change reason and reslot wipe when armed for a slot change', async () => {
-    const { svc, overlay, stackRestart } = makeService([]);
-    overlay.armRebindPending('slot change', 'stack-reslot');
+  it('hands a pending zone roster change to the same recreate', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([]);
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['zone-roster']);
+    vi.spyOn(rendered, 'refreshFleetYamlResult').mockResolvedValue({ path: '/state/fleet.yaml' });
     const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
 
     const run = svc.redeploy();
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(detach).toHaveBeenCalledWith(run, expect.objectContaining({ reason: 'slot change', wipe: 'stack-reslot' }));
+    expect(detach.mock.calls[0][1].applies?.classes).toEqual(expect.arrayContaining(['zone-roster', 'zone-seed']));
+    expect(run.status).toBe('running');
+  });
+
+  it('forwards the reslot wipe when the pinned slot differs from the slot the registry holds', async () => {
+    const { svc, overlay, stackRestart } = makeService([], registryHolding(2));
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['rebind-recreate', 'reslot']);
+    vi.spyOn(overlay, 'overlayEntries').mockReturnValue({ 'stack.slot': '4' });
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(detach).toHaveBeenCalledWith(
+      run,
+      expect.objectContaining({ reason: 'rebind-recreate + reslot pending', wipe: 'stack-reslot' }),
+    );
+    expect(run.status).toBe('running');
+  });
+
+  it('records a pinned slot the registry already holds and recreates without the reslot wipe', async () => {
+    const { svc, overlay, stackRestart } = makeService([], registryHolding(2));
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['rebind-recreate', 'reslot']);
+    const captured = { 'stack.slot': '2' };
+    vi.spyOn(overlay, 'overlayEntries').mockReturnValue(captured);
+    const recorded = vi.spyOn(overlay, 'recordApplied');
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(recorded).toHaveBeenCalledWith(['reslot'], run.runId, captured);
+    expect(detach).toHaveBeenCalledWith(run, expect.objectContaining({ reason: 'rebind-recreate pending' }));
+    expect(detach.mock.calls[0][1].wipe).toBeUndefined();
+    expect(run.status).toBe('running');
+  });
+
+  it('takes the plain redeploy when the only recreate pending is a slot the registry already holds', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([], registryHolding(2));
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['reslot']);
+    vi.spyOn(overlay, 'overlayEntries').mockReturnValue({ 'stack.slot': '2' });
+    vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
+    vi.spyOn(rendered, 'catalog').mockResolvedValue(new Map());
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(detach).not.toHaveBeenCalled();
     expect(run.status).toBe('passed');
-    expect(overlay.isRebindPending()).toBe(false);
-    expect(overlay.rebindWipeKind()).toBeUndefined();
   });
 
-  it('a no-arg re-arm keeps an earlier slot-change wipe intact', async () => {
-    const { overlay } = makeService([]);
-    overlay.armRebindPending('slot change', 'stack-reslot');
-    overlay.armRebindPending();
-    expect(overlay.rebindReasonText()).toBe('slot change');
-    expect(overlay.rebindWipeKind()).toBe('stack-reslot');
+  it('takes the normal path for a missing snapshot and a pinned slot the registry already holds', async () => {
+    writeFileSync(join(process.env.DEVENV_ROOT!, 'stack.local.nix'), `{ ... }:\n{\n  stack.slot = ${STACK_SLOT};\n}\n`);
+    const { svc, overlay, stackRestart, rendered } = makeService([], registryHolding(STACK_SLOT));
+    await overlay.reseed();
+    overlay.recordApplied(APPLY_SATISFIES['rebind-recreate'], 'run-0');
+    vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
+    vi.spyOn(rendered, 'catalog').mockResolvedValue(new Map());
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    expect(overlay.overlayEntries()['stack.slot']).toBe(String(STACK_SLOT));
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(detach).not.toHaveBeenCalled();
+    expect(overlay.pendingClasses()).not.toContain('reslot');
+    expect(run.status).toBe('passed');
   });
 
-  it('leaves the latch armed and does not re-finalize when the service refuses', async () => {
+  it('restages the fleet file before a zone roster recreate, so the seed tasks read the new roster', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([]);
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['zone-roster']);
+    const staged = join(mkdtempSync(join(tmpdir(), 'lab-fleet-')), 'fleet.yaml');
+    writeFileSync(staged, 'zones: [sim-zone]\n');
+    const restage = vi.spyOn(rendered, 'refreshFleetYamlResult').mockImplementation(async () => {
+      writeFileSync(staged, 'zones: [sim-zone, edge]\n');
+      return { path: staged };
+    });
+    let seenAtLaunch = '';
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockImplementation(async () => {
+      seenAtLaunch = readFileSync(staged, 'utf8');
+    });
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(restage).toHaveBeenCalledWith();
+    expect(restage.mock.invocationCallOrder[0]).toBeLessThan(detach.mock.invocationCallOrder[0]);
+    expect(seenAtLaunch).toContain('edge');
+    expect(run.status).toBe('running');
+  });
+
+  it('aborts a zone roster recreate whose fleet file could not be restaged, and records nothing', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([]);
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['zone-roster']);
+    vi.spyOn(rendered, 'refreshFleetYamlResult').mockResolvedValue({ error: 'fleet yaml stage failed' });
+    const recorded = vi.spyOn(overlay, 'recordApplied');
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(detach).not.toHaveBeenCalled();
+    expect(recorded).not.toHaveBeenCalled();
+    expect(run.status).toBe('failed');
+  });
+
+  it('names the devenv build failure when the zone-roster restage fails', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([]);
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['zone-roster']);
+    vi.spyOn(rendered, 'refreshFleetYamlResult').mockResolvedValue({ error: 'devenv build timed out after 900 s' });
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(run.lines.some((l) => l.includes('rendering the new zone roster'))).toBe(true);
+    expect(
+      run.lines.some((l) => l.includes('could not restage the fleet file: devenv build timed out after 900 s')),
+    ).toBe(true);
+    expect(detach).not.toHaveBeenCalled();
+    expect(run.status).toBe('failed');
+  });
+
+  it('restages the fleet file before a recreate that clears a pending zone index move', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([]);
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['rebind-recreate', 'zone-seed']);
+    const restage = vi.spyOn(rendered, 'refreshFleetYamlResult').mockResolvedValue({ path: '/state/fleet.yaml' });
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(restage).toHaveBeenCalledWith();
+    expect(restage.mock.invocationCallOrder[0]).toBeLessThan(detach.mock.invocationCallOrder[0]);
+    expect(run.status).toBe('running');
+  });
+
+  it('aborts a recreate that would clear a pending zone index move when the fleet file cannot be restaged', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([]);
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['rebind-recreate', 'zone-seed']);
+    vi.spyOn(rendered, 'refreshFleetYamlResult').mockResolvedValue({ error: 'fleet yaml stage failed' });
+    const recorded = vi.spyOn(overlay, 'recordApplied');
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(detach).not.toHaveBeenCalled();
+    expect(recorded).not.toHaveBeenCalled();
+    expect(run.status).toBe('failed');
+  });
+
+  it('leaves the staged fleet file alone on a recreate that changes no zone', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([]);
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['rebind-recreate']);
+    const restage = vi.spyOn(rendered, 'refreshFleetYamlResult').mockResolvedValue({ path: '/state/fleet.yaml' });
+    vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+
+    svc.redeploy();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(restage).not.toHaveBeenCalled();
+  });
+
+  it('records nothing and does not re-finalize when the service refuses', async () => {
     const { svc, overlay, stackRestart, runner } = makeService([]);
-    overlay.armRebindPending();
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['rebind-recreate']);
+    const recorded = vi.spyOn(overlay, 'recordApplied');
     vi.spyOn(stackRestart, 'restartStackDetached').mockImplementation(async (r) => {
       runner.emit(r, 'refused\n');
       runner.finalize(r, 1);
@@ -634,25 +993,25 @@ describe('RedeployService — rebind path delegates to StackRestartService', () 
     await new Promise((r) => setTimeout(r, 10));
 
     expect(run.status).toBe('failed');
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(recorded).not.toHaveBeenCalled();
   });
 
-  it('re-arms the rebind latch through the onLaunchFailure hook it passes', async () => {
-    const { svc, overlay, stackRestart } = makeService([]);
-    overlay.armRebindPending();
-    let hook: (() => void) | undefined;
-    vi.spyOn(stackRestart, 'restartStackDetached').mockImplementation(async (_r, opts) => {
-      hook = opts.onLaunchFailure;
-    });
+  it('takes the plain redeploy when nothing pending needs a recreate', async () => {
+    const { svc, overlay, stackRestart, rendered } = makeService([]);
+    vi.spyOn(overlay, 'pendingClasses').mockReturnValue(['reload-hub', 'redeploy']);
+    vi.spyOn(rendered, 'applyOverlay').mockResolvedValue(null);
+    vi.spyOn(rendered, 'catalog').mockResolvedValue(new Map());
+    const recorded = vi.spyOn(overlay, 'recordApplied');
+    const detach = vi.spyOn(stackRestart, 'restartStackDetached').mockResolvedValue();
+    const before = { 'spoke.watch': 'false' };
+    vi.spyOn(overlay, 'overlayEntries').mockReturnValueOnce(before).mockReturnValue({});
 
     const run = svc.redeploy();
     await new Promise((r) => setTimeout(r, 10));
-    expect(overlay.isRebindPending()).toBe(false);
 
-    hook?.();
-
-    expect(overlay.isRebindPending()).toBe(true);
+    expect(detach).not.toHaveBeenCalled();
     expect(run.status).toBe('passed');
+    expect(recorded).toHaveBeenCalledWith(APPLY_SATISFIES.redeploy, run.runId, before);
   });
 });
 
@@ -696,8 +1055,6 @@ describe('RedeployService — run bookkeeping', () => {
 });
 
 describe('RedeployService.reloadGroup — apply blast radius', () => {
-  useScratchState();
-
   const RENDERED_HASH = '1111111111111111111111111111111a';
   const LIVE_HASH = '2222222222222222222222222222222b';
   const cmd = (hash: string, name: string): string =>
@@ -705,7 +1062,12 @@ describe('RedeployService.reloadGroup — apply blast radius', () => {
 
   const live: Record<string, PcProcessConfig> = {
     'hub-api': { command: cmd(LIVE_HASH, 'hub-api'), environment: ['HUB_PORT=3000'], dependsOn: {}, namespace: 'hub' },
-    redis: { command: cmd(LIVE_HASH, 'redis'), environment: ['REDIS_PORT=6379'], dependsOn: {}, namespace: 'datastore' },
+    redis: {
+      command: cmd(LIVE_HASH, 'redis'),
+      environment: ['REDIS_PORT=6379'],
+      dependsOn: {},
+      namespace: 'datastore',
+    },
     lab: { command: cmd(LIVE_HASH, 'lab'), environment: ['LAB_PORT=3002'], dependsOn: {}, namespace: 'control' },
     'lab-web': {
       command: cmd(LIVE_HASH, 'lab-web'),
@@ -766,6 +1128,29 @@ describe('RedeployService.reloadGroup — apply blast radius', () => {
       expect(procs[name].command).toBe(live[name].command);
       expect(procs[name].environment).toEqual(live[name].environment);
     }
+  });
+
+  it('fails the reload and names the control process the daemon recreated anyway', async () => {
+    const { svc, pc } = setup();
+    pc.projectUpdate.mockResolvedValue({ updated: ['hub-api', 'lab'], added: [], removed: [] });
+
+    const run = svc.reloadGroup('hub');
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(run.status).toBe('failed');
+    expect(run.lines.join('')).toContain('control process lab was recreated');
+    expect(pc.restartAndWait).not.toHaveBeenCalled();
+  });
+
+  it('stamps the run as expecting a restart before process-compose sees the config', async () => {
+    const { svc, pc, runner } = setup();
+    const expect_ = vi.spyOn(runner, 'expectRestart');
+
+    const run = svc.reloadGroup('hub');
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(expect_).toHaveBeenCalledWith(run);
+    expect(expect_.mock.invocationCallOrder[0]).toBeLessThan(pc.projectUpdate.mock.invocationCallOrder[0]);
   });
 
   it('leaves the datastore namespace running its own spec and restarts only the hub group', async () => {
@@ -1071,18 +1456,85 @@ describe('RedeployService — a run is judged on the state it leaves behind', ()
     expect(emitted.join('')).toContain('hub-api is Error');
   });
 
+  it('points a redeploy at Services, never back at Redeploy, for a service left Skipped', async () => {
+    const { svc, emitted } = emitting(
+      [
+        proc({ name: 'hub-api', status: 'Skipped', is_ready: '-' }),
+        proc({ name: 'redis', status: 'Running', is_ready: 'Ready' }),
+      ],
+      { 'hub-api': ['redis'] },
+    );
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(run.status).toBe('failed');
+    expect(emitted.join('')).toContain(
+      'hub-api is Skipped — only restarting redis clears that, and Redeploy does not restart them',
+    );
+    expect(emitted.join('')).not.toContain('run Redeploy');
+  });
+
+  it('hands a wedged service to the reconcile ladder on the redeploy path too', async () => {
+    const procs = [proc({ name: 'hub-api', status: 'Skipped', is_ready: '-' })];
+    const { svc, pc, runner, emitted } = emitting(procs);
+    pc.restartAndWait.mockResolvedValue(false);
+    const spawn = vi.spyOn(runner, 'spawn').mockImplementation(async () => {
+      procs[0].status = 'Running';
+      procs[0].is_ready = 'Ready';
+      return 0;
+    });
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(spawn).toHaveBeenCalledWith(expect.anything(), 'stack-reconcile', []);
+    expect(emitted.join('')).toContain('recovered hub-api');
+    expect(run.status).toBe('passed');
+  });
+
+  it('waits out a Running service whose probe has not landed before calling it down', async () => {
+    const procs = [proc({ name: 'hub-api', status: 'Running', is_ready: 'Not Ready', has_ready_probe: true })];
+    const { svc, pc } = emitting(procs);
+    pc.waitUntilDepReady.mockResolvedValueOnce(true).mockImplementation(async () => {
+      procs[0].is_ready = 'Ready';
+      return true;
+    });
+
+    const run = svc.redeploy();
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(pc.waitUntilDepReady).toHaveBeenCalledTimes(2);
+    expect(run.status).toBe('passed');
+  });
+
+  it('stamps a redeploy as expecting a restart before it applies the overlay', async () => {
+    const { svc, rendered, runner } = emitting([proc({ name: 'hub-api', status: 'Running', is_ready: 'Ready' })]);
+    const stamped = vi.spyOn(runner, 'expectRestart');
+    const stampedFirst: boolean[] = [];
+    vi.mocked(rendered.applyOverlay).mockImplementation(async () => {
+      stampedFirst.push(stamped.mock.calls.length > 0);
+      return null;
+    });
+
+    svc.redeploy();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(stampedFirst).toEqual([true]);
+  });
+
   it('fails a redeploy that leaves a rollable service down', async () => {
     const { svc, overlay, emitted } = emitting([
       proc({ name: 'hub-api', status: 'Skipped', is_ready: '-' }),
       proc({ name: 'redis', status: 'Running', is_ready: 'Ready' }),
     ]);
-    const cleared = vi.spyOn(overlay, 'clearSatisfiedBy');
+    const recorded = vi.spyOn(overlay, 'recordApplied');
 
     const run = svc.redeploy();
     await new Promise((r) => setTimeout(r, 20));
 
     expect(run.status).toBe('failed');
     expect(emitted.join('')).toContain('down after the restart: hub-api');
-    expect(cleared).not.toHaveBeenCalled();
+    expect(recorded).not.toHaveBeenCalled();
   });
 });

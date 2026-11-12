@@ -31,6 +31,7 @@ export function NodeChips({
       {nodes.map((n) => (
         <button
           key={n.index}
+          aria-pressed={isSelected(n.index)}
           onClick={() => onToggle(n.index)}
           className={`rounded-md border px-2 py-1 font-mono text-xs transition ${
             isSelected(n.index)

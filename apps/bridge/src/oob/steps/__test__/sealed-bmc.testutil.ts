@@ -18,7 +18,13 @@ const hubPub = derivePublicKey(hubPriv);
 const zonePriv = genPriv();
 const zonePub = derivePublicKey(zonePriv);
 
-export const ZONE_CRYPTO_SNAPSHOT: ZoneCryptoSnapshot = { zonePriv, zonePub, hubPub, enrolledAt: 1_730_000_000_000 };
+export const ZONE_CRYPTO_SNAPSHOT: ZoneCryptoSnapshot = {
+  zonePriv,
+  zonePub,
+  hubPub,
+  bridgeLocalRoot: genPriv(),
+  enrolledAt: 1_730_000_000_000,
+};
 
 const AAD_FIELDS: DeviceSecretAadFields = {
   zoneId: '00000000-0000-0000-0000-000000000001',

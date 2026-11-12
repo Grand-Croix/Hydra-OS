@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { LifecycleJobRecord } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -107,7 +108,7 @@ describe('BridgeResultsConsumer — tee_config step results', () => {
   let consumer: BridgeResultsConsumer;
   let prisma: {
     device: { update: Mock; findUnique: Mock };
-    server: { updateMany: Mock; createMany: Mock };
+    server: { findUnique: Mock; updateMany: Mock; createMany: Mock };
     job: { findUnique: Mock };
     lifecycleJob: { findUnique: Mock };
     operatingSystem: { findUnique: Mock };
@@ -127,6 +128,7 @@ describe('BridgeResultsConsumer — tee_config step results', () => {
         findUnique: vi.fn().mockResolvedValue({ id: DEVICE_UUID }),
       },
       server: {
+        findUnique: vi.fn().mockResolvedValue(null),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         createMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
@@ -148,6 +150,10 @@ describe('BridgeResultsConsumer — tee_config step results', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         BridgeResultsConsumer,
         { provide: JobLogWriterService, useValue: { write: vi.fn() } },
         {

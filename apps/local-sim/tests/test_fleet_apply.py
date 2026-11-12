@@ -1,8 +1,10 @@
 import argparse
 import fnmatch
 import json
+from types import SimpleNamespace
 
-from local import applied, apply_exec, progress
+import pytest
+from local import applied, apply_exec, process_utils, progress
 from local import fleet as fleetmod
 from local.apply_plan import NodeAction, PlanItem
 from local.derived import sim_device_uuid
@@ -39,6 +41,28 @@ def test_cmd_apply_plan_prints_plan_and_exits_zero(tmp_path, monkeypatch, capsys
     assert rc == 0
     assert plan["fallbackFullRebuild"] is True
     assert plan["items"] == []
+
+
+def test_cmd_apply_plan_reports_schema_reasons_and_exits_4_on_an_invalid_source(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("LOCAL_STATE", str(tmp_path))
+    src = _write_fleet(
+        tmp_path,
+        two=False,
+        extra_nodes=(
+            "  - {name: cpu/1, ipmi_mac: '52:54:00:bc:00:03', data_mac: '52:54:00:da:00:03'}\n"
+            "  - {name: cpu-3, ipmi_mac: '52:54:00:bc:00:04', data_mac: '52:54:00:da:00:04',"
+            " bmc: {username: admin, password: 'bad;pw'}}\n"
+        ),
+    )
+    rc = fleetmod.cmd_apply(argparse.Namespace(plan=True, source=str(src), allow_data_loss=False))
+    out = capsys.readouterr()
+    assert rc == fleetmod.PLAN_INVALID_SOURCE_EXIT == 4
+    assert out.out == ""
+    lines = out.err.splitlines()
+    assert lines[0].startswith("nodes.1.name: invalid node name 'cpu/1': must match")
+    assert lines[1].startswith("nodes.2.bmc.password: invalid BMC credential: must be 1-32 chars")
+    assert "bad;pw" not in out.err
+    assert "Traceback" not in out.err
 
 
 def test_node_disk_with_bmc_change_restarts_bmc_daemons(tmp_path, monkeypatch):
@@ -416,12 +440,58 @@ def test_redefine_mixed_fields_still_cold_cycles(tmp_path, monkeypatch):
     monkeypatch.setattr(apply_exec, "start_ipmi_sim", lambda *a, **k: daemons.append("ipmi"))
     monkeypatch.setattr(apply_exec, "start_sushy_emulator", lambda *a, **k: daemons.append("sushy"))
     monkeypatch.setattr(fleetmod, "_reclaim_stale_uuid", lambda n: verbs.append("reclaim"))
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: "brokkr-local")
 
     fleet = fleetmod.load_fleet()
     apply_exec._redefine_and_restart(fleet, fleet.nodes[0], 0, fields={"bmc", "disk_gb"})
 
     assert {"destroy", "define", "start", "reclaim"} <= set(verbs)
     assert daemons == ["ipmi", "sushy"]
+
+
+def test_redefine_and_restart_refuses_a_cross_slot_reclaim(tmp_path, monkeypatch):
+    import pytest
+    from local.derived import node_uuid
+
+    monkeypatch.setenv("LOCAL_STATE", str(tmp_path))
+    monkeypatch.setenv("LOCAL_FLEET_PATH", str(_write_fleet(tmp_path)))
+    target = node_uuid("52:54:00:bc:00:01")
+    replies = {
+        ("domname", target): "onb-1",
+        ("domuuid", "onb-1"): target,
+        (
+            "metadata",
+            "onb-1",
+        ): "<brokkr:managed xmlns:brokkr='https://brokkr.local/sim/v1'>brokkr-local-s1</brokkr:managed>",
+    }
+
+    def reply(verb, *a, **k):
+        return SimpleNamespace(stdout=replies.get((verb, a[0] if a else ""), ""))
+
+    monkeypatch.setattr(fleetmod, "virsh", reply)
+    monkeypatch.setattr(process_utils, "virsh", reply)
+    verbs: list[str] = []
+    monkeypatch.setattr(apply_exec, "virsh", lambda *a, **k: verbs.append(a[0]) or _Running())
+
+    fleet = fleetmod.load_fleet()
+    with pytest.raises(process_utils.SlotConflictError, match="brokkr-local-s1"):
+        apply_exec._redefine_and_restart(fleet, fleet.nodes[0], 0, fields={"memory_mb"})
+    assert "define" not in verbs
+
+
+@pytest.mark.parametrize(("owner", "named"), [("brokkr-local-s1", "brokkr-local-s1"), ("", "untagged")])
+def test_redefine_never_destroys_a_running_domain_this_slot_does_not_own(tmp_path, monkeypatch, owner, named):
+    monkeypatch.setenv("LOCAL_STATE", str(tmp_path))
+    monkeypatch.setenv("LOCAL_FLEET_PATH", str(_write_fleet(tmp_path)))
+    verbs: list[str] = []
+    monkeypatch.setattr(apply_exec, "virsh", lambda *a, **k: verbs.append(a[0]) or _Running())
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: owner)
+    monkeypatch.setattr(fleetmod, "_reclaim_stale_uuid", lambda n: verbs.append("reclaim"))
+
+    fleet = fleetmod.load_fleet()
+    with pytest.raises(process_utils.SlotConflictError, match=named):
+        apply_exec._redefine_and_restart(fleet, fleet.nodes[0], 0, fields={"memory_mb"})
+    assert verbs == []
 
 
 class _ShutOff:
@@ -446,6 +516,7 @@ def test_redefine_keeps_a_powered_off_seed_none_node_off(tmp_path, monkeypatch):
     verbs: list[str] = []
     monkeypatch.setattr(apply_exec, "virsh", lambda *a, **k: verbs.append(a[0]) or _ShutOff())
     monkeypatch.setattr(fleetmod, "_reclaim_stale_uuid", lambda n: None)
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: "brokkr-local")
 
     fleet = fleetmod.load_fleet()
     apply_exec._redefine_and_restart(fleet, fleet.nodes[0], 0, fields={"memory_mb"})
@@ -459,6 +530,7 @@ def test_redefine_cold_cycles_a_running_seed_none_node(tmp_path, monkeypatch):
     verbs: list[str] = []
     monkeypatch.setattr(apply_exec, "virsh", lambda *a, **k: verbs.append(a[0]) or _Running())
     monkeypatch.setattr(fleetmod, "_reclaim_stale_uuid", lambda n: None)
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: "brokkr-local")
 
     fleet = fleetmod.load_fleet()
     apply_exec._redefine_and_restart(fleet, fleet.nodes[0], 0, fields={"memory_mb"})
@@ -611,7 +683,7 @@ def test_full_rebuild_seeds_between_nuke_and_init(monkeypatch):
 
     monkeypatch.setattr(fleetmod, "cmd_nuke", rec("nuke"))
     monkeypatch.setattr(fleetmod, "_seed_hub", rec("seed"))
-    monkeypatch.setattr(fleetmod, "_withdraw_retired_atoms", rec("withdraw"))
+    monkeypatch.setattr(fleetmod, "_withdraw_stale_atoms", rec("withdraw"))
     monkeypatch.setattr(fleetmod, "cmd_init", rec("init", 0))
     monkeypatch.setattr(fleetmod, "cmd_up", rec("up", 0))
 
@@ -672,6 +744,22 @@ def test_full_rebuild_withdraws_the_atoms_of_seed_none_and_tail_positions(tmp_pa
     assert fake.closed
 
 
+def test_withdraw_atoms_command_withdraws_retired_atoms_for_the_staged_fleet(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_STATE", str(tmp_path))
+    monkeypatch.setenv("LOCAL_FLEET_PATH", str(_write_fleet(tmp_path)))
+    zone = zone_uuid(0)
+    records = {f"{zone}:device:{sim_device_uuid(i)}:device_record": "{}" for i in range(4)}
+    fake = _FakeRedis(dict(records))
+    monkeypatch.setattr(fleetmod.redis.Redis, "from_url", lambda *a, **k: fake)
+
+    rc = fleetmod.cmd_withdraw_atoms(argparse.Namespace())
+
+    assert rc == 0
+    live = {sim_device_uuid(0), sim_device_uuid(1)}
+    assert sorted(fake.data) == sorted(k for k in records if k.split(":")[2] in live)
+    assert fake.closed
+
+
 def test_add_node_apply_seeds_then_withdraws_before_rendering(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCAL_STATE", str(tmp_path))
     fleet_path = _write_fleet(tmp_path)
@@ -694,7 +782,7 @@ def test_add_node_apply_seeds_then_withdraws_before_rendering(tmp_path, monkeypa
     monkeypatch.setattr(fleetmod, "ensure_state_dirs", lambda: None)
     monkeypatch.setattr(fleetmod, "build_apply_plan", _fake_build_plan)
     monkeypatch.setattr(fleetmod, "_seed_hub", lambda: calls.append("seed"))
-    monkeypatch.setattr(fleetmod, "_withdraw_retired_atoms", lambda desired: calls.append("withdraw"))
+    monkeypatch.setattr(fleetmod, "_withdraw_stale_atoms", lambda desired: calls.append("withdraw"))
     monkeypatch.setattr(fleetmod, "render_xmls", lambda: calls.append("render"))
     monkeypatch.setattr(fleetmod, "_refresh_data_network_if_needed", lambda f, p: None)
     monkeypatch.setattr(fleetmod, "_execute_item", lambda f, i: calls.append("execute"))

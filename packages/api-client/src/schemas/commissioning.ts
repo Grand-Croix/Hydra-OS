@@ -1,6 +1,8 @@
 import { LIVE_OS_SLUGS, SCAN_FAILURE_REASON_LIST } from '@repo/utils';
 import { z } from 'zod';
 import { BootExpectedSchema, BootTrailSchema, PxeMacSourceSchema } from './boot-trail';
+import { internalNamePrefixSchema } from './device-name-prefixes';
+import { IpxeBuildTargetSchema } from './ipam';
 
 export const CommissioningScanRequestSchema = z.object({
   subnets: z
@@ -223,7 +225,14 @@ export const CommissioningRefreshEnrichmentResponseSchema = z.object({
 });
 export type CommissioningRefreshEnrichmentResponse = z.infer<typeof CommissioningRefreshEnrichmentResponseSchema>;
 
+export const CommissioningBootDeviceSchema = z
+  .enum(['pxe', 'cdrom'])
+  .describe(
+    "Device the bridge boots the box from on each lifecycle reboot: 'cdrom' boots the BMC virtual media, 'pxe' the network",
+  );
+
 export const CommissioningDeviceInputSchema = z.object({
+  internalNamePrefix: internalNamePrefixSchema('Server'),
   bmcMac: z.string().describe('BMC MAC address'),
   bmcIp: z.string().describe('BMC IP address'),
   bmcUsername: z.string().describe('BMC username'),
@@ -239,6 +248,18 @@ export const CommissioningDeviceInputSchema = z.object({
     .enum(LIVE_OS_SLUGS)
     .optional()
     .describe('Live OS layer this device boots while commissioning; omit to use the zone default'),
+  ipxeBuildTarget: IpxeBuildTargetSchema.optional().describe(
+    'PXE boot firmware this device chains while commissioning, kept on the server once qualified; omit to inherit the prefix on first commission, or to keep the previous choice on retry',
+  ),
+  purgeTtys: z
+    .boolean()
+    .optional()
+    .describe(
+      'Leave serial consoles off the live boot and the deployed OS, kept on the server once qualified; omit to keep them on first commission, or to keep the previous choice on retry',
+    ),
+  bootDevice: CommissioningBootDeviceSchema.optional().describe(
+    "Omit for pxe on first commission, or to keep the previous choice on retry; send 'pxe' to clear a 'cdrom' override",
+  ),
 });
 export type CommissioningDeviceInput = z.infer<typeof CommissioningDeviceInputSchema>;
 

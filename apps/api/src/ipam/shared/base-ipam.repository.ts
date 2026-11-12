@@ -5,13 +5,75 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { BondParametersSchema, IpAddress, IpamPrefix } from '@repo/api-client';
+import {
+  BondParametersSchema,
+  IpAddress,
+  IpamPrefix,
+  ROUTE_DISTINGUISHER_MESSAGE,
+  RouteDistinguisherSchema,
+} from '@repo/api-client';
 import { Prisma } from '@repo/database';
-import { changelogCreateData } from '@repo/device-domain';
+import { changelogCreateData, postgresError } from '@repo/device-domain';
 import { changelogSnapshot, type IpamChangelogTable, isRecord } from '@repo/utils';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { IpAddressRow, PrefixRow, VlanRow, VlanState, VrfState } from './ipam.types';
+import { normalizeCidr } from './normalize-cidr';
+
+const PREFIX_COLUMNS = Prisma.sql`
+  p.id,
+  p.prefix::text AS prefix,
+  p.status,
+  p.role,
+  p."zoneId",
+  p."organizationId",
+  p."vrfId",
+  p."parentId",
+  p."vlanId",
+  p."gatewayIpId",
+  p."vrrpVipId",
+  p."prefixRoleId",
+  p."bondParameters",
+  p."description",
+  p."associatedPrefixId",
+  p."createdAt",
+  p."updatedAt",
+  p."deletedAt"
+`;
+
+const IP_ADDRESS_COLUMNS = Prisma.sql`
+  ip.id,
+  ip.address::text AS address,
+  ip.status,
+  ip."dnsName",
+  ip."organizationId",
+  ip."vrfId",
+  ip."assignedObjectType",
+  ip."assignedObjectId",
+  ip."interfaceId",
+  ip."natInsideId",
+  ip."createdAt",
+  ip."updatedAt",
+  ip."deletedAt"
+`;
+
+export const VLAN_COLUMNS = Prisma.sql`
+  v.id,
+  v.name,
+  v.vid,
+  v.description,
+  v.status,
+  v.role,
+  v."tagServers",
+  v."tagBridges",
+  v."organizationId",
+  v."vrfId",
+  v."zoneId",
+  v."vlanGroupId",
+  v."createdAt",
+  v."updatedAt",
+  v."deletedAt"
+`;
 
 export interface IpamQueryExecutor {
   queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
@@ -37,8 +99,6 @@ export class IpamTransactionRepository implements IpamQueryExecutor {
 
 @Injectable()
 export abstract class BaseIpamRepository {
-  private readonly rdRegex = /^\d+:\d+$/;
-
   constructor(
     protected readonly prisma: PrismaClient,
     protected readonly contextService: ContextService,
@@ -105,13 +165,14 @@ export abstract class BaseIpamRepository {
         throw new ConflictException(message);
       }
 
-      if (error.code === 'P2010' && this.isPostgresConstraintConflict(error.meta)) {
+      const postgresCode = error.code === 'P2010' ? (postgresError(error.meta)?.code ?? null) : null;
+      if (postgresCode === '23505' || postgresCode === '23P01') {
         throw new ConflictException(message);
       }
 
       // CHECK violation (23514) is bad input, not a conflict — 400 with a neutral message,
       // not the caller's misleading overlap wording.
-      if (error.code === 'P2010' && isRecord(error.meta) && error.meta.code === '23514') {
+      if (postgresCode === '23514') {
         throw new BadRequestException(
           'This change violates a database constraint on the prefix (for example, a DHCP-enabled prefix requires a zone and a non-NAT role).',
         );
@@ -119,13 +180,6 @@ export abstract class BaseIpamRepository {
     }
 
     throw error;
-  }
-
-  private isPostgresConstraintConflict(meta: unknown): boolean {
-    if (!isRecord(meta)) {
-      return false;
-    }
-    return meta.code === '23505' || meta.code === '23P01';
   }
 
   protected async requireVrf(id: string): Promise<VrfState> {
@@ -144,20 +198,7 @@ export abstract class BaseIpamRepository {
 
   protected async requireVlan(id: string): Promise<VlanState> {
     const rows = await this.queryRaw<VlanRow[]>`
-      SELECT
-        v.id,
-        v.name,
-        v.vid,
-        v.description,
-        v.status,
-        v.role,
-        v."organizationId",
-        v."vrfId",
-        v."zoneId",
-        v."vlanGroupId",
-        v."createdAt",
-        v."updatedAt",
-        v."deletedAt"
+      SELECT ${VLAN_COLUMNS}
       FROM "Vlan" v
       WHERE v.id = ${id}
         AND v."organizationId" = ${this.contextService.organizationId}
@@ -199,27 +240,7 @@ export abstract class BaseIpamRepository {
 
   protected async requirePrefix(id: string): Promise<IpamPrefix> {
     const rows = await this.queryRaw<PrefixRow[]>`
-      SELECT
-        p.id,
-        p.prefix::text AS prefix,
-        p.status,
-        p.role,
-        p."zoneId",
-        p."organizationId",
-        p."vrfId",
-        p."parentId",
-        p."vlanId",
-        p."gatewayIpId",
-        p."vrrpVipId",
-        p."zoneId",
-        p."prefixRoleId",
-        p."enableVlanTag",
-        p."bondParameters",
-        p."description",
-        p."associatedPrefixId",
-        p."createdAt",
-        p."updatedAt",
-        p."deletedAt"
+      SELECT ${PREFIX_COLUMNS}
       FROM "Prefix" p
       WHERE p.id = ${id}
         AND p."organizationId" = ${this.contextService.organizationId}
@@ -234,19 +255,7 @@ export abstract class BaseIpamRepository {
 
   protected async requireIpAddress(id: string): Promise<IpAddress> {
     const rows = await this.queryRaw<IpAddressRow[]>`
-      SELECT
-        ip.id,
-        ip.address::text AS address,
-        ip.status,
-        ip."dnsName",
-        ip."organizationId",
-        ip."vrfId",
-        ip."assignedObjectType",
-        ip."assignedObjectId",
-        ip."interfaceId",
-        ip."createdAt",
-        ip."updatedAt",
-        ip."deletedAt"
+      SELECT ${IP_ADDRESS_COLUMNS}
       FROM "IpAddress" ip
       WHERE ip.id = ${id}
         AND ip."organizationId" = ${this.contextService.organizationId}
@@ -257,6 +266,40 @@ export abstract class BaseIpamRepository {
       throw new NotFoundException('IP address not found');
     }
     return this.toIpAddress(rows[0]);
+  }
+
+  /** Live rows a VRF holds, read through `executor` so a cascade sees them under its own locks. */
+  protected async prefixesInVrf(vrfId: string, executor: IpamQueryExecutor): Promise<IpamPrefix[]> {
+    const rows = await executor.queryRaw<PrefixRow[]>`
+      SELECT ${PREFIX_COLUMNS}
+      FROM "Prefix" p
+      WHERE p."vrfId" = ${vrfId}
+        AND p."organizationId" = ${this.contextService.organizationId}
+        AND p."deletedAt" IS NULL
+    `;
+    return rows.map((row) => this.toPrefix(row));
+  }
+
+  protected async ipAddressesInVrf(vrfId: string, executor: IpamQueryExecutor): Promise<IpAddress[]> {
+    const rows = await executor.queryRaw<IpAddressRow[]>`
+      SELECT ${IP_ADDRESS_COLUMNS}
+      FROM "IpAddress" ip
+      WHERE ip."vrfId" = ${vrfId}
+        AND ip."organizationId" = ${this.contextService.organizationId}
+        AND ip."deletedAt" IS NULL
+    `;
+    return rows.map((row) => this.toIpAddress(row));
+  }
+
+  protected async vlansInVrf(vrfId: string, executor: IpamQueryExecutor): Promise<VlanState[]> {
+    const rows = await executor.queryRaw<VlanRow[]>`
+      SELECT ${VLAN_COLUMNS}
+      FROM "Vlan" v
+      WHERE v."vrfId" = ${vrfId}
+        AND v."organizationId" = ${this.contextService.organizationId}
+        AND v."deletedAt" IS NULL
+    `;
+    return rows.map((row) => this.toVlan(row));
   }
 
   protected async validatePrefixParent(
@@ -515,17 +558,7 @@ export abstract class BaseIpamRepository {
   }
 
   protected async normalizeCidr(input: string): Promise<string> {
-    try {
-      const rows = await this.queryRaw<Array<{ normalized: string }>>`
-        SELECT network(${input}::inet)::text AS normalized
-      `;
-      if (rows.length === 0 || !rows[0].normalized) {
-        throw new BadRequestException('Invalid CIDR prefix');
-      }
-      return rows[0].normalized;
-    } catch {
-      throw new BadRequestException('Invalid CIDR prefix');
-    }
+    return normalizeCidr(this.prisma, input);
   }
 
   protected async normalizeInet(input: string): Promise<string> {
@@ -546,8 +579,8 @@ export abstract class BaseIpamRepository {
     if (!rd) {
       return;
     }
-    if (!this.rdRegex.test(rd)) {
-      throw new BadRequestException('RD must use <number>:<number> format');
+    if (!RouteDistinguisherSchema.safeParse(rd).success) {
+      throw new BadRequestException(ROUTE_DISTINGUISHER_MESSAGE);
     }
   }
 
@@ -565,7 +598,6 @@ export abstract class BaseIpamRepository {
       gatewayIpId: row.gatewayIpId,
       vrrpVipId: row.vrrpVipId,
       prefixRoleId: row.prefixRoleId,
-      enableVlanTag: row.enableVlanTag,
       description: row.description,
       associatedPrefixId: row.associatedPrefixId,
       // bondParameters is JSONB (external data): validate on read and degrade malformed legacy values
@@ -588,6 +620,7 @@ export abstract class BaseIpamRepository {
       assignedObjectType: row.assignedObjectType,
       assignedObjectId: row.assignedObjectId,
       interfaceId: row.interfaceId,
+      natInsideId: row.natInsideId,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       deletedAt: row.deletedAt,
@@ -602,6 +635,8 @@ export abstract class BaseIpamRepository {
       description: row.description,
       status: row.status,
       role: row.role,
+      tagServers: row.tagServers,
+      tagBridges: row.tagBridges,
       organizationId: row.organizationId,
       vrfId: row.vrfId,
       zoneId: row.zoneId,

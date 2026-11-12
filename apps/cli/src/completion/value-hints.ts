@@ -3,11 +3,11 @@ import { EXPIRATION_OPTIONS, VALID_POWER_ACTIONS, VALID_RESCUE_ACTIONS } from '.
 
 const sortPairs = (fields: readonly string[]): string[] => fields.flatMap((f) => [`${f}:asc`, `${f}:desc`]);
 
+// gpuModel is filter-only: the devices list API has no sort on it.
 const DEVICE_SORT_FIELDS = [
   'name',
   'nickname',
   'status',
-  'gpuModel',
   'gpuCount',
   'memory',
   'isListed',

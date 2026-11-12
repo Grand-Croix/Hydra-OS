@@ -110,8 +110,8 @@ export function TourBootstrap() {
   const startOps = useStartOpsTour();
   const pathname = useLocation({ select: (l) => l.pathname });
 
-  // Skip wiki/guide routes (a new-tab wiki link must not be yanked back to /stack) and skip
-  // while a tour is already running — pathname changes mid-tour must not restart it.
+  // Auto-launch only on the overview '/' (a first-visit deep link must not be yanked back to it) and
+  // skip while a tour is already running — pathname changes mid-tour must not restart it.
   useEffect(() => {
     if (isTourActive() || !shouldAutoLaunchTour(pathname)) return;
     const id = window.setTimeout(() => {

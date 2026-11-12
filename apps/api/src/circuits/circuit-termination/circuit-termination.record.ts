@@ -103,6 +103,12 @@ export class CircuitTerminationRecord extends createActiveRecord(
     const providerNetworkId =
       input.providerNetworkId !== undefined ? input.providerNetworkId : existing.data.providerNetworkId;
     await assertEndpointReachable({ zoneId, providerNetworkId }, requireOrganizationId());
+    if (
+      providerNetworkId &&
+      (await hasCableEnd(ActiveRecordRegistry.client, CableTerminationType.CIRCUIT_TERMINATION, [id]))
+    ) {
+      throw new BadRequestException('Circuit terminations attached to a provider network may not be cabled');
+    }
 
     existing.set({
       portSpeed: input.portSpeed,
@@ -131,6 +137,14 @@ export class CircuitTerminationRecord extends createActiveRecord(
     this.requireAction('update');
     await assertParentCircuitReachable(circuitId, requireOrganizationId());
     await ActiveRecordRegistry.client.$transaction(async (tx) => {
+      // The parent circuit row is locked first, so a concurrent swap waits and re-reads instead of deleting the
+      // Z row this one has already replaced, which surfaced as a P2025 "Resource not found".
+      const circuit = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Circuit" WHERE id = ${circuitId} FOR UPDATE
+      `;
+      if (circuit.length === 0) {
+        throw new NotFoundException('Circuit not found');
+      }
       const delegate = this._unscopedDelegate(tx);
       const rows = await tx.circuitTermination.findMany({ where: { circuitId } });
       const a = rows.find((row) => row.termSide === CircuitTerminationSide.A);

@@ -12,13 +12,18 @@ import { Button } from '@repo/ui/components/button';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link, Navigate, useNavigate } from '@tanstack/react-router';
 import { AlertCircle } from 'lucide-react';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/circuits/circuit-types/$typeId/delete')({
   staticData: { breadcrumb: 'Delete' },
-  component: DeleteCircuitTypeRoute,
+  component: () => (
+    <OperatorOnly fallback={<Navigate to="/circuits/circuit-types" replace />}>
+      <DeleteCircuitTypeRoute />
+    </OperatorOnly>
+  ),
 });
 
 function DeleteCircuitTypeRoute() {

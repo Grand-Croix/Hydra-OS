@@ -11,8 +11,20 @@ vi.mock('@/lib/api', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   createFileRoute: () => () => ({}),
-  Link: ({ to, hash, children }: { to: string; hash?: string; children: React.ReactNode }) => (
-    <a href={hash ? `${to}#${hash}` : to}>{children}</a>
+  Link: ({
+    to,
+    hash,
+    children,
+    'aria-label': ariaLabel,
+  }: {
+    to: string;
+    hash?: string;
+    children: React.ReactNode;
+    'aria-label'?: string;
+  }) => (
+    <a href={hash ? `${to}#${hash}` : to} aria-label={ariaLabel}>
+      {children}
+    </a>
   ),
 }));
 vi.mock('@/components/config/api-token-card', () => ({ ApiTokenCard: () => null }));
@@ -68,7 +80,41 @@ describe('ConfigOverview', () => {
     lab.tree = tree([entry({ path: 'ports.postgres', value: '5442', default: '5432' })]);
     render(<ConfigOverview />);
 
-    expect(screen.getByRole('link', { name: 'open →' }).getAttribute('href')).toBe('/config/stack#cfg-ports-postgres');
+    expect(screen.getByRole('link', { name: 'Open Label' }).getAttribute('href')).toBe(
+      '/config/stack#cfg-ports-postgres',
+    );
+  });
+
+  it('names each open link after the knob it opens', () => {
+    lab.tree = tree([
+      entry({ path: 'ports.postgres', label: 'Postgres port', value: '5442', default: '5432' }),
+      entry({ path: 'stackDefaults.hub.LOG_LEVEL', label: 'Log level', value: 'warn', default: 'debug' }),
+    ]);
+    render(<ConfigOverview />);
+
+    expect(screen.getByRole('link', { name: 'Open Postgres port' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open Log level' })).toBeTruthy();
+  });
+
+  it('links a fleet knob to the section its page renders, since the fleet page has no per-knob rows', () => {
+    lab.tree = tree([entry({ path: 'fleet.network.cidr', value: '10.0.0.0/24', default: '192.168.200.0/24' })]);
+    render(<ConfigOverview />);
+
+    expect(screen.getByRole('link', { name: 'Open Label' }).getAttribute('href')).toBe('/config/fleet#NETWORK');
+  });
+
+  it('links a zone knob to the zone section', () => {
+    lab.tree = tree([entry({ path: 'fleet.zones."sim-zone".bridges', value: '2', default: '1' })]);
+    render(<ConfigOverview />);
+
+    expect(screen.getByRole('link', { name: 'Open Label' }).getAttribute('href')).toBe('/config/zones#ZONES');
+  });
+
+  it('offers no link for fleet.autoStart, which the advanced page lists instead', () => {
+    lab.tree = tree([entry({ path: 'fleet.autoStart', value: 'false', default: 'true' })]);
+    render(<ConfigOverview />);
+
+    expect(screen.queryByRole('link', { name: 'open →' })).toBeNull();
   });
 
   it('leaves a knob at its default off the list', () => {

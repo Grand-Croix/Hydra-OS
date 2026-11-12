@@ -377,3 +377,19 @@ describe('renderForRecord boot handoff', () => {
     expect(logWarning).toHaveBeenCalledWith(expect.stringContaining('liveOs'), expect.anything());
   });
 });
+
+describe('renderForRecord serial console', () => {
+  it.each([true, false])('hands the record purge_ttys=%s to the discovery renderer', async (purgeTtys) => {
+    const calls: Record<string, unknown>[] = [];
+    const spy = renderer();
+    spy.render_discovery = async (kwargs) => {
+      calls.push(kwargs);
+      return 'discovery script';
+    };
+    const { ctx } = context({ record: record({ purge_ttys: purgeTtys }), renderer: spy });
+
+    await renderForRecord(ctx);
+
+    expect(calls[0]).toMatchObject({ purge_ttys: purgeTtys });
+  });
+});

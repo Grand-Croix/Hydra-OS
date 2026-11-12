@@ -3,7 +3,6 @@ import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { CIRCUIT_TYPE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -11,6 +10,7 @@ import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/circuits/circuit-types/$typeId')({
@@ -65,13 +65,12 @@ function CircuitTypeLayout() {
         description={circuitType.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={circuitType.id} />
             <Badge variant="secondary">Circuits {circuitType.circuitCount}</Badge>
             <span>Slug: {circuitType.slug}</span>
           </>
         }
         actions={
-          <>
+          <OperatorOnly>
             <ButtonLink variant="outline" size="sm" to="/circuits/circuit-types/$typeId/edit" params={{ typeId }}>
               <Pencil className="mr-2 h-4 w-4" />
               Edit
@@ -80,7 +79,7 @@ function CircuitTypeLayout() {
               <Trash2 className="mr-2 h-4 w-4" />
               Delete
             </ButtonLink>
-          </>
+          </OperatorOnly>
         }
       >
         <DetailTabs basePath={basePath} tabs={CIRCUIT_TYPE_TABS} />

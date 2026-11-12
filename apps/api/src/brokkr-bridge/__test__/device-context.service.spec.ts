@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
 import { DeviceSecretService, type SealedSecretEnvelope } from 'src/device-secret/device-secret.service';
@@ -58,11 +58,11 @@ describe('extractBmcIp', () => {
   });
 
   it('picks the IPv4 from a comma-separated dual-stack string', () => {
-    expect(extractBmcIp('2606:a5c0:0:50:e207:1bff:fefa:4d38/64,172.16.28.70/22')).toBe('172.16.28.70');
+    expect(extractBmcIp('2001:db8:0:50::38/64,192.0.2.70/24')).toBe('192.0.2.70');
   });
 
   it('returns null when no valid IPv4 is present', () => {
-    expect(extractBmcIp('2606:a5c0:0:50:e207:1bff:fefa:4d38/64')).toBeNull();
+    expect(extractBmcIp('2001:db8:0:50::38/64')).toBeNull();
   });
 
   it('returns null on an empty string', () => {
@@ -128,7 +128,7 @@ describe('DeviceContextService', () => {
 
     it('throws when the management interface has no valid IPv4', async () => {
       const device = makeDevice({
-        interfaces: [ifaceWithIps({ mgmtOnly: true, name: 'IPMI', ips: ['2606:a5c0:0:50:e207:1bff:fefa:4d38/64'] })],
+        interfaces: [ifaceWithIps({ mgmtOnly: true, name: 'IPMI', ips: ['2001:db8:0:50::38/64'] })],
       });
 
       await expect(service.resolveFromDevice(device)).rejects.toThrow(
@@ -154,14 +154,14 @@ describe('DeviceContextService', () => {
           ifaceWithIps({
             mgmtOnly: true,
             name: 'IPMI',
-            ips: ['2606:a5c0:0:50:e207:1bff:fefa:4d38/64', '172.16.28.70/22'],
+            ips: ['2001:db8:0:50::38/64', '192.0.2.70/24'],
           }),
         ],
       });
 
       const ctx = await service.resolveFromDevice(device);
 
-      expect(ctx.bmcIp).toBe('172.16.28.70');
+      expect(ctx.bmcIp).toBe('192.0.2.70');
     });
   });
 
@@ -192,6 +192,93 @@ describe('DeviceContextService', () => {
       });
       expect(ctx.bmcIp).toBe('10.0.0.5');
       expect(ctx.bmcSecret).toEqual(SEALED_BMC);
+    });
+  });
+
+  describe('resolveBmcZoneContext', () => {
+    it('returns the zone context of a device with a BMC IPv4 without reading its credential', async () => {
+      prisma.device.findUnique.mockResolvedValue(makeDevice());
+
+      await expect(service.resolveBmcZoneContext(DEVICE_UUID)).resolves.toEqual({
+        device: { id: DEVICE_UUID },
+        zoneId: 'zone-abc',
+      });
+      expect(prisma.device.findUnique).toHaveBeenCalledWith({
+        where: { id: DEVICE_UUID, deletedAt: null },
+        select: expect.objectContaining({
+          interfaces: expect.objectContaining({
+            include: expect.objectContaining({ ipAddresses: expect.anything() }),
+          }),
+        }),
+      });
+      expect(deviceSecretService.getCurrentSealedByKind).not.toHaveBeenCalled();
+    });
+
+    it('does not require a stored BMC credential', async () => {
+      prisma.device.findUnique.mockResolvedValue(makeDevice());
+      deviceSecretService.getCurrentSealedByKind.mockResolvedValue(null);
+
+      await expect(service.resolveBmcZoneContext(DEVICE_UUID)).resolves.toMatchObject({ zoneId: 'zone-abc' });
+    });
+
+    it('throws NotFoundException for a missing device', async () => {
+      prisma.device.findUnique.mockResolvedValue(null);
+
+      await expect(service.resolveBmcZoneContext(DEVICE_UUID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('rejects a device with no zone', async () => {
+      prisma.device.findUnique.mockResolvedValue(makeDevice({ zoneId: null }));
+
+      await expect(service.resolveBmcZoneContext(DEVICE_UUID)).rejects.toThrow(/is not assigned to a zone/);
+    });
+
+    it('rejects a device with no supplier', async () => {
+      prisma.device.findUnique.mockResolvedValue(makeDevice({ supplier: null }));
+
+      await expect(service.resolveBmcZoneContext(DEVICE_UUID)).rejects.toThrow(/has no supplier organization/);
+    });
+
+    it.each([
+      ['no interfaces', []],
+      ['an IPv6-only management interface', [ifaceWithIps({ mgmtOnly: true, name: 'IPMI', ips: ['2001:db8::38/64'] })]],
+      ['an IPv4 only on a data interface', [ifaceWithIps({ mgmtOnly: false, name: 'eth0', ips: ['10.0.0.9/24'] })]],
+    ])('rejects a BMC-less device (%s) with the same 400 as the power actions', async (_label, interfaces) => {
+      const device = makeDevice({ interfaces });
+      prisma.device.findUnique.mockResolvedValue(device);
+
+      const discovery = service.resolveBmcZoneContext(DEVICE_UUID);
+      await expect(discovery).rejects.toThrow(BadRequestException);
+      await expect(discovery).rejects.toThrow(
+        `Device ${DEVICE_UUID} has no IPv4 IPMI address on its management interface`,
+      );
+      await expect(service.resolveFromDevice(device)).rejects.toThrow(
+        `Device ${DEVICE_UUID} has no IPv4 IPMI address on its management interface`,
+      );
+    });
+  });
+
+  describe('getDeviceZoneId', () => {
+    it('returns the zone id of a live device', async () => {
+      prisma.device.findUnique.mockResolvedValue({ zoneId: 'zone-abc' });
+
+      await expect(service.getDeviceZoneId(DEVICE_UUID)).resolves.toBe('zone-abc');
+      expect(prisma.device.findUnique).toHaveBeenCalledWith({
+        where: { id: DEVICE_UUID, deletedAt: null },
+        select: { zoneId: true },
+      });
+    });
+
+    it('returns null for a missing device', async () => {
+      prisma.device.findUnique.mockResolvedValue(null);
+
+      await expect(service.getDeviceZoneId(DEVICE_UUID)).resolves.toBeNull();
+    });
+
+    it('returns null for a device with no zone', async () => {
+      prisma.device.findUnique.mockResolvedValue({ zoneId: null });
+
+      await expect(service.getDeviceZoneId(DEVICE_UUID)).resolves.toBeNull();
     });
   });
 });

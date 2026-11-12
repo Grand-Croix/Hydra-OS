@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ServerPowerStatus } from '@repo/database';
-import { LifecycleJobRecord } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -111,6 +112,10 @@ describe('BridgeResultsConsumer — power status updates', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         BridgeResultsConsumer,
         { provide: JobLogWriterService, useValue: { write: vi.fn() } },
         {
@@ -583,6 +588,19 @@ describe('BridgeResultsConsumer — power status updates', () => {
         expect(where).not.toHaveProperty('powerStatus');
       },
     );
+
+    it.each([
+      ['a lossy link', { pxe_link_clean: false }, false],
+      ['a clean link', { pxe_link_clean: true }, true],
+      ['a bridge that predates the pxe link probe', {}, null],
+    ])('records the pxe link flag from %s on the health row', async (_label, extra, expected) => {
+      const job = makeHealthJob(true);
+      await processResult({ ...job, data: { ...job.data, ...extra } });
+
+      expect(prisma.deviceHealthCheck.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ pxeLinkClean: expected }) }),
+      );
+    });
 
     it('leaves powerStatus alone when the health check could not determine it', async () => {
       await processResult(makeHealthJob(null));

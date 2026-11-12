@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
 
 import { ConsoleControls } from '@/components/console';
+import { IconButton } from '@/components/ui/icon-button';
 import { streamPaths, WS_TOKEN_PROTOCOL } from '@/contract';
 import { tsr } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
@@ -194,7 +195,8 @@ export function HistoryConsole({ node }: { node: string }) {
     const host = hostRef.current;
     if (!host) return;
 
-    const term = new Terminal({ ...TERM_OPTS, cursorBlink: false, disableStdin: true });
+    // the search addon draws its highlights as decorations, an xterm proposed API that throws unless opted in.
+    const term = new Terminal({ ...TERM_OPTS, cursorBlink: false, disableStdin: true, allowProposedApi: true });
     termRef.current = term;
     const fit = new FitAddon();
     const search = new SearchAddon();
@@ -293,22 +295,25 @@ export function HistoryConsole({ node }: { node: string }) {
             }
           }}
           placeholder="find…"
+          aria-label="Find in console output"
           className="w-40 rounded border border-white/10 bg-transparent px-2 py-0.5 font-mono text-white/80 placeholder:text-white/25 focus:border-sky-400/50 focus:outline-none"
         />
-        <button
+        <IconButton
+          label="Previous match"
+          title="Previous match (Shift+Enter)"
           onClick={() => runFind('prev')}
           className="rounded border border-white/10 px-1.5 py-0.5 text-white/50 hover:bg-white/5"
-          title="Previous match (Shift+Enter)"
         >
           ↑
-        </button>
-        <button
+        </IconButton>
+        <IconButton
+          label="Next match"
+          title="Next match (Enter)"
           onClick={() => runFind('next')}
           className="rounded border border-white/10 px-1.5 py-0.5 text-white/50 hover:bg-white/5"
-          title="Next match (Enter)"
         >
           ↓
-        </button>
+        </IconButton>
         {matchLabel && <span className="text-white/40">{matchLabel}</span>}
 
         <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-white/60">
@@ -353,8 +358,14 @@ export function VmConsole({ node, onClose }: { node: string; onClose: () => void
       active ? 'bg-white/10 text-white/90' : 'text-white/50 hover:bg-white/5',
     ].join(' ');
 
+  // fullscreen restyles this element in place: a portal would remount the console and reopen its stream
   return (
     <div
+      role={fullscreen ? 'dialog' : undefined}
+      aria-label={fullscreen ? `${node} console` : undefined}
+      onKeyDown={(e) => {
+        if (fullscreen && e.key === 'Escape') setFullscreen(false);
+      }}
       className={[
         'flex flex-col rounded-lg border border-white/15 bg-[#0b0e14]',
         fullscreen ? 'fixed inset-0 z-50' : 'absolute inset-0 z-20',

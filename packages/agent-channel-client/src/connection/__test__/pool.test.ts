@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConfig } from '../../config';
 import { setLogSink, type BufferedEntry } from '../../logger';
+import { CredentialHolder } from '../credential';
 import { createSiblingTransportPool, createTransportPool, type TransportFactory } from '../pool';
+
+const credentials = new CredentialHolder('test-token');
 
 function makeConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
   return {
     device_id: 'test-device',
     zone_id: '00000000-0000-4000-8000-000000000001',
-    role: 'device',
     insecure: false,
     bridges: [{ address: 'bridge-a.example:443' }],
     auth: { token: 'test-token' },
@@ -23,6 +25,10 @@ function makeConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
       work_timeout_default_ms: 300_000,
       max_concurrent_dispatches: 96,
       token_renew_interval_ms: 3_600_000,
+      keepalive_interval_ms: 15_000,
+      keepalive_timeout_ms: 5_000,
+      keepalive_without_calls: true,
+      rpc_deadline_ms: 10_000,
       log_level: 'info',
       collection_snapshot_path: '/tmp/brokkr-test-snapshots',
     },
@@ -41,7 +47,7 @@ describe('TransportPool', () => {
   });
 
   it('creates a client on first getClient and reuses on second', () => {
-    const pool = createTransportPool(makeConfig(), factory);
+    const pool = createTransportPool(makeConfig(), credentials, factory);
     const addr = 'https://bridge-a.example:443';
 
     const c1 = pool.getClient(addr);
@@ -52,7 +58,7 @@ describe('TransportPool', () => {
   });
 
   it('creates separate clients for different addresses', () => {
-    const pool = createTransportPool(makeConfig(), factory);
+    const pool = createTransportPool(makeConfig(), credentials, factory);
 
     pool.getClient('https://bridge-a.example:443');
     pool.getClient('https://bridge-b.example:443');
@@ -62,7 +68,7 @@ describe('TransportPool', () => {
   });
 
   it('removeBridge evicts the entry', () => {
-    const pool = createTransportPool(makeConfig(), factory);
+    const pool = createTransportPool(makeConfig(), credentials, factory);
     pool.getClient('https://bridge-a.example:443');
     expect(pool.listAddresses()).toHaveLength(1);
 
@@ -72,13 +78,13 @@ describe('TransportPool', () => {
   });
 
   it('removeBridge is a no-op for unknown addresses', () => {
-    const pool = createTransportPool(makeConfig(), factory);
+    const pool = createTransportPool(makeConfig(), credentials, factory);
     pool.removeBridge('https://nonexistent:443');
     expect(pool.listAddresses()).toHaveLength(0);
   });
 
   it('getClient creates a fresh client after removeBridge', () => {
-    const pool = createTransportPool(makeConfig(), factory);
+    const pool = createTransportPool(makeConfig(), credentials, factory);
     const addr = 'https://bridge-a.example:443';
 
     const c1 = pool.getClient(addr);
@@ -93,7 +99,7 @@ describe('TransportPool', () => {
     const captured: BufferedEntry[] = [];
     setLogSink((e) => captured.push(e));
     try {
-      createTransportPool(makeConfig(), factory);
+      createTransportPool(makeConfig(), credentials, factory);
     } finally {
       setLogSink(null);
     }
@@ -104,7 +110,11 @@ describe('TransportPool', () => {
     const captured: BufferedEntry[] = [];
     setLogSink((e) => captured.push(e));
     try {
-      createTransportPool(makeConfig({ tls: { ca_bundle_path: undefined, reject_unauthorized: true } }), factory);
+      createTransportPool(
+        makeConfig({ tls: { ca_bundle_path: undefined, reject_unauthorized: true } }),
+        credentials,
+        factory,
+      );
     } finally {
       setLogSink(null);
     }
@@ -117,6 +127,7 @@ describe('TransportPool', () => {
     try {
       createTransportPool(
         makeConfig({ insecure: true, tls: { ca_bundle_path: undefined, reject_unauthorized: true } }),
+        credentials,
         factory,
       );
     } finally {
@@ -137,8 +148,8 @@ describe('createSiblingTransportPool', () => {
 
   it('mints its own transport for an address the primary already holds', () => {
     const config = makeConfig();
-    const primary = createTransportPool(config, factory);
-    const sibling = createSiblingTransportPool(primary, config, factory);
+    const primary = createTransportPool(config, credentials, factory);
+    const sibling = createSiblingTransportPool(primary, config, credentials, factory);
     const addr = 'https://bridge-a.example:443';
 
     const primaryClient = primary.getClient(addr);
@@ -150,8 +161,8 @@ describe('createSiblingTransportPool', () => {
 
   it('reuses its own transport across calls', () => {
     const config = makeConfig();
-    const primary = createTransportPool(config, factory);
-    const sibling = createSiblingTransportPool(primary, config, factory);
+    const primary = createTransportPool(config, credentials, factory);
+    const sibling = createSiblingTransportPool(primary, config, credentials, factory);
     const addr = 'https://bridge-a.example:443';
 
     expect(sibling.getClient(addr)).toBe(sibling.getClient(addr));
@@ -160,8 +171,8 @@ describe('createSiblingTransportPool', () => {
 
   it('reports the primary address set, not its own', () => {
     const config = makeConfig();
-    const primary = createTransportPool(config, factory);
-    const sibling = createSiblingTransportPool(primary, config, factory);
+    const primary = createTransportPool(config, credentials, factory);
+    const sibling = createSiblingTransportPool(primary, config, credentials, factory);
 
     // Telemetry must ship to bridges the session loops know about even before it
     // has opened a transport of its own to any of them.
@@ -174,8 +185,8 @@ describe('createSiblingTransportPool', () => {
 
   it('removeBridge drops only its own transport', () => {
     const config = makeConfig();
-    const primary = createTransportPool(config, factory);
-    const sibling = createSiblingTransportPool(primary, config, factory);
+    const primary = createTransportPool(config, credentials, factory);
+    const sibling = createSiblingTransportPool(primary, config, credentials, factory);
     const addr = 'https://bridge-a.example:443';
 
     const primaryClient = primary.getClient(addr);

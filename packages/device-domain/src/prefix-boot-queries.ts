@@ -1,4 +1,10 @@
-import { type DhcpMode, type IpxeBuildTarget, type PrefixDhcpConfig, PrefixDhcpConfigSchema } from '@repo/api-client';
+import {
+  type DhcpMode,
+  type IpxeBuildTarget,
+  type PrefixDhcpConfig,
+  PrefixDhcpConfigSchema,
+  type UpdatePrefixDhcpConfig,
+} from '@repo/api-client';
 import { type IpamRole, Prisma, type PrismaClient } from '@repo/database';
 import { mergeProxyAllowlist } from '@repo/utils';
 
@@ -6,6 +12,19 @@ export type BootQueryClient = Pick<PrismaClient, '$queryRaw'>;
 
 /** The DHCP-config columns on Prefix — single source so adding a column is a one-place edit. */
 export const DHCP_CONFIG_COLUMNS = Prisma.sql`p."dhcpMode", p."dhcpLeaseTtlSeconds", p."ipxeBuildTarget", p."dhcpOptions", p."dhcpProxyAllowedMacs", p."dhcpProxyPeerAuthoritative", host(p."dhcpRelayAgentIp") AS "dhcpRelayAgentIp"`;
+
+/** The SET list that writes every DHCP-config column, the write-side twin of DHCP_CONFIG_COLUMNS. */
+export function dhcpConfigSetSql(input: UpdatePrefixDhcpConfig): Prisma.Sql {
+  const optionsJson = input.dhcpOptions.length > 0 ? JSON.stringify(input.dhcpOptions) : null;
+  return Prisma.sql`
+    "dhcpMode" = ${input.dhcpMode}::"DhcpMode",
+    "dhcpLeaseTtlSeconds" = ${input.dhcpLeaseTtlSeconds},
+    "ipxeBuildTarget" = ${input.ipxeBuildTarget}::"IpxeBuildTarget",
+    "dhcpOptions" = ${optionsJson}::jsonb,
+    "dhcpProxyAllowedMacs" = ${input.dhcpProxyAllowedMacs}::text[],
+    "dhcpProxyPeerAuthoritative" = ${input.dhcpProxyPeerAuthoritative},
+    "dhcpRelayAgentIp" = ${input.dhcpRelayAgentIp}::inet`;
+}
 
 export interface DhcpConfigRow {
   dhcpMode: DhcpMode | null;

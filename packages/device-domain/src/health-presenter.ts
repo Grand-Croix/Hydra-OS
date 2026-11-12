@@ -26,6 +26,7 @@ export function snapshotChecks(s: DeviceHealthSnapshot): HealthChecks {
     bmcCredsValid: s.bmc_creds_valid,
     poweredOn: s.powered_on,
     brokkrLiveRunning: s.brokkr_live_running,
+    pxeLinkClean: s.pxe_link_clean,
   };
 }
 
@@ -49,6 +50,7 @@ export function presentHealthSummary(input: HealthSummaryInput | null, view: Hea
         bmcCredsValid: visible('bmcCredsValid'),
         poweredOn: visible('poweredOn'),
         brokkrLiveRunning: visible('brokkrLiveRunning'),
+        pxeLinkClean: visible('pxeLinkClean'),
         reachability: null,
       },
       isHealthy: null,
@@ -69,6 +71,7 @@ export function presentHealthSummary(input: HealthSummaryInput | null, view: Hea
       bmcCredsValid: checks.bmcCredsValid,
       poweredOn: checks.poweredOn,
       brokkrLiveRunning: checks.brokkrLiveRunning,
+      pxeLinkClean: checks.pxeLinkClean,
       reachability: deriveReachability(checks),
     },
     isHealthy: reason === null,
@@ -88,6 +91,7 @@ export function toHealthCheckRow(row: HealthCheckRow): DeviceHealthCheck {
     bmcCredsValid: row.bmcCredsValid,
     poweredOn: row.poweredOn,
     brokkrLiveRunning: row.brokkrLiveRunning,
+    pxeLinkClean: row.pxeLinkClean,
     reachability: deriveReachability(row),
   };
 }

@@ -882,7 +882,13 @@ describe('BootReadinessService.forMachine', () => {
       {
         roster: () =>
           resolveRoster({
-            vmNodes: () => (planes.vm ? [{ name: 'node1', seed: 'server' }] : []),
+            vmNodes: () =>
+              planes.vm
+                ? [
+                    { name: 'node1', seed: 'server', data_mac: '52:54:00:da:00:01' },
+                    { name: 'disc-1', seed: 'none', data_mac: '52:54:00:da:00:02' },
+                  ]
+                : [],
             baremetalNodes: () => (planes.baremetal ? [bmNode] : []),
           }),
       },
@@ -918,12 +924,46 @@ describe('BootReadinessService.forMachine', () => {
     );
   });
 
-  it('answers 404 for a machine with no pxe mac', async () => {
+  it('returns the trail for a vm by its data mac', async () => {
     const seen: string[] = [];
 
-    await expect(service({ vm: true, baremetal: false }, seen).forMachine('node1')).rejects.toBeInstanceOf(
+    expect(await service({ vm: true, baremetal: false }, seen).forMachine('node1')).toEqual(
+      decided('refused-allowlist'),
+    );
+    expect(seen).toEqual(['52:54:00:da:00:01']);
+  });
+
+  it('answers 404 for a dormant vm, which carries no pxe mac', async () => {
+    const seen: string[] = [];
+
+    await expect(service({ vm: true, baremetal: false }, seen).forMachine('disc-1')).rejects.toBeInstanceOf(
       NotFoundException,
     );
     expect(seen).toEqual([]);
+  });
+
+  it('counts a seeded vm from the roster as checked and skips a dormant one', async () => {
+    const seen: string[] = [];
+    const roster = resolveRoster({
+      vmNodes: () => [
+        { name: 'vm-1', seed: 'server', data_mac: 'aa:bb:cc:dd:ee:01' },
+        { name: 'disc-1', seed: 'none', data_mac: 'aa:bb:cc:dd:ee:02' },
+      ],
+      baremetalNodes: () => [],
+    });
+    const readiness = `${PREFIXES_PATH}/${SIM_ID}/boot-readiness?mac=aa%3Abb%3Acc%3Add%3Aee%3A01`;
+
+    const report = await composeBootReadiness(
+      sources({ planes: { vm: true, baremetal: false }, roster }),
+      transport({
+        hub: hubSession(
+          { [PREFIXES]: { code: 200, body: page([P_PRIMARY]) }, [readiness]: { code: 200, body: { findings: [] } } },
+          seen,
+        ),
+      }),
+    );
+
+    expect(seen).toEqual([PREFIXES, readiness]);
+    expect(report.summary).toEqual({ checked: 1, ok: 1, findings: 0 });
   });
 });

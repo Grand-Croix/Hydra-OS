@@ -13,7 +13,7 @@ function BridgeMetadata() {
   return (
     <MetadataFacts
       id={bridge.id}
-      related={[{ label: 'Zone', id: bridge.zone.id }]}
+      related={[{ label: 'Zone', id: bridge.zone?.id ?? null }]}
       createdAt={bridge.created_at}
       updatedAt={bridge.updated_at}
     />

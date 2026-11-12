@@ -10,6 +10,7 @@ export const deviceContextInclude = {
       ipAddresses: {
         where: { deletedAt: null },
         include: { vrf: true },
+        orderBy: [{ address: 'asc' as const }, { id: 'asc' as const }],
       },
       lag: true,
       parent: true,
@@ -24,7 +25,7 @@ export const deviceContextInclude = {
       deployments: {
         where: { endDate: null },
         include: {
-          baseLayer: true,
+          baseLayer: { select: { slug: true } },
           deploymentKeys: { include: { sshKey: true } },
         },
       },
@@ -33,13 +34,14 @@ export const deviceContextInclude = {
 } satisfies Prisma.DeviceInclude;
 
 type PrefixCidrFields = { prefix: string };
+// CIDR of the IP's `routingPrefix` relation, read raw because `Prefix.prefix` is Unsupported
 type IpRoutingFields = { routingPrefix: string | null };
 
 type RawDeviceWithRelations = Prisma.DeviceGetPayload<{
   include: typeof deviceContextInclude;
 }>;
 
-type WithInterfaceIpEnrichment<T> = T & {
+type WithInterfaceIpEnrichment<T> = Omit<T, 'interfaces'> & {
   interfaces: Array<
     T extends { interfaces: Array<infer I> }
       ? Omit<I, 'ipAddresses'> & {
@@ -55,7 +57,11 @@ export const deviceContextPrefixInclude = {
   vlan: true,
   vrf: true,
   prefixRole: true,
-  gateways: { include: { gatewayIp: true, vrf: true } },
+  // operator rows (null priority) outrank auto-derived ones when a prefix holds duplicates
+  gateways: {
+    include: { gatewayIp: true, vrf: true },
+    orderBy: { routingPriority: { sort: 'asc' as const, nulls: 'first' as const } },
+  },
 } satisfies Prisma.PrefixInclude;
 
 export const deviceContextGatewayInclude = {
@@ -97,12 +103,6 @@ export interface L3RouteIp {
   containingPrefixId: string;
 }
 
-export interface BridgeDeviceIp {
-  id: string;
-  address: string;
-  containingPrefixId: string;
-}
-
 export interface DeviceContext {
   device: DeviceWithRelations;
 
@@ -112,7 +112,6 @@ export interface DeviceContext {
     vlans: VlanWithRelations[];
     vrfs: VrfWithRelations[];
     l3RouteIps: L3RouteIp[];
-    bridgeDeviceIps: BridgeDeviceIp[];
 
     /** VRF-scoped prefixes (each carrying its own `gateways`), kept separate from `prefixes` because
      * merging customer VRFs in would change which prefix wins `mostSpecific` for every renderer. */

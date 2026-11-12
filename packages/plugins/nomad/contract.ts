@@ -21,6 +21,8 @@ import {
   NomadStopResultSchema,
   NomadSubmitResultSchema,
   NomadValidateResultSchema,
+  NomadVarUpsertRequestSchema,
+  NomadVarUpsertResultSchema,
 } from './schemas';
 
 const c = initContract();
@@ -135,6 +137,18 @@ export const contractFragment = c.router(
         'single-element list including node Meta. Instance-operator only.',
       metadata: { visibility: 'internal' as const },
     },
+    nomadVarUpsert: {
+      method: 'POST',
+      path: '/plugins/nomad/var-upsert',
+      body: NomadVarUpsertRequestSchema,
+      responses: { 200: NomadVarUpsertResultSchema },
+      summary: 'Idempotently upsert one Nomad Variable',
+      description:
+        'Reads the variable, writes only when the stored Items differ, and verifies the write by ' +
+        'read-back equality. The response reports status only — variable values never appear in it. ' +
+        'Instance-operator only.',
+      metadata: { visibility: 'internal' as const },
+    },
     nomadStop: {
       method: 'POST',
       path: '/plugins/nomad/stop',
@@ -175,4 +189,6 @@ export {
   NomadStopResultSchema,
   NomadSubmitResultSchema,
   NomadValidateResultSchema,
+  NomadVarUpsertRequestSchema,
+  NomadVarUpsertResultSchema,
 } from './schemas';

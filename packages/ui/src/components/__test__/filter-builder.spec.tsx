@@ -1,0 +1,94 @@
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { FilterFieldConfig } from '../../hooks/use-filters';
+import { useFilters } from '../../hooks/use-filters';
+import { FilterBuilder } from '../filter-builder';
+
+window.scrollTo = vi.fn();
+Element.prototype.scrollIntoView = vi.fn();
+
+const fields: FilterFieldConfig[] = [
+  { field: 'status', label: 'Status', type: 'enum', options: ['ACTIVE', 'RESERVED'] },
+  { field: 'zone', label: 'Zone', type: 'enum', options: ['sim-zone', 'sim-zone-maintenance'] },
+  { field: 'vrf', label: 'VRF', type: 'enum', options: ['sim-vrf'] },
+];
+
+function Bar() {
+  const { activeFilters, addFilter, removeFilter, clearFilters } = useFilters({ fields });
+  return (
+    <FilterBuilder
+      fields={fields}
+      activeFilters={activeFilters}
+      onAdd={addFilter}
+      onRemove={removeFilter}
+      onClear={clearFilters}
+    />
+  );
+}
+
+async function renderTwoPills(filters = 'status:eq:RESERVED|zone:eq:sim-zone-maintenance') {
+  const history = createMemoryHistory({ initialEntries: [`/?filters=${filters}`] });
+  const router = createRouter({ routeTree: createRootRoute({ component: Bar }), history });
+  render(<RouterProvider router={router} />);
+  await screen.findAllByRole('button', { name: 'Change value from RESERVED' });
+  return () => new URLSearchParams(router.state.location.searchStr).get('filters');
+}
+
+function pick(label: string | RegExp) {
+  fireEvent.click(screen.getByRole('button', { name: label }));
+}
+
+describe('FilterBuilder with useFilters: editing a pill segment replaces that pill', () => {
+  it('value edit replaces the edited pill', async () => {
+    const filtersParam = await renderTwoPills();
+    pick('Change value from RESERVED');
+    pick('ACTIVE');
+
+    await waitFor(() => expect(filtersParam()).toBe('zone:eq:sim-zone-maintenance|status:eq:ACTIVE'));
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+  });
+
+  it('operator edit replaces the edited pill', async () => {
+    const filtersParam = await renderTwoPills();
+    const zonePill = screen.getByRole('option', { name: /^Zone/ });
+    fireEvent.click(within(zonePill).getByRole('button', { name: 'Change operator from equals' }));
+    pick(/not equals/);
+    pick('sim-zone');
+
+    await waitFor(() => expect(filtersParam()).toBe('status:eq:RESERVED|zone:neq:sim-zone'));
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+  });
+
+  it('field edit replaces the edited pill', async () => {
+    const filtersParam = await renderTwoPills();
+    pick('Change field from Status');
+    pick(/^VRF/);
+    pick('sim-vrf');
+
+    await waitFor(() => expect(filtersParam()).toBe('zone:eq:sim-zone-maintenance|vrf:eq:sim-vrf'));
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+  });
+});
+
+describe('FilterBuilder with useFilters: identical pills', () => {
+  it('removing one of two identical pills leaves the other', async () => {
+    const filtersParam = await renderTwoPills('status:eq:RESERVED|status:eq:RESERVED');
+    const [first] = screen.getAllByRole('button', { name: 'Remove Status filter' });
+    fireEvent.click(first!);
+
+    await waitFor(() => expect(filtersParam()).toBe('status:eq:RESERVED'));
+    expect(screen.getAllByRole('option', { name: 'Status = RESERVED' })).toHaveLength(1);
+  });
+
+  it('editing one of two identical pills leaves the other', async () => {
+    const filtersParam = await renderTwoPills('status:eq:RESERVED|status:eq:RESERVED');
+    const [first] = screen.getAllByRole('button', { name: 'Change value from RESERVED' });
+    fireEvent.click(first!);
+    pick('ACTIVE');
+
+    await waitFor(() => expect(filtersParam()).toBe('status:eq:RESERVED|status:eq:ACTIVE'));
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+  });
+});

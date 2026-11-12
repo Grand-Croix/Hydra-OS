@@ -88,6 +88,10 @@ export class RedisService implements OnApplicationShutdown {
     return this.client.secretGet(key, jobId);
   }
 
+  async secretGetDel(key: string, jobId?: string): Promise<string | null> {
+    return this.client.secretGetDel(key, jobId);
+  }
+
   async secretHset(key: string, mapping: Record<string, string>, ttl?: number, jobId?: string): Promise<number> {
     return this.client.secretHset(key, mapping, ttl, jobId);
   }
@@ -98,6 +102,10 @@ export class RedisService implements OnApplicationShutdown {
 
   async scan(pattern: string, jobId?: string): Promise<string[]> {
     return this.client.scan(pattern, jobId);
+  }
+
+  async incrWindow(key: string, ttlSeconds: number, jobId?: string): Promise<number> {
+    return this.client.incrWindow(key, ttlSeconds, jobId);
   }
 
   async setNx(key: string, value: string, ttl?: number, jobId?: string): Promise<boolean> {

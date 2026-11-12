@@ -8,50 +8,108 @@ slug: extend/installing-plugins
 
 import { BRAND_NAME } from '~/lib/branding';
 
-Built-in plugins add email delivery, geocoding, CRM lead capture, and an in-browser terminal without changes to application code. Set a plugin's environment variables and restart to enable it. {BRAND_NAME} enables the plugin on the backend, mounts its UI, and runs its database migrations automatically, all from one registry.
+Built-in plugins add features without changes to application code. [The built-in catalog](#the-built-in-catalog) lists each one. Set a plugin's environment variables and restart to enable it. {BRAND_NAME} enables the plugin on the backend, mounts its UI, and runs its database migrations automatically, all from one registry.
 
 ## One registry, one edit point
 
-`packages/plugins-config` is the plugin registry and the single edit point for installing, configuring, and disabling plugins. Both the hub API and the web SPA import it. Backend modules and frontend routes stay in lockstep:
+`packages/plugins-config` is the plugin registry. Both the hub API and the web SPA import it. Backend modules and frontend routes stay in lockstep. Its source names no plugin. It finds each plugin package through the `hydraos` key in the package's `package.json`:
 
-- `src/index.ts` is the backend registry. Each entry pairs a plugin manifest with an `enabled` flag and its `settings`, both derived from environment variables at startup.
-- `src/frontend.ts` is the frontend registry. It lists only the plugins that ship a frontend manifest, so backend-only plugins such as `email-mailgun` do not appear. It declares no enablement. The SPA fetches enablement from the server at runtime.
+- The backend registry is the package's main export. Each entry pairs a plugin manifest with an `enabled` flag and its `settings`. At startup the hub derives both from the package keys and the operator file, and from the environment.
+- The frontend registry is `@hydrahost/plugins-config/frontend`. A build step generates it from the keys, so it lists only the packages that ship a frontend, in sidebar order. Backend-only plugins such as `rediscloud-zone-acl` do not appear. It declares no enablement. The SPA fetches enablement from the server at runtime.
 
-You do not edit these files to turn built-in plugins on or off. Environment variables do that. Edit them when a plugin ships inside this repo (see [Writing a Plugin](/extend/writing-a-plugin)) or when you remove one permanently (below). A plugin you install from npm is listed in `hydraos.config.json` instead, so the tracked registry stays untouched.
+You do not edit the registry source to install a plugin or to turn one on or off. The hub considers a package when it is a dependency of `@hydrahost/plugins-config` or of the operator root, or when the operator file lists it (see [Writing a Plugin](/extend/writing-a-plugin)). Environment variables or the operator file turn a plugin on or off.
 
 ## The built-in catalog
 
-Each built-in plugin enables itself when all of its required environment variables are set. It stays disabled when any is missing. There is no separate install step.
+The hub loads every plugin package that `@hydrahost/plugins-config` depends on. The `hydraos` key in the package's `package.json` sets the plugin's default state:
 
-| Plugin             | Enabled when                                    | Required variables                                                                                                                                 |
-| ------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `email-mailgun`    | All three are set                               | `MAILGUN_API_KEY`, `MAILGUN_DOMAIN`, `MAILGUN_FROM_ADDRESS` (falls back to `EMAIL_FROM`)                                                           |
-| `radar-geocoding`  | The key is set                                  | `RADAR_SECRET_KEY`                                                                                                                                 |
-| `hubspot-leads`    | All five are set                                | `HUBSPOT_ACCESS_TOKEN`, `HUBSPOT_PORTAL_ID`, `HUBSPOT_CONTACT_OWNER_ID`, `HUBSPOT_FORM_ID_DEMAND_REQUEST`, `HUBSPOT_DEMAND_REQUEST_OBJECT_TYPE_ID` |
-| `salesforce-leads` | All three are set and HubSpot is not configured | `SALESFORCE_MY_DOMAIN_URL`, `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET`                                                                     |
-| `webvm-terminal`   | Always (frontend-only, no secrets)              | None. Set `WEBVM_TERMINAL_ENABLED=false` to turn it off                                                                                            |
-| `operator-hub`     | Always                                          | None                                                                                                                                               |
+- **On**: the plugin is enabled until you turn it off.
+- **Off**: the plugin stays disabled until you turn it on.
+- **When configured**: the plugin is enabled when its settings are valid. For most plugins, all of its required environment variables must be set.
 
-For `email-mailgun`, setting the three variables enables the plugin and registers its transport. The hub keeps delivering mail through the default nodemailer/SMTP sender until you also set `EMAIL_PROVIDER=mailgun` on the hub.
+To replace the default, set the override variable to `true` or `false` and restart the hub. There is no separate install step.
 
-Optional overrides: `MAILGUN_API_URL` (default `https://api.mailgun.net`), `RADAR_API_URL` (default `https://api.radar.io`), `SALESFORCE_LEAD_OWNER_ID`, `SALESFORCE_API_VERSION`, and `HUBSPOT_TRACKER_PORTAL_ID` (set it to `off` to disable the tracker while keeping lead capture). Set these variables wherever your deployment defines the hub environment. See the [configuration reference](/self-host/configuration-reference).
+{/* generated from the hydraos keys by apps/docs/scripts/plugin-catalog.mjs; run it after you change a key */}
+{/* plugin-catalog:start */}
 
-Additional proprietary plugins load only when their packages are installed. On the open-source tree the registry logs each proprietary plugin as `not installed (BOSS tree)` and continues.
+| Plugin                | Package                                 | Default         | Override                                     |
+| --------------------- | --------------------------------------- | --------------- | -------------------------------------------- |
+| `netbird-zone-access` | `@hydrahost/plugin-netbird-zone-access` | When configured | `HYDRAOS_PLUGIN_NETBIRD_ZONE_ACCESS_ENABLED` |
+| `nomad`               | `@hydrahost/plugin-nomad`               | Off             | `HYDRAOS_PLUGIN_NOMAD_ENABLED`               |
+| `radar-geocoding`     | `@hydrahost/plugin-radar-geocoding`     | When configured | `HYDRAOS_PLUGIN_RADAR_GEOCODING_ENABLED`     |
+| `rediscloud-zone-acl` | `@hydrahost/plugin-rediscloud-zone-acl` | When configured | `HYDRAOS_PLUGIN_REDISCLOUD_ZONE_ACL_ENABLED` |
+| `webvm-terminal`      | `@hydrahost/plugin-webvm-terminal`      | On              | `HYDRAOS_PLUGIN_WEBVM_TERMINAL_ENABLED`      |
 
-### HubSpot and Salesforce are mutually exclusive
+{/* plugin-catalog:end */}
 
-`hubspot-leads` and `salesforce-leads` contribute to the same inventory UI slots, so only one can be active. If both are fully configured, HubSpot takes precedence. The hub logs a warning at startup and disables `salesforce-leads`. Clear the `HUBSPOT_*` variables and restart to switch lead capture to Salesforce.
+Each plugin's README and the [configuration reference](/self-host/configuration-reference) list the variables that the plugin reads.
+
+The table lists the plugins in the open-source tree. Proprietary plugins load the same way when their packages are installed. The hub skips a dependency that is not installed and logs `plugin <package> not installed — skipped`.
+
+A plugin appears in the table when three things are true: its package is in the open-source tree, `@hydrahost/plugins-config` lists it as a dependency or an optional dependency, and its `package.json` has a `hydraos` key.
+
+### HubSpot and Salesforce share lead capture
+
+`hubspot-leads` and `salesforce-leads` both provide the `hydraos/lead-capture/v1` contract. The contract groups the `inventory-page-extras`, `inventory-item-cta` and `inventory-device-provision` slots, so only the plugin that holds the binding shows its contributions there. Both plugins ship only in internal builds. If an internal build in BOSS mode enables both, the hub does not start until one of them holds the binding. Add `"bind": { "hydraos/lead-capture/v1": "hubspot-leads" }` to the operator file, or disable one plugin, for example with `HYDRAOS_PLUGIN_SALESFORCE_LEADS_ENABLED=false`.
+
+The managed edition's preset lists `"prefer": { "hydraos/lead-capture/v1": ["hubspot-leads", "salesforce-leads"] }`. When both plugins are enabled, `hubspot-leads` holds the binding and `salesforce-leads` stays enabled. Only its contributions to the grouped slots are off. The hub logs `contract hydraos/lead-capture/v1: hubspot-leads (prefer, @hydrahost/managed-edition/preset)` at startup. To switch lead capture to Salesforce, add `"bind": { "hydraos/lead-capture/v1": "salesforce-leads" }` to the operator file and restart.
 
 ## The UI follows the server
 
 The SPA does not decide which plugin UI to show. At load time it calls `GET /api/v1/plugins/enabled` and mounts routes and slot contributions only for plugins the server reports as enabled. Plugins marked operator-only also require the instance-operator context. One environment change governs both the backend and the UI. There is no separate frontend flag to keep in sync, and a disabled plugin's pages do not exist in the UI.
 
-## Plugins installed from npm
+The SPA also compares versions. It skips a plugin UI and logs one warning when the plugin version that the server reports differs from the version in the loaded bundle. This happens during a rolling deploy, and a reload after the deploy loads the plugin UI again.
 
-Install the package, then list it in `hydraos.config.json`. The hub reads that file from the process working directory (`BROKKR_PLUGINS_FILE` overrides the path); the frontend generator uses that override, then the working directory, then the copy at the repo root. A missing file adds no plugins. Built-in entries stay in charge: a local package name or manifest id that the tracked registry already claims is ignored, and its settings and enabled flag are left as the registry set them.
+## Plugin packages in this repo
+
+This route is for a plugin package in this repository's tree, such as a new package under `packages/plugins/`. Add it as a dependency of `@hydrahost/plugins-config`, and the hub finds it through its `hydraos` key:
+
+```bash
+pnpm --filter @hydrahost/plugins-config add @example/brokkr-plugin-foo@workspace:*
+```
+
+The command edits the tracked `package.json` of `@hydrahost/plugins-config` and the lockfile, so commit the change with the package. It is not the install route for a community plugin.
+
+List the package in the operator file only when you want to set its `enabled` flag or its `settings`. The operator file can do the same for a built-in package. The entry wins over the package's defaults, and the environment overrides below win over the entry. Two installed packages that declare the same plugin id fail boot, and the message names both packages.
+
+## Community plugins in the operator root
+
+Install a community plugin into the operator root, not into `@hydrahost/plugins-config`. The operator root is a directory with its own `package.json` and pnpm lockfile, so an upgrade of {BRAND_NAME} never conflicts with your install. In a checkout, the root is `plugins/` at the repo root, and git ignores it. In the image, it is `/app/plugins`. Set `HYDRAOS_PLUGIN_ROOT` to use another directory.
+
+```bash
+# 1. create the root, and run it again after each upgrade
+pnpm plugins:root init
+# 2. add the package at an exact version
+pnpm --dir plugins add --save-exact @acme/hydraos-plugin-foo@1.2.0
+# 3. optional: set enabled or settings for it in the operator file
+# 4. build the hub image with the root as a build context
+docker buildx build --build-context operator-plugins=./plugins -f apps/api/Dockerfile .
+```
+
+In internal builds, the admin image takes the same build context (`-f apps/admin-api/Dockerfile`). The open-source tree does not contain the admin image. An image built without the context has no operator root. Do not mount a volume on `/app/plugins`. The image build installs the root and compiles its frontends into the web app. A mounted directory hides that install, and the web app has no frontend for a package that only the mount holds.
+
+Every plugin shares the hub's one copy of the packages that carry identity or state: the plugin SDK, zod, the NestJS and ts-rest packages, rxjs, reflect-metadata, React, React DOM, and the TanStack router and query clients. `pnpm plugins:root init` writes an override that keeps each of them out of the root install. Run it again after an upgrade, because the list can grow. The build and the hub refuse a root that installs one of them, and the message names the package. A plugin that needs a `@nestjs/` or `@ts-rest/` package outside this list cannot run from the operator root, because the build and the hub refuse every copy of those two scopes in the root.
+
+A plugin that ships a frontend is compiled into the web app, so rebuild after you add or remove one. Its frontend entry exports `<name>FrontendManifest`, by the same rule as an in-tree plugin. The development server serves only files inside the workspace, so keep a development root under the repo. The `defineConfig` types do not cover root plugins: use the `$schema` line of a `hydraos.config.json` to check their settings. A package name in both `@hydrahost/plugins-config` and the operator root fails startup.
+
+## The operator file
+
+The operator file has two tiers:
+
+- **In the repo tree**: use `hydraos.config.ts` or `hydraos.config.js` at the repo root. The module variants of both extensions also load. A TypeScript file can wrap its object in `defineConfig`, so your editor checks the shape. The file imports the plugins-config source by relative path, so it needs no build and no dependency.
+- **Outside the repo tree**: use `hydraos.config.json`. The Docker Compose, Helm and Nomad deploys use this form (see [Supply the file on a deploy](#supply-the-file-on-a-deploy)), for example at `/etc/hydraos/hydraos.config.json`. A file there cannot reach the plugins-config source.
+
+```ts
+import { defineConfig } from './packages/plugins-config/src/config.ts';
+
+export default defineConfig({
+  plugins: [{ package: '@example/brokkr-plugin-foo', settings: {} }],
+});
+```
 
 ```json
 {
+  "$schema": "/app/packages/plugins-config/dist/hydraos.config.schema.json",
   "plugins": [
     {
       "package": "@example/brokkr-plugin-foo",
@@ -62,31 +120,218 @@ Install the package, then list it in `hydraos.config.json`. The hub reads that f
 }
 ```
 
-`package` is an npm package name. `enabled` defaults to true and `settings` defaults to `{}`. Relative paths, absolute paths, and `node:` or `file:` URLs are rejected. The loaded module must export one plain object with a string `id` and a string `version`. When several exports match, the conventional name wins: `@scope/plugin-foo` uses `fooManifest`, and `@scope/brokkr-plugin-foo` uses `brokkrPluginFooManifest` (the same camelCase as the built-in `@hydrahost/plugin-*` manifests). A `default` export is used when that name is absent. Anything still ambiguous fails startup and names the exports.
+`defineConfig` checks the settings of each installed plugin that exports a `./config` type. The `$schema` line checks the settings of each installed plugin that has a settings schema. For those plugins, a wrong type or an unknown setting is an error. Other packages accept any settings. The hub image holds the schema file at `/app/packages/plugins-config/dist/hydraos.config.schema.json`, so the path in the example works for a file that you mount into the container. In a checkout, `pnpm --filter @hydrahost/plugins-config build` writes the file to `packages/plugins-config/dist/`. The schema shows no default values, because the hub reads its defaults from its environment.
 
-An enabled plugin that declares a config schema has `settings` parsed against it. A mismatch fails startup with the plugin id and the schema issues. `enabled: false` keeps the plugin unloaded and skips that parse. A package that is not installed, a duplicate package name, a duplicate id, or any other load error also fails startup. See `hydraos.config.example.json`.
+The hub finds the file in three steps. The frontend generator and the plugin migrate script use the same steps.
 
-Restart the hub after editing the file. The SPA cannot scan `node_modules`, so a plugin that ships a `./frontend-manifest` export also needs a frontend rebuild. Packages with no frontend manifest are skipped. Disabled entries are still imported; the SPA drops any id the hub does not report as enabled. Unknown sidebar ids render last.
+1. `HYDRAOS_CONFIG`, resolved against the working directory. The file must exist. Boot fails and names the path when it does not.
+2. A `hydraos.config.*` file in the working directory.
+3. A `hydraos.config.*` file in the nearest parent directory that holds `pnpm-workspace.yaml`.
+
+A missing file adds no plugins. Two config files in one directory fail with one line that names both. At boot the hub logs `loaded hydraos config <file>`, and when the file uses `extends`, each preset with its version. The presets line, `hydraos config presets:`, lists the base preset from `HYDRAOS_BASE_PRESET` first. It also appears when no operator file exists.
+
+Unknown keys fail at the top level and in each entry. A misspelled `plugin` or `settigns` stops boot. `$schema` is the one extra key that the file accepts and ignores.
+
+`package` is an npm package name. Relative paths, absolute paths, and `node:` or `file:` URLs are rejected. An unset `enabled` falls back to the default in the package's `hydraos` key, and `settings` defaults to `{}`.
+
+The package must have a `hydraos` key in its `package.json`. The `backend` field of the key names a subpath, and the default export of that subpath must be a plugin manifest whose `id` matches the key's `id`. When the key names a frontend entry, that entry must export `<name>FrontendManifest`. `<name>` is the camelCase form of the package name without its scope. A leading `plugin-` is dropped, so `@scope/plugin-foo` exports `fooFrontendManifest` and `@scope/brokkr-plugin-foo` exports `brokkrPluginFooFrontendManifest`.
+
+An enabled plugin that declares a config schema has `settings` parsed against it. A mismatch fails startup with the plugin id and the schema issues. `enabled: false` keeps the plugin unmounted and skips that parse. A package that the operator file or a preset lists fails startup when it is not installed or has no `hydraos` key, even when it is disabled. A package listed twice in one file, a duplicate id, or any other load error also fails startup. One case does not: a package whose state is already `false` before it loads. That is when the highest layer that sets its `enabled` sets `false`, or when no layer sets `enabled` and its key default is off. Such a package logs one warning that names it and registers as a disabled entry. A **When configured** default does not count. See `hydraos.config.example.json`.
+
+### Supply the file on a deploy
+
+Each target under `fixtures/` can mount a `hydraos.config.json` and set `HYDRAOS_CONFIG` to it. Without a file, each deploy boots as before.
+
+- **Docker Compose**: add the override file: `docker compose -f compose.yaml -f compose.hydraos-config.yaml up -d`. It mounts `./hydraos.config.json` read-only at `/etc/hydraos/hydraos.config.json`. `HYDRAOS_CONFIG_FILE` names another file. The hub does not start when the file is missing.
+- **Helm**: set `hydraosConfig` in your values to the content of the file, as a map. The chart renders it into a ConfigMap and mounts it at `/etc/hydraos/hydraos.config.json`.
+- **Nomad**: store the file in the `config` item of the Nomad Variable `nomad/jobs/brokkr-hub/hub/hub`, for example `nomad var put -force nomad/jobs/brokkr-hub/hub/hub config=@hydraos.config.json`. The job renders it into the allocation's `secrets/` directory. The `hydraos_config_var_path` job variable names another path.
+
+```d2
+direction: right
+compose: "Docker Compose\n./hydraos.config.json"
+helm: "Helm\nvalues: hydraosConfig"
+nomad: "Nomad\nVariable item: config"
+etc: "/etc/hydraos/hydraos.config.json"
+secrets: "/secrets/hydraos.config.json"
+hub: "hub\nreads HYDRAOS_CONFIG"
+compose -> etc: bind mount
+helm -> etc: ConfigMap
+nomad -> secrets: template
+etc -> hub
+secrets -> hub
+```
+
+Keep secrets out of the file. Set them as environment variables (see [Environment overrides](#environment-overrides)).
+
+### Presets
+
+`extends` lists base files. Each item is a relative path such as `./base.json`, resolved from the file that declares it, or a package name, resolved from the hub's dependencies. Absolute paths and URLs are rejected. A package preset must be JavaScript or JSON, not TypeScript. A cycle fails boot.
+
+```json
+{
+  "extends": ["./base.json", "@example/hydraos-preset"],
+  "plugins": [{ "package": "@example/brokkr-plugin-foo", "settings": { "region": "eu" } }]
+}
+```
+
+The layers merge by package name. The file wins over its bases, and a later base wins over an earlier one. A layer that sets `enabled` replaces it. The base preset that `HYDRAOS_BASE_PRESET` names is the lowest layer, so every `extends` preset and the file win over it. A `prefer` list never turns a plugin off. For each contract, the `prefer` list of the highest layer replaces the lists below it. `settings` objects merge key by key; arrays and scalars are replaced.
+
+The hub ships one package preset, `@hydrahost/preset-recommended`. It is empty in this release, so a file that extends it enables the same plugins as a file that does not. A later release can add recommended defaults to it, and a file that extends it picks them up without an edit.
+
+```json
+{ "extends": ["@hydrahost/preset-recommended"] }
+```
+
+### Contract bindings
+
+A contract is a role that plugins provide, such as `hydraos/geocoder/v1`. At boot the hub resolves one binding row for each contract, and one for each key of a keyed contract. Two keys of the operator file pick the providers:
+
+```json
+{
+  "bind": {
+    "hydraos/geocoder/v1": "acme-geocoding",
+    "hydraos/east-west-fabric/v1": { "INFINIBAND": "ufm" }
+  },
+  "prefer": { "hydraos/lead-capture/v1": ["hubspot-leads", "salesforce-leads"] }
+}
+```
+
+- `bind` names the provider of a contract, or of each key of a keyed contract. Write plugin ids, not package names. A `bind` entry that names a plugin that is not a candidate fails boot, in the operator file and in every preset.
+- `prefer` lists plugin ids in order, and the first enabled candidate wins. An entry that is not a candidate is skipped with an info line. `prefer` applies only to a contract that takes one provider.
+- A contract that keeps every candidate active takes neither key. Each record picks its own provider. To remove a candidate, disable its plugin.
+- For each contract and each key, the highest layer wins. A `prefer` list replaces the lists of lower layers.
+- The environment overrides cannot bind. The only environment fix is `HYDRAOS_PLUGIN_<ID>_ENABLED=false` on the extra candidates.
+
+The hub picks the provider of a contract that takes one provider in this order:
+
+1. A `bind` entry.
+2. The only candidate.
+3. With zero candidates, the owner fallback runs, or the role is off.
+4. The first candidate in a `prefer` list.
+5. With several candidates and nothing that picks one, boot fails.
+
+A contract that takes an explicit selection binds only through `bind`, and boot fails while it has candidates and no `bind` entry.
+
+The hub logs one line for each row at boot:
+
+```text
+contract hydraos/geocoder/v1: acme-geocoding (bind, /etc/hydraos/hydraos.config.json)
+contract hydraos/email-transport/v1: core-smtp (owner fallback)
+contract hydraos/crm/v1: off (no candidate)
+```
+
+A contest stops boot and prints the fix:
+
+```text
+contract bindings failed (1 problem):
+  • hydraos/geocoder/v1 takes one provider, and 2 enabled plugins provide it: google-maps-geocoding, radar-geocoding.
+    No bind entry and no prefer list picks one.
+    Fix: add this to /etc/hydraos/hydraos.config.json:
+      "bind": { "hydraos/geocoder/v1": "google-maps-geocoding" }
+    Or disable all but one: HYDRAOS_PLUGIN_RADAR_GEOCODING_ENABLED=false
+```
+
+The image build cannot see the operator file or the runtime environment, so a contest shows first at boot.
+
+### Trust
+
+The operator file and every preset run at boot with the hub's privileges, so treat them as code. Use JSON for a less trusted surface: a JSON file runs no code of its own. A package preset is pinned by the hub's dependency list, because the hub loads only a preset that it can resolve from its own installed packages.
+
+### Environment overrides
+
+Two variables override any installed plugin. The plugin can be built in or listed in the operator file:
+
+| Variable                       | Value             | Effect                                                        |
+| ------------------------------ | ----------------- | ------------------------------------------------------------- |
+| `HYDRAOS_PLUGIN_<ID>_ENABLED`  | `true` or `false` | Replaces `enabled`                                            |
+| `HYDRAOS_PLUGIN_<ID>_SETTINGS` | A JSON object     | Merges over `settings`, with the same rules as a preset layer |
+
+`<ID>` is the plugin's manifest id in upper case, with each character that is not a letter or a digit changed to `_`. For example, `radar-geocoding` becomes `RADAR_GEOCODING`. The variables win over the file. An entry that the variables turn on is validated like any enabled entry. A variable that names no installed plugin logs a warning and is ignored. A plugin's own variables, such as `RADAR_SECRET_KEY`, still supply the defaults of its settings. `_SETTINGS` and the file win over them. Two installed plugin ids that map to the same `<ID>` fail boot and name both.
+
+### Load errors
+
+Each message starts with the file path.
+
+| Node error                                     | Message                                                           | Fix                                                     |
+| ---------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------- |
+| `ERR_UNKNOWN_FILE_EXTENSION`                   | `this Node cannot load a .ts config` (or `.mts`, `.cts`)          | Use Node 24.13.1 or newer, or a `.js` or `.json` file   |
+| `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`            | `erasable syntax only`                                            | Remove `enum`, `namespace` and parameter properties     |
+| `ERR_REQUIRE_ASYNC_MODULE`                     | `no top-level await`                                              | Remove the top-level `await`                            |
+| `MODULE_NOT_FOUND` raised from inside the file | `it imports a package the hub cannot resolve from this directory` | Outside the hub tree, use `hydraos.config.json` instead |
+
+A syntax error under a `package.json` that sets `"type": "commonjs"` tells you to rename the file to `.mts` or `.mjs`.
+
+### Rebuild and restart
+
+The frontend generator loads the operator file while `@hydrahost/plugins-config` builds, so the file must not throw at build time. A load failure fails the build and names the file. The SPA cannot scan `node_modules`, so a plugin whose `hydraos` key names a frontend also needs a frontend rebuild. Packages whose key names no frontend are skipped. Disabled plugins are still imported; the SPA mounts only the plugins that the hub reports as enabled. The sidebar orders the frontends by the `rank` in each key, then by id. A frontend without a rank renders last.
+
+Restart the hub after you edit the file, then rebuild:
 
 ```bash
 pnpm --filter @hydrahost/plugins-config build
 ```
 
-Rebuild the web app after that command. Remove a community plugin by deleting its entry, uninstalling the package, and running the same build.
+Rebuild the web app after that command. Turbo hashes the `hydraos.config.*` files at the repo root and the value of `HYDRAOS_CONFIG`. It does not hash a relative base or a file outside the repo. After you edit one of those, force the rebuild with `pnpm turbo run build --force`. Remove a community plugin by deleting its entry, running `pnpm --dir <root> remove <package>`, and running the same build.
+
+## SDK versions
+
+A plugin names the plugin SDK versions it supports as a peer dependency, for example `"@hydrahost/plugin-sdk": "^1.0.0"`. The hub reads that range from the installed `package.json` before it loads the plugin. When the range excludes the hub's SDK version, or is not a semver range, `pnpm build` and startup both fail. The message names the plugin, its range and the hub's SDK version. No setting skips the check. A package that declares no SDK peer passes it.
 
 ## When boot fails
 
-The plugin runtime validates everything up front. A misconfigured plugin fails the hub at startup instead of misbehaving later. Three checks can stop boot:
+The plugin runtime validates everything up front. A misconfigured plugin fails the hub at startup instead of misbehaving later. Four checks can stop boot:
 
 1. **Settings validation.** The runtime parses each enabled plugin's settings against its config schema. Failure throws `Plugin "<id>" config validation failed:` with one bullet per bad field. Disabled plugins skip this check, so unset variables never throw.
 2. **Contract validation.** Every plugin API route must live under `/api/v1/plugins/<plugin-id>/`, and route keys must be unique across core and all enabled plugins. A path outside the namespace or a key collision throws with the offending plugin and key named.
-3. **Migrations.** On application bootstrap the runtime applies each enabled stateful plugin's SQL migrations into that plugin's own Postgres schema. It takes an advisory lock so concurrent replicas cannot race, and it runs one transaction per migration file. It requires `DATABASE_URL`. Hard errors include an invalid schema name, an unreadable migrations directory, a migration file whose name does not match `NNNN_name.sql`, SQL that fails to apply (the transaction rolls back and boot aborts), and a checksum mismatch on an already-applied migration. Never edit an applied migration. Add a new one instead.
+3. **Contract bindings.** Before the migrations, the hub checks every `bind` and `prefer` entry and every `requires` list. All failures print together in one message, each with its fix, and the message carries no stack trace. See [Contract bindings](#contract-bindings).
+4. **Migrations.** Before the hub creates its Nest application, it applies each enabled stateful plugin's SQL migrations into that plugin's own Postgres schema. So a plugin's tables exist before any of its hooks run, `onModuleInit` included. It takes an advisory lock so concurrent replicas cannot race, and it runs one transaction per migration file. It requires `DATABASE_URL`. Hard errors include an invalid schema name, an unreadable migrations directory, a migration file whose name does not match `NNNN_name.sql`, SQL that fails to apply (the transaction rolls back and boot aborts), and a checksum mismatch on an already-applied migration. Never edit an applied migration. Add a new one instead. The hub's runtime database role needs CREATE on the database for this step, also when `RUN_DB_MIGRATIONS=false`. To apply plugin migrations without starting the hub, run `node dist/scripts/apply-plugin-migrations.js` in the hub image or `pnpm --filter api plugins:migrate` in a checkout. That script migrates every plugin that the registry defines, disabled plugins included.
+
+## Check plugin status
+
+`brokkr plugins doctor` prints why each plugin is on or off and where each of its settings comes from. It reads `GET /api/v1/plugins/status`, which only the instance operator can call, and it never prints a setting value. It needs `@hydrahost/brokkr-cli` 0.2.0 or later and a hub at 1.6.0 or later. From a checkout, run `pnpm brokkr plugins doctor`.
+
+```text
+$ brokkr plugins doctor
+Hub             https://hub.example.com   SDK 1.0.0
+Config layers   @hydrahost/preset-recommended@0.1.0 → /etc/hydraos/hydraos.config.json → HYDRAOS_PLUGIN_NOMAD_ENABLED
+Plugins         4 installed, 2 enabled
+
+┌────────────────────┬─────────┬─────┬─────────────────────────────────────┬──────────────────────────────┐
+│PLUGIN              │VERSION  │ON   │WHY                                  │SETTINGS FROM                 │
+├────────────────────┼─────────┼─────┼─────────────────────────────────────┼──────────────────────────────┤
+│mapbox-geocoding    │2.1.0    │yes  │on in operator file                  │token: operator file          │
+│nomad               │0.1.0    │no   │off in HYDRAOS_PLUGIN_NOMAD_ENABLED  │                              │
+│opencage-geocoding  │1.3.2    │yes  │on by default                        │apiKey: env:OPENCAGE_API_KEY  │
+│radar-geocoding     │0.1.0    │no   │not configured: secretKey            │                              │
+└────────────────────┴─────────┴─────┴─────────────────────────────────────┴──────────────────────────────┘
+
+┌─────────────────────────────────┬─────────────┬───────────────────────┬──────────────────────┐
+│CONTRACT                         │KIND         │BOUND                  │WHY                   │
+├─────────────────────────────────┼─────────────┼───────────────────────┼──────────────────────┤
+│hello-world/greeter/v1           │one          │hello-world            │only candidate        │
+│hydraos/billing/v1               │one          │(none)                 │no candidate          │
+│hydraos/email-transport/v1       │one          │core-smtp              │owner fallback        │
+│hydraos/geocoder/v1              │one          │mapbox-geocoding       │bind (operator file)  │
+│hydraos/operator-policy/v1       │one          │core-designation       │owner fallback        │
+│greenops-energy/power-source/v1  │one-per-key  │RARITAN → raritan-pdu  │only candidate        │
+└─────────────────────────────────┴─────────────┴───────────────────────┴──────────────────────┘
+
+Not bound (other contributions stay active)
+  opencage-geocoding   hydraos/geocoder/v1   mapbox-geocoding holds the binding
+
+Notices
+  info  plugin acme-scorer provides "acme-crm/lead-scorer/v1", and no enabled plugin or core contract defines it. The provision is inert
+```
+
+`--json` prints the route body unchanged. The command exits 1 when the session is missing, when the caller is not the instance operator, when the hub has no status route, and when the hub does not answer. A hub that fails a boot check does not answer, so read its boot log for the fix.
+
+The contract table shows which plugin holds each contract binding and why. "Not bound" lists each enabled plugin that provides a one-provider contract and does not hold it. Its other contributions stay active. "Notices" prints the binding notes and warnings from boot, with warnings in yellow.
 
 ## Disable or uninstall
 
 Disabling and uninstalling are different operations. Choose deliberately.
 
-**Disable** a plugin when you may want it back. Clear its environment variables (or set `WEBVM_TERMINAL_ENABLED=false`) and restart. The backend module does not mount and the UI disappears. The plugin's Postgres schema and data remain untouched. Set the variables again to bring the plugin back exactly as it was.
+**Disable** a plugin when you may want it back. Clear its environment variables (or set `HYDRAOS_PLUGIN_<ID>_ENABLED=false`) and restart. The backend module does not mount and the UI disappears. The plugin's Postgres schema and data remain untouched. Set the variables again to bring the plugin back exactly as it was.
 
 **Uninstall** a plugin when you are removing it permanently. The repo ships a guided script:
 
@@ -94,21 +339,29 @@ Disabling and uninstalling are different operations. Choose deliberately.
 pnpm plugins:uninstall <plugin-id>
 ```
 
-The script resolves the plugin's Postgres schema from the built registry. Run `pnpm --filter @hydrahost/plugins-config build` first for a precise lookup, or pass `--schema-name=<name>`. The script prints the exact SQL it will run (a `DROP SCHEMA ... CASCADE` plus removal of the plugin's migration-tracking rows) and asks for confirmation before executing against `DATABASE_URL`.
+The script reads the plugin's Postgres schema and its enabled state from the built registry. Run `pnpm --filter @hydrahost/plugins-config build` first. The registry is assembled from the environment and the operator file of the shell that runs the script, so run it with the hub's environment and operator file. The script refuses four cases before it runs any SQL:
 
-| Flag                 | Effect                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------ |
-| `--dry-run`          | Print the SQL and follow-up steps without executing                                  |
-| `--keep-data`        | Skip the database entirely; keep the schema and data, print only the follow-up steps |
-| `--force`            | Skip the confirmation prompt                                                         |
-| `--database-url=...` | Target a specific database instead of `DATABASE_URL`                                 |
+- **An invalid schema name.** The final name must match `^plugin_[a-z0-9_]+$`, also when `--schema-name` gives it. The script refuses `public` and `Plugin_x`.
+- **A guessed schema name.** When the registry gives no schema name and you do not pass `--schema-name=<name>`, the script stops and asks for that flag. The message says whether the registry does not list the plugin or the plugin declares no schema.
+- **A live plugin.** Without `--force`, the script refuses a plugin that the registry reports as enabled. First disable the plugin or remove its package with `pnpm remove`. Then deploy. Then run the script again. After a `pnpm remove`, the registry no longer lists the plugin, so pass `--schema-name=<name>`.
+- **An unread registry.** When the script cannot load the built registry, it cannot check whether the plugin is enabled. Without `--force`, it refuses.
+
+`--keep-data` runs no SQL, so it skips these checks. The script prints the exact SQL it will run (a `DROP SCHEMA ... CASCADE` plus removal of the plugin's migration-tracking rows) and asks for confirmation before executing against `DATABASE_URL`.
+
+| Flag                   | Effect                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
+| `--dry-run`            | Print the SQL and follow-up steps without executing                                         |
+| `--keep-data`          | Skip the database entirely; keep the schema and data, print only the follow-up steps        |
+| `--force`              | Skip the confirmation prompt, the live-plugin check and the unread-registry check           |
+| `--schema-name=<name>` | Drop this schema instead of the registry's. The name must still match `^plugin_[a-z0-9_]+$` |
+| `--database-url=...`   | Target a specific database instead of `DATABASE_URL`                                        |
 
 <Warning>
   The database drop is permanent. Run with `--dry-run` first. If there is any chance you will reinstall the plugin, use
   `--keep-data`, which prints the same follow-up steps and leaves Postgres untouched.
 </Warning>
 
-The script automates only the database side. It ends by printing the manual follow-up steps: remove the plugin's entries from `packages/plugins-config/src/index.ts` and `src/frontend.ts`, remove the package dependency, then rebuild the registry, hub, and web app.
+The script automates only the database side. It ends by printing the manual follow-up steps: remove the plugin's entry from the operator file if it has one, remove the package from the operator root with `pnpm --dir <root> remove` for a community plugin, or from the plugins-config dependencies with `pnpm --filter @hydrahost/plugins-config remove` for a plugin in this repository, then rebuild the registry, hub, and web app.
 
 <Note>
   The printed steps also mention removing the plugin's `COPY` directives from the API Dockerfile. The current Dockerfile

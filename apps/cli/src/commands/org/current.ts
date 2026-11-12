@@ -1,9 +1,23 @@
 import chalk from 'chalk';
 import { Command } from 'commander';
-import { getConnectionMode, initConfigIfNeeded } from '../../config/env.js';
-import { getActiveOrg } from '../../config/store.js';
+import { getApiUrl, getConnectionMode, initConfigIfNeeded } from '../../config/env.js';
+import { getActiveOrg, type StoredOrg } from '../../config/store.js';
+import { verifyApiKey } from '../../core/auth.js';
+import { findCredential } from '../../core/fetch.js';
 import { dim, fail, formatTenantType } from '../../ui/format.js';
 import { renderJson, withSpinner } from '../../ui/table.js';
+
+// An API key is bound to one org, so the stored org file (stale, or never written
+// for an env key) cannot answer for it; ask the API with the key requests send.
+async function resolveCurrentOrg(): Promise<StoredOrg | null> {
+  const credential = findCredential();
+  if (!credential || !('apiKey' in credential)) return getActiveOrg();
+
+  const org = await withSpinner('Checking API key...', () => verifyApiKey(getApiUrl(), credential.apiKey), {
+    onError: () => fail(`API key invalid or expired. Run: ${chalk.bold('brokkr login --api-key')}`),
+  });
+  return { id: org.organizationId, name: org.organizationName, tenantType: org.tenantType };
+}
 
 export function registerOrgCurrentCommand(parent: Command): void {
   parent
@@ -28,7 +42,7 @@ export function registerOrgCurrentCommand(parent: Command): void {
         return;
       }
 
-      const current = getActiveOrg();
+      const current = await resolveCurrentOrg();
       if (!current) {
         fail(`No organization selected. Run: ${chalk.bold('brokkr org select')}`);
       }

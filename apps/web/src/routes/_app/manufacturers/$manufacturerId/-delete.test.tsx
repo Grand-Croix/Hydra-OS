@@ -40,7 +40,9 @@ describe('DeleteManufacturerRoute', () => {
     navigate.mockReset();
     mutateAsync.mockReset().mockResolvedValue({ status: 204 });
     useDeleteMutation.mockReturnValue({ mutateAsync, isPending: false });
-    useManufacturerQuery.mockReturnValue({ data: { status: 200, body: { id: 'm-1', name: 'Dell' } } });
+    useManufacturerQuery.mockReturnValue({
+      data: { status: 200, body: { id: 'm-1', name: 'Dell', deviceModelCount: 0 } },
+    });
   });
 
   it('names the manufacturer in the confirmation', () => {
@@ -53,6 +55,16 @@ describe('DeleteManufacturerRoute', () => {
     useManufacturerQuery.mockReturnValue({ data: undefined });
     renderDialog();
 
+    expect(screen.getByRole('button', { name: 'Delete Manufacturer' })).toBeDisabled();
+  });
+
+  it('blocks the delete while the manufacturer still has device models', () => {
+    useManufacturerQuery.mockReturnValue({
+      data: { status: 200, body: { id: 'm-1', name: 'Dell', deviceModelCount: 3 } },
+    });
+    renderDialog();
+
+    expect(screen.getByText(/still makes 3 device models/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete Manufacturer' })).toBeDisabled();
   });
 

@@ -2,14 +2,26 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { FleetConfigWriteSchema } from '@repo/local-lab-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const execFileMock = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', async (orig) => ({
+  ...(await orig<typeof import('node:child_process')>()),
+  execFile: (...a: unknown[]) => execFileMock(...a),
+}));
+
 import { FleetTopologyService, maskBmcPassword } from '../fleet-topology.service';
+import { desiredFleetSource, engineAnswers } from './engine-harness';
 
 let stateDir: string;
+let engineSaw: Record<string, unknown>[];
 beforeEach(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'lab-state-'));
   vi.stubEnv('DEVENV_STATE', stateDir);
+  engineSaw = [];
+  execFileMock.mockReset();
+  execFileMock.mockImplementation(engineAnswers(engineSaw));
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -52,40 +64,46 @@ const svcWithStored = (stored: { defaults?: object; nodes?: object }) => {
       nodes: stored.nodes ?? {},
     }),
     setFleetConfig,
+    baremetalConfig: () => null,
     fleetMode: () => 'vm',
     fleetZones: () => ['sim-zone'],
+    zonesMeta: () => [{ name: 'sim-zone', index: 0, bridges: 1 }],
     fleetCustomized: () => true,
   };
-  return { svc: new FleetTopologyService({} as never, overlay as never, {} as never), setFleetConfig };
+  const rendered = { renderDesiredFleetYaml: () => Promise.resolve(desiredFleetSource()) };
+  return { svc: new FleetTopologyService({} as never, overlay as never, rendered as never, { liveEnv: () => Promise.resolve(null) }), setFleetConfig };
 };
 
 describe('FleetTopologyService.putConfig — a masked bmc password means "leave it"', () => {
-  it('stores the kept password rather than the mask when the client echoes it back', () => {
+  it('stores the kept password rather than the mask when the client echoes it back', async () => {
     const { svc, setFleetConfig } = svcWithStored({ defaults: { bmc: { username: 'admin', password: 'real' } } });
 
-    svc.putConfig(putBody([vmNode()], { username: 'admin', password: '***' }));
+    await svc.putConfig(putBody([vmNode()], { username: 'admin', password: '***' }));
 
     expect(setFleetConfig).toHaveBeenCalledWith(
       expect.objectContaining({ bmcDefaults: { username: 'admin', password: 'real' } }),
+      undefined,
     );
+    expect(engineSaw[0].defaults).toMatchObject({ bmc: { username: 'admin', password: 'real' } });
   });
 
-  it('stores a genuinely new password', () => {
+  it('stores a genuinely new password', async () => {
     const { svc, setFleetConfig } = svcWithStored({ defaults: { bmc: { username: 'admin', password: 'real' } } });
 
-    svc.putConfig(putBody([vmNode()], { username: 'admin', password: 'fresh' }));
+    await svc.putConfig(putBody([vmNode()], { username: 'admin', password: 'fresh' }));
 
     expect(setFleetConfig).toHaveBeenCalledWith(
       expect.objectContaining({ bmcDefaults: { username: 'admin', password: 'fresh' } }),
+      undefined,
     );
   });
 
-  it('resolves a per-node masked password against that node by name', () => {
+  it('resolves a per-node masked password against that node by name', async () => {
     const { svc, setFleetConfig } = svcWithStored({
       nodes: { 'vm-1': { ...vmNode(), bmc: { username: 'admin', password: 'node-real' } } },
     });
 
-    svc.putConfig(putBody([vmNode({ bmc: { username: 'admin', password: '***' } })]));
+    await svc.putConfig(putBody([vmNode({ bmc: { username: 'admin', password: '***' } })]));
 
     const spec = setFleetConfig.mock.calls[0][0].nodes[0];
     expect(spec.bmc?.password).not.toBe('***');
@@ -95,6 +113,11 @@ describe('FleetTopologyService.putConfig — a masked bmc password means "leave 
 describe('maskBmcPassword — the read never hands out a bmc credential', () => {
   it('masks a stored password', () => {
     expect(maskBmcPassword('admin')).toBe('***');
+  });
+
+  it('hands out a mask the write schema lets round-trip', () => {
+    const body = putBody([vmNode()], { username: 'admin', password: maskBmcPassword('admin') });
+    expect(FleetConfigWriteSchema.safeParse(body).success).toBe(true);
   });
 
   it('leaves an unset password empty so "none" and "hidden" stay distinguishable', () => {

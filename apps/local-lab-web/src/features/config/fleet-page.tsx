@@ -1,11 +1,13 @@
-import { useBlocker, useSearch } from '@tanstack/react-router';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useSearch } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
 
 import { ApplyBar } from '@/components/config/apply-bar';
+import { FleetRebuildButton } from '@/components/config/fleet-rebuild-button';
 import { RejectedWrites } from '@/components/config/rejected-writes';
 import { SectionRail, scrollToSection, type RailItem } from '@/components/config/section-rail';
+import { UnsavedNavGate } from '@/components/config/unsaved-nav-gate';
 import { GateModal, SectionHeading } from '@/components/console';
-import { PendingBanner } from '@/components/pending-banner';
+import { IconButton } from '@/components/ui/icon-button';
 import type {
   ApplyPlan,
   BareMetalNode,
@@ -25,44 +27,21 @@ import type {
 import { isIpv4 } from '@/contract';
 import { BareMetalStatus, groupFindingsByNode, hubWebUrl, type BakeState } from '@/features/config/baremetal-status';
 import { groupByZone } from '@/features/config/fleet-node-groups';
+import { MacRow } from '@/features/config/mac-row';
 import { tsr } from '@/lib/api';
-import { useApplyPending } from '@/lib/apply-run';
-import { useReportDirty } from '@/lib/config-dirty';
+import { useConfigDraft } from '@/lib/config-draft';
 import { errorMessage, thrownBodyError } from '@/lib/errors';
 import { derivedIp, derivedIpsStale, nodeIpDisplay, type FleetNet } from '@/lib/fleet-ip';
+import { fmtSpan } from '@/lib/format';
 import { saveToastMessage } from '@/lib/pending';
 import { useToast } from '@/lib/toast';
-import { blocksUnsavedNav, canSaveForm, shouldHydrateForm } from '@/lib/unsaved-nav';
+import { canSaveForm, shouldHydrateForm } from '@/lib/unsaved-nav';
+import { useLiveFleetPlan } from '@/lib/use-apply';
+import { ApplyPlanItems } from '@/lib/use-apply-confirm';
+import { useLaunchOp } from '@/lib/use-launch-op';
+import { usePaintedHtml } from '@/lib/use-log-stream';
 import { usePoll } from '@/lib/use-poll';
 import { useRunTracker } from '@/lib/use-run-tracker';
-
-/** Leaving the route unmounts the fleet editor, so unsaved edits need explicit consent to be dropped. */
-function UnsavedNavGate({ dirty }: { dirty: boolean }) {
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => blocksUnsavedNav(dirty, current.pathname, next.pathname),
-    enableBeforeUnload: dirty,
-    withResolver: true,
-  });
-  if (blocker.status !== 'blocked') return null;
-  return (
-    <GateModal
-      gate={{
-        label: 'Leave with unsaved fleet edits',
-        destructive: true,
-        description: 'Your unsaved fleet edits are dropped when you leave this page.',
-        needsPassword: false,
-        password: '',
-        setPassword: () => {},
-        error: '',
-        busy: false,
-        confirmLabel: 'Discard and leave',
-        confirm: blocker.proceed,
-        cancel: blocker.reset,
-      }}
-      fixed
-    />
-  );
-}
 
 // rowId is edit-state only: a React key that survives mid-list removal, never part of the write body.
 type EditDisk = FleetNode['disks'][number] & { rowId: string };
@@ -70,6 +49,8 @@ type EditNic = NicSpec & { rowId: string };
 // effective_* are narrowed to the derived address on the way in, so an override only ever lives in ip/bmc_ip
 type EditNode = Omit<FleetNodeEffective, 'disks' | 'nics'> & { rowId: string; disks: EditDisk[]; nics: EditNic[] };
 type BmEditNode = BareMetalNode & { rowId: string; bmc_user: string; bmc_pass: string };
+// the body is the serialized PUT the message was raised against, so any later edit makes it stale.
+type SaveError = { text: string; body: string };
 
 let rowSeq = 0;
 const nextRowId = (): string => `row-${++rowSeq}`;
@@ -86,6 +67,7 @@ const EMPTY_NETWORK: FleetNetwork = {
 const NETWORK_FIELDS = ['name', 'cidr', 'bmcCidr', 'domain', 'dhcp', 'renderedNetplan'] as const;
 const DEFAULT_FIELDS = ['cpus', 'memory_mb', 'disk_gb', 'arch'] as const;
 const ARCH_CHOICES = ['amd64', 'arm64'] as const;
+const RUN_LOG_CLS = 'border-border-dim bg-bg-secondary max-h-56 overflow-auto rounded-md border p-3 font-mono text-xs';
 
 const toEditNode = (n: FleetNodeEffective): EditNode => ({
   ...n,
@@ -185,21 +167,19 @@ export function ConfigFleetPage() {
     enabled: bmSaved,
   });
   const appLinks = tsr.listAppLinks.useQuery({ queryKey: ['app-links'] });
-  const configureUplink = tsr.startStackRun.useMutation();
+  const launcher = useLaunchOp({ onError: (msg) => toast.error(msg) });
+  const runLog = usePaintedHtml(launcher.stream.logRef, launcher.stream.logHtml);
   const { active: configureBusy, track: trackConfigure } = useRunTracker({
     onTerminal: () => void readiness.refetch(),
   });
   const [dirty, setDirty] = useState(false);
-  useReportDirty('fleet', dirty);
+  const [previewedFor, setPreviewedFor] = useState<string | null>(null);
+  const { setStructuredDirty } = useConfigDraft();
+  useEffect(() => setStructuredDirty('fleet', dirty), [setStructuredDirty, dirty]);
   const [hydrated, setHydrated] = useState(false);
   const hydratedNet = useRef<FleetNet>({ cidr: '', bmcCidr: '' });
-  const [error, setError] = useState('');
+  const [error, setError] = useState<SaveError | null>(null);
   const [rejected, setRejected] = useState<RejectedEntry[]>([]);
-
-  const { active: rebuildBusy, track: trackRebuild } = useRunTracker({
-    // cfg has no refetchInterval — refetch or the pending banner stays stale until reload.
-    onTerminal: () => void cfg.refetch(),
-  });
 
   useEffect(() => {
     if (cfg.data?.status !== 200) return;
@@ -242,14 +222,8 @@ export function ConfigFleetPage() {
   const pciList = pci.data?.status === 200 ? pci.data.body : [];
   const nicList: HostNic[] = hostNics.data?.status === 200 ? hostNics.data.body : [];
   const uplink = nicList.find((n) => n.name === bmNic)?.ipv4 ?? null;
-  const startConfigureUplink = () =>
-    configureUplink.mutate(
-      { body: { opId: 'baremetal-uplink-prefix' } },
-      {
-        onSuccess: (r) => trackConfigure(r.body.runId),
-        onError: (err: unknown) => toast.error(thrownBodyError(err) ?? 'configuring the uplink prefix failed to start'),
-      },
-    );
+  const launchTracked = (opId: string, track: (runId: string) => void) =>
+    void launcher.launch(opId).then((runId) => runId !== null && track(runId));
   const srv = cfg.data?.status === 200 ? cfg.data.body : null;
   const tombstones = srv?.tombstones ?? [];
   const zones = (cfg.data?.status === 200 ? cfg.data.body.zones : []) ?? [];
@@ -425,42 +399,55 @@ export function ConfigFleetPage() {
   const saveable = canSaveForm(hydrated, dirty, put.isPending);
   const save = () => {
     if (!saveable) return;
-    setError('');
+    setError(null);
+    const body = buildPutBody();
     const bmErr = bmValidationError();
     if (bmErr) {
-      setError(bmErr);
+      setError({ text: bmErr, body: JSON.stringify(body) });
       return;
     }
     put.mutate(
-      { body: buildPutBody() },
+      { body },
       {
         onSuccess: (res) => {
           setDirty(false);
           setRejected(res.body.rejected);
+          preview.reset();
+          setPreviewedFor(null);
           void cfg.refetch();
           toast.ok(saveToastMessage(res.body.pending ?? null));
         },
         onError: (err: unknown) => {
-          setError(thrownBodyError(err) ?? 'failed to save (check VM names + MACs are unique)');
+          setError({
+            text: thrownBodyError(err) ?? 'failed to save (check VM names + MACs are unique)',
+            body: JSON.stringify(body),
+          });
         },
       },
     );
   };
 
-  const { launchRun, isPending: applyBusy } = useApplyPending(trackRebuild, (msg) => toast.error(msg));
-  const rebuild = () => launchRun({ opId: 'fleet-rebuild' });
+  const shownError = error !== null && error.body === JSON.stringify(buildPutBody()) ? error.text : null;
   // the row index is the patch/remove address, so it has to survive the filter
   const indexedNodes = nodes.map((node, i) => ({ node, i }));
   const visibleNodes = indexedNodes.filter(({ node }) => nodeMatchesFilter(node, nodeFilter));
   const toggleCollapsed = (rowId: string) => setCollapsedNodes((m) => ({ ...m, [rowId]: !m[rowId] }));
 
-  const runPreview = () =>
+  const previewBody = { nodes: nodes.map(toWireNode), defaults: fleetDefaults, network: net };
+  // a preview answers for one draft against one applied topology; an edit or an apply makes it stale
+  const draftKey = `${JSON.stringify(previewBody)}|${activePending?.appliedDigest ?? ''}`;
+  const runPreview = () => {
+    setPreviewedFor(draftKey);
     preview.mutate(
-      { body: { nodes: nodes.map(toWireNode), defaults: fleetDefaults, network: net } },
+      { body: previewBody },
       { onError: (err: unknown) => toast.error(thrownBodyError(err) ?? 'could not classify this draft') },
     );
-  const plan: ApplyPlan | null = preview.data?.status === 200 ? preview.data.body : null;
-  const verdictOf = (name: string) => plan?.items.find((i) => i.name === name) ?? null;
+  };
+  const draftPlan: ApplyPlan | null =
+    dirty && previewedFor === draftKey && preview.data?.status === 200 ? preview.data.body : null;
+  const livePlan = useLiveFleetPlan(activePending ?? null);
+  const shownPlan = dirty ? draftPlan : livePlan;
+  const verdictOf = (name: string) => shownPlan?.items.find((i) => i.name === name) ?? null;
 
   const rail: RailItem[] = [
     { id: 'NETWORK', label: 'network', changed: netChanged },
@@ -493,12 +480,11 @@ export function ConfigFleetPage() {
       <div className="flex min-h-0 flex-col gap-4 lg:overflow-auto">
         <ApplyBar
           model={{
-            seeded: true,
             overridden: netChanged + defaultsChanged + nodesChanged,
             total: NETWORK_FIELDS.length + DEFAULT_FIELDS.length + nodes.length,
             unsaved: dirty ? 1 : 0,
-            cost: plan
-              ? `applying costs about ${Math.round(plan.etaSec / 60) || 1}m${plan.dataLoss ? ' and wipes a disk' : ''}`
+            cost: draftPlan
+              ? `this draft: about ${fmtSpan(draftPlan.etaSec)}${draftPlan.dataLoss ? ' and wipes a disk' : ''}${draftPlan.fallbackFullRebuild ? ' (full rebuild)' : ''}`
               : undefined,
           }}
           actions={
@@ -513,43 +499,43 @@ export function ConfigFleetPage() {
               </button>
               <button
                 onClick={runPreview}
-                disabled={preview.isPending || !hydrated}
+                disabled={!dirty || preview.isPending || !hydrated}
                 className="border-border-dim text-text-muted hover:bg-hover-bg rounded border px-2 py-1 text-[11px] disabled:opacity-40"
-                title="classify this draft with the engine planner — changes nothing"
+                title={
+                  dirty
+                    ? 'classify this draft with the engine planner — changes nothing'
+                    : 'edit the form first; the saved config is costed in the apply panel'
+                }
               >
-                {preview.isPending ? 'checking…' : 'cost of this change'}
+                {preview.isPending ? 'checking…' : 'Preview apply cost'}
               </button>
             </>
           }
         />
+        {draftPlan && (
+          <div className="border-border-dim bg-bg-secondary text-text-muted space-y-2 rounded-md border px-3 py-2 text-[11px]">
+            <div>If you save this draft, applying it does:</div>
+            <ApplyPlanItems plan={draftPlan} />
+            <div className="text-text-dim">
+              Bare-metal roster and BMC-default edits are not classified here. After you save, the fleet row in the
+              apply panel decides the op.
+            </div>
+          </div>
+        )}
         {readError && <div className="text-status-offline text-sm">failed to load fleet settings — {readError}</div>}
-        {activePending && <PendingBanner pending={activePending} busy={applyBusy || rebuildBusy} blocked={dirty} />}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={rebuild}
-            disabled={dirty || isPlanesChange || applyBusy || rebuildBusy}
-            title={
-              dirty
-                ? 'save first'
-                : isPlanesChange
-                  ? 'apply the pending fleet plane change first'
-                  : 'nuke + re-seed + rebuild all VMs with this config'
-            }
-            className="bg-status-offline/20 text-status-offline hover:bg-status-offline/30 rounded-md px-3 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {rebuildBusy ? 'Rebuilding…' : 'Rebuild fleet'}
-          </button>
-          {plan?.reason && <span className="text-status-warning/90 text-[11px]">{plan.reason}</span>}
-        </div>
+        {launcher.gate && <GateModal gate={launcher.gate} />}
+        {launcher.hostTokenDialog}
+        {launcher.stream.logHtml && <pre ref={runLog} className={RUN_LOG_CLS} />}
         <>
           <p className="text-text-dim max-w-3xl text-[11px]">
             Per-VM hardware. Saving writes your personal <span className="font-mono">stack.local.nix</span> (gitignored;
-            leaves the committed defaults alone). <b>Rebuild fleet</b> applies it (destructive: nuke → re-seed → rebuild
-            all VMs). Extra disks are blank — discovery picks them up on brokkr-live boot.
+            leaves the committed defaults alone). The fleet row in the apply panel at the top of /config applies it.
+            Extra disks are blank — discovery picks them up on brokkr-live boot.
           </p>
           <div className="border-border-dim bg-bg-secondary flex flex-wrap items-center gap-3 rounded-md border px-3 py-2">
             <span className="text-text-muted text-[11px]">Default BMC creds</span>
             <input
+              aria-label="Default VM BMC username"
               value={bmcDefaults.username}
               onChange={(e) => {
                 setBmcDefaults((b) => ({ ...b, username: e.target.value }));
@@ -561,6 +547,7 @@ export function ConfigFleetPage() {
             />
             <input
               type="password"
+              aria-label="Default VM BMC password"
               value={bmcDefaults.password}
               onChange={(e) => {
                 setBmcDefaults((b) => ({ ...b, password: e.target.value }));
@@ -648,7 +635,7 @@ export function ConfigFleetPage() {
             </span>
           </div>
         </>
-        {error && <div className="text-status-offline text-sm">{error}</div>}
+        {shownError && <div className="text-status-offline text-sm">{shownError}</div>}
         <RejectedWrites rejected={rejected} />
 
         <>
@@ -778,12 +765,14 @@ export function ConfigFleetPage() {
           bake={bake}
           hubWeb={hubWebUrl(appLinks.data?.status === 200 ? appLinks.data.body : [])}
           uplink={uplink}
-          onConfigure={configureBusy ? null : startConfigureUplink}
+          onConfigure={configureBusy ? null : () => launchTracked('baremetal-uplink-prefix', trackConfigure)}
           dirty={dirty}
         />
+
+        <FleetReset dirty={dirty} planesChange={isPlanesChange} />
       </div>
 
-      <UnsavedNavGate dirty={dirty} />
+      <UnsavedNavGate dirty={dirty} what="fleet" />
     </div>
   );
 }
@@ -840,7 +829,7 @@ function NetworkSection({
         {netplanBlocked && !net.renderedNetplan && (
           <span className="text-status-warning/80 text-[10px]">unavailable — {netplanBlocked}</span>
         )}
-        {verdict && (
+        {verdict && verdict.action !== 'noop' && (
           <span className="text-status-warning/90 text-[10px]">
             applying: {verdict.action} — {verdict.reason}
           </span>
@@ -974,11 +963,13 @@ function NodeCard({
           {collapsed ? '▸' : '▾'}
         </button>
         <input
+          aria-label="VM name"
           value={node.name}
           onChange={(e) => onPatch({ name: e.target.value })}
           className="border-border-dim bg-bg-primary text-text-primary focus:border-accent/50 w-32 rounded border px-2 py-1 font-mono text-sm outline-none"
         />
         <select
+          aria-label="VM zone"
           value={node.zone}
           onChange={(e) => onPatch({ zone: e.target.value })}
           title="Zone this VM belongs to (Hub Zone.name). Changing it is an identity change, so Save → Rebuild nukes and rebuilds every VM, not just this one"
@@ -1038,7 +1029,7 @@ function NodeCard({
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-text-muted text-[11px] tracking-wide uppercase">Extra disks</label>
+              <span className="text-text-muted text-[11px] tracking-wide uppercase">Extra disks</span>
               <button onClick={addDisk} className="text-accent/80 hover:text-accent text-[11px]">
                 + disk
               </button>
@@ -1049,12 +1040,14 @@ function NodeCard({
                 <span className="text-text-dim w-7 font-mono">sd{String.fromCharCode(98 + j)}</span>
                 <input
                   type="number"
+                  aria-label={`sd${String.fromCharCode(98 + j)} size in GB`}
                   value={d.size_gb ?? 40}
                   onChange={(e) => setDisk(j, { size_gb: Number(e.target.value) })}
                   className="border-border-dim bg-bg-primary text-text-primary focus:border-accent/50 w-20 rounded border px-2 py-1 outline-none"
                 />
                 <span className="text-text-dim">GB</span>
                 <select
+                  aria-label={`sd${String.fromCharCode(98 + j)} type`}
                   value={d.type ?? 'ssd'}
                   onChange={(e) => setDisk(j, { type: e.target.value as 'ssd' | 'hdd' | 'nvme' })}
                   className="border-border-dim bg-bg-primary text-text-primary rounded border px-1.5 py-1 outline-none"
@@ -1063,18 +1056,19 @@ function NodeCard({
                   <option value="hdd">HDD</option>
                   <option value="nvme">NVMe</option>
                 </select>
-                <button
+                <IconButton
+                  label={`Remove disk sd${String.fromCharCode(98 + j)}`}
                   onClick={() => onPatch({ disks: node.disks.filter((_, k) => k !== j) })}
                   className="text-status-offline/60 hover:text-status-offline ml-auto"
                 >
                   ✕
-                </button>
+                </IconButton>
               </div>
             ))}
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-text-muted text-[11px] tracking-wide uppercase">Network</label>
+            <span className="text-text-muted text-[11px] tracking-wide uppercase">Network</span>
             <MacRow
               label="BMC NIC"
               hint="ipmi · identity (Redfish UUID, disk serial/WWN)"
@@ -1083,9 +1077,10 @@ function NodeCard({
               onRand={() => onPatch({ ipmi_mac: randMac('bc') })}
             >
               <input
+                aria-label="BMC IP"
                 value={bmcIp.value}
                 placeholder="no BMC CIDR"
-                title="Static BMC-plane IP — defaults to the derived .1x; type to override. Applies on Rebuild (vbmc re-registers). Must be in the BMC CIDR."
+                title="Static BMC-plane IP — defaults to the derived .1x; type to override. Applies on Rebuild (ipmi_sim and sushy rebind to it). Must be in the BMC CIDR."
                 onChange={(e) => onPatch({ bmc_ip: e.target.value || null })}
                 className={`bg-bg-primary focus:border-accent/50 w-32 rounded border px-1.5 py-1 font-mono text-[11px] outline-none ${bmcIp.isOverride ? 'border-accent/40 text-accent/90' : 'border-border-dim text-text-primary'}`}
               />
@@ -1098,6 +1093,7 @@ function NodeCard({
               onRand={() => onPatch({ data_mac: randMac('da') })}
             >
               <input
+                aria-label="Data IP"
                 value={dataIp.value}
                 placeholder="no data CIDR"
                 title="Static data-plane IP — defaults to the derived .1x; type to override. Must be in the data CIDR."
@@ -1106,6 +1102,7 @@ function NodeCard({
               />
               <input
                 type="number"
+                aria-label="Data NIC MTU"
                 value={node.data_mtu ?? ''}
                 placeholder="MTU"
                 min={1280}
@@ -1134,18 +1131,20 @@ function NodeCard({
                 <div key={nic.rowId} className="flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className="text-text-dim w-7 font-mono">eth{j + 1}</span>
                   <input
+                    aria-label={`eth${j + 1} MAC`}
                     value={nic.mac}
                     onChange={(e) => setNic(j, { mac: e.target.value })}
                     className="border-border-dim bg-bg-primary text-text-primary focus:border-accent/50 w-36 rounded border px-1.5 py-1 font-mono outline-none"
                   />
-                  <button
+                  <IconButton
+                    label={`Randomize eth${j + 1} MAC`}
                     onClick={() => setNic(j, { mac: randMac('ee') })}
-                    title="randomize MAC"
                     className="text-text-dim hover:text-text-primary"
                   >
                     🎲
-                  </button>
+                  </IconButton>
                   <select
+                    aria-label={`eth${j + 1} model`}
                     value={nic.model}
                     onChange={(e) => setNic(j, { model: e.target.value as NicSpec['model'] })}
                     className="border-border-dim bg-bg-primary text-text-primary rounded border px-1 py-1 outline-none"
@@ -1172,19 +1171,20 @@ function NodeCard({
                   >
                     {nic.link}
                   </button>
-                  <button
+                  <IconButton
+                    label={`Remove eth${j + 1}`}
                     onClick={() => onPatch({ nics: node.nics.filter((_, k) => k !== j) })}
                     className="text-status-offline/60 hover:text-status-offline ml-auto"
                   >
                     ✕
-                  </button>
+                  </IconButton>
                 </div>
               ))
             )}
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-text-muted text-[11px] tracking-wide uppercase">PCI passthrough</label>
+            <span className="text-text-muted text-[11px] tracking-wide uppercase">PCI passthrough</span>
             {!passthroughOk ? (
               <div className="text-status-warning/70 text-[11px] leading-snug">
                 Unavailable on <span className="font-mono">{hostLabel}</span> — needs an amd64 Linux host with IOMMU + a
@@ -1223,39 +1223,6 @@ function NodeCard({
           </div>
         </>
       )}
-    </div>
-  );
-}
-
-function MacRow({
-  label,
-  hint,
-  mac,
-  onMac,
-  onRand,
-  children,
-}: {
-  label: string;
-  hint: string;
-  mac: string;
-  onMac: (v: string) => void;
-  onRand: () => void;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-      <span className="text-text-muted w-16" title={hint}>
-        {label}
-      </span>
-      <input
-        value={mac}
-        onChange={(e) => onMac(e.target.value)}
-        className="border-border-dim bg-bg-primary text-text-primary focus:border-accent/50 w-36 rounded border px-1.5 py-1 font-mono outline-none"
-      />
-      <button onClick={onRand} title="randomize MAC" className="text-text-dim hover:text-text-primary">
-        🎲
-      </button>
-      {children}
     </div>
   );
 }
@@ -1384,6 +1351,7 @@ function BareMetalEditor({
       <div className="space-y-1.5">
         <SectionHeading>Uplink NIC</SectionHeading>
         <select
+          aria-label="Uplink NIC"
           value={bmNic}
           onChange={(e) => onNic(e.target.value)}
           className="border-border-dim bg-bg-primary text-text-primary focus:border-accent/50 w-full max-w-md rounded border px-2 py-1.5 text-sm outline-none"
@@ -1405,19 +1373,23 @@ function BareMetalEditor({
         </p>
         {!bakedChainUrl ? (
           <span className="border-status-warning/40 text-status-warning/80 inline-block rounded-full border px-2 py-0.5 text-[10px]">
-            no iPXE bake yet — the boot binaries carry no address, so machines will not chain here. Run Build then iPXE.
+            no iPXE bake yet — the boot binaries carry no address, so machines will not chain here. A fleet apply bakes
+            it.
           </span>
         ) : (
           <span className="border-border-dim text-text-dim inline-block rounded-full border px-2 py-0.5 text-[10px]">
             baked chain URL: {bakedChainUrl}
-            {bakeStale ? ' · stale — re-bake via Build → iPXE' : ''}
+            {bakeStale ? ' · stale — a fleet apply re-bakes it' : ''}
           </span>
         )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <label className="text-text-muted text-[11px]">Fleet arch</label>
+        <label htmlFor="bm-fleet-arch" className="text-text-muted text-[11px]">
+          Fleet arch
+        </label>
         <select
+          id="bm-fleet-arch"
           value={bmArch}
           onChange={(e) => onArch(e.target.value === 'arm64' ? 'arm64' : 'amd64')}
           className="border-border-dim bg-bg-primary text-text-primary rounded border px-2 py-1 text-xs outline-none"
@@ -1433,6 +1405,7 @@ function BareMetalEditor({
       <div className="border-border-dim bg-bg-secondary flex flex-wrap items-center gap-3 rounded-md border px-3 py-2">
         <span className="text-text-muted text-[11px]">Default BMC creds</span>
         <input
+          aria-label="Default bare-metal BMC username"
           value={bmDefaults.username}
           onChange={(e) => onDefaults({ ...bmDefaults, username: e.target.value })}
           placeholder="username"
@@ -1441,6 +1414,7 @@ function BareMetalEditor({
         />
         <input
           type="password"
+          aria-label="Default bare-metal BMC password"
           value={bmDefaults.password}
           onChange={(e) => onDefaults({ ...bmDefaults, password: e.target.value })}
           placeholder="password"
@@ -1521,14 +1495,15 @@ function BareMetalCard({
       v && !isIpv4(v) ? 'border-status-offline/60' : 'border-border-dim text-text-primary'
     }`;
   const powerBtn = (action: BareMetalPowerAction, label: string, cls: string) => (
-    <button
+    <IconButton
+      label={`${action === 'on' || action === 'off' ? `Power ${action}` : label} ${node.name}`}
       onClick={() => onPower(action)}
       disabled={powerBusy}
       title={`${label} via BMC (Redfish)`}
       className={`rounded border px-2 py-1 text-[11px] disabled:opacity-40 ${cls}`}
     >
       {label}
-    </button>
+    </IconButton>
   );
   return (
     <div className="border-border-dim bg-text-dim/[0.02] space-y-3 rounded-lg border p-3">
@@ -1549,7 +1524,7 @@ function BareMetalCard({
       </div>
 
       <div className="space-y-1.5">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">BMC</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">BMC</span>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span className="text-text-muted w-16">BMC IP</span>
           <input
@@ -1586,10 +1561,11 @@ function BareMetalCard({
       </div>
 
       <div className="space-y-1.5">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">PXE</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">PXE</span>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span className="text-text-muted w-16">PXE MAC</span>
           <input
+            aria-label="PXE MAC"
             value={node.pxe_mac}
             onChange={(e) => onPatch({ pxe_mac: e.target.value })}
             placeholder="aa:bb:cc:dd:ee:ff"
@@ -1645,5 +1621,23 @@ function BareMetalCard({
         dirty={dirty}
       />
     </div>
+  );
+}
+
+/** The plan-blind reset. Applying saved changes is the apply panel's fleet row; this is the way out when
+ *  an apply cannot converge, and it runs through the panel's tracker so its log shows there. */
+function FleetReset({ dirty, planesChange }: { dirty: boolean; planesChange: boolean }) {
+  return (
+    <details className="border-border-dim bg-bg-secondary rounded-md border px-3 py-2 text-[11px]">
+      <summary className="text-text-muted cursor-pointer">Advanced: reset the fleet</summary>
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <p className="text-text-dim max-w-3xl">
+          Rebuild fleet nukes every VM and rebuilds the fleet from the saved config. It ignores the apply plan, so it
+          runs even when the plan would only touch one node. It skips the iPXE re-bake and the bare-metal steps; use the
+          apply in the panel for those.
+        </p>
+        <FleetRebuildButton dirty={dirty} planesChange={planesChange} />
+      </div>
+    </details>
   );
 }

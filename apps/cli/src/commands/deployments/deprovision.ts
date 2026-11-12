@@ -30,7 +30,7 @@ Examples:
   brokkr deployments:deprovision <id> --force --json      Scripted mode`,
     )
     .action(async (idArg: string | undefined, flags: { force: boolean; json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('deployment:delete');
       const client = getAuthenticatedClient();
       const id = await resolveDeploymentId(client, idArg);
 

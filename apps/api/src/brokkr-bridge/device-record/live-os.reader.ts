@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { JobStatus, JobType } from '@repo/database';
+import { JobType } from '@repo/database';
 import { isLiveOsSlug, LIVE_OS_SLUGS, resolveLiveOs, type LiveOsSlug, type ResolvedLiveOs } from '@repo/utils';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { commissionLiveLayerId } from 'src/utils/commission-job-payload';
+import { OPEN_COMMISSION_JOB_STATUSES } from 'src/utils/settle-commission-job';
 
 export const PLATFORM_SETTINGS_ID = 'singleton';
 
@@ -70,7 +71,7 @@ export class LiveOsReader {
 
   private async openCommissionSlug(deviceId: string): Promise<string | null> {
     const job = await this.prisma.job.findUnique({
-      where: { id: deviceId, jobType: JobType.Commission, status: { in: [JobStatus.Pending, JobStatus.InProgress] } },
+      where: { id: deviceId, jobType: JobType.Commission, status: { in: OPEN_COMMISSION_JOB_STATUSES } },
       select: { job: true },
     });
     const liveLayerId = commissionLiveLayerId(job?.job);

@@ -14,7 +14,11 @@ import { client } from './api';
 
 const requestSchema = z.object({
   zoneId: z.string().uuid('Enter a valid zone UUID.'),
-  ttlHours: z.number().int().min(1).max(168),
+  ttlHours: z
+    .number()
+    .int()
+    .min(24, 'Grants must last at least 24 hours — NetBird setup keys require a minimum 24-hour expiration.')
+    .max(168),
 });
 
 type RequestForm = z.infer<typeof requestSchema>;
@@ -76,7 +80,8 @@ export function RequestGrantForm({ onGranted }: { onGranted: () => void }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form onSubmit={submit} className="space-y-4">
+        {/* noValidate: ttlHours' native min/max would otherwise block the submit event before the zod resolver runs. */}
+        <form onSubmit={submit} noValidate className="space-y-4">
           <FormInput
             control={form.control}
             name="zoneId"
@@ -88,8 +93,8 @@ export function RequestGrantForm({ onGranted }: { onGranted: () => void }) {
             control={form.control}
             name="ttlHours"
             label="Duration (hours)"
-            description="How long the grant stays active, from 1 up to 168 (7 days)."
-            min={1}
+            description="How long the grant stays active, from 24 (NetBird's minimum) up to 168 (7 days)."
+            min={24}
             max={168}
           />
           {error && <p className="text-destructive text-sm">{error}</p>}

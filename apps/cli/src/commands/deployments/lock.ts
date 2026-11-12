@@ -25,7 +25,7 @@ Examples:
   brokkr deployments:lock <id> --json                      Toggle with JSON output`,
     )
     .action(async (idArg: string | undefined, flags: { json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('deployment:update');
       const client = getAuthenticatedClient();
       const id = await resolveDeploymentId(client, idArg);
 

@@ -46,7 +46,11 @@ function DeleteBgpSessionRoute() {
       params: { id: sessionId },
       body: {},
     });
-    await queryClient.invalidateQueries({ queryKey: ['bgp-sessions'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['bgp-sessions'] }),
+      queryClient.invalidateQueries({ queryKey: ['circuit'] }),
+      queryClient.invalidateQueries({ queryKey: ['circuits'] }),
+    ]);
     navigate({ to: '/bgp/sessions' });
   };
 

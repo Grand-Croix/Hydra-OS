@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { type CreateSshKeyRequest } from '@repo/api-client';
 import { Prisma } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
-import { normalizeSshKey, parseSshPublicKey } from '@repo/utils';
+import { normalizeSshKey, parseSshPublicKey, sshKeyCreateLockKey } from '@repo/utils';
 import { createHash } from 'node:crypto';
 import { ContextService, type PermissionIntentHandle } from 'src/common/context/context.service';
 import { EventLogService } from 'src/event-log/event-log.service';
@@ -101,19 +101,23 @@ export class SshKeysService {
     const userId = this.contextService.userId;
     const normalizedKey = normalizeSshKey(dto.key);
     const fingerprint = await this.getFingerprint(normalizedKey);
-    const existingKey = await this.prismaService.sshKeys.findFirst({
-      where: {
-        fingerprint,
-        userId,
-        dateDeleted: null,
-      },
-    });
-
-    if (existingKey) {
-      throw new BadRequestException('SSH key already exists');
-    }
 
     const created = await this.prismaService.$transaction(async (tx) => {
+      // Concurrent creates for one user must serialize here, or both pass the duplicate check below.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${sshKeyCreateLockKey(userId)}))`;
+
+      const existingKey = await tx.sshKeys.findFirst({
+        where: {
+          fingerprint,
+          userId,
+          dateDeleted: null,
+        },
+      });
+
+      if (existingKey) {
+        throw new BadRequestException('SSH key already exists');
+      }
+
       const key = await tx.sshKeys.create({
         data: {
           user: { connect: { id: userId } },

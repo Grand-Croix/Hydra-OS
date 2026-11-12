@@ -42,10 +42,20 @@ export const hardwareSummaryInclude = {
   memoryConfig: true,
 } satisfies Prisma.DeviceInclude;
 
+/** Round MiB to integer GiB (1024 MiB = 1 GiB). */
+export function mibToGb(mib: number): number {
+  return Math.round(mib / MIB_PER_GIB);
+}
+
+/** Per-drive byte size as integer GiB, not an aggregate across drives. */
+export function bytesToGb(bytes: bigint): number {
+  return Math.round(convertSize(bytes));
+}
+
 export function projectHardwareSummary(input: HardwareSummaryInput): HardwareSummary {
   return {
     ...projectCpu(input.cpus),
-    memoryGb: input.memoryConfig != null ? Math.round(input.memoryConfig.totalSizeMb / MIB_PER_GIB) : null,
+    memoryGb: input.memoryConfig != null ? mibToGb(input.memoryConfig.totalSizeMb) : null,
     ...projectGpu(input.gpus),
     ...projectStorage(input.storageDrives),
   };
@@ -110,7 +120,7 @@ function sumSizeGb(drives: readonly StorageInput[], type: StorageDriveType): num
   let total = 0;
   for (const d of drives) {
     if (d.type === type) {
-      total += Math.round(convertSize(d.sizeBytes));
+      total += bytesToGb(d.sizeBytes);
     }
   }
   return total;

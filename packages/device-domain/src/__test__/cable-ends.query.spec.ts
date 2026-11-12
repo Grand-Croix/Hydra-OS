@@ -1,6 +1,6 @@
 import { CABLE_ENDS, CableTerminationType } from '@repo/database';
 import { describe, expect, it, vi } from 'vitest';
-import { type CableEndRow, cableListConditions, resolveCableEnds } from '../cable-ends.query';
+import { type CableEndRow, cableListConditions, findCableEndRows, resolveCableEnds } from '../cable-ends.query';
 
 function endRow(overrides: Partial<CableEndRow>): CableEndRow {
   return {
@@ -10,9 +10,11 @@ function endRow(overrides: Partial<CableEndRow>): CableEndRow {
     terminationId: 'if-1',
     portName: 'eth0',
     interfaceType: 'ETHERNET_25G',
+    interfaceDeletedAt: null,
     deviceId: 'dev-1',
     deviceName: 'gpu-01',
     deviceRole: 'Server',
+    deviceDeletedAt: null,
     circuitId: null,
     circuitCid: null,
     circuitTermSide: null,
@@ -133,5 +135,20 @@ describe('cableListConditions', () => {
 describe('CABLE_ENDS', () => {
   it.each(Object.values(CableTerminationType))('joins the %s port table exactly once', (type) => {
     expect(CABLE_ENDS.text.split(`t."terminationType" = '${type}'`)).toHaveLength(2);
+  });
+
+  it("projects the interface's soft-delete stamp", () => {
+    expect(CABLE_ENDS.text).toContain('i."deletedAt" AS "interfaceDeletedAt"');
+  });
+});
+
+describe('findCableEndRows', () => {
+  it('reads both soft-delete stamps an end needs for liveness', async () => {
+    const client = { $queryRaw: vi.fn().mockResolvedValue([]) };
+    await findCableEndRows(client, ['cable-1']);
+    const [[strings]] = client.$queryRaw.mock.calls;
+    const sql = strings.join('?');
+    expect(sql).toContain('e."interfaceDeletedAt"');
+    expect(sql).toContain('d."deletedAt" AS "deviceDeletedAt"');
   });
 });

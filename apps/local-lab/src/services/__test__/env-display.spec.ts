@@ -23,6 +23,12 @@ describe('displayEnvValue', () => {
       expect(shown).toContain(`(len ${BRIDGE_AT_REST_KEY.length})`);
     });
 
+    it('marks an empty secret as revealed and empty, never the bare unrevealed mask', () => {
+      const shown = displayEnvValue('CLICKHOUSE_PASSWORD', '', true);
+      expect(shown).not.toBe(displayEnvValue('CLICKHOUSE_PASSWORD', '', false));
+      expect(shown).toBe('*** (len 0)');
+    });
+
     it('fingerprint is deterministic and distinguishes different secrets', () => {
       expect(displayEnvValue('API_KEY', 'aaa', true)).toBe(displayEnvValue('API_KEY', 'aaa', true));
       expect(displayEnvValue('API_KEY', 'aaa', true)).not.toBe(displayEnvValue('API_KEY', 'bbb', true));

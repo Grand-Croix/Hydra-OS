@@ -44,10 +44,20 @@ export const stackRoutes = {
         .describe(
           'Override the active-saga guard on a fleet-planes-apply — set only after the user confirmed the "force apply despite N running jobs" prompt; without it the op returns 409 when any in-flight BullMQ jobs exist across the configured zones',
         ),
+      confirmDestructive: z
+        .boolean()
+        .optional()
+        .describe(
+          'Consent to run an op the catalog marks destructive — set only from the confirm gate the operator answered; without it a destructive op returns 412 and nothing runs. Ignored for a non-destructive op',
+        ),
     }),
     responses: {
       200: z.object({ runId: z.string() }),
       404: ErrorBodySchema,
+      412: ErrorBodySchema.describe('The op is destructive and the body did not carry confirmDestructive: true'),
+      503: ErrorBodySchema.describe(
+        'A needsSudo op whose sudo preflight failed; the run is still recorded with exit 1 and the reason in its log',
+      ),
       409: ErrorBodySchema.extend({
         activeJobs: z
           .number()
@@ -60,7 +70,7 @@ export const stackRoutes = {
     },
     summary: 'Start a stack operation',
     description:
-      'Kicks off the named stack op as a background child and returns its runId; progress and logs are streamed separately over SSE at /api/runs/:runId/stream. Returns 409 if a lifecycle op is already running in the domain. Loopback-only (every op spawns a host command — process-compose lifecycle, prisma, or a bash/python script): a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
+      'Kicks off the named stack op as a background child and returns its runId; progress and logs are streamed separately over SSE at /api/runs/:runId/stream. Returns 409 if a lifecycle op is already running in the domain, 412 for a destructive op sent without confirmDestructive, and 503 when a needsSudo op fails its sudo preflight. Loopback-only (every op spawns a host command — process-compose lifecycle, prisma, or a bash/python script): a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
   },
   getStackState: {
     method: 'GET',
@@ -106,12 +116,14 @@ export const stackRoutes = {
         .enum(['true', 'false'])
         .transform((v) => v === 'true')
         .optional()
-        .describe('Unmask secret-looking values. Pass the string "true" to reveal; omit to keep them masked.'),
+        .describe(
+          'Replace the *** mask on secret-named keys with a ***sha256:<8hex> (len N) fingerprint, never the raw value; connection-string userinfo stays masked either way. Pass the string "true" to reveal; omit to keep them masked.',
+        ),
     }),
     responses: { 200: ProcessEnvSchema, 404: ErrorBodySchema },
     summary: "Get a process's runtime environment",
     description:
-      'Used to debug a process by inspecting exactly what env it sees: the configured env from the rendered process-compose config, live-augmented from /proc on Linux. Secret-looking values are redacted by default; pass reveal=true to unmask them. Returns 404 for an unknown process.',
+      'Used to debug a process by inspecting exactly what env it sees: the configured env from the rendered process-compose config, live-augmented from /proc on Linux. Secret-looking values are redacted by default; reveal=true fingerprints secret-named values and leaves connection strings with their userinfo masked (see ProcessEnvVar.value). Returns 404 for an unknown process.',
   },
   getStackConfig: {
     method: 'GET',

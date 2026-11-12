@@ -689,6 +689,66 @@ describe('DhcpEngine PXE', () => {
     expect(asciiUntilNul(decodeReply(other!.reply).options.get(OPT_BOOTFILE)!)).toBe('snponly-amd64.efi');
   });
 
+  it('serves a device its override when its reservation is on another subnet than the pxe one', () => {
+    const RES_MAC = 'e8:9e:49:c8:9d:d8';
+    const engine = DhcpEngine.fromSubnets({
+      mode: 'AUTHORITATIVE',
+      networks: [
+        {
+          interfaceKey: 'eth0',
+          subnets: [
+            makeSubnetConfig({
+              tftpServer: '10.0.0.1',
+              bootfile: 'ipxe-amd64.efi',
+              bootfileByArch: new Map([[7, 'ipxe-amd64.efi']]),
+            }),
+          ],
+        },
+        {
+          interfaceKey: 'eth1',
+          subnets: [
+            makeSubnetConfig({
+              serverId: '10.0.1.1',
+              rangeStart: '10.0.1.10',
+              rangeEnd: '10.0.1.12',
+              routers: ['10.0.1.1'],
+              dnsServers: ['10.0.1.1'],
+              reservations: [
+                {
+                  mac: RES_MAC,
+                  ip: '10.0.1.11',
+                  bootfile: 'snponly-amd64.efi',
+                  bootfileByArch: new Map([[7, 'snponly-amd64.efi']]),
+                },
+              ],
+            }),
+          ],
+        },
+      ],
+    });
+    const arch = Buffer.alloc(2);
+    arch.writeUInt16BE(7, 0);
+    const pxeOpts = () =>
+      new Map([
+        [OPT_VENDOR_CLASS, Buffer.from('PXEClient:Arch:00007', 'ascii')],
+        [93, arch],
+      ]);
+    const eth0 = { ifindex: 1, ifname: 'eth0' };
+
+    const reserved = engine.handle(request(DHCPDISCOVER, { chaddr: RES_MAC, options: pxeOpts() }), SERVER_ID, false, eth0);
+    const decoded = decodeReply(reserved!.reply);
+    expect(decoded.yiaddr).toBe('10.0.0.10');
+    expect(asciiUntilNul(decoded.options.get(OPT_BOOTFILE)!)).toBe('snponly-amd64.efi');
+
+    const other = engine.handle(
+      request(DHCPDISCOVER, { chaddr: 'aa:aa:aa:aa:aa:aa', options: pxeOpts() }),
+      SERVER_ID,
+      false,
+      eth0,
+    );
+    expect(asciiUntilNul(decodeReply(other!.reply).options.get(OPT_BOOTFILE)!)).toBe('ipxe-amd64.efi');
+  });
+
   it('omits PXE fields for a non-PXE client', () => {
     const engine = buildEngine({ tftpServer: '10.0.0.1', bootfile: 'default.kpxe' });
     const offer = engine.handle(request(DHCPDISCOVER), SERVER_ID);
@@ -773,7 +833,7 @@ describe('DhcpEngine PXE', () => {
     expect(firmware.options.has(OPT_VENDOR_ENCAP)).toBe(false);
   });
 
-  it('local-sim-9biw: UEFI arch-93 direct offer carries siaddr+opt66+opt67, never opt60/opt43', () => {
+  it('UEFI arch-93 direct offer carries siaddr+opt66+opt67, never opt60/opt43', () => {
     const engine = buildEngine({
       tftpServer: '10.0.1.2',
       bootfile: 'ipxe-amd64.efi',
@@ -2054,7 +2114,7 @@ describe('DhcpEngine --dhcp-boot (authoritative boot params)', () => {
     expect(asciiUntilNul(bootpFile(reply))).toBe('snponly-amd64.efi');
   });
 
-  it('23 — opt-67 is NUL-terminated for UEFI PXE ROMs; opt-66 is not (ref beads local-sim-brpn)', () => {
+  it('23 — opt-67 is NUL-terminated for UEFI PXE ROMs; opt-66 is not', () => {
     const engine = buildEngine({ bootBootfile: 'pxelinux.0', bootServerName: 'boot.lan' });
     const decoded = decodeReply(
       engine.handle(request(DHCPDISCOVER, { options: prl(OPT_TFTP_SERVER, OPT_BOOTFILE) }), SERVER_ID)!.reply,

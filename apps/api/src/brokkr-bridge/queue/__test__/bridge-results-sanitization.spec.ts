@@ -1,4 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { DeviceTelemetrySync, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -9,7 +11,7 @@ import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
 import { ZoneCryptoConfig } from 'src/zone-crypto/zone-crypto.config';
-import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { DeviceRecordPublisher } from '../../device-record/device-record-publisher.service';
 import { DiscoveryIngressService } from '../../discovery/discovery-ingress.service';
 import { JobLogWriterService } from '../../job-logs/job-log-writer.service';
@@ -88,6 +90,10 @@ describe('BridgeResultsConsumer — sanitization report persistence', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         BridgeResultsConsumer,
         { provide: JobLogWriterService, useValue: { write: vi.fn() } },
         { provide: PrismaClient, useValue: prisma },
@@ -136,6 +142,8 @@ describe('BridgeResultsConsumer — sanitization report persistence', () => {
     consumer = module.get(BridgeResultsConsumer);
     processResult = (consumer as any).processResult.bind(consumer);
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   it("persists the report for the provision 'wipe_disks' step", async () => {
     await processResult(makeWipeJob({ action_type: 'provision', step_name: 'wipe_disks' }));
@@ -194,6 +202,33 @@ describe('BridgeResultsConsumer — sanitization report persistence', () => {
       expect.objectContaining({ overall_result: 'fail' }),
       'plan-1',
     );
+  });
+
+  it('persists a failed wipe report even when the plan has no hub row and the device is not failed', async () => {
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(null);
+    prisma.job.findUnique.mockResolvedValue(null);
+
+    await processResult(
+      makeWipeJob({
+        status: 'failed',
+        event_type: 'job_failed',
+        error: { message: 'Disk wipe failed' },
+        result: { sanitization_report: makeReport({ overall_result: 'fail' }) },
+      }),
+    );
+
+    expect(sanitization.createFromStepResult).toHaveBeenCalledWith(
+      DEVICE_UUID,
+      'provision',
+      expect.objectContaining({ overall_result: 'fail' }),
+      'plan-1',
+    );
+    expect(logger.error).not.toHaveBeenCalledWith(
+      expect.stringContaining('Failed to update device'),
+      undefined,
+      'plan-1',
+    );
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('refusing to fail device'), undefined, 'plan-1');
   });
 
   it('persists the bridge tolerant failure shape {mode:full, overall_result:fail} (must not drop)', async () => {

@@ -44,19 +44,21 @@ describe('LayerRecord', () => {
     });
   });
 
-  describe('findBaseLayerSummaries', () => {
-    it('returns BASE-only summaries projected and ordered by slug (legacy excluded)', async () => {
-      mockDelegate.findMany.mockResolvedValue([
-        { id: 'l-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
-      ]);
-      const result = await LayerRecord.findBaseLayerSummaries();
-      expect(result).toHaveLength(1);
-      expect(mockDelegate.findMany).toHaveBeenCalledWith({
-        where: { kind: LayerKind.BASE },
-        select: { id: true, slug: true, name: true, family: true },
-        orderBy: { slug: 'asc' },
-      });
-    });
+  describe('findLayerSummaries', () => {
+    it.each([LayerKind.BASE, LayerKind.LEGACY])(
+      'returns %s-only summaries projected and ordered by slug',
+      async (kind) => {
+        const rows = [{ id: 'l-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' }];
+        mockDelegate.findMany.mockResolvedValue(rows);
+        const result = await LayerRecord.findLayerSummaries(kind);
+        expect(result).toEqual(rows);
+        expect(mockDelegate.findMany).toHaveBeenCalledWith({
+          where: { kind },
+          select: { id: true, slug: true, name: true, family: true },
+          orderBy: { slug: 'asc' },
+        });
+      },
+    );
   });
 
   describe('findBaseLayersWithOsSample', () => {

@@ -8,6 +8,7 @@ import { registerDocsCommand } from './commands/docs.js';
 import { registerEnvCommands } from './commands/env.js';
 import { registerInventoryCommands } from './commands/inventory/index.js';
 import { registerOrgCommands } from './commands/org/index.js';
+import { registerPluginsCommands } from './commands/plugins/index.js';
 import { getConnectionMode } from './config/env.js';
 
 // Injected from package.json by the esbuild builds; undefined under tsx, where the marker below
@@ -18,7 +19,10 @@ export function createProgram(): Command {
   const isBridge = getConnectionMode() === 'bridge';
 
   const program = new Command();
+  // A command consumes its own options anywhere in argv, so without this a parent declaring --json
+  // takes it from a subcommand that also declares it. Subcommands inherit the setting.
   program
+    .enablePositionalOptions()
     .name('brokkr')
     .description('Brokkr CLI — manage your infrastructure from the terminal')
     .version(typeof BROKKR_CLI_VERSION !== 'undefined' ? BROKKR_CLI_VERSION : '0.0.0-dev')
@@ -56,6 +60,7 @@ Quick start:
   registerDcimCommands(program);
   registerDeploymentCommands(program);
   registerInventoryCommands(program);
+  registerPluginsCommands(program);
   registerDocsCommand(program);
   registerCompletionCommands(program);
 

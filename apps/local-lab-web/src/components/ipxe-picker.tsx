@@ -40,12 +40,12 @@ export function IpxePicker({
       onConfirm={() => onRun({ nodeIndex: node, ipxeUrl: effectiveUrl })}
     >
       <div className="space-y-1">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Node</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Node</span>
         <NodeChips nodes={nodes} isSelected={(i) => node === i} onToggle={setNode} />
       </div>
 
       <div className="space-y-1.5">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">iPXE URL</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">iPXE URL</span>
         <div className="space-y-1.5">
           {IPXE_OPTIONS.map((o) => (
             <label
@@ -72,10 +72,11 @@ export function IpxePicker({
       </div>
 
       <div className="space-y-1">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">
+        <label htmlFor="ipxe-custom-url" className="text-text-muted text-[11px] tracking-wide uppercase">
           Custom trusted URL (full provision)
         </label>
         <input
+          id="ipxe-custom-url"
           type="url"
           value={customUrl}
           onChange={(e) => setCustomUrl(e.target.value)}

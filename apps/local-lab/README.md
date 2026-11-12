@@ -122,6 +122,8 @@ A rejected token counts against a **per-address backoff**: five consecutive reje
 | `direct`             | `0.0.0.0`, or `lan.bindAddress` | Yes              | Off-loopback callers         |
 | `fronted`            | `127.0.0.1`                     | **No**           | Everybody, loopback included |
 
+Loopback trust never reaches `host-exec`. In every mode a `host-exec` route takes the host token, because a lab node container reaches the lab through a loopback forward and is not this host's user. The control center asks a loopback browser for the host token with the same prompt it shows off loopback.
+
 `lan.expose` survives as a **deprecated alias**: `lan.expose = true` implies `lan.mode = "direct"`. It is kept rather than removed because a removed Nix option is a hard evaluation error in every checkout whose generated `stack.local.nix` still sets it. An explicit `lan.mode` wins over the alias. Set `lan.mode` instead — the boolean cannot express `fronted`.
 
 `lan.bindAddress` decides what listens. Under `direct` it is the single address the listeners bind, instead of every interface. Under `fronted` and `loopback` nothing binds outward at all. It takes an IPv4 or IPv6 literal only, because it reaches a socket: a name resolves to several addresses, one of which the loopback entry beside it then binds twice, and redis crash-loops.
@@ -180,13 +182,13 @@ If your terminator forwards the browser's own `Host` header, set `lan.publicHost
 
 Five consumers reach this API over loopback with no token today. Each one needs a token in `fronted` mode:
 
-| Consumer                            | Where it is                                               |
-| ----------------------------------- | --------------------------------------------------------- |
-| The process-compose readiness probe | `devenv.nix`, an `http.get` that sends no headers         |
-| The `brokkr-lab` MCP server         | `apps/local-lab-mcp`, registered from tracked devenv      |
-| `task sim:commissioning:add`        | `Taskfile.yml`, which POSTs to `/api/stack/runs`          |
-| The spoke-HA test harness           | `apps/local-sim/tests/ts-e2e/spoke-ha.ts`                 |
-| The documented `curl` recipes       | `apps/local-sim/README.md` and `apps/local-sim/CLAUDE.md` |
+| Consumer                            | Where it is                                          |
+| ----------------------------------- | ---------------------------------------------------- |
+| The process-compose readiness probe | `devenv.nix`, an `http.get` that sends no headers    |
+| The `brokkr-lab` MCP server         | `apps/local-lab-mcp`, registered from tracked devenv |
+| `task sim:commissioning:add`        | `Taskfile.yml`, which POSTs to `/api/stack/runs`     |
+| The spoke-HA test harness           | `apps/local-sim/tests/ts-e2e/spoke-ha.ts`            |
+| The documented `curl` recipes       | `apps/local-sim/README.md`                           |
 
 The readiness probe is the reason `GET /api/health` exists: it can present no token, so it needs a route that asks for none.
 

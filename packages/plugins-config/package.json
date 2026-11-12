@@ -16,7 +16,28 @@
       "types": "./dist/frontend.d.ts",
       "require": "./dist/frontend.js",
       "import": "./dist/frontend.js"
-    }
+    },
+    "./config": {
+      "types": "./src/config.ts",
+      "require": "./dist/config.js",
+      "import": "./dist/config.js"
+    },
+    "./shared": {
+      "types": "./dist/shared.d.ts",
+      "require": "./dist/shared.js",
+      "import": "./dist/shared.js"
+    },
+    "./brand": {
+      "types": "./dist/brand.d.ts",
+      "require": "./dist/brand.js",
+      "import": "./dist/brand.js"
+    },
+    "./docs": {
+      "types": "./dist/docs.d.ts",
+      "require": "./dist/docs.js",
+      "import": "./dist/docs.js"
+    },
+    "./plugin-sources.css": "./src/plugin-sources.generated.css"
   },
   "files": [
     "dist",
@@ -24,8 +45,8 @@
   ],
   "scripts": {
     "generate": "node scripts/generate-optional-frontend.mjs",
-    "build": "pnpm generate && tsc",
-    "dev": "pnpm generate && tsc --watch",
+    "build": "pnpm generate --schema && tsc -p tsconfig.build.json",
+    "dev": "pnpm generate && tsc -p tsconfig.build.json --watch",
     "typecheck": "pnpm generate && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run"
@@ -33,18 +54,24 @@
   "dependencies": {
     "@hydrahost/plugin-sdk": "workspace:*",
     "@hydrahost/plugin-webvm-terminal": "workspace:*",
+    "@hydrahost/preset-recommended": "workspace:*",
+    "semver": "^7.8.5",
     "zod": "^3.25.0"
   },
   "optionalDependencies": {
     "@hydrahost/plugin-netbird-zone-access": "workspace:*",
     "@hydrahost/plugin-nomad": "workspace:*",
+    "@hydrahost/plugin-radar-geocoding": "workspace:*",
     "@hydrahost/plugin-rediscloud-zone-acl": "workspace:*"
   },
   "devDependencies": {
     "@nestjs/common": "^11.1.11",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
+    "@types/semver": "^7.8.0",
+    "ajv": "^8.20.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.0.17"
+    "vitest": "^4.0.17",
+    "zod-to-json-schema": "^3.25.2"
   }
 }

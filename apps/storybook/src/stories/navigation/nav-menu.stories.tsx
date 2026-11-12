@@ -6,7 +6,6 @@ import {
   NavEmptyHint,
   NavPinButton,
   NavRow,
-  NavSectionLabel,
   NavTab,
   NavTabList,
   NavTabPanel,
@@ -16,7 +15,18 @@ import {
 } from '@repo/ui/components/nav-menu';
 import { cn } from '@repo/ui/utils';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { BookOpen, Building2, Database, Globe, LayoutDashboard, Server, Settings2, Star } from 'lucide-react';
+import {
+  Activity,
+  Briefcase,
+  Database,
+  Globe,
+  HardDrive,
+  LayoutDashboard,
+  LifeBuoy,
+  Server,
+  Settings2,
+  Star,
+} from 'lucide-react';
 import { useState } from 'react';
 
 const meta = {
@@ -26,7 +36,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Presentational building blocks of the app sidebar: accordion sections, pinned/recent tabs, leaf rows with a hover-revealed pin button, drag affordances and the footer label. Router-agnostic — render your own links with `navRowClassName` / `navPrimaryLinkClassName`. Switch the Style toolbar to see the retro (square, separators) and modern (rounded, inset rows) treatments.',
+          'Presentational building blocks of the app sidebar: accordion sections, pinned/recent tabs, leaf rows with a hover-revealed pin button, and drag affordances. Router-agnostic — render your own links with `navRowClassName` / `navPrimaryLinkClassName`. Switch the Style toolbar to see the retro (square, separators) and modern (rounded, inset rows) treatments.',
       },
     },
   },
@@ -119,46 +129,45 @@ export const FullSidebar: Story = {
         <Section icon={Star} title="Favorites" defaultOpen>
           <Favorites />
         </Section>
-        <Section icon={Database} title="Zone Management" defaultOpen>
+        <Section icon={Activity} title="Operations" defaultOpen>
+          <ul className="flex flex-col">
+            <Row title="Servers" active />
+            <Row title="Test Runs" />
+            <Row title="Monitoring" />
+          </ul>
+        </Section>
+        <Section icon={Briefcase} title="Business">
+          <ul className="flex flex-col">
+            <Row title="Analytics" />
+            <Row title="All Deployments" />
+          </ul>
+        </Section>
+        <Section icon={HardDrive} title="Physical Infrastructure">
           <ul className="flex flex-col">
             <Row title="Zones" />
             <Row title="Bridges" pinned />
-            <Row title="Servers" active />
-            <Row title="Switches" />
-            <Row title="Routers" />
+            <Row title="Racks" />
           </ul>
         </Section>
-        <Section icon={Globe} title="IPAM">
+        <Section icon={Globe} title="Networking">
           <ul className="flex flex-col">
             <Row title="VRFs" />
             <Row title="Prefixes" />
           </ul>
         </Section>
-        <Section icon={Building2} title="Physical Infrastructure">
-          <ul className="flex flex-col">
-            <Row title="Racks" />
-          </ul>
-        </Section>
-        <Section icon={Server} title="Rentals">
+        <Section icon={Server} title="My Rentals">
           <ul className="flex flex-col">
             <Row title="Deployments" />
+            <Row title="Servers Available" />
           </ul>
         </Section>
-        <Section icon={BookOpen} title="Documentation">
+        <Section icon={LifeBuoy} title="Support & Tools">
           <ul className="flex flex-col">
-            <Row title="Overview" />
+            <Row title="Documentation" />
+            <Row title="New Ticket" />
           </ul>
         </Section>
       </div>
-      <nav aria-label="Organization Settings" className="border-sidebar-border shrink-0 border-t pb-1">
-        <NavSectionLabel>Organization Settings</NavSectionLabel>
-        <ul className="flex flex-col">
-          <Row title="Members" inset="pl-4" />
-          <Row title="Roles" inset="pl-4" />
-          <Row title="API Keys" inset="pl-4" />
-          <Row title="Settings" inset="pl-4" />
-        </ul>
-      </nav>
     </div>
   ),
 };
@@ -197,7 +206,6 @@ export const RowStates: Story = {
         <Row title="Draggable" pinned draggable />
         <Row title="Dragging" pinned draggable dragging />
         <Row title="Drop target above" pinned draggable drop="above" />
-        <Row title="Footer inset" inset="pl-4" />
       </ul>
     </div>
   ),

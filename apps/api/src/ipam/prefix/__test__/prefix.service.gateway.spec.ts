@@ -30,7 +30,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     gatewayIpId: null,
     vrrpVipId: null,
     prefixRoleId: null,
-    enableVlanTag: false,
     description: null,
     associatedPrefixId: null,
     bondParameters: null,
@@ -87,7 +86,7 @@ describe('PrefixService gateway record sync', () => {
     repo.ensureVrf.mockResolvedValue(undefined);
     repo.ensureZone.mockResolvedValue(undefined);
     repo.ensurePrefixRole.mockResolvedValue(undefined);
-    repo.getDhcpConfig.mockResolvedValue({ dhcpMode: null });
+    repo.getDhcpConfig.mockResolvedValue({ dhcpMode: null, dhcpRelayAgentIp: null });
     repo.getDnsOverride.mockResolvedValue({ serveDns: null, upstreamOverride: [] });
     repo.updateWithConflictGuard.mockImplementation(async (entity, _before, _vrfChanged, afterSave) => {
       const row = entity.state as IpamPrefix;

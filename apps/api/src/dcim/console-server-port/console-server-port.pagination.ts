@@ -1,5 +1,6 @@
 import type { ConsoleServerPort, Device } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
+import { PORT_PILL_FIELDS } from '@repo/device-domain';
 
 type ConsoleServerPortField = ModelFieldPaths<ConsoleServerPort, { device: Device }>;
 
@@ -20,4 +21,5 @@ export const consoleServerPortPaginationConfig = createPaginationConfig<ConsoleS
   },
   defaultSort: [{ field: 'name', direction: 'asc' }],
   defaultPageSize: 50,
+  advancedFilterFields: PORT_PILL_FIELDS,
 });

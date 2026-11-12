@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { DcimConsolePortTypeSchema } from '@repo/api-client';
+import { DcimConsolePortNameSchema, DcimConsolePortTypeSchema } from '@repo/api-client';
+import { CONSOLE_PORT_TYPE_OPTIONS } from '@repo/domain-ui/components/port-types';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { FormInput } from '@repo/ui/form/form-input';
@@ -11,11 +12,10 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { DeviceCombobox } from '~/components/fk-comboboxes';
-import { CONSOLE_PORT_TYPE_OPTIONS } from '~/components/ports/port-kinds';
 import { tsr } from '~/lib/api';
 
 const createSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: DcimConsolePortNameSchema,
   type: DcimConsolePortTypeSchema.or(z.literal('')),
   speed: z.string(),
   description: z.string(),

@@ -1,6 +1,6 @@
 ---
 title: 'DCIM'
-description: Rack elevations, typed cabling, PDUs and CDUs, the device model catalog, tags, and automated GPU burn-in.
+description: Rack elevations, typed cabling, PDUs and CDUs, the device model catalog, tags, and GPU validation.
 section: infrastructure
 order: 2
 slug: infrastructure/dcim
@@ -79,9 +79,13 @@ Power distribution units and coolant distribution units are modeled as device ro
 
 Both are managed at `/api/v1/pdus` and `/api/v1/cdus` (list, get, update, decommission). Passive facility hardware is also modeled: patch panels, whose port positions are the front and rear ports above, and rack brush panels. Neither carries a power status or a BMC. This is by design.
 
+## Manufacturers
+
+Manufacturers are the vendors that device models point to. Each has a unique name, an optional unique URL-safe slug and an optional description, and reads include how many device models it has. The catalog is instance-wide: manufacturers belong to no organization, so every organization sees the same list. CRUD lives at `/api/v1/manufacturers` and is gated by the `manufacturer` permissions. A duplicate name or slug returns `409`, and so does deleting a manufacturer that still has device models; delete or reassign those models first.
+
 ## The device model catalog
 
-Device models describe a hardware type once so that racking math and power budgets do not repeat per device. A model records the manufacturer and model name (unique together), an optional URL-safe slug, a form factor, a full-depth flag, a height in U, and a maximum power draw in watts. CRUD lives at `/api/v1/device-models`.
+Device models describe a hardware type once so that racking math and power budgets do not repeat per device. A model references a manufacturer from the manufacturer catalog and records a model name (unique per manufacturer), an optional URL-safe slug, a form factor, a full-depth flag, a height in U, and a maximum power draw in watts. CRUD lives at `/api/v1/device-models`.
 
 ## Tags
 
@@ -92,14 +96,11 @@ Tags classify what infrastructure does. A tag has a name, slug, color, and descr
   addresses, zones, and clusters, but there is no endpoint or UI to assign a tag yet.
 </Note>
 
-## GPU burn-in and listing health
+## GPU validation and listing health
 
-Brokkr burn-tests discovered GPU servers automatically, and failures surface as unhealthy on inventory and listings. When [discovery](/infrastructure/inventory-and-discovery) completes, Brokkr (the hub) dispatches a benchmarks job to the zone's Bridge. The Bridge runs two test suites on the device and reports the results back: a GPU burn-in and an NCCL performance test.
+Operators run GPU validation on servers in inventory, and failures surface as unhealthy on inventory and listings. Brokkr (the hub) dispatches a `gpu_validation` job to the zone's Bridge. The Bridge prepares a scratch disk, runs the pinned gpuval suite on the device, and reports one report back.
 
-Brokkr schedules runs automatically, and scheduling is self-healing:
+- A server must be in inventory, and its disks must have been wiped since its last deployment.
+- Devices without NVIDIA GPUs, or that run in Confidential Compute mode, are skipped.
 
-- A device with no prior run, a failed last run, or a passing run older than 15 days is re-tested.
-- A run stuck in `Running` for over an hour does not block a retry.
-- Devices that are provisioning are skipped, as are devices without an assigned role and zone.
-
-The latest completed GPU burn-in run drives the health shown on inventory and [capacity listings](/deployments/selling-capacity). A device with no completed run counts as healthy. A completed run that did not pass marks the device unhealthy. The Healthy/Unhealthy listing filter applies exactly this rule.
+The latest completed GPU validation drives the health shown on inventory and [capacity listings](/deployments/selling-capacity); a device never validated keeps the result of its latest GPU burn-in. A device with no completed run counts as healthy. A completed run that did not pass marks the device unhealthy. The Healthy/Unhealthy listing filter applies exactly this rule.

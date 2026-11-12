@@ -37,6 +37,8 @@ function makeHarness(
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
+    { hubTabEnabled: () => true } as never,
     logger as never,
   );
   return { service, prisma, contextService };

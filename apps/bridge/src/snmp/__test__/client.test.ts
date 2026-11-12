@@ -58,6 +58,25 @@ describe('SnmpClient.get', () => {
     await expect(client.get('10.0.0.9', 161, ['1.3.6.1.2.1.1.1.0'], V2C_PARAMS)).rejects.toThrow(SnmpError);
   });
 
+  it('keeps the net-snmp error and its code as the cause, which tells a USM rejection from a timeout', async () => {
+    const sessionError = Object.assign(new Error('wrongDigests'), { code: snmp.ResponseInvalidCode.EAuthFailure });
+    mocks.createSession.mockReturnValueOnce(
+      withSession({
+        get: (_oids: string[], cb: (error: Error | null, varbinds?: snmp.Varbind[]) => void) => {
+          cb(sessionError);
+        },
+      }),
+    );
+
+    const rejection = await new SnmpClient('job-1')
+      .get('10.0.0.9', 161, ['1.3.6.1.2.1.1.1.0'], V2C_PARAMS)
+      .catch((error: unknown) => error);
+
+    expect(rejection).toBeInstanceOf(SnmpError);
+    expect(rejection).toHaveProperty('cause', sessionError);
+    expect(rejection).toHaveProperty('cause.code', snmp.ResponseInvalidCode.EAuthFailure);
+  });
+
   it('decodes per-varbind error sentinels without rejecting', async () => {
     mocks.createSession.mockReturnValueOnce(
       withSession({

@@ -1,10 +1,10 @@
 import type { ZoneBridgeDhcpHealth } from '@repo/api-client';
 import { parseStandbyHealth } from '@repo/device-domain';
+import { BridgePresenceHashSchema } from '@repo/hub-bridge-protocol';
 import type Redis from 'ioredis';
 import { scanKeys } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
 import { toPresence } from './bridge-presence.overlay';
-import { BridgePresenceHashSchema } from './bridge-presence.schema';
 
 /** The DHCP standby health of every bridge instance the zone presence lists; throws when Redis cannot be read. */
 export async function readZoneDhcpHealth(redis: Redis, zoneId: string): Promise<ZoneBridgeDhcpHealth[]> {

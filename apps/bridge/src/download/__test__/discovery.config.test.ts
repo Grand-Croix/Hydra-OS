@@ -49,3 +49,9 @@ describe('getDiscoveryFileConfig flavors', () => {
     expect(getDiscoveryFileConfig().flavors).toEqual(['full']);
   });
 });
+
+describe('getDiscoveryFileConfig chunking', () => {
+  it('serves discovery files in 10 MiB chunks', () => {
+    expect(getDiscoveryFileConfig().chunkSize).toBe(10 * 1024 * 1024);
+  });
+});

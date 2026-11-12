@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { CreateReservationInviteRequest, EditReservationInviteRequest } from '@repo/api-client';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
 import { interruptibleNoticePeriodRejectionMessage, inviteContractTypeWriteRejection } from '@repo/utils';
@@ -7,7 +7,11 @@ import { EmailService } from 'src/email/email.service';
 import { InventoryRecord } from 'src/inventory/inventory.record';
 import { HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
 import { ReservationInvitePresenter } from './reservation-invite.presenter';
-import { ReservationInviteAggregate, ReservationInviteRecord } from './reservation-invite.record';
+import {
+  ACTIVE_INVITE_MESSAGE,
+  ReservationInviteAggregate,
+  ReservationInviteRecord,
+} from './reservation-invite.record';
 
 type InviteeScope = {
   inviteeEmail: string | null;
@@ -73,8 +77,9 @@ export class ReservationInvitesService {
 
   async editReservationInviteAsASupplyCustomer(id: string, dto: EditReservationInviteRequest) {
     this.contextService.requirePermission('reservation-invite', 'update');
-    const aggregate = await this.restoreActiveAggregate(id);
+    const aggregate = await this.restoreAggregate(id);
     this.checkInviterBelongsToSupplyOrganization(aggregate);
+    this.assertActive(aggregate);
     await this.checkDevicesBelongToSupplyOrganization({ deviceIds: dto.deviceIds });
 
     const contractTypeRejection = inviteContractTypeWriteRejection({
@@ -97,8 +102,9 @@ export class ReservationInvitesService {
 
   async deleteReservationInviteAsASupplyCustomer(id: string): Promise<void> {
     this.contextService.requirePermission('reservation-invite', 'delete');
-    const aggregate = await this.restoreActiveAggregate(id);
+    const aggregate = await this.restoreAggregate(id);
     this.checkInviterBelongsToSupplyOrganization(aggregate);
+    this.assertActive(aggregate);
     const deleted = await ReservationInviteRecord.softDeleteIfActiveUnscoped(id);
     if (!deleted) {
       throw new BadRequestException('Reservation invite is not active');
@@ -106,7 +112,7 @@ export class ReservationInvitesService {
   }
 
   async acceptReservationInvite(id: string): Promise<void> {
-    const record = await ReservationInviteRecord.findActiveByIdOrThrowUnscoped(id);
+    const record = await ReservationInviteRecord.findByIdOrThrowUnscoped(id);
     this.checkInviteeBelongsToOrganization({
       inviteeEmail: record.data.inviteeEmail,
       inviteeOrganizationId: record.data.inviteeOrganizationId,
@@ -116,11 +122,12 @@ export class ReservationInvitesService {
   }
 
   async fetchReservationInviteForUser(id: string) {
-    const aggregate = await this.restoreActiveAggregate(id);
+    const aggregate = await this.restoreAggregate(id);
     this.checkInviteeBelongsToOrganization({
       inviteeEmail: aggregate.inviteeEmail,
       inviteeOrganizationId: aggregate.inviteeOrganizationId,
     });
+    this.assertActive(aggregate);
     return ReservationInvitePresenter.toUserResponse(aggregate);
   }
 
@@ -136,20 +143,29 @@ export class ReservationInvitesService {
     return paginateArray(responses, query, { searchableFields: [] });
   }
 
-  private async restoreActiveAggregate(id: string): Promise<ReservationInviteAggregate> {
+  // Existence 404 only — each caller scope-checks before its own assertActive call.
+  private async restoreAggregate(id: string): Promise<ReservationInviteAggregate> {
     const aggregate = await ReservationInviteRecord.findAggregateByIdUnscoped(id);
     if (!aggregate) {
       throw new NotFoundException('Reservation invite not found');
     }
+    return aggregate;
+  }
+
+  private assertActive(aggregate: ReservationInviteAggregate) {
     if (!ReservationInvitePresenter.isActive(aggregate)) {
       throw new BadRequestException('Reservation invite is not active');
     }
-    return aggregate;
   }
 
   private async assertDeviceAvailableForInvite(deviceId: string) {
     const aggregate = await InventoryRecord.findAvailableForInviteById(deviceId);
     if (!aggregate) {
+      const supplierId = this.contextService.organizationId;
+      const invites = await ReservationInviteRecord.findActiveByDeviceForSupplierAggregates(deviceId, supplierId);
+      if (invites.length > 0) {
+        throw new ConflictException(ACTIVE_INVITE_MESSAGE);
+      }
       throw new NotFoundException('Listing not found');
     }
     return aggregate;

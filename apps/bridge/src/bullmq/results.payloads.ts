@@ -16,6 +16,7 @@ export interface ResultPayload {
   event_type: string;
   action_type: string;
   result: Record<string, unknown> | null;
+  result_ref: string | null;
   error: ErrorWrapper | null;
   attempt: number;
   deadline_at_ms?: number;
@@ -71,6 +72,7 @@ export interface BuildResultPayloadArgs {
   event_type?: string;
   action_type: string;
   result?: Record<string, unknown> | null;
+  result_ref?: string | null;
   error?: string | null;
   attempt?: number;
   deadline?: StepDeadline | null;
@@ -90,6 +92,7 @@ export function buildResultPayload(args: BuildResultPayloadArgs): ResultPayload 
     event_type: args.event_type ?? 'stage_changed',
     action_type: args.action_type,
     result: args.result ?? null,
+    result_ref: args.result_ref ?? null,
     error: args.error ? { message: args.error } : null,
     attempt: args.attempt ?? 0,
     ...(args.deadline ? { deadline_at_ms: args.deadline.deadline_at_ms, budget_ms: args.deadline.budget_ms } : {}),

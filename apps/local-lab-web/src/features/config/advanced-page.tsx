@@ -5,12 +5,14 @@ import { RejectedWrites } from '@/components/config/rejected-writes';
 import { SectionRail, scrollToSection, type RailItem } from '@/components/config/section-rail';
 import { UnsavedNavGate } from '@/components/config/unsaved-nav-gate';
 import { SectionHeading } from '@/components/console';
-import type { ConfigTreeEntry, RejectedEntry } from '@/contract';
+import type { ConfigTreeEntry } from '@/contract';
+import { fieldState, type Draft } from '@/features/config/draft-model';
 import { AREA_SECTIONS, knobAnchor, knobLocation } from '@/features/config/knob-location';
-import { tsr } from '@/lib/api';
+import { useConfigDraft } from '@/lib/config-draft';
 import { isLocked } from '@/lib/config-tree';
 import { thrownBodyError } from '@/lib/errors';
 import { useConfigModel } from '@/lib/use-config-model';
+import { useScrollIntoViewOnMount } from '@/lib/use-scroll-into-view';
 
 const SECTIONS = AREA_SECTIONS.advanced;
 const RESIDUE = 'NOT YET EDITABLE';
@@ -28,35 +30,23 @@ function partition(entries: ConfigTreeEntry[]): Record<string, ConfigTreeEntry[]
 
 export function ConfigAdvancedPage() {
   const model = useConfigModel();
-  const put = tsr.putStackConfig.useMutation();
-  const [edits, setEdits] = useState<Record<string, string | null>>({});
-  const [rejected, setRejected] = useState<RejectedEntry[]>([]);
+  const store = useConfigDraft();
   const [error, setError] = useState('');
   const [active, setActive] = useState<string>();
 
   const bySection = useMemo(() => partition(model.entries), [model.entries]);
-  const dirty = Object.keys(edits).length;
+  const dirty = Object.keys(store.draft).length;
 
   const save = () => {
     if (dirty === 0) return;
     setError('');
-    put.mutate(
-      { body: { entries: edits } },
-      {
-        onSuccess: (res) => {
-          setEdits({});
-          setRejected(res.body.rejected);
-          void model.refetch();
-        },
-        onError: (err: unknown) => setError(thrownBodyError(err) ?? 'the save was refused'),
-      },
-    );
+    void store.persist().catch((err: unknown) => setError(thrownBodyError(err) ?? 'the save was refused'));
   };
 
   const rail: RailItem[] = SECTIONS.map((id) => ({
     id,
     label: id.toLowerCase(),
-    changed: bySection[id].filter((entry) => edits[entry.path] !== undefined).length,
+    changed: bySection[id].filter((entry) => fieldState(entry.path, store.draft, entry).dirty).length,
     note: `${bySection[id].length}`,
   }));
   const select = (id: string) => {
@@ -76,7 +66,6 @@ export function ConfigAdvancedPage() {
 
         <ApplyBar
           model={{
-            seeded: model.seeded !== false,
             overridden: model.entries.filter((entry) => entry.overridden === true).length,
             total: model.entries.length,
             unsaved: dirty,
@@ -84,10 +73,10 @@ export function ConfigAdvancedPage() {
           actions={
             <button
               onClick={save}
-              disabled={dirty === 0 || put.isPending}
+              disabled={dirty === 0 || store.saving}
               className="bg-accent/20 text-accent hover:bg-accent/30 rounded-md px-3 py-1 text-[11px] disabled:opacity-40"
             >
-              {put.isPending ? 'saving…' : dirty > 0 ? 'Save config' : 'Saved'}
+              {store.saving ? 'saving…' : dirty > 0 ? 'Save config' : 'Saved'}
             </button>
           }
         />
@@ -96,16 +85,10 @@ export function ConfigAdvancedPage() {
           <div className="text-status-offline text-sm">failed to load the config model — {model.error}</div>
         )}
         {error && <div className="text-status-offline text-[11px]">{error}</div>}
-        <RejectedWrites rejected={rejected} />
+        <RejectedWrites rejected={store.rejected} />
 
         {SECTIONS.map((section) => (
-          <Section
-            key={section}
-            id={section}
-            entries={bySection[section]}
-            edits={edits}
-            onSet={(path, value) => setEdits((m) => ({ ...m, [path]: value }))}
-          />
+          <Section key={section} id={section} entries={bySection[section]} draft={store.draft} onSet={store.set} />
         ))}
       </div>
     </div>
@@ -115,12 +98,12 @@ export function ConfigAdvancedPage() {
 function Section({
   id,
   entries,
-  edits,
+  draft,
   onSet,
 }: {
   id: string;
   entries: ConfigTreeEntry[];
-  edits: Record<string, string | null>;
+  draft: Draft;
   onSet: (path: string, value: string) => void;
 }) {
   return (
@@ -132,9 +115,7 @@ function Section({
             {id === 'NOT YET EDITABLE' ? 'every catalogued path has an editor' : 'nothing declared here on this stack'}
           </div>
         ) : (
-          entries.map((entry) => (
-            <AdvancedField key={entry.path} entry={entry} edit={edits[entry.path]} onSet={onSet} />
-          ))
+          entries.map((entry) => <AdvancedField key={entry.path} entry={entry} draft={draft} onSet={onSet} />)
         )}
       </div>
     </div>
@@ -145,18 +126,19 @@ function Section({
  *  switch for the whole enrolment subsystem and an empty value puts every bridge on the plaintext path. */
 function AdvancedField({
   entry,
-  edit,
+  draft,
   onSet,
 }: {
   entry: ConfigTreeEntry;
-  edit: string | null | undefined;
+  draft: Draft;
   onSet: (path: string, value: string) => void;
 }) {
   const anchor = knobAnchor(entry.path);
-  const changed = edit !== undefined;
+  useScrollIntoViewOnMount(anchor);
+  const { dirty: changed } = fieldState(entry.path, draft, entry);
   const locked = isLocked(entry);
   const readOnly = !entry.writable || entry.secret || locked;
-  const shown = edit ?? entry.value ?? '';
+  const shown = draft[entry.path] ?? entry.value ?? '';
 
   return (
     <div id={anchor} className="flex scroll-mt-2 gap-2">

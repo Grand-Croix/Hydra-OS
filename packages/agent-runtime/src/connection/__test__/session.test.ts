@@ -16,7 +16,7 @@ import {
 import { WorkRequestSchema, WorkResponse_Status } from '@repo/agent-channel-client/gen/brokkr/agent/v1/work_pb';
 import { dispatch as mockDispatch } from '../../dispatch/dispatcher';
 import { createOperationRegistry } from '../../dispatch/registry';
-import type { ResultReporter } from '../result-reporter';
+import { createResultReporter, type ResultReporter } from '../result-reporter';
 import { runSession, type SessionRuntime } from '../session';
 
 const AGENT_VERSION = '1.2.3-test';
@@ -27,7 +27,6 @@ function makeConfig(): AgentConfig {
   return {
     device_id: 'dev-drift',
     zone_id: '00000000-0000-4000-8000-000000000001',
-    role: 'device',
     insecure: false,
     bridges: [{ address: 'test-bridge:443' }],
     auth: { token: 'test-token' },
@@ -41,6 +40,10 @@ function makeConfig(): AgentConfig {
       work_timeout_default_ms: 300_000,
       max_concurrent_dispatches: 96,
       token_renew_interval_ms: 3_600_000,
+      keepalive_interval_ms: 15_000,
+      keepalive_timeout_ms: 5_000,
+      keepalive_without_calls: true,
+      rpc_deadline_ms: 10_000,
       log_level: 'info',
       collection_snapshot_path: '/tmp/brokkr-test-snapshots',
     },
@@ -144,6 +147,68 @@ describe('runSession SessionAccepted version drift', () => {
       (e) => e.log_level === 'warn' && e.message.startsWith('agent version drift detected'),
     );
     expect(driftWarns).toHaveLength(0);
+  });
+});
+
+describe('runSession registration facts', () => {
+  async function registerWith(runtimeOverride: SessionRuntime) {
+    const client = makeClientYieldingAccept(AGENT_VERSION);
+    await runSession(
+      client as unknown as Parameters<typeof runSession>[0],
+      'https://test-bridge:443',
+      makeConfig(),
+      makeStubReporter(),
+      { onRegistered: vi.fn(), onTopologyUpdate: vi.fn() },
+      new AbortController().signal,
+      runtimeOverride,
+    );
+    return client.openSession.mock.calls[0]![0] as { nomadCertsPresent?: boolean };
+  }
+
+  it('leaves nomad_certs_present unset when the runtime has no fact collector', async () => {
+    const registration = await registerWith(runtime);
+    expect(registration.nomadCertsPresent).toBeUndefined();
+  });
+
+  it('sends an explicit false (not unset) when the collector reports the files are absent', async () => {
+    const registration = await registerWith({
+      ...runtime,
+      collectRegistrationFacts: async () => ({ nomadCertsPresent: false }),
+    });
+    expect(registration.nomadCertsPresent).toBe(false);
+  });
+
+  it('sends true when the collector reports the files are present', async () => {
+    const registration = await registerWith({
+      ...runtime,
+      collectRegistrationFacts: async () => ({ nomadCertsPresent: true }),
+    });
+    expect(registration.nomadCertsPresent).toBe(true);
+  });
+
+  it('re-evaluates the collector on every session attempt', async () => {
+    const collect = vi.fn(async () => ({ nomadCertsPresent: true }));
+    const withCollector = { ...runtime, collectRegistrationFacts: collect };
+    await registerWith(withCollector);
+    await registerWith(withCollector);
+    expect(collect).toHaveBeenCalledTimes(2);
+  });
+
+  it('registers without facts and warns when the collector throws', async () => {
+    const captured: BufferedEntry[] = [];
+    setLogSink((e) => captured.push(e));
+    try {
+      const registration = await registerWith({
+        ...runtime,
+        collectRegistrationFacts: async () => {
+          throw new Error('stat exploded');
+        },
+      });
+      expect(registration.nomadCertsPresent).toBeUndefined();
+      expect(captured.some((e) => e.log_level === 'warn' && e.message.includes('registration fact probe'))).toBe(true);
+    } finally {
+      setLogSink(null);
+    }
   });
 });
 
@@ -682,5 +747,65 @@ describe('runSession TopologyUpdate forwarding', () => {
     expect(onTopologyUpdate).toHaveBeenCalledTimes(1);
     const [, hostsArg] = onTopologyUpdate.mock.calls[0]!;
     expect(hostsArg).toEqual([]);
+  });
+});
+
+describe('runSession result outbox fallback', () => {
+  beforeEach(() => {
+    vi.mocked(mockDispatch).mockClear();
+  });
+
+  async function sendResultThroughSession(reporter: ResultReporter, outbox: SessionRuntime['outbox']) {
+    let sendResult: Promise<void> | undefined;
+    vi.mocked(mockDispatch).mockImplementation(async (req, send) => {
+      sendResult = Promise.resolve(
+        send({ type: 'work.response', work_id: req.work_id, status: 'success', output: {} }),
+      );
+      await sendResult.catch(() => undefined);
+    });
+    const work = create(WorkRequestSchema, { workId: 'w-outbox', operation: 'system.getArchitecture' });
+    await runSession(
+      makeClientYieldingWork(work) as unknown as Parameters<typeof runSession>[0],
+      'https://test-bridge:443',
+      makeConfig(),
+      reporter,
+      { onRegistered: vi.fn(), onTopologyUpdate: vi.fn() },
+      new AbortController().signal,
+      { ...runtime, ...(outbox === undefined ? {} : { outbox }) },
+    );
+    return sendResult!;
+  }
+
+  it('parks the terminal result in the outbox and settles the send when every bridge failed', async () => {
+    const reporter = makeStubReporter();
+    vi.mocked(reporter.reportResult).mockRejectedValue(new Error('all 1 bridges failed'));
+    const outbox = { enqueue: vi.fn().mockResolvedValue(undefined), flush: vi.fn(), list: vi.fn() };
+
+    await expect(sendResultThroughSession(reporter, outbox)).resolves.toBeUndefined();
+    expect(outbox.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'work.response', work_id: 'w-outbox', status: 'success' }),
+    );
+  });
+
+  it('still rejects the send without an outbox (legacy behaviour)', async () => {
+    const reporter = makeStubReporter();
+    vi.mocked(reporter.reportResult).mockRejectedValue(new Error('all 1 bridges failed'));
+    await expect(sendResultThroughSession(reporter, undefined)).rejects.toThrow('all 1 bridges failed');
+  });
+
+  it('a per-RPC deadline on a dead link parks the result after ONE attempt (real reporter, no retry storm)', async () => {
+    const reportResult = vi.fn().mockRejectedValue(new ConnectError('deadline exceeded', Code.DeadlineExceeded));
+    const pool = {
+      listAddresses: () => ['https://test-bridge:443'],
+      getClient: () => ({ reportResult }) as never,
+      removeBridge: () => {},
+    };
+    const reporter = createResultReporter(pool, { deadlineMs: 10_000 });
+    const outbox = { enqueue: vi.fn().mockResolvedValue(undefined), flush: vi.fn(), list: vi.fn() };
+
+    await expect(sendResultThroughSession(reporter, outbox)).resolves.toBeUndefined();
+    expect(reportResult).toHaveBeenCalledTimes(1);
+    expect(reportResult).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 10_000 });
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({ work_id: 'w-outbox', status: 'success' }));
   });
 });

@@ -9,6 +9,7 @@ import {
   getRunRow,
   insertRunRow,
   listRunIds,
+  listRunningExpectingRestart,
   listRunningRunRows,
   listRunRows,
   listTerminalRunLogSizes,
@@ -20,6 +21,7 @@ import {
   type RunPruneFilter,
   type RunRow,
   type RunRowsRead,
+  setRunExpectsRestart,
   setRunLogBytes,
   setRunPid,
 } from '../db/db';
@@ -33,6 +35,10 @@ export class RunStore {
 
   setPid(runId: string, pid: number | null): void {
     setRunPid(runId, pid);
+  }
+
+  setExpectsRestart(runId: string): void {
+    setRunExpectsRestart(runId);
   }
 
   finish(runId: string, finish: RunFinish): void {
@@ -55,8 +61,12 @@ export class RunStore {
     return listRunningRunRows(section);
   }
 
-  failRunning(finishedAt: number): number {
-    return failRunningRunRows(finishedAt);
+  runningExpectingRestart(): Set<string> {
+    return new Set(listRunningExpectingRestart());
+  }
+
+  failRunning(finishedAt: number, keep: string | null = null): number {
+    return failRunningRunRows(finishedAt, keep);
   }
 
   cancelRunning(runId: string, finishedAt: number): boolean {

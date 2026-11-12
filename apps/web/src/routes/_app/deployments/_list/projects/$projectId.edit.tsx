@@ -4,6 +4,7 @@ import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { DEPLOYMENT_PROJECT_NAME_MAX, DeploymentProjectNameSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import {
   Dialog,
@@ -20,7 +21,7 @@ import { tsr } from '~/lib/api';
 import { DEPLOYMENT_PROJECTS_KEY } from '~/lib/query-keys';
 
 const editProjectSchema = z.object({
-  name: z.string().min(1, 'Project name is required'),
+  name: DeploymentProjectNameSchema,
   isDefault: z.boolean(),
 });
 
@@ -92,6 +93,7 @@ function EditProjectRoute() {
               name="name"
               label="Project Name"
               placeholder="Example Project"
+              maxLength={DEPLOYMENT_PROJECT_NAME_MAX}
               autoFocus
             />
             <FormCheckbox control={form.control} name="isDefault" label="Set as default project" />

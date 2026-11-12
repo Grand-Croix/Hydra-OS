@@ -14,6 +14,7 @@ const BY_SECTION: Readonly<Record<RunSection, Capability>> = {
   storage: 'operate',
   test: 'operate',
   queues: 'operate',
+  scenario: 'admin',
 };
 
 export function runCapability(run: Pick<Run, 'section' | 'opId'>): Capability {

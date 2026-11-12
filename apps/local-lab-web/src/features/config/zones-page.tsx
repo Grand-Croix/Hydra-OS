@@ -10,7 +10,7 @@ import { ZONE_INDEX_MAX, ZONE_INDEX_MIN } from '@/contract';
 import { ZoneRuntimeCard, useZoneRuntime } from '@/features/runtime';
 import { FleetGraph, useFleetTopology, type TopologyNode } from '@/features/topology';
 import { tsr } from '@/lib/api';
-import { useReportDirty } from '@/lib/config-dirty';
+import { useConfigDraft } from '@/lib/config-draft';
 import { errorMessage, thrownBodyError } from '@/lib/errors';
 import { canSaveForm, shouldHydrateForm } from '@/lib/unsaved-nav';
 
@@ -66,7 +66,8 @@ export function ConfigZonesPage() {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [active, setActive] = useState<string>();
-  useReportDirty('zones', dirty);
+  const { setStructuredDirty } = useConfigDraft();
+  useEffect(() => setStructuredDirty('zones', dirty), [setStructuredDirty, dirty]);
 
   const body: ZonesConfig | null = cfg.data?.status === 200 ? cfg.data.body : null;
 
@@ -152,7 +153,6 @@ export function ConfigZonesPage() {
       <div className="flex min-h-0 flex-col gap-4 lg:overflow-auto">
         <ApplyBar
           model={{
-            seeded: body?.seeded ?? true,
             overridden: rows.filter((row) => row.was !== null && row.was !== row.name).length,
             total: rows.length,
             unsaved: dirty ? dirtyZoneCount(rows, body?.zones ?? []) : 0,
@@ -203,18 +203,20 @@ export function ConfigZonesPage() {
           />
         </div>
 
-        {rows.map((row, i) => (
-          <ZoneCard
-            key={row.was ?? `new-${i}`}
-            row={row}
-            derived={body?.zones.find((zone) => zone.name === row.was)?.derived ?? null}
-            nodes={topology.model.zones.find((zone) => zone.name === row.was)?.nodes ?? []}
-            runtime={runtime.zones?.find((zone) => zone.zoneName === row.was) ?? null}
-            onPatch={(p) => patch(i, p)}
-            onRemove={() => removeZone(i)}
-            canRemove={rows.length > 1}
-          />
-        ))}
+        <div id="ZONES" className="flex scroll-mt-2 flex-col gap-4">
+          {rows.map((row, i) => (
+            <ZoneCard
+              key={row.was ?? `new-${i}`}
+              row={row}
+              derived={body?.zones.find((zone) => zone.name === row.was)?.derived ?? null}
+              nodes={topology.model.zones.find((zone) => zone.name === row.was)?.nodes ?? []}
+              runtime={runtime.zones?.find((zone) => zone.zoneName === row.was) ?? null}
+              onPatch={(p) => patch(i, p)}
+              onRemove={() => removeZone(i)}
+              canRemove={rows.length > 1}
+            />
+          ))}
+        </div>
 
         {body && <ReconcileSection body={body} />}
       </div>
@@ -279,6 +281,7 @@ function ZoneCard({
         <button
           onClick={onRemove}
           disabled={!canRemove}
+          aria-label={`Remove zone ${row.name || row.was || ''}`}
           title={canRemove ? 'remove this zone from the declared set' : 'a fleet needs at least one zone'}
           className="border-border-dim text-text-muted hover:bg-hover-bg ml-auto rounded border px-2 py-1 text-[10px] disabled:opacity-40"
         >

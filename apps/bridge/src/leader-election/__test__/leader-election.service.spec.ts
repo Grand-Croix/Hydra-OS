@@ -1,3 +1,4 @@
+import { BridgePresenceHashSchema } from '@repo/hub-bridge-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -289,6 +290,20 @@ describe('LeaderElectionService — registry payload', () => {
     expect(hset.mapping.brokkr_worker_version).toBe('0.0.0-test');
     expect(hset.mapping.brokkr_live_version).toBe('0.0.0-live');
     expect(hset.ttlSeconds).toBe(120);
+  });
+
+  it('writes only fields the hub presence schema declares', async () => {
+    const { cache, calls } = scriptedCache([
+      { op: 'setNx', returns: true },
+      { op: 'hset', returns: 1 },
+    ]);
+    const service = makeService(cache);
+
+    await service.heartbeat();
+
+    const hset = calls[1];
+    if (hset.op !== 'hset') throw new Error('unexpected');
+    expect(BridgePresenceHashSchema.parse(hset.mapping)).toEqual(hset.mapping);
   });
 
   it('interface enumeration errors are swallowed; registry payload has []', async () => {

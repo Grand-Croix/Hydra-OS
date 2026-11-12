@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { formatApiOutput, makeApiRequest, normalizeApiPath } from '../linux-api-bridge';
+import {
+  CommandPayloadSchema,
+  formatApiOutput,
+  makeApiRequest,
+  normalizeApiPath,
+  writeCommandResult,
+} from '../linux-api-bridge';
 
 describe('normalizeApiPath', () => {
   it('keeps already-correct /api/v1 paths', () => {
@@ -131,5 +137,38 @@ describe('formatApiOutput', () => {
 
   it('passes non-JSON bodies through untouched', () => {
     expect(formatApiOutput(200, 'plain text')).toContain('plain text');
+  });
+});
+
+describe('CommandPayloadSchema', () => {
+  const valid = { id: 'c42r1234', args64: ['ZG9jcw=='], tty: { stdout: false, stderr: true } };
+
+  it('accepts the wrapper payload', () => {
+    expect(CommandPayloadSchema.parse(valid)).toEqual(valid);
+  });
+
+  it('rejects an id that is not a bare file name, since it names files on the DataDevice', () => {
+    for (const id of ['../bashrc', 'a/b', '', 'x.rc']) {
+      expect(CommandPayloadSchema.safeParse({ ...valid, id }).success).toBe(false);
+    }
+  });
+});
+
+describe('writeCommandResult', () => {
+  it('writes both streams before the exit status the wrapper polls for', async () => {
+    const writes: Array<[string, string]> = [];
+    const device = {
+      writeFile: async (path: string, content: Uint8Array) => {
+        writes.push([path, new TextDecoder().decode(content)]);
+      },
+    };
+
+    await writeCommandResult(device, 'c1', { stdout: 'out ✓\n', stderr: 'err\n', exitCode: 2 });
+
+    expect(writes).toEqual([
+      ['/c1.out', 'out ✓\n'],
+      ['/c1.err', 'err\n'],
+      ['/c1.rc', '2'],
+    ]);
   });
 });

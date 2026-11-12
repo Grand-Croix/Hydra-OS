@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { Prisma, TagObjectType } from '@repo/database';
 import { TagAssignmentRepository } from '@repo/tags';
 import type { ContextService } from 'src/common/context/context.service';
+import type { IpamChangelogWriter } from 'src/ipam/changelog/changelog.writer';
 import type { LoggerService } from 'src/logger/logger.service';
 import type { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,13 +47,16 @@ function buildService() {
     buildAuditPayload: () => ({ triggeredBy: 'u1', triggeredByEmail: 'ops@example.com', organizationId: ORG }),
   };
   const log = vi.fn();
+  const error = vi.fn();
+  const changelog = { record: vi.fn() };
   const service = new TagService(
     context as unknown as ContextService,
     prisma as unknown as PrismaClient,
     new TagAssignmentRepository(prisma as unknown as PrismaClient),
-    { log } as unknown as LoggerService,
+    { log, error } as unknown as LoggerService,
+    changelog as unknown as IpamChangelogWriter,
   );
-  return { service, prisma, requirePermission, log };
+  return { service, prisma, requirePermission, log, error, changelog };
 }
 
 describe('TagService assignments', () => {
@@ -196,9 +200,9 @@ describe('TagService counts', () => {
       .mockResolvedValue([]);
     await ctx.service.list({ page: 1, objectType: TagObjectType.INTERFACE });
 
-    const used = rawSql(ctx.prisma.$queryRaw.mock.calls[0]);
+    const used: Prisma.Sql = ctx.prisma.$queryRaw.mock.calls[0][0];
     expect(used.text.replace(/\s+/g, ' ')).toContain(
-      'SELECT ta."tagId", count(*)::int AS count FROM "TagAssignment" ta WHERE ta."objectType" = $1::"TagObjectType"',
+      'SELECT ta."tagId" FROM "TagAssignment" ta WHERE ta."objectType" = $1::"TagObjectType"',
     );
     expect(used.values[0]).toBe(TagObjectType.INTERFACE);
     expect(ctx.prisma.tag.findMany.mock.calls[1][0].where.id).toEqual({ in: [TAG_ID] });
@@ -208,11 +212,11 @@ describe('TagService counts', () => {
     const ctx = buildService();
     ctx.prisma.$queryRaw.mockResolvedValue([{ tagId: TAG_ID, count: 7 }]);
     ctx.prisma.tag.findMany.mockResolvedValue([
-      { id: TAG_ID, name: 'Cabling Red', color: 'ff0000', organizationId: ORG },
+      { id: TAG_ID, name: 'Cabling Red', slug: 'cabling-red', color: 'ff0000', organizationId: ORG },
     ]);
 
     await expect(ctx.service.filterOptions(TagObjectType.INTERFACE)).resolves.toEqual([
-      { id: TAG_ID, name: 'Cabling Red', color: 'ff0000', organizationId: ORG, count: 7 },
+      { id: TAG_ID, name: 'Cabling Red', slug: 'cabling-red', color: 'ff0000', organizationId: ORG, count: 7 },
     ]);
     expect(ctx.requirePermission).toHaveBeenCalledWith('tag', 'read');
     const counts = rawSql(ctx.prisma.$queryRaw.mock.calls[0]);
@@ -278,8 +282,8 @@ describe('TagService counts', () => {
 
 describe('TagService object tags', () => {
   const input = { objectType: TagObjectType.INTERFACE, objectId: IFACE_ID };
-  const oob = { id: 'tag-2', name: 'oob', color: null };
-  const red = { id: TAG_ID, name: 'Cabling Red', color: 'ff0000' };
+  const oob = { id: 'tag-2', name: 'oob', slug: 'oob', color: null };
+  const red = { id: TAG_ID, name: 'Cabling Red', slug: 'cabling-red', color: 'ff0000' };
 
   it('getObjectTags returns the assigned tags and every tag the caller may assign, by name', async () => {
     const ctx = buildService();
@@ -292,7 +296,7 @@ describe('TagService object tags', () => {
     expect(ctx.requirePermission).toHaveBeenCalledWith('tag', 'read');
     expect(ctx.prisma.tag.findMany).toHaveBeenCalledWith({
       where: { OR: [{ organizationId: ORG }, { organizationId: null }] },
-      select: { id: true, name: true, color: true, organizationId: true },
+      select: { id: true, name: true, slug: true, color: true, organizationId: true },
       orderBy: { name: 'asc' },
     });
   });
@@ -350,5 +354,120 @@ describe('TagService object tags', () => {
 
     await expect(ctx.service.replaceObjectTags(input, { tagIds: [] })).rejects.toThrow(NotFoundException);
     expect(ctx.prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('TagService changelog', () => {
+  it('records the object tag set before and after an assign', async () => {
+    const ctx = buildService();
+    ctx.prisma.tagAssignment.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ objectId: PREFIX_ID, tag: { id: TAG_ID } }]);
+
+    await ctx.service.assign(TAG_ID, { objectType: TagObjectType.PREFIX, objectId: PREFIX_ID });
+
+    expect(ctx.changelog.record).toHaveBeenCalledWith(
+      'TagAssignment',
+      PREFIX_ID,
+      { objectType: TagObjectType.PREFIX, tagIds: [] },
+      { objectType: TagObjectType.PREFIX, tagIds: [TAG_ID] },
+    );
+  });
+
+  it('records nothing when the object already carried the tag', async () => {
+    const ctx = buildService();
+    ctx.prisma.tagAssignment.findMany.mockResolvedValue([{ objectId: PREFIX_ID, tag: { id: TAG_ID } }]);
+
+    await ctx.service.assign(TAG_ID, { objectType: TagObjectType.PREFIX, objectId: PREFIX_ID });
+
+    expect(ctx.changelog.record).not.toHaveBeenCalled();
+  });
+
+  it('records the removal on an unassign', async () => {
+    const ctx = buildService();
+    ctx.prisma.tagAssignment.findMany
+      .mockResolvedValueOnce([{ objectId: PREFIX_ID, tag: { id: TAG_ID } }])
+      .mockResolvedValueOnce([]);
+
+    await ctx.service.unassign(TAG_ID, { objectType: TagObjectType.PREFIX, objectId: PREFIX_ID });
+
+    expect(ctx.changelog.record).toHaveBeenCalledWith(
+      'TagAssignment',
+      PREFIX_ID,
+      { objectType: TagObjectType.PREFIX, tagIds: [TAG_ID] },
+      { objectType: TagObjectType.PREFIX, tagIds: [] },
+    );
+  });
+
+  it('records one row with the full sets on a replace', async () => {
+    const ctx = buildService();
+    ctx.prisma.tagAssignment.findMany
+      .mockResolvedValueOnce([{ tagId: 'tag-2' }])
+      .mockResolvedValueOnce([{ objectId: PREFIX_ID, tag: { id: TAG_ID } }]);
+
+    await ctx.service.replaceObjectTags(
+      { objectType: TagObjectType.PREFIX, objectId: PREFIX_ID },
+      { tagIds: [TAG_ID] },
+    );
+
+    expect(ctx.changelog.record).toHaveBeenCalledTimes(1);
+    expect(ctx.changelog.record).toHaveBeenCalledWith(
+      'TagAssignment',
+      PREFIX_ID,
+      { objectType: TagObjectType.PREFIX, tagIds: ['tag-2'] },
+      { objectType: TagObjectType.PREFIX, tagIds: [TAG_ID] },
+    );
+  });
+
+  it('assign still resolves and audits when the tag set read after the change fails', async () => {
+    const ctx = buildService();
+    ctx.prisma.tagAssignment.findMany.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('read timed out'));
+
+    await expect(
+      ctx.service.assign(TAG_ID, { objectType: TagObjectType.PREFIX, objectId: PREFIX_ID }),
+    ).resolves.toEqual({ tagId: TAG_ID, objectType: TagObjectType.PREFIX, objectId: PREFIX_ID });
+
+    expect(ctx.prisma.tagAssignment.createMany).toHaveBeenCalledTimes(1);
+    expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining(`Tag ${TAG_ID} assigned to`));
+    expect(ctx.changelog.record).not.toHaveBeenCalled();
+    expect(ctx.error).toHaveBeenCalledWith(
+      `Tag changelog failed for ${TagObjectType.PREFIX} ${PREFIX_ID}: read timed out`,
+    );
+  });
+
+  it('unassign still resolves and audits when the tag set read after the change fails', async () => {
+    const ctx = buildService();
+    ctx.prisma.tagAssignment.findMany
+      .mockResolvedValueOnce([{ objectId: PREFIX_ID, tag: { id: TAG_ID } }])
+      .mockRejectedValueOnce(new Error('read timed out'));
+
+    await expect(
+      ctx.service.unassign(TAG_ID, { objectType: TagObjectType.PREFIX, objectId: PREFIX_ID }),
+    ).resolves.toBeUndefined();
+
+    expect(ctx.prisma.tagAssignment.deleteMany).toHaveBeenCalledTimes(1);
+    expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining(`Tag ${TAG_ID} removed from`));
+    expect(ctx.changelog.record).not.toHaveBeenCalled();
+    expect(ctx.error).toHaveBeenCalledWith(
+      `Tag changelog failed for ${TagObjectType.PREFIX} ${PREFIX_ID}: read timed out`,
+    );
+  });
+
+  it('replaceObjectTags still resolves and audits when the tag set read after the change fails', async () => {
+    const ctx = buildService();
+    ctx.prisma.tagAssignment.findMany
+      .mockResolvedValueOnce([{ tagId: 'tag-2' }])
+      .mockRejectedValueOnce(new Error('read timed out'));
+
+    await expect(
+      ctx.service.replaceObjectTags({ objectType: TagObjectType.PREFIX, objectId: PREFIX_ID }, { tagIds: [TAG_ID] }),
+    ).resolves.toEqual(expect.objectContaining({ assigned: [] }));
+
+    expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining(`added=[${TAG_ID}] removed=[tag-2]`));
+    expect(ctx.changelog.record).not.toHaveBeenCalled();
+    expect(ctx.error).toHaveBeenCalledWith(
+      `Tag changelog failed for ${TagObjectType.PREFIX} ${PREFIX_ID}: read timed out`,
+    );
   });
 });

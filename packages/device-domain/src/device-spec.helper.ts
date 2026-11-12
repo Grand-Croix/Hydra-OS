@@ -10,7 +10,7 @@ import {
   MemoryConfig,
   StorageDrive,
 } from '@repo/database';
-import { formatIpAddress, mapStatusToDeploymentStatus } from '@repo/utils';
+import { formatIpAddress, mapStatusToDeploymentStatus, pickBmcMac } from '@repo/utils';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { DevicePrimaryIpsRowSchema, type DevicePrimaryIpsRow } from './device-primary-ips';
@@ -69,6 +69,8 @@ export const DeviceSpecColumnsSchema = z.object({
 
 export type DeviceSpecColumns = z.infer<typeof DeviceSpecColumnsSchema>;
 
+type DataIpAddress = NonNullable<DeviceSpecColumns['interfaces']>[number]['ipAddresses'][number];
+
 function slotHost(slot: DevicePrimaryIpsRow['primaryIp4']): string | null {
   return slot && !slot.deletedAt ? formatIpAddress(slot.address) : null;
 }
@@ -83,16 +85,62 @@ export class DeviceSpecHelper {
     return slotHost(device.primaryIp6) ?? DeviceSpecHelper.firstDataIp(device, 6) ?? '';
   }
 
+  // The MAC of the NIC owning the data address: the stored primary slot's NIC first (ipv4()/ipv6()
+  // report that address), then NAT-mapped, then IPv4, then any addressed; ties keep row order.
   static mac(device: Partial<DeviceSpecColumns>): string | null {
-    if (!device.interfaces) return null;
-    const iface = device.interfaces.find((i) => !i.mgmtOnly);
-    return iface?.macAddress ?? null;
+    const nics = (device.interfaces ?? []).filter((i) => !i.mgmtOnly && i.macAddress);
+    const owning = (match: (ip: DataIpAddress) => boolean) => nics.find((i) => (i.ipAddresses ?? []).some(match));
+    for (const slot of [device.primaryIp4, device.primaryIp6]) {
+      if (!slot || slot.deletedAt) continue;
+      const owner = owning((ip) => ip.id === slot.id);
+      if (owner) return owner.macAddress ?? null;
+    }
+    const nic =
+      owning((ip) => Boolean(ip.natOutside?.length)) ??
+      owning((ip) => isIP(ip.address.split('/')[0] ?? '') === 4) ??
+      owning(() => true) ??
+      nics[0];
+    return nic?.macAddress ?? null;
+  }
+
+  static ipmiMac(device: Partial<DeviceSpecColumns>): string | null {
+    return pickBmcMac(device.interfaces ?? [])?.macAddress ?? null;
   }
 
   static ipmiIp(device: Partial<DeviceSpecColumns>): string | null {
     return (
       slotHost(device.oobIp) ?? DeviceSpecHelper.firstInterfaceIp(device.interfaces, { mgmtOnly: true, family: 4 })
     );
+  }
+
+  // The private half of the ipv4() slot; falls back to the first mapped-else-first data IPv4.
+  static privateIpv4(device: Partial<DeviceSpecColumns>): string | null {
+    if (device.networkType === DeviceNetworkType.Public) return null;
+    if (device.networkType !== DeviceNetworkType.NAT) return null; // unclassified: ipv4 is unverified
+    const shown = slotHost(device.primaryIp4);
+    if (shown) {
+      for (const iface of device.interfaces ?? []) {
+        if (iface.mgmtOnly) continue;
+        for (const ipAddress of iface.ipAddresses ?? []) {
+          const host = ipAddress.address.split('/')[0] ?? '';
+          if (isIP(host) !== 4) continue;
+          if (host === shown) return host;
+          const outsideHost = ipAddress.natOutside?.[0]?.address.split('/')[0] ?? '';
+          if (outsideHost === shown) return host;
+        }
+      }
+    }
+    let fallback: string | null = null;
+    for (const iface of device.interfaces ?? []) {
+      if (iface.mgmtOnly) continue;
+      for (const ipAddress of iface.ipAddresses ?? []) {
+        const host = ipAddress.address.split('/')[0] ?? '';
+        if (isIP(host) !== 4) continue;
+        if (ipAddress.natOutside?.length) return host;
+        fallback ??= host;
+      }
+    }
+    return fallback;
   }
 
   protected static firstDataIp(device: Partial<DeviceSpecColumns>, family: 4 | 6): string | null {

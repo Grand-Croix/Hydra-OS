@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { FleetPending } from '@/contract';
+import { severityVerdict } from '@/features/config/apply-model';
 import { PendingBanner } from './pending-banner';
 
 afterEach(cleanup);
@@ -46,5 +47,21 @@ describe('PendingBanner without an apply handler', () => {
     render(<PendingBanner pending={pending()} busy={false} onApply={() => {}} />);
 
     expect(screen.getByRole('button', { name: 'Apply' })).toBeTruthy();
+  });
+
+  it.each(['hot-appliable', 'needs-full-rebuild', 'planes-change', 'stale-bake'] as const)(
+    'labels the %s button with the apply panel severity verdict',
+    (severity) => {
+      const p = pending({ severity });
+      render(<PendingBanner pending={p} busy={false} onApply={() => {}} />);
+
+      expect(screen.getByRole('button', { name: severityVerdict(p).label })).toBeTruthy();
+    },
+  );
+
+  it('labels a needs-full-rebuild button Apply (full rebuild)', () => {
+    render(<PendingBanner pending={pending({ severity: 'needs-full-rebuild' })} busy={false} onApply={() => {}} />);
+
+    expect(screen.getByRole('button', { name: 'Apply (full rebuild)' })).toBeTruthy();
   });
 });

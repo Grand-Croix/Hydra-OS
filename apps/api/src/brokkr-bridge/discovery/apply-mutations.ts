@@ -1,14 +1,17 @@
-import { type InterfaceLinkType, type InterfaceType, Prisma } from '@repo/database';
+import { type InterfaceLinkType, type InterfaceType, Prisma, ServerLifecycleStatus } from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
 import { guidStorageForms, guidsEqual, normalizeGuid, sleep } from '@repo/utils';
 import { randomUUID } from 'node:crypto';
 import { getErrorMessage } from 'src/common/error-utils';
 import { ensureIpAddress } from 'src/common/ipam/ensure-ip-address';
 import { ensureNatMapping } from 'src/common/ipam/ensure-nat-mapping';
+import { isPoolTimeout, isTransactionConflict } from 'src/common/transaction-retry';
+import { deviceOwningOrganizationId } from 'src/common/zone-ownership';
 import type { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import type { DeviceMutation, InterfaceUpsert, MutationUpserts, PciDeviceUpsert } from './collectors/collector.types';
 import type { InterfaceNameResolver } from './collectors/interface-name';
+import { LIFECYCLE_RESET_FROM } from './composers/lifecycle.composer';
 
 interface ApplyMutationsOptions {
   maxRetries?: number;
@@ -22,10 +25,6 @@ export interface InterfaceMacClash {
   twin: string;
   macAddress: string;
 }
-
-// Only deadlock (40P01) + serialization (40001) failures retry — Prisma surfaces them as P2034/P2024.
-const RETRYABLE_PRISMA_CODES = new Set(['P2034', 'P2024']);
-const RETRYABLE_PG_CODES = new Set(['40001', '40P01']);
 
 // 13 bind params per row; 500 rows is 6.5k, well inside Postgres's 65535 cap.
 const PCI_CHUNK = 500;
@@ -56,18 +55,19 @@ export async function applyMutations(
   const resolveInterfaceName = options.resolveInterfaceName ?? ((name) => name);
 
   let attempt = 0;
+  let result: Omit<ApplyMutationsResult, 'attempts'>;
 
   while (true) {
     attempt += 1;
     try {
-      const result = await prisma.$transaction(
+      result = await prisma.$transaction(
         async (tx) => runMutation(tx, deviceId, mutation, resolveInterfaceName, logger),
         {
           timeout: 30_000,
           maxWait: 10_000,
         },
       );
-      return { ...result, attempts: attempt };
+      break;
     } catch (error) {
       if (attempt > maxRetries || !isRetryable(error)) {
         throw error;
@@ -79,6 +79,16 @@ export async function applyMutations(
       await sleep(backoff);
     }
   }
+
+  // after commit: the device-effects hook fans out transitions on this write, which must not fire for a rolled-back tx
+  if (mutation.resetLifecycle) {
+    await prisma.server.updateMany({
+      where: { deviceId, lifecycleStatus: { in: LIFECYCLE_RESET_FROM } },
+      data: { lifecycleStatus: ServerLifecycleStatus.INVENTORY },
+    });
+  }
+
+  return { ...result, attempts: attempt };
 }
 
 async function runMutation(
@@ -211,15 +221,16 @@ async function upsertChildren(
     counts.memoryConfig = 1;
   }
 
-  let ipAddressOrgId: string | null | undefined;
-  const resolveIpAddressOrgId = async (): Promise<string | null> => {
-    if (ipAddressOrgId !== undefined) return ipAddressOrgId;
+  let ipAddressScope: { organizationId: string; zoneId: string | null } | null | undefined;
+  const resolveIpAddressScope = async (): Promise<{ organizationId: string; zoneId: string | null } | null> => {
+    if (ipAddressScope !== undefined) return ipAddressScope;
     const device = await tx.device.findUnique({
       where: { id: deviceId },
-      select: { supplierId: true, zone: { select: { organizationId: true } } },
+      select: { supplierId: true, zoneId: true, zone: { select: { organizationId: true } } },
     });
-    ipAddressOrgId = device?.supplierId ?? device?.zone?.organizationId ?? null;
-    return ipAddressOrgId;
+    const organizationId = device ? deviceOwningOrganizationId(device) : null;
+    ipAddressScope = organizationId ? { organizationId, zoneId: device?.zoneId ?? null } : null;
+    return ipAddressScope;
   };
 
   if (upserts.interfaces?.length) {
@@ -325,10 +336,16 @@ async function upsertChildren(
       const interfaceId = macOwnerId ?? row.id;
 
       if (ipAddresses?.length) {
-        const orgId = await resolveIpAddressOrgId();
-        if (orgId) {
+        const scope = await resolveIpAddressScope();
+        if (scope) {
           for (const address of ipAddresses) {
-            const outcome = await ensureIpAddress(tx, { address, interfaceId, deviceId, organizationId: orgId });
+            const outcome = await ensureIpAddress(tx, {
+              address,
+              interfaceId,
+              deviceId,
+              organizationId: scope.organizationId,
+              zoneId: scope.zoneId,
+            });
             const bucket =
               outcome === 'invalid' || outcome === 'assigned-elsewhere' ? `ipAddresses:${outcome}` : 'ipAddresses';
             counts[bucket] = (counts[bucket] ?? 0) + 1;
@@ -342,10 +359,10 @@ async function upsertChildren(
   }
 
   if (upserts.natMappings?.length) {
-    const orgId = await resolveIpAddressOrgId();
-    if (orgId) {
+    const scope = await resolveIpAddressScope();
+    if (scope) {
       for (const mapping of upserts.natMappings) {
-        const outcome = await ensureNatMapping(tx, { ...mapping, organizationId: orgId, deviceId });
+        const outcome = await ensureNatMapping(tx, { ...mapping, organizationId: scope.organizationId, deviceId });
         const bucket = outcome === 'linked' || outcome === 'unchanged' ? 'natMappings' : `natMappings:${outcome}`;
         counts[bucket] = (counts[bucket] ?? 0) + 1;
       }
@@ -489,12 +506,7 @@ async function upsertPciDevices(
 }
 
 function isRetryable(error: unknown): boolean {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    if (RETRYABLE_PRISMA_CODES.has(error.code)) return true;
-    const meta = error.meta as { code?: string } | undefined;
-    if (meta?.code && RETRYABLE_PG_CODES.has(meta.code)) return true;
-  }
-  return false;
+  return isTransactionConflict(error) || isPoolTimeout(error);
 }
 
 type InterfaceWrite = Omit<InterfaceUpsert, 'ipAddresses' | 'keepStoredValues'>;

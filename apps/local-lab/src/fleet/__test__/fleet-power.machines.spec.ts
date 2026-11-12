@@ -2,7 +2,7 @@ import { Test } from '@nestjs/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { simDeviceUuid } from '../../common/hub-client';
-import type { Machine } from '../../contract';
+import type { FleetNodeSeed, Machine } from '../../contract';
 import { RunnerService } from '../../runner/runner.service';
 import { OverlayStoreService } from '../../services/overlay-store';
 import { FleetOpRegistry } from '../fleet-op-registry';
@@ -53,7 +53,7 @@ function wireVirsh(tagByDomain: Record<string, string>) {
 
 const TAGGED = { ghost: 'brokkr-local', 's1-ghost': 'brokkr-local-s1' };
 
-async function listMachines(names: string[]): Promise<Machine[]> {
+async function listMachines(names: string[], seeds: Record<string, FleetNodeSeed> = {}): Promise<Machine[]> {
   const moduleRef = await Test.createTestingModule({
     providers: [
       FleetPowerService,
@@ -63,7 +63,7 @@ async function listMachines(names: string[]): Promise<Machine[]> {
         provide: FleetTopologyService,
         useValue: {
           nodeNames: vi.fn(() => names),
-          nodeSeeds: vi.fn(() => names.map((name) => ({ name, seed: 'server' }))),
+          nodeSeeds: vi.fn(() => names.map((name) => ({ name, seed: seeds[name] ?? 'server' }))),
           baremetalView: () => ({ nodes: [] }),
         },
       },
@@ -84,9 +84,31 @@ describe('FleetPowerService.machines', () => {
     wireVirsh({});
     const machines = await listMachines(['cpu-1', 'cpu-2']);
     expect(machines).toEqual([
-      { name: 'cpu-1', kind: 'vm', power: 'on', configured: true, deviceId: simDeviceUuid(0), bmc: null },
-      { name: 'cpu-2', kind: 'vm', power: 'off', configured: true, deviceId: simDeviceUuid(1), bmc: null },
+      {
+        name: 'cpu-1',
+        kind: 'vm',
+        power: 'on',
+        configured: true,
+        deviceId: simDeviceUuid(0),
+        bmc: null,
+        seed: 'server',
+      },
+      {
+        name: 'cpu-2',
+        kind: 'vm',
+        power: 'off',
+        configured: true,
+        deviceId: simDeviceUuid(1),
+        bmc: null,
+        seed: 'server',
+      },
     ]);
+  });
+
+  it("carries each configured vm row's seed mode", async () => {
+    wireVirsh({});
+    const machines = await listMachines(['cpu-1', 'onb-1'], { 'onb-1': 'commissioning' });
+    expect(machines.find((m) => m.name === 'onb-1')?.seed).toBe('commissioning');
   });
 
   it('keeps the index-to-device-id mapping aligned with the fleet order, not the virsh order', async () => {
@@ -106,6 +128,7 @@ describe('FleetPowerService.machines', () => {
       configured: false,
       deviceId: null,
       bmc: null,
+      seed: null,
     });
   });
 

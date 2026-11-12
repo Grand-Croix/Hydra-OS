@@ -24,6 +24,7 @@ export const HealthChecksSchema = z.object({
   bmcCredsValid: triState('The stored BMC credential was accepted'),
   poweredOn: triState('BMC reported power on'),
   brokkrLiveRunning: triState('The discovery OS agent answered'),
+  pxeLinkClean: triState('The last judged PXE TFTP transfer to the device lost few or no packets'),
 });
 export type HealthChecks = z.infer<typeof HealthChecksSchema>;
 
@@ -90,6 +91,13 @@ export const DeviceHealthSnapshotSchema = z.object({
   bmc_creds_valid: z.boolean().nullable().describe('Stored BMC credential accepted; null when not tested'),
   powered_on: z.boolean().nullable().describe('BMC reported power on; null when unknown'),
   brokkr_live_running: z.boolean().nullable().describe('Discovery OS agent answered; null when skipped'),
+  pxe_link_clean: z
+    .boolean()
+    .nullable()
+    .default(null)
+    .describe(
+      'Last judged PXE TFTP transfer lost few or no packets; null when none was judged or the bridge predates it',
+    ),
   checked_at: z
     .number()
     .nonnegative()

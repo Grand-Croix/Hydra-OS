@@ -26,8 +26,10 @@ function EditBgpPeerGroupPage() {
 
   const { control, handleSubmit } = useForm<PeerGroupFormData>({
     resolver: zodResolver(peerGroupFormSchema),
-    defaultValues: { name: group.name, description: group.description ?? '' },
+    defaultValues: { name: group?.name ?? '', description: group?.description ?? '' },
   });
+
+  if (!group) return null;
 
   const goBack = () => navigate({ to: '/bgp/peer-groups/$peerGroupId', params: { peerGroupId } });
 

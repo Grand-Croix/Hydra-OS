@@ -23,7 +23,7 @@ export const Route = createFileRoute('/auth/setup-two-factor')({
   validateSearch: searchSchema,
 });
 
-function SetupTwoFactorPage() {
+export function SetupTwoFactorPage() {
   const navigate = useNavigate();
   const { redirect } = useSearch({ from: '/auth/setup-two-factor' });
   const { refetch: refetchSession } = useSession();
@@ -45,13 +45,23 @@ function SetupTwoFactorPage() {
     setEnabling(true);
     setError('');
     try {
+      // `enable` mints a fresh secret every call, so reloading mid-setup would silently void the key the user
+      // already scanned. Reuse the pending enrollment when there is one; only enrol when there is none.
+      const pending = await twoFactor.getTotpUri({ password });
+      if (!pending.error) {
+        setTotpURI(pending.data.totpURI);
+        return;
+      }
+      if (pending.error.code !== 'TOTP_NOT_ENABLED') {
+        setError(pending.error.message || 'Failed to enable two-factor authentication');
+        return;
+      }
       const res = await twoFactor.enable({ password });
       if (res.error) {
         setError(res.error.message || 'Failed to enable two-factor authentication');
         return;
       }
       setTotpURI(res.data.totpURI);
-      setBackupCodes(res.data.backupCodes);
     } catch {
       setError('Failed to enable two-factor authentication');
     } finally {
@@ -75,6 +85,13 @@ function SetupTwoFactorPage() {
         console.warn('Failed to revoke other sessions', error);
       }
       await refetchSession();
+      // The codes from the enrolling call are not kept across a reload, so mint the set the user actually saves here.
+      const codes = await twoFactor.generateBackupCodes({ password });
+      if (codes.error) {
+        setError(codes.error.message || 'Failed to generate backup codes');
+        return;
+      }
+      setBackupCodes(codes.data.backupCodes);
       setStep('backup');
     } catch {
       setError('Verification failed');

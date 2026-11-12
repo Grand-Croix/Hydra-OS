@@ -4,6 +4,7 @@ import {
   asArray,
   asRecord,
   asString,
+  diffBiosPendingParams,
   isEmptyRecord,
   type JsonRecord,
   logger,
@@ -12,14 +13,18 @@ import {
 } from '../base/base.js';
 import type { RedfishBootHandler } from '../base/boot.js';
 import type { RedfishDiscoveryHandler } from '../base/discovery.js';
+import { pollResetRebootUntilBiosSettled } from '../base/reboot-helpers.js';
 import { registerVendorProfile } from '../base/registry.js';
 import { BaseVendorProfile } from '../base/vendor-profile.js';
 
 const APP_CLASS = 'adapters-redfish';
+// asrock rack attribute codes are per-board, so only boards whose registry was captured are matched
+const ROME2D_TAG = /^ami\.[^.]*\.rome2d32gm-2t$/;
 
 /** AMI (OpenBMC) vendor profile. */
 export class AmiVendorProfile extends BaseVendorProfile {
   readonly tagPattern = /^ami\..*/;
+  override readonly requiresEtag = true;
 
   // `response` is the System document discovery already fetched.
   override async discoverSystemInfo(handler: RedfishDiscoveryHandler, response: JsonRecord): Promise<void> {
@@ -112,6 +117,25 @@ export class AmiVendorProfile extends BaseVendorProfile {
           asArray(handler.extractNestedValue(biosRegistryResponse, 'RegistryEntries_Attributes', '_', [])),
         );
       }
+    }
+  }
+
+  override async setBootPxe(handler: RedfishBootHandler): Promise<void> {
+    if (!ROME2D_TAG.test(handler.device.tag())) return super.setBootPxe(handler);
+    await handler.setBiosParam('CSM006', 'CSM006UEFIonly');
+    await handler.setBiosParam('NWSK000', 'NWSK000Enabled');
+    await handler.setBiosParam('NWSK001', 'NWSK001Enabled');
+    await handler.setBiosParam('NWSK002', 'NWSK002Disabled');
+    await handler.setBiosParam('SLOTOPROM000', 'SLOTOPROM000OnboardLANUEFIPXE');
+  }
+
+  // the onboard lan pxe oprom must be live before the ipmi one-time pxe boot, so apply staged settings first
+  override async preBootTweaks(handler: RedfishBootHandler): Promise<void> {
+    const { device } = handler;
+    if (!ROME2D_TAG.test(device.tag())) return;
+    // the SD object echoes the full live map here, so rebootNeeded alone is always set after discovery
+    if (!isEmptyRecord(diffBiosPendingParams(Object.entries(device.biosPendingParams), device.biosParams))) {
+      await pollResetRebootUntilBiosSettled(handler);
     }
   }
 

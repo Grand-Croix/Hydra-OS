@@ -9,7 +9,6 @@ import {
 } from '@repo/domain-ui/components/device-views';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
@@ -20,12 +19,15 @@ import { Pencil, Trash2 } from 'lucide-react';
 import { SetPrimaryIpsDialog } from '~/components/interfaces/set-primary-ips-dialog';
 import { AddressChip } from '~/components/summary-chips';
 import { TagsEditor } from '~/components/tags-editor';
+import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { DeviceLocationPath, DeviceModelChip } from './device-chips';
 import type { DeviceRoleConfig, RoleDevice } from './device-roles';
+import { useDeviceAccess } from './use-device-access';
 
 function PrimaryIpsLine<D extends RoleDevice>({ config, device }: { config: DeviceRoleConfig<D>; device: D }) {
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
   const interfaces = tsr.listDeviceInterfaces.useQuery({
     queryKey: ['device-interfaces', device.deviceId],
     queryData: { params: { deviceId: device.deviceId } },
@@ -42,7 +44,7 @@ function PrimaryIpsLine<D extends RoleDevice>({ config, device }: { config: Devi
       <MetaFact label="OOB IP">
         <AddressChip summary={device.oobIp} />
       </MetaFact>
-      {interfaces.data?.status === 200 && (
+      {can('device', 'update') && interfaces.data?.status === 200 && (
         <SetPrimaryIpsDialog
           deviceId={device.deviceId}
           interfaces={interfaces.data.body}
@@ -62,6 +64,7 @@ export function DeviceDetailLayout<D extends RoleDevice>({
   deviceId: string;
 }) {
   const { item: device, isPending } = config.useItem(deviceId);
+  const access = useDeviceAccess();
   useDocumentTitle(device?.name ?? `${config.label} Detail`);
 
   if (isPending) {
@@ -80,7 +83,7 @@ export function DeviceDetailLayout<D extends RoleDevice>({
     return <p className="text-text-muted py-8 text-center">{config.label} not found.</p>;
   }
 
-  const tabs = deviceTabs(device, { passive: config.passive });
+  const tabs = [...deviceTabs(device, { passive: config.passive }), ...(config.extraTabs ?? [])];
 
   return (
     <div className="space-y-6">
@@ -89,7 +92,6 @@ export function DeviceDetailLayout<D extends RoleDevice>({
         meta={
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <ClickToCopyString value={device.deviceId} />
               <DeviceStatusBadge status={device.status} />
               {'powerStatus' in device && <PowerStatusBadge status={device.powerStatus} />}
               {device.deletedAt && <Badge variant="outline">Decommissioned</Badge>}
@@ -107,14 +109,23 @@ export function DeviceDetailLayout<D extends RoleDevice>({
         actions={
           !device.deletedAt && (
             <>
-              <ButtonLink variant="outline" size="sm" {...config.edit(deviceId)}>
-                <Pencil className="mr-2 h-4 w-4" />
-                Edit
-              </ButtonLink>
-              <ButtonLink variant="destructive" size="sm" {...config.decommission(deviceId)}>
-                <Trash2 className="mr-2 h-4 w-4" />
-                Decommission
-              </ButtonLink>
+              {access.canEdit && (
+                <ButtonLink variant="outline" size="sm" disabled={access.pending} {...config.edit(deviceId)}>
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit
+                </ButtonLink>
+              )}
+              {access.canDecommission && (
+                <ButtonLink
+                  variant="destructive"
+                  size="sm"
+                  disabled={access.pending}
+                  {...config.decommission(deviceId)}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Decommission
+                </ButtonLink>
+              )}
             </>
           )
         }

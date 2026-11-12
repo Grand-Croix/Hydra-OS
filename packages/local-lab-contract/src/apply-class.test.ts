@@ -26,11 +26,17 @@ describe('applyClassFor', () => {
     expect(applyClassFor('stackDefaults.spoke.BRIDGE_SYNC_ENABLED')).toBe('reload-spoke');
   });
 
-  it('splits a zone change off the rest of the fleet, because the seed order differs', () => {
-    expect(applyClassFor('fleet.zones.edge')).toBe('zone-apply');
-    expect(applyClassFor('fleet.zones."sim-zone".bridges')).toBe('zone-apply');
+  it('splits a zone change off the rest of the fleet, and the roster off a zone index', () => {
+    expect(applyClassFor('fleet.zones')).toBe('zone-roster');
+    expect(applyClassFor('fleet.zones.edge')).toBe('zone-seed');
     expect(applyClassFor('fleet.autoStart')).toBe('fleet-op');
     expect(applyClassFor('fleet.defaults.cpus')).toBe('fleet-op');
+  });
+
+  it('splits a fleet network change off the rest of the fleet, because the spoke reads it at start', () => {
+    expect(applyClassFor('fleet.network.cidr')).toBe('fleet-net');
+    expect(applyClassFor('fleet.network.bmc_cidr')).toBe('fleet-net');
+    expect(applyClassFor('fleet.networkName')).toBe('fleet-op');
   });
 
   it('reads an identity change as a datastore reset, since initialDatabases runs once', () => {
@@ -94,7 +100,7 @@ describe('every declared class is reachable', () => {
 
 describe('applyClassFor — the advanced families', () => {
   it('classifies every writable behavioural fork the advanced page can hold', () => {
-    const forks = ['redisAcl.enable', 'vrrpSim.enable', 'spoke.watch', 'stack.fleetNodeCount'];
+    const forks = ['redisAcl.enable', 'vrrpSim.enable', 'spoke.watch', 'stack.fleetNodeCount', 'stack.docs.enable'];
     expect(forks.filter((path) => applyClassFor(path) === null)).toEqual([]);
   });
 
@@ -106,6 +112,10 @@ describe('applyClassFor — the advanced families', () => {
   it('keeps spoke.watch off the bare spoke rule, which belongs to the env knobs', () => {
     expect(applyClassFor('spoke.watch')).toBe('redeploy');
     expect(applyClassFor('stackDefaults.spoke.LOG_LEVEL')).toBe('reload-spoke');
+  });
+
+  it('prices the docs toggle as a full restart, since a redeploy pins the control namespace to its running spec', () => {
+    expect(applyClassFor('stack.docs.enable')).toBe('rebind-recreate');
   });
 });
 

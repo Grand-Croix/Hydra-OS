@@ -26,6 +26,9 @@ export class StorageLayoutsComposer implements Composer {
     const isAsrockRome = baseboardProduct.toLowerCase().includes('rome');
 
     const data = checkDiskConfiguration(lsblk.data, isAsrockRome);
+    // An all-virtual/zero-size lsblk would blank a good stored layout; skip the write.
+    if (data.configs.length === 0) return {};
+
     return { serverUpdate: { storageLayouts: data as unknown as Prisma.InputJsonValue } };
   }
 }
@@ -130,31 +133,27 @@ function defaultDiskLayout(diskGroups: Record<string, Record<number, Record<stri
   const coldStorageDiskGroups: DiskGroupAssignment[] = [];
 
   if (diskGroups.nvme || diskGroups.ssd) {
-    const ssdNvmeGroup: Record<number, { type: string }> = {};
+    // An SSD and an NVMe group can share a size, so each type keeps its own entry. SSD is listed first so the
+    // stable sort keeps it on / when the smallest sizes tie.
+    const ssdNvmeGroups = [
+      ...Object.keys(diskGroups.ssd ?? {}).map((size) => ({ label: 'SSD', size: Number(size) })),
+      ...Object.keys(diskGroups.nvme ?? {}).map((size) => ({ label: 'NVME', size: Number(size) })),
+    ].sort((a, b) => a.size - b.size);
 
-    for (const size of Object.keys(diskGroups.nvme ?? {})) ssdNvmeGroup[Number(size)] = { type: 'nvme' };
-    for (const size of Object.keys(diskGroups.ssd ?? {})) ssdNvmeGroup[Number(size)] = { type: 'ssd' };
-
-    const sortedSizes = Object.keys(ssdNvmeGroup)
-      .map(Number)
-      .sort((a, b) => a - b);
-
-    if (sortedSizes.length > 0) {
-      const smallest = sortedSizes[0]!;
-      const label = ssdNvmeGroup[smallest]!.type === 'nvme' ? 'NVME' : 'SSD';
+    const [osGroup, ...dataGroups] = ssdNvmeGroups;
+    if (osGroup) {
       osDiskGroup = {
         config: 'lvm',
         file_system: 'ext4',
-        group: `${label}_${Math.floor(convertSize(smallest))}GB`,
+        group: `${osGroup.label}_${Math.floor(convertSize(osGroup.size))}GB`,
         mountpoint: '/',
       };
 
-      for (const size of sortedSizes.slice(1)) {
-        const typeLabel = ssdNvmeGroup[size]!.type === 'nvme' ? 'NVME' : 'SSD';
+      for (const { label, size } of dataGroups) {
         dataDiskGroups.push({
           config: 'lvm',
           file_system: 'ext4',
-          group: `${typeLabel}_${Math.floor(convertSize(size))}GB`,
+          group: `${label}_${Math.floor(convertSize(size))}GB`,
           mountpoint: `/data${dataDiskGroups.length}`,
         });
       }

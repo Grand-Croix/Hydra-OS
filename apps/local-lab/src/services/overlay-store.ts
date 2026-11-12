@@ -1,32 +1,51 @@
-import { ConflictException, Injectable, Logger, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 
-import type { FleetPlanes, ZoneApplyPlan, ZoneWrite } from '@repo/local-lab-contract';
+import type { FleetPlanes, ZoneWrite } from '@repo/local-lab-contract';
 import {
-  APPLY_ACTION,
   applyClassFor,
-  applySatisfies,
   isBindAddress,
   isPublicHost,
   LanModeSchema,
+  portCollisions,
   strongestApplyClass,
   writableFor,
   type ApplyClass,
   type LanMode,
+  type PortListener,
   type RejectedEntry,
   type RestartState,
   type StackPending,
 } from '@repo/local-lab-contract';
 import { getErrorMessage } from '@repo/utils';
+import { z } from 'zod';
 import { resolveIfaceCidr, resolveIfaceIp } from '../common/net';
 import type { KnobCatalogEntry, KnobProvenance, KnobValue } from '../common/pc-schemas';
 import { DevenvEnvPinsEvalSchema, DevenvSeedEvalSchema, parseBoundary } from '../common/pc-schemas';
 import { secretDigest } from '../common/redact';
 import type { ConfigTree, ConfigTreeEntry, StackKnob } from '../contract';
 import { HOSTS, mkPgUrl, primeNixPorts, STACK_SLOT } from '../ports';
+import { OP_LEASE_GATE, type OpLeaseGate } from '../runner/op-lease-gate';
+import { ZONE_SEED_STEPS } from '../zones/zone-rules';
+import {
+  pendingClasses,
+  pendingPaths,
+  readOrAdoptSnapshot,
+  writeSnapshot,
+  type AppliedSnapshot,
+  type OverlayEntries,
+} from './applied-snapshot';
+import { mergeFleetDraft, type FleetDraft } from './fleet-draft';
 import { devenvRoot } from './paths';
 import { RenderedConfigService } from './rendered-config.service';
 import {
@@ -63,6 +82,13 @@ const isDefaultSingleZoneSet = (zones: ZoneMeta[]): boolean =>
 /** Every bridge process across every zone, from `devenv eval labBridges` — the naming and per-zone port
  *  math live in modules/spoke.nix, so nothing here re-derives them. */
 export type LabBridge = { proc: string; zone: string; replica: number; port: number; grpc: number };
+
+/** The supervised process names that are lab bridges, replicas included, in supervised order. A spoke
+ *  sibling that is not a bridge (spoke-watch, the telegrafs) is never selected. */
+export function supervisedBridges(supervised: Iterable<string>, bridges: readonly Pick<LabBridge, 'proc'>[]): string[] {
+  const procs = new Set(bridges.map((b) => b.proc));
+  return [...supervised].filter((name) => procs.has(name));
+}
 
 /** Service identity overridable via stack.local.nix; the eval reports the effective values. */
 type IdentityCfg = {
@@ -171,6 +197,8 @@ type Mirror = {
   readOnlyPorts: Record<string, number>;
   bridges: LabBridge[];
   fleet: FleetMirror | null;
+  /** The eval's network minus the keys the overlay sets, since the eval reports the override for those. */
+  fleetNetworkBase: Record<string, unknown>;
   fleetOwned: boolean;
   fleetAutoStart: boolean;
   baremetal: BareMetalMirror | null;
@@ -217,6 +245,13 @@ const nonNegativeInt = (v: unknown): number => {
 /** The one file the control center writes. `labFleetNodeFiles` reports repo-relative paths, so a node
  *  listing only this file is declared nowhere else. */
 const OVERLAY_FILE = 'stack.local.nix';
+
+/** A save lands before the reseed that reports its provenance, so the seeded file list is patched by
+ *  basename: the real eval names the overlay repo-relative, a fixture names it under devenv/. */
+function withOverlayWrite(files: readonly string[], mark: 'set' | 'dropped'): string[] {
+  const kept = files.filter((file) => basename(file) !== OVERLAY_FILE);
+  return mark === 'set' ? [...kept, OVERLAY_FILE] : kept;
+}
 
 /** Every field a stack write can touch, so one pass over the patch can route each path without
  *  rebuilding the mirror per entry. */
@@ -288,48 +323,23 @@ export const RESERVED_OPTION_PREFIXES: readonly string[] = [
 
 const asString = (v: string | number | boolean): string => String(v);
 
+const nixStr = (v: string): string => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$\{/g, '\\${')}"`;
+
 const declaredDefault = (entry: KnobCatalogEntry): string | null =>
   entry.default === null || entry.default === undefined ? null : String(entry.default);
 
-/** True when the write leaves a line in the overlay, matching what renderOverlay emits per family: an
- *  env knob is a line whenever the map holds it, everything else only when it differs from the default. */
-function leavesOverride(draft: Draft, path: string, entry: KnobCatalogEntry): boolean {
-  for (const group of ['hub', 'spoke'] as const) {
-    const prefix = `stackDefaults.${group}.`;
-    if (path.startsWith(prefix)) return draft[group][path.slice(prefix.length)] !== undefined;
-  }
-  return draftValue(draft, path) !== declaredDefault(entry);
-}
+const portLabel = (key: string, byPath: Map<string, KnobCatalogEntry>): string =>
+  byPath.get(`ports.${key}`)?.label ?? key;
 
-function draftValue(draft: Draft, path: string): string | null {
-  for (const group of ['hub', 'spoke'] as const) {
-    const prefix = `stackDefaults.${group}.`;
-    if (path.startsWith(prefix)) return draft[group][path.slice(prefix.length)] ?? null;
-  }
-  if (path.startsWith('ports.')) {
-    const port = draft.ports[path.slice('ports.'.length)];
-    return port === undefined ? null : String(port);
-  }
-  const reads: Record<string, () => string> = {
-    'identity.pg.user': () => draft.identity.pg.user,
-    'identity.pg.password': () => draft.identity.pg.password,
-    'identity.pg.db': () => draft.identity.pg.db,
-    'identity.orgId': () => draft.identity.orgId,
-    'identity.redis.password': () => draft.identity.redis.password,
-    'identity.mailpit.password': () => draft.identity.mailpit.password,
-    'osLayerCache.originHost': () => draft.osLayerCache.originHost,
-    'osLayerCache.resolvers': () => draft.osLayerCache.resolvers,
-    'lan.mode': () => draft.lan.mode,
-    'lan.bindAddress': () => draft.lan.bindAddress,
-    'lan.publicHost': () => draft.lan.publicHost,
-    'lan.datastoreAuth': () => String(draft.lan.datastoreAuth),
-    'lan.expose': () => String(draft.lan.expose),
-    'telemetry.enable': () => String(draft.telemetry.enable),
-  };
-  const read = reads[path];
-  if (read) return read();
-  const opt = draft.options[path];
-  return opt === undefined ? null : String(opt);
+/** Listeners on this slot a stack save cannot move. A sibling slot's ports are its own state. */
+function fixedPortListeners(cur: Mirror, byPath: Map<string, KnobCatalogEntry>): PortListener[] {
+  return [
+    ...Object.entries(cur.readOnlyPorts).map(([key, port]) => ({ key, label: portLabel(key, byPath), port })),
+    ...cur.bridges.flatMap((b) => [
+      { key: `${b.proc}.http`, label: `${b.proc} HTTP`, port: b.port },
+      { key: `${b.proc}.grpc`, label: `${b.proc} gRPC`, port: b.grpc },
+    ]),
+  ];
 }
 
 /** Routes one coerced value into the draft. False means no writer owns the path. A null reverts:
@@ -425,6 +435,12 @@ const isCredentialSafe = (v: string): boolean => !/[\s\p{Cc}]/u.test(v);
  *  Nix layer would refuse rather than letting the operator save an overlay that cannot evaluate. */
 const SHAPED_SECRET_PATHS = new Set(['identity.pg.password', 'identity.redis.password', 'identity.mailpit.password']);
 
+// both land unescaped in DATABASE_URL, where a ':' or '/' changes what the url means, so they keep
+// the Postgres identifier charset and length
+const PG_IDENTIFIER_PATHS = new Set(['identity.pg.user', 'identity.pg.db']);
+const PG_IDENTIFIER_RE = /^[A-Za-z0-9_]{1,63}$/;
+const isUuid = (v: string): boolean => z.string().uuid().safeParse(v).success;
+
 /** Why the value is refused, or null when its shape is fine. Reported as the `not-coercible` detail,
  *  so the operator reads the constraint rather than getting a stack that will not evaluate. */
 function shapeRefusal(path: string, value: string): string | null {
@@ -433,6 +449,8 @@ function shapeRefusal(path: string, value: string): string | null {
   if (SHAPED_SECRET_PATHS.has(path)) {
     if (value !== SECRET_MASK && !isCredentialSafe(value)) return 'password without whitespace or control characters';
   }
+  if (PG_IDENTIFIER_PATHS.has(path) && !PG_IDENTIFIER_RE.test(value)) return 'letters, digits and underscores, 1-63';
+  if (path === 'identity.orgId' && !isUuid(value)) return 'uuid';
   return null;
 }
 
@@ -474,6 +492,7 @@ function emptyMirror(): Mirror {
     readOnlyPorts: {},
     bridges: [],
     fleet: null,
+    fleetNetworkBase: {},
     fleetNodeFiles: {},
     zoneCapacity: 0,
     zoneFiles: {},
@@ -497,26 +516,13 @@ export class OverlayStoreService implements OnModuleInit {
 
   private seedInFlight: Promise<void> | null = null;
 
-  private rebindPending = false;
-
-  private savedNotApplied = new Set<string>();
-
-  private readonly startedAtMs = Date.now();
-
-  private ownWriteMtimeMs: number | null = null;
-
   private seededMtimeMs: number | null = null;
-
-  private zoneSteps: ZoneApplyPlan['steps'] = [];
-
-  private rebindReason = 'datastore/LAN bind changed';
-
-  private rebindWipe: import('./restart-marker').RestartWipe | undefined = undefined;
 
   private telemetryHook?: () => void;
 
   constructor(
     private readonly rendered: RenderedConfigService,
+    @Inject(OP_LEASE_GATE) private readonly leaseGate: OpLeaseGate,
     private readonly registry: StackRegistryClient = new StackRegistryClient(),
   ) {}
 
@@ -533,32 +539,34 @@ export class OverlayStoreService implements OnModuleInit {
     return this.seedInFlight;
   }
 
-  isRebindPending(): boolean {
-    return this.rebindPending;
+  /** Classes whose overlay paths differ from what the last apply of that class read. */
+  pendingClasses(): ApplyClass[] {
+    return this.current().seeded ? pendingClasses(this.overlayEntries(), this.appliedSnapshot()) : [];
   }
 
-  armRebindPending(reason?: string, wipe?: import('./restart-marker').RestartWipe): void {
-    this.rebindPending = true;
-    if (reason) this.rebindReason = reason;
-    if (wipe !== undefined) this.rebindWipe = wipe;
+  private appliedSnapshot(): AppliedSnapshot {
+    return readOrAdoptSnapshot(this.overlayEntries(), (e) =>
+      this.log.warn(`could not write the adopted applied snapshot: ${getErrorMessage(e)}`),
+    );
   }
 
-  rebindReasonText(): string {
-    return this.rebindReason;
-  }
-
-  rebindWipeKind(): import('./restart-marker').RestartWipe | undefined {
-    return this.rebindWipe;
-  }
-
-  clearRebindPending(): void {
-    this.rebindPending = false;
-    this.clearSatisfiedBy('rebind-recreate');
-    this.rebindWipe = undefined;
+  /** Records `classes` as applied from `captured`: the overlay as it stood when the op began, so a save
+   *  landing mid-apply stays pending. Best-effort, because a lost record only leaves a row pending. */
+  recordApplied(classes: readonly ApplyClass[], runId: string, captured = this.overlayEntries()): void {
+    try {
+      writeSnapshot(classes, captured, runId);
+    } catch (e) {
+      this.log.warn(`could not record ${classes.join(', ')} as applied by ${runId}: ${getErrorMessage(e)}`);
+    }
   }
 
   slot(): number {
     return this.current().slot;
+  }
+
+  /** The slot the host registry holds for this checkout, which the running stack sits on. */
+  heldSlot(): number {
+    return this.registry.slotOf(this.devenvRoot) ?? STACK_SLOT;
   }
 
   registerTelemetryApplyHook(hook: () => void): void {
@@ -627,11 +635,8 @@ export class OverlayStoreService implements OnModuleInit {
 
   /** Replaces the declared zone set. A zone another file declares is tombstoned rather than dropped,
    *  because dropping its key lets the base declaration come back. */
-  setZonesConfig(input: {
-    zones: ZoneWrite[];
-    nodeZones: Record<string, string>;
-    steps?: ZoneApplyPlan['steps'];
-  }): void {
+  setZonesConfig(input: { zones: ZoneWrite[]; nodeZones: Record<string, string> }, leaseOwner?: string): void {
+    this.leaseGate.assertStackFree('zones config write', leaseOwner);
     const cur = this.writableMirror();
     const desired = new Set(input.zones.map((z) => z.name));
     const removed = cur.zonesMeta.filter((z) => !desired.has(z.name)).map((z) => z.name);
@@ -652,11 +657,6 @@ export class OverlayStoreService implements OnModuleInit {
       fleetOwned: true,
     };
     this.writeOverlay();
-    // the plan lived in the page's own state, so a refresh lost work the stack still needed. it is
-    // outstanding until the zone-seed op reports it applied.
-    for (const zone of input.zones) this.savedNotApplied.add(`fleet.zones.${zone.name}`);
-    for (const name of removed) this.savedNotApplied.add(`fleet.zones.${name}`);
-    if (input.steps) this.zoneSteps = input.steps;
   }
 
   labBridges(): LabBridge[] {
@@ -664,6 +664,8 @@ export class OverlayStoreService implements OnModuleInit {
   }
 
   private async seedMirror(): Promise<void> {
+    // reseed() is single-flight, so a write after this point is one the eval may never have seen
+    const seedSeq = this.writeSeq;
     try {
       const { stdout } = await execFileP(
         'devenv',
@@ -746,6 +748,10 @@ export class OverlayStoreService implements OnModuleInit {
       const fleet: FleetMirror | null = j.fleet
         ? { network: j.fleet.network ?? {}, defaults: j.fleet.defaults ?? {}, nodes: flattenFleetNodes(j.fleet) }
         : null;
+      const overlayNetwork = this.overlayNetworkKeys();
+      const fleetNetworkBase = Object.fromEntries(
+        Object.entries(j.fleet?.network ?? {}).filter(([key]) => !overlayNetwork.has(key)),
+      );
       const fleetAutoStart = j.fleet?.autoStart ?? true;
       const bm = j.fleet?.baremetal;
       const baremetal: BareMetalMirror | null = bm
@@ -794,6 +800,7 @@ export class OverlayStoreService implements OnModuleInit {
         readOnlyPorts,
         bridges,
         fleet,
+        fleetNetworkBase,
         fleetOwned: this.overlayHasFleet(),
         fleetAutoStart,
         baremetal,
@@ -806,6 +813,9 @@ export class OverlayStoreService implements OnModuleInit {
         options: this.mirror?.options ?? {},
       };
       this.seededMtimeMs = this.overlayMtimeMs();
+      // the baseline is taken now, so a destructive save made before the first read still reads as pending
+      this.appliedSnapshot();
+      for (const [path, mark] of this.writtenSinceSeed) if (mark.seq <= seedSeq) this.writtenSinceSeed.delete(path);
       this.log.log(
         `seeded stack overrides (hub=${Object.keys(this.mirror.hub).length} spoke=${Object.keys(this.mirror.spoke).length} knobs; catalog=${catalog.length}; pins=${Object.keys(envPins).length}; pg user=${identity.pg.user}; bridges=${bridges.length}; fleet nodes=${Object.keys(fleet?.nodes ?? {}).length})`,
       );
@@ -842,6 +852,8 @@ export class OverlayStoreService implements OnModuleInit {
   }
 
   private provenanceStale = false;
+  private writtenSinceSeed = new Map<string, { mark: 'set' | 'dropped'; seq: number }>();
+  private writeSeq = 0;
 
   private current(): Mirror {
     return this.mirror ?? emptyMirror();
@@ -926,6 +938,16 @@ export class OverlayStoreService implements OnModuleInit {
       );
     } catch {
       return false;
+    }
+  }
+
+  private overlayNetworkKeys(): Set<string> {
+    try {
+      if (!existsSync(this.overlayPath())) return new Set();
+      const text = readFileSync(this.overlayPath(), 'utf8');
+      return new Set([...text.matchAll(/(?:^|\n)\s*fleet\.network\.(\w+)\s*=/g)].map((m) => m[1]));
+    } catch {
+      return new Set();
     }
   }
 
@@ -1096,6 +1118,12 @@ export class OverlayStoreService implements OnModuleInit {
     return provenance.get(entry.path)?.files ?? [];
   }
 
+  private definedInSinceSeed(entry: KnobCatalogEntry, provenance: Map<string, KnobProvenance>): string[] {
+    const seeded = this.definedIn(entry, provenance);
+    const written = this.writtenSinceSeed.get(entry.path);
+    return written ? withOverlayWrite(seeded, written.mark) : seeded;
+  }
+
   configTree(): ConfigTree {
     const cur = this.current();
     if (!cur.seeded) void this.reseed();
@@ -1122,8 +1150,9 @@ export class OverlayStoreService implements OnModuleInit {
         choices: entry.choices,
         danger: entry.danger,
         applyClass: applyClassFor(entry.path),
-        definedIn: this.definedIn(entry, provenance),
+        definedIn: this.definedInSinceSeed(entry, provenance),
         secret: entry.secret,
+        portable: entry.portable,
         ...(entry.secret ? digestPair(value, fallback) : {}),
         ...(pinnedBy ? { pinnedBy } : {}),
       };
@@ -1131,26 +1160,32 @@ export class OverlayStoreService implements OnModuleInit {
     return { seeded: cur.seeded, entries };
   }
 
-  async setStackConfig(cfg: {
-    entries: Record<string, string | null>;
-    slot?: number;
-  }): Promise<{ applied: string[]; rejected: RejectedEntry[] }> {
-    const applied: string[] = [];
+  async setStackConfig(
+    cfg: {
+      entries: Record<string, string | null>;
+      slot?: number;
+    },
+    leaseOwner?: string,
+  ): Promise<{ applied: string[]; rejected: RejectedEntry[] }> {
+    this.leaseGate.assertStackFree('stack config write', leaseOwner);
     const touched: string[] = [];
     const rejected: RejectedEntry[] = [];
     const reject = (path: string, reason: RejectedEntry['reason'], detail?: string): void => {
       rejected.push(detail === undefined ? { path, reason } : { path, reason, detail });
     };
-    // a slot move rebases the mirror (fleet/port pins would outrank the new slot's derived defaults), so
-    // co-submitted entries are dropped by name — the operator was told pins reset.
-    let slotChanged = false;
-    if (cfg.slot !== undefined && cfg.slot !== this.current().slot) {
-      await this.setStackSlot(cfg.slot);
-      applied.push('stack.slot');
-      slotChanged = true;
-    }
     const paths = Object.keys(cfg.entries);
-    if (!slotChanged && !this.current().seeded && paths.length > 0 && paths.every((p) => cfg.entries[p] === null)) {
+    // a slot move rebases the mirror (fleet/port pins would outrank the new slot's derived defaults), so
+    // an entry saved beside it would be lost; refusing keeps the operator's form dirty instead
+    if (cfg.slot !== undefined && cfg.slot !== this.current().slot) {
+      if (paths.length > 0) {
+        throw new ConflictException(
+          `a slot move resets every override, so it cannot be saved with other changes (${paths.join(', ')}) — save the slot on its own first`,
+        );
+      }
+      await this.setStackSlot(cfg.slot, leaseOwner);
+      return { applied: ['stack.slot'], rejected: [] };
+    }
+    if (!this.current().seeded && paths.length > 0 && paths.every((p) => cfg.entries[p] === null)) {
       return this.dropOverlayLines(paths);
     }
     const cur = this.writableMirror();
@@ -1158,10 +1193,6 @@ export class OverlayStoreService implements OnModuleInit {
     const draft = draftFrom(cur);
 
     for (const [path, raw] of Object.entries(cfg.entries)) {
-      if (slotChanged) {
-        reject(path, 'slot-move-drops-entries');
-        continue;
-      }
       const entry = byPath.get(path);
       if (!entry) {
         reject(path, 'not-catalogued');
@@ -1191,14 +1222,26 @@ export class OverlayStoreService implements OnModuleInit {
         continue;
       }
       touched.push(path);
-      if (leavesOverride(draft, path, entry)) applied.push(path);
+    }
+
+    // a revert can free or take a port another touched key moved onto, so repeat until none collide
+    const fixed = fixedPortListeners(cur, byPath);
+    for (;;) {
+      const proposed = Object.entries(draft.ports).map(([key, port]) => ({ key, label: portLabel(key, byPath), port }));
+      const clashes = portCollisions(proposed, fixed);
+      const refused = touched.filter((path) => path.startsWith('ports.') && clashes[path.slice('ports.'.length)]);
+      if (refused.length === 0) break;
+      for (const path of refused) {
+        const key = path.slice('ports.'.length);
+        reject(path, 'not-coercible', `port ${draft.ports[key]} is already ${clashes[key].label}`);
+        const prior = cur.ports[key];
+        if (prior === undefined) delete draft.ports[key];
+        else draft.ports[key] = prior;
+        touched.splice(touched.indexOf(path), 1);
+      }
     }
 
     const telemetryChanged = draft.telemetry.enable !== cur.telemetry.enable;
-    // every path the write touched, not just the ones leaving an override: reverting a port back to
-    // its default moves the effective value too, and that still needs the daemons recreated
-    if (touched.some((path) => applyClassFor(path) === 'rebind-recreate')) this.armRebindPending();
-
     this.mirror = {
       ...cur,
       seeded: true,
@@ -1212,6 +1255,11 @@ export class OverlayStoreService implements OnModuleInit {
       options: draft.options,
     };
     this.writeOverlay();
+    // a touched path is applied exactly when the overlay now holds a line for it
+    const lines = this.overlayEntries();
+    const applied = touched.filter((path) => lines[path] !== undefined);
+    for (const path of touched)
+      this.writtenSinceSeed.set(path, { mark: lines[path] !== undefined ? 'set' : 'dropped', seq: ++this.writeSeq });
     const portOverrides = Object.entries(draft.ports).filter(([k, v]) => isPortOverride(k, v, cur.portDefaults)).length;
     this.log.log(
       `wrote stack.local.nix (${applied.length} applied, ${rejected.length} rejected; pg user=${draft.identity.pg.user}; port overrides=${portOverrides}; lan.mode=${draft.lan.mode}; lan.bindAddress=${draft.lan.bindAddress || '(any)'}; lan.datastoreAuth=${draft.lan.datastoreAuth}; telemetry.enable=${draft.telemetry.enable})`,
@@ -1220,24 +1268,7 @@ export class OverlayStoreService implements OnModuleInit {
       if (this.telemetryHook) this.telemetryHook();
       else this.log.warn('telemetry changed but no apply hook is registered — skipping apply');
     }
-    for (const path of touched) {
-      const cls = applyClassFor(path);
-      // an inert knob nothing reads, and an auto knob that applied itself on save, have no action to
-      // offer — recording them names a demand no button can satisfy. an unclassified path stays.
-      if (cls !== null && APPLY_ACTION[cls] === null) continue;
-      this.savedNotApplied.add(path);
-    }
     return { applied: applied.sort(), rejected: rejected.sort((a, b) => a.path.localeCompare(b.path)) };
-  }
-
-  /** Drops only what the apply actually reached, per APPLY_SATISFIES rather than a rank ceiling: the two
-   *  reloads tie on rank, so a ceiling let a hub reload clear a spoke path it never restarted. */
-  clearSatisfiedBy(performed: ApplyClass): void {
-    for (const path of [...this.savedNotApplied]) {
-      const cls = applyClassFor(path);
-      if (cls !== null && applySatisfies(performed, cls)) this.savedNotApplied.delete(path);
-    }
-    if (applySatisfies(performed, 'zone-apply')) this.zoneSteps = [];
   }
 
   private overlayMtimeMs(): number | null {
@@ -1255,101 +1286,65 @@ export class OverlayStoreService implements OnModuleInit {
     void this.reseed();
   }
 
-  /** `savedNotApplied` lives in memory, so a write this process did not make leaves it empty while the
-   *  work is outstanding. Reporting that beats a clean-looking stack, which would be a guess. */
-  private foreignOverlayWrite(): string | null {
+  /** Pending is measured from the mirror, so an overlay written since the last read is not in it yet.
+   *  Names that write and re-reads it rather than serving a clean-looking answer. */
+  private unreadOverlayWrite(): string | null {
     const mtime = this.overlayMtimeMs();
-    if (mtime === null || mtime <= this.startedAtMs) return null;
-    return mtime === this.ownWriteMtimeMs ? null : new Date(mtime).toISOString();
+    if (!this.current().seeded || mtime === this.seededMtimeMs) return null;
+    void this.reseed();
+    return mtime === null ? null : new Date(mtime).toISOString();
   }
 
-  /** What is written and still waiting on an apply. `seeded: false` reports every count as null rather
-   *  than zero, so a failed seed cannot read as a clean stack. */
+  /** What is written and still waiting on an apply. An unseeded mirror reports nothing rather than a
+   *  guess, and `seeded: false` tells the client why. */
   stackPending(restart: RestartState): StackPending {
     const cur = this.current();
-    const paths = [...this.savedNotApplied].sort();
-    const classes = [...new Set(paths.map(applyClassFor).filter((c): c is ApplyClass => c !== null))];
+    const snapshot = cur.seeded ? this.appliedSnapshot() : null;
+    const entries = this.overlayEntries();
+    const classes = cur.seeded ? pendingClasses(entries, snapshot) : [];
+    const paths = cur.seeded ? pendingPaths(entries, snapshot) : [];
     return {
       seeded: cur.seeded,
       savedNotApplied: { paths, classes },
       strongestClass: strongestApplyClass(classes),
-      rebindArmed: this.rebindPending,
+      rebindArmed: classes.includes('rebind-recreate'),
       restart,
       resetRequired: paths.filter((path) => applyClassFor(path) === 'datastore-reset'),
-      unknownSince: this.foreignOverlayWrite(),
-      zoneSteps: this.zoneSteps,
+      unknownSince: this.unreadOverlayWrite(),
+      zoneSteps: classes.includes('zone-seed') ? ZONE_SEED_STEPS : [],
     };
   }
 
   /** Moves the stack to slot `n`: plain-priority fleet/port pins would outrank the new slot's derived
-   *  defaults, so the mirror is rebased (both dropped) and the recreation is armed via the rebind latch. */
-  async setStackSlot(n: number): Promise<void> {
+   *  defaults, so the mirror is rebased (both dropped); the slot line then reads as a pending reslot. */
+  async setStackSlot(n: number, leaseOwner?: string): Promise<void> {
+    this.leaseGate.assertStackFree('stack slot move', leaseOwner);
     const cur = this.writableMirror();
     if (n === cur.slot) return;
     const owner = await this.registry.ownerOfSlot(n);
     if (owner) throw new ConflictException(`slot ${n} already claimed by ${owner}`);
     this.mirror = { ...cur, slot: n, slotOwned: true, fleetOwned: false, baremetalOwned: false, ports: {} };
     this.writeOverlay();
-    this.armRebindPending('slot change', 'stack-reslot');
     this.log.log(`wrote stack.local.nix (stack.slot=${n}; fleet + port overrides rebased to the slot's defaults)`);
   }
 
-  setFleetConfig(input: {
-    nodes: { name: string; spec: Record<string, unknown> }[];
-    bmcDefaults?: { username: string; password: string };
-    defaults?: { cpus: number | null; memory_mb: number | null; disk_gb: number | null; arch: string | null };
-    network?: Record<string, string | boolean>;
-    prune?: string[];
-    baremetal?: { nics: string[]; arch: string; nodes: { name: string; spec: Record<string, unknown> }[] };
-  }): RejectedEntry[] {
-    const rejected: RejectedEntry[] = [];
+  setFleetConfig(input: FleetDraft, leaseOwner?: string): RejectedEntry[] {
+    this.leaseGate.assertStackFree('fleet config write', leaseOwner);
     const cur = this.writableMirror();
-    const desired = new Set(input.nodes.map((n) => n.name));
-    // modules/fleet-topology.nix has `zones`, no top-level `nodes` — every node must carry a zone for renderOverlay to emit it.
-    const firstZone = [...cur.zonesMeta].sort((a, b) => a.index - b.index)[0]?.name ?? 'sim-zone';
-    const zoneOf = (name: string, spec?: Record<string, unknown>): string => {
-      const fromSpec = spec && typeof spec.zone === 'string' && spec.zone ? spec.zone : '';
-      const cz = cur.fleet?.nodes?.[name]?.zone;
-      return fromSpec || (typeof cz === 'string' && cz ? cz : firstZone);
-    };
-    const nodes: Record<string, Record<string, unknown>> = {};
-    // The engine derives data/BMC IPs from list position — ordering must never depend on the node name.
-    input.nodes.forEach(({ name, spec }, i) => {
-      nodes[name] = { ...spec, zone: zoneOf(name, spec), index: i };
-    });
-    const pruned = new Set(input.prune ?? []);
-    for (const [name, node] of Object.entries(cur.fleet?.nodes ?? {})) {
-      if (desired.has(name) || pruned.has(name)) continue;
-      nodes[name] = { enable: false, zone: zoneOf(name) };
-      // the roster the client sent dropped it, but the overlay holds it out instead of losing it —
-      // only a prune drops the line, so say so rather than answering a plain ok
-      if (node.enable !== false) rejected.push({ path: `fleet.nodes.${name}`, reason: 'tombstoned' });
+    const { fleet, baremetal, rejected } = mergeFleetDraft(cur, input);
+    const baremetalOwned = input.baremetal !== undefined || cur.baremetalOwned;
+    // the overlay now declares every node it renders; a node the mirror never held cannot be one the
+    // base declares, so it lists only the overlay until the next eval reports the real file set
+    const fleetNodeFiles = { ...cur.fleetNodeFiles };
+    for (const [name, spec] of Object.entries(fleet.nodes)) {
+      const zone = String(spec.zone);
+      const files = fleetNodeFiles[zone]?.[name] ?? (cur.fleet?.nodes?.[name] ? undefined : []);
+      if (files === undefined || files.includes(OVERLAY_FILE)) continue;
+      fleetNodeFiles[zone] = { ...fleetNodeFiles[zone], [name]: [...files, OVERLAY_FILE] };
     }
-    const defaults: Record<string, unknown> = { ...(cur.fleet?.defaults ?? {}) };
-    if (input.bmcDefaults?.username && input.bmcDefaults?.password) defaults.bmc = input.bmcDefaults;
-    // null clears the default so the engine value applies; omitting the field leaves it untouched
-    if (input.defaults) {
-      for (const key of ['cpus', 'memory_mb', 'disk_gb', 'arch'] as const) {
-        const v = input.defaults[key];
-        if (v === null) delete defaults[key];
-        else defaults[key] = v;
-      }
-    }
-    const network = { ...(cur.fleet?.network ?? {}), ...(input.network ?? {}) };
-    const fleet: FleetMirror = { network, defaults, nodes };
-    let baremetal = cur.baremetal;
-    let baremetalOwned = cur.baremetalOwned;
-    if (input.baremetal) {
-      const bmNodes: Record<string, Record<string, unknown>> = {};
-      input.baremetal.nodes.forEach(({ name, spec }, i) => {
-        bmNodes[name] = { ...spec, index: i };
-      });
-      baremetal = { nics: input.baremetal.nics, arch: input.baremetal.arch, nodes: bmNodes };
-      baremetalOwned = true;
-    }
-    this.mirror = { ...cur, fleet, fleetOwned: true, baremetal, baremetalOwned };
+    this.mirror = { ...cur, fleet, fleetOwned: true, baremetal, baremetalOwned, fleetNodeFiles };
     this.writeOverlay();
-    const disabled = Object.values(nodes).filter((n) => n.enable === false).length;
+    const disabled = Object.values(fleet.nodes).filter((n) => n.enable === false).length;
     this.log.log(
       `wrote stack.local.nix fleet (${input.nodes.length} vm nodes${disabled ? `, ${disabled} disabled` : ''}${
         input.baremetal ? `, ${input.baremetal.nodes.length} bare-metal nodes` : ''
@@ -1364,8 +1359,7 @@ export class OverlayStoreService implements OnModuleInit {
       const tmp = `${path}.tmp`;
       writeFileSync(tmp, this.renderOverlay(this.mirror));
       renameSync(tmp, path);
-      this.ownWriteMtimeMs = this.overlayMtimeMs();
-      this.seededMtimeMs = this.ownWriteMtimeMs;
+      this.seededMtimeMs = this.overlayMtimeMs();
       // overlay changed → invalidate so the next read re-evals and no in-flight build caches its
       // pre-overlay result; armRefreshEval below arms the one-shot --refresh-eval-cache.
       this.rendered.invalidateRenderedConfig();
@@ -1376,8 +1370,67 @@ export class OverlayStoreService implements OnModuleInit {
     }
   }
 
+  /** Every one-line override, keyed by canonical path. The render writes these lines and the applied
+   *  digest reads them, so a line the file carries is exactly a path pending can name. */
+  private scalarLines(m: Mirror): [string, string][] {
+    const defaults = catalogByPath(m.catalog);
+    const out: [string, string][] = [];
+    const scalar = (path: string, value: string, render = nixStr(value)): void => {
+      const entry = defaults.get(path);
+      if (entry === undefined || value !== declaredDefault(entry)) out.push([path, render]);
+    };
+    scalar('identity.pg.user', m.identity.pg.user);
+    scalar('identity.pg.password', m.identity.pg.password);
+    scalar('identity.pg.db', m.identity.pg.db);
+    scalar('identity.orgId', m.identity.orgId);
+    scalar('identity.redis.password', m.identity.redis.password);
+    scalar('identity.mailpit.password', m.identity.mailpit.password);
+    scalar('osLayerCache.resolvers', m.osLayerCache.resolvers);
+    scalar('lan.mode', m.lan.mode);
+    scalar('lan.bindAddress', m.lan.bindAddress);
+    scalar('lan.publicHost', m.lan.publicHost);
+    scalar('lan.datastoreAuth', String(m.lan.datastoreAuth), String(m.lan.datastoreAuth));
+    scalar('lan.expose', String(m.lan.expose), String(m.lan.expose));
+    scalar('telemetry.enable', String(m.telemetry.enable), String(m.telemetry.enable));
+    // a plain line would outrank the claim script's mkOptionDefault stack.slot.nix — only pin a slot the CC set
+    if (m.slotOwned) out.push(['stack.slot', String(m.slot)]);
+    if (m.osLayerCache.originHost) scalar('osLayerCache.originHost', m.osLayerCache.originHost);
+    for (const [k, v] of Object.entries(m.ports)) {
+      if (isPortOverride(k, v, m.portDefaults)) out.push([`ports.${k}`, String(v)]);
+    }
+    for (const [path, v] of Object.entries(m.options))
+      scalar(path, asString(v), typeof v === 'string' ? nixStr(v) : String(v));
+    return out;
+  }
+
+  /** The fleet network lines that differ from the base, which the render writes and pending reads like
+   *  the scalar lines, so a save that leaves the network alone pins and measures none of it. */
+  private networkLines(m: Mirror): [string, string][] {
+    if (!m.fleetOwned || !m.fleet) return [];
+    return Object.entries(m.fleet.network).flatMap(([key, v]): [string, string][] =>
+      (typeof v === 'string' || typeof v === 'boolean') && v !== m.fleetNetworkBase[key]
+        ? [[`fleet.network.${key}`, typeof v === 'string' ? nixStr(v) : String(v)]]
+        : [],
+    );
+  }
+
+  /** The overlay as pending measures it, the zone set split into roster and indexes. Of the fleet only the
+   *  network stays, whose spoke restart the lab records; the engine's applied manifest measures the rest. */
+  overlayEntries(): OverlayEntries {
+    const m = this.current();
+    const entries: OverlayEntries = Object.fromEntries([...this.scalarLines(m), ...this.networkLines(m)]);
+    for (const group of ['hub', 'spoke'] as const) {
+      for (const [key, value] of Object.entries(m[group])) entries[envKnobPath(group, key)] = value;
+    }
+    if (m.zonesMeta.length > 0 && !isDefaultSingleZoneSet(m.zonesMeta)) {
+      const zones = [...m.zonesMeta].sort((a, b) => a.name.localeCompare(b.name));
+      entries['fleet.zones'] = zones.map((z) => `${z.name}:${z.bridges}`).join(',');
+      for (const z of zones) entries[`fleet.zones.${z.name}`] = String(z.index);
+    }
+    return entries;
+  }
+
   private renderOverlay(m: Mirror): string {
-    const nixStr = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$\{/g, '\\${')}"`;
     const toNix = (v: unknown, indent: string): string => {
       if (typeof v === 'string') return nixStr(v);
       if (typeof v === 'number' || typeof v === 'boolean') return String(v);
@@ -1402,39 +1455,8 @@ export class OverlayStoreService implements OnModuleInit {
       '{',
       `  stackOverrides.hub = {\n${block(m.hub)}\n  };`,
       `  stackOverrides.spoke = {\n${block(m.spoke)}\n  };`,
+      ...this.scalarLines(m).map(([path, render]) => `  ${path} = ${render};`),
     ];
-    const defaults = catalogByPath(m.catalog);
-    const differs = (path: string, value: string): boolean => {
-      const entry = defaults.get(path);
-      return entry === undefined || value !== declaredDefault(entry);
-    };
-    const scalar = (path: string, value: string, render: string): void => {
-      if (differs(path, value)) lines.push(`  ${path} = ${render};`);
-    };
-    scalar('identity.pg.user', m.identity.pg.user, nixStr(m.identity.pg.user));
-    scalar('identity.pg.password', m.identity.pg.password, nixStr(m.identity.pg.password));
-    scalar('identity.pg.db', m.identity.pg.db, nixStr(m.identity.pg.db));
-    scalar('identity.orgId', m.identity.orgId, nixStr(m.identity.orgId));
-    scalar('identity.redis.password', m.identity.redis.password, nixStr(m.identity.redis.password));
-    scalar('identity.mailpit.password', m.identity.mailpit.password, nixStr(m.identity.mailpit.password));
-    scalar('osLayerCache.resolvers', m.osLayerCache.resolvers, nixStr(m.osLayerCache.resolvers));
-    scalar('lan.mode', m.lan.mode, nixStr(m.lan.mode));
-    scalar('lan.bindAddress', m.lan.bindAddress, nixStr(m.lan.bindAddress));
-    scalar('lan.publicHost', m.lan.publicHost, nixStr(m.lan.publicHost));
-    scalar('lan.datastoreAuth', String(m.lan.datastoreAuth), String(m.lan.datastoreAuth));
-    scalar('lan.expose', String(m.lan.expose), String(m.lan.expose));
-    scalar('telemetry.enable', String(m.telemetry.enable), String(m.telemetry.enable));
-    // a plain line would outrank the claim script's mkOptionDefault stack.slot.nix — only pin a slot the CC set
-    if (m.slotOwned) lines.push(`  stack.slot = ${m.slot};`);
-    if (m.osLayerCache.originHost) {
-      lines.push(`  osLayerCache.originHost = ${nixStr(m.osLayerCache.originHost)};`);
-    }
-    for (const [k, v] of Object.entries(m.ports)) {
-      if (isPortOverride(k, v, m.portDefaults)) lines.push(`  ports.${k} = ${v};`);
-    }
-    for (const [path, v] of Object.entries(m.options)) {
-      lines.push(`  ${path} = ${typeof v === 'string' ? nixStr(v) : v};`);
-    }
     if (m.fleetOwned && m.fleet) {
       const bmc = (m.fleet.defaults as { bmc?: unknown }).bmc;
       if (bmc && typeof bmc === 'object') lines.push(`  fleet.defaults.bmc = ${toNix(bmc, '  ')};`);
@@ -1444,10 +1466,7 @@ export class OverlayStoreService implements OnModuleInit {
       }
       const arch = m.fleet.defaults?.arch;
       if (typeof arch === 'string' && arch) lines.push(`  fleet.defaults.arch = ${nixStr(arch)};`);
-      for (const [key, v] of Object.entries(m.fleet.network)) {
-        if (typeof v === 'string') lines.push(`  fleet.network.${key} = ${nixStr(v)};`);
-        else if (typeof v === 'boolean') lines.push(`  fleet.network.${key} = ${v};`);
-      }
+      for (const [path, render] of this.networkLines(m)) lines.push(`  ${path} = ${render};`);
       if (!isDefaultSingleZoneSet(m.zonesMeta)) {
         for (const zone of [...m.zonesMeta].sort((a, b) => a.index - b.index)) {
           lines.push(`  fleet.zones.${nixStr(zone.name)}.index = ${zone.index};`);

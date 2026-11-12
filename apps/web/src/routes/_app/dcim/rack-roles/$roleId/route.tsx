@@ -2,7 +2,6 @@ import type { DcimRackRole } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { RACK_ROLE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -64,12 +63,7 @@ function RackRoleLayout() {
           </span>
         }
         description={role.description ?? undefined}
-        meta={
-          <>
-            <ClickToCopyString value={role.id} />
-            <span>Slug: {role.slug}</span>
-          </>
-        }
+        meta={<span>Slug: {role.slug}</span>}
         actions={
           isInstanceOperator && (
             <>

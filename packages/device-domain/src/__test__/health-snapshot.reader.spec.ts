@@ -13,6 +13,7 @@ const snapshot = {
   bmc_creds_valid: true,
   powered_on: true,
   brokkr_live_running: null,
+  pxe_link_clean: true,
   checked_at: Date.parse('2026-09-16T11:56:00.000Z') / 1000,
 };
 
@@ -26,6 +27,12 @@ describe('HealthSnapshotReader.read', () => {
     const { reader, redis } = setup(JSON.stringify(snapshot));
     await expect(reader.read(ZONE, DEVICE)).resolves.toEqual(snapshot);
     expect(redis.get).toHaveBeenCalledWith(`${ZONE}:device-health:${DEVICE}`);
+  });
+
+  it('reads a snapshot from a bridge that predates the pxe link probe as not judged', async () => {
+    const { pxe_link_clean: _omitted, ...legacy } = snapshot;
+    const { reader } = setup(JSON.stringify(legacy));
+    await expect(reader.read(ZONE, DEVICE)).resolves.toEqual({ ...legacy, pxe_link_clean: null });
   });
 
   it('returns null when no snapshot is stored', async () => {

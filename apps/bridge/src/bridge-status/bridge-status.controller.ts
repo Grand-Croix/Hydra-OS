@@ -4,10 +4,21 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { extractJobIdFromRequest } from '../common/middleware/job-id.middleware.js';
 import { logError, logInfo } from '../logger/logger.service.js';
 
+import { apiDoc } from '../docs/api-doc.js';
 import { bridgeStatusResponseSchema } from './bridge-status.schema.js';
 import { BridgeStatusServiceError, createBridgeStatusService } from './bridge-status.service.js';
 
 const APP_CLASS_NAME = 'routes-status';
+
+apiDoc({
+  method: 'get',
+  path: '/api/status',
+  summary: 'Bridge status and configuration',
+  responses: {
+    200: { name: 'BridgeStatusResponse', schema: bridgeStatusResponseSchema, description: 'Bridge status' },
+    500: 'Bridge status unavailable',
+  },
+});
 
 @Controller()
 export class BridgeStatusController {

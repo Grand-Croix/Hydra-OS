@@ -12,5 +12,6 @@ import { TestService } from './test.service';
   imports: [RunnerModule, RunsModule, ServicesModule, FleetModule, DatastoreModule],
   controllers: [TestController],
   providers: [TestService],
+  exports: [TestService],
 })
 export class TestModule {}

@@ -5,6 +5,7 @@ import { definePanel } from '@repo/ui/components/entity-panel';
 import { linkOptions } from '@tanstack/react-router';
 import { Info } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
+import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
 import { useVlanGroup } from './use-vlan-group';
 import { vidRange } from './vlan-group-format';
@@ -25,9 +26,18 @@ export const vlanGroupPanel = definePanel<VlanGroup>(entityIcon('vlanGroup'), {
   // Global groups are read-only for customers: the API 404s their update and delete.
   actions: (group) =>
     group.zoneId && (
-      <ButtonLink variant="outline" to="/ipam/vlan-groups/$vlanGroupId/edit" params={{ vlanGroupId: group.id }}>
-        Edit
-      </ButtonLink>
+      <PermittedAction resource="ipam" action="update">
+        {(pending) => (
+          <ButtonLink
+            disabled={pending}
+            variant="outline"
+            to="/ipam/vlan-groups/$vlanGroupId/edit"
+            params={{ vlanGroupId: group.id }}
+          >
+            Edit
+          </ButtonLink>
+        )}
+      </PermittedAction>
     ),
   fullPage: (group) => linkOptions({ to: '/ipam/vlan-groups/$vlanGroupId', params: { vlanGroupId: group.id } }),
 });

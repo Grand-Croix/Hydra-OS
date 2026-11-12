@@ -14,6 +14,9 @@ const TX = {
     findUniqueOrThrow: async () => ({ id: CREATED_ROLE_ID }),
     findUnique: async () => ({ name: 'Existing Role' }),
   },
+  member: {
+    findUniqueOrThrow: async () => ({ userId: 'u-target', user: { email: 'target@example.com' } }),
+  },
 } as unknown as Prisma.TransactionClient;
 
 type Emit = (tx: Prisma.TransactionClient) => Promise<void>;
@@ -59,11 +62,15 @@ function build() {
 
   const contextService = new ContextService(new DesignationOperatorPolicy());
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), verbose: vi.fn() };
+  const prisma = { member: { findUnique: vi.fn().mockResolvedValue(null) } };
+  const ssoRepository = { findLockGateInfo: vi.fn().mockResolvedValue(null) };
   const service = new OrganizationRolesService(
     contextService,
     rbacService as never,
     eventLog as never,
     logger as never,
+    prisma as never,
+    ssoRepository as never,
   );
 
   const run = async (fn: () => Promise<unknown>) => {
@@ -111,6 +118,14 @@ describe('OrganizationRolesService event capture', () => {
 
     expect(writes[0].actionKey).toBe('member.role-changed');
     expect(writes[0].resource).toBe('member');
+  });
+
+  it('pins the role-changed metadata to the in-tx member row and the assigned role', async () => {
+    const { service, writes, run } = build();
+
+    await run(() => service.assignToMember('m-1', 'r-1'));
+
+    expect(writes[0].metadata).toMatchObject({ userId: 'u-target', assignedRoleId: 'r-1' });
   });
 
   it('labels role creation and cloning as role.created', async () => {
@@ -272,7 +287,7 @@ describe('OrganizationRolesService event capture', () => {
         ownerRoleId: 'r-owner',
         sourceReplacementRoleId: 'r-plain',
       });
-      recorded = contextService.hasRecordedIntents;
+      recorded = contextService.hasSupersededIntents;
       pending = contextService.drainIntents();
       return undefined;
     });

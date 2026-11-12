@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import type { ZoneRedisCredential, ZoneRegistrationTokenMetadata } from '@repo/api-client';
 
 import { ZoneRedisCredentialDialog } from '@repo/domain-ui/components/zone-redis-credential-dialog';
+import { useGuardOneTimeSecret } from '@repo/domain-ui/hooks/use-guard-one-time-secret';
 import { Alert, AlertDescription, AlertTitle } from '@repo/ui/components/alert';
 import {
   AlertDialog,
@@ -31,7 +32,11 @@ import {
   DialogTitle,
 } from '@repo/ui/components/dialog';
 import { useCopyToClipboard } from '@repo/ui/hooks/use-copy-to-clipboard';
+import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
+import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
+
+import { isRedisAclManagementDisabled } from './-redis-acl-error';
 
 export const Route = createFileRoute('/_app/dcim/zones/$zoneId/access')({
   staticData: { breadcrumb: 'Access' },
@@ -40,11 +45,13 @@ export const Route = createFileRoute('/_app/dcim/zones/$zoneId/access')({
 
 function ZoneAccessPage() {
   const { id: zoneId, name } = getRouteApi('/_app/dcim/zones/$zoneId').useLoaderData();
+  const { can } = usePermissions();
+  const { isInstanceOperator } = useIsInstanceOperator();
 
   return (
     <div className="space-y-4">
-      <RegistrationTokensCard zoneId={zoneId} zoneName={name} />
-      <RedisCredentialCard zoneId={zoneId} />
+      {isInstanceOperator && can('zone', 'register') && <RegistrationTokensCard zoneId={zoneId} zoneName={name} />}
+      <RedisCredentialCard zoneId={zoneId} canRotate={can('zone', 'update')} />
     </div>
   );
 }
@@ -55,15 +62,16 @@ function errorStatus(error: unknown): number | null {
     : null;
 }
 
-function RedisCredentialCard({ zoneId }: { zoneId: string }) {
+function RedisCredentialCard({ zoneId, canRotate }: { zoneId: string; canRotate: boolean }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [credential, setCredential] = useState<ZoneRedisCredential | null>(null);
   const [featureDisabled, setFeatureDisabled] = useState(false);
 
   const { mutateAsync: rotate, isPending } = tsr.rotateZoneRedisCredential.useMutation({ meta: { silent: true } });
 
-  const reportRotateError = (status: number | null) => {
-    if (status === 503) {
+  const reportRotateError = (error: unknown) => {
+    const status = errorStatus(error);
+    if (isRedisAclManagementDisabled(error)) {
       setFeatureDisabled(true);
       toast.info('Redis ACL management is not enabled on this hub, so there is no credential to rotate.');
     } else if (status === 403) {
@@ -81,10 +89,10 @@ function RedisCredentialCard({ zoneId }: { zoneId: string }) {
       if (res.status === 201) {
         setCredential(res.body);
       } else {
-        reportRotateError(errorStatus(res));
+        reportRotateError(res);
       }
     } catch (error) {
-      reportRotateError(errorStatus(error));
+      reportRotateError(error);
     } finally {
       setConfirmOpen(false);
     }
@@ -122,15 +130,17 @@ function RedisCredentialCard({ zoneId }: { zoneId: string }) {
             and are never retrievable. Requires Redis ACL management to be enabled on this hub.
           </CardDescription>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0 whitespace-nowrap"
-          disabled={featureDisabled}
-          onClick={() => setConfirmOpen(true)}
-        >
-          Rotate credential
-        </Button>
+        {canRotate && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0 whitespace-nowrap"
+            disabled={featureDisabled}
+            onClick={() => setConfirmOpen(true)}
+          >
+            Rotate credential
+          </Button>
+        )}
       </CardHeader>
       {featureDisabled && (
         <CardContent>
@@ -271,6 +281,10 @@ function RegistrationTokensCard({ zoneId, zoneName }: { zoneId: string; zoneName
 
 function MintedTokenDialog({ token, onClose }: { token: string | null; onClose: () => void }) {
   const { copy, copied, reset } = useCopyToClipboard();
+  const { dismiss, onOpenChange } = useGuardOneTimeSecret(token !== null, () => {
+    reset();
+    onClose();
+  });
 
   const handleCopy = () => {
     if (!token) return;
@@ -278,15 +292,7 @@ function MintedTokenDialog({ token, onClose }: { token: string | null; onClose: 
   };
 
   return (
-    <Dialog
-      open={token !== null}
-      onOpenChange={(open) => {
-        if (!open) {
-          reset();
-          onClose();
-        }
-      }}
-    >
+    <Dialog open={token !== null} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Registration token minted</DialogTitle>
@@ -310,7 +316,7 @@ function MintedTokenDialog({ token, onClose }: { token: string | null; onClose: 
             {copied ? <Check className="h-4 w-4" /> : <Clipboard className="h-4 w-4" />}
             {copied ? 'Copied!' : 'Copy to clipboard'}
           </Button>
-          <Button size="sm" onClick={onClose}>
+          <Button size="sm" onClick={dismiss}>
             Done
           </Button>
         </DialogFooter>

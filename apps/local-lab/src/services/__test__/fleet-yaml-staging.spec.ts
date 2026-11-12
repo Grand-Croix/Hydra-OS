@@ -2,19 +2,45 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { applyScopeNamespaces } from '../apply-scope';
 import type { ProcessComposeClient } from '../process-compose.client';
-import { extractFleetPaths, RenderedConfigService } from '../rendered-config.service';
+import {
+  extractFleetPaths,
+  FORCED_RENDER_TIMEOUT_MS,
+  RENDER_TIMEOUT_MS,
+  RenderedConfigService,
+} from '../rendered-config.service';
 import { useScratchState } from './isolated-state';
 
-const { fsMock } = vi.hoisted(
+const { fsMock, execMock } = vi.hoisted(
   (): {
     fsMock: {
       copies: { src: string; dst: string }[];
       renames: { tmp: string; dst: string }[];
       unlinked: string[];
       ops: string[];
+      copyError: Error | null;
     };
-  } => ({ fsMock: { copies: [], renames: [], unlinked: [], ops: [] } }),
+    execMock: { timeouts: (number | undefined)[]; error: Error | null; stdout: string };
+  } => ({
+    fsMock: { copies: [], renames: [], unlinked: [], ops: [], copyError: null },
+    execMock: { timeouts: [], error: null, stdout: '' },
+  }),
 );
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...actual,
+    execFile: (
+      _file: string,
+      _args: string[],
+      opts: { timeout?: number },
+      cb: (err: Error | null, out: { stdout: string; stderr: string }) => void,
+    ) => {
+      execMock.timeouts.push(opts.timeout);
+      cb(execMock.error, { stdout: execMock.stdout, stderr: '' });
+    },
+  };
+});
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -34,6 +60,11 @@ vi.mock('node:fs', async (importOriginal) => {
       fsMock.ops.push(`unlink:${p}`);
     }),
     copyFileSync: vi.fn((src: string, dst: string) => {
+      const copyError = fsMock.copyError;
+      if (copyError) {
+        fsMock.copyError = null;
+        throw copyError;
+      }
       fsMock.copies.push({ src, dst });
       fsMock.ops.push(`copy:${dst}`);
     }),
@@ -72,7 +103,10 @@ const writeYaml = (text: string): string => {
 };
 
 function makeService() {
-  const pc = { listAll: vi.fn(async () => []), projectUpdate: vi.fn(async () => undefined) };
+  const pc = {
+    listAll: vi.fn(async () => []),
+    projectUpdate: vi.fn(async () => ({ updated: [], added: [], removed: [] })),
+  };
   return new RenderedConfigService(pc as unknown as ProcessComposeClient);
 }
 
@@ -84,6 +118,10 @@ describe('RenderedConfigService fleet.yml staging — D1.1 desired vs staged spl
     fsMock.renames = [];
     fsMock.unlinked = [];
     fsMock.ops = [];
+    fsMock.copyError = null;
+    execMock.timeouts = [];
+    execMock.error = null;
+    execMock.stdout = '';
   });
 
   it('renderDesiredFleetYaml copies to <sibling>.tmp then renames onto fleet.desired.yaml (never the staged fleet.yaml)', async () => {
@@ -128,7 +166,7 @@ describe('RenderedConfigService fleet.yml staging — D1.1 desired vs staged spl
 
     const out = await svc.refreshFleetYaml();
 
-    expect(build).toHaveBeenCalledWith({ refreshEvalCache: true });
+    expect(build).toHaveBeenCalledWith({ refreshEvalCache: true, timeoutMs: FORCED_RENDER_TIMEOUT_MS });
     expect(out).toBe('/state/local/fleet.yaml');
   });
 
@@ -138,6 +176,59 @@ describe('RenderedConfigService fleet.yml staging — D1.1 desired vs staged spl
 
     expect(await svc.refreshFleetYaml()).toBeNull();
     expect(fsMock.copies).toEqual([]);
+  });
+
+  it('the zone-roster restage reports the build error instead of null', async () => {
+    const svc = makeService();
+    vi.spyOn(svc, 'buildRenderedConfig').mockRejectedValue(new Error('devenv build failed: eval error'));
+
+    const out = await svc.refreshFleetYamlResult();
+
+    expect('error' in out && out.error).toContain('eval error');
+    expect(fsMock.copies).toEqual([]);
+  });
+
+  it('the forced restage builds with the long timeout while the status render keeps 300 s', async () => {
+    const svc = makeService();
+    execMock.stdout = JSON.stringify({ 'process.managers.process-compose.configFile': writeCfg() });
+
+    const out = await svc.refreshFleetYamlResult();
+    svc.invalidateRenderedConfig();
+    await svc.renderedConfigPath();
+
+    expect(out).toEqual({ path: '/state/local/fleet.yaml' });
+    expect(execMock.timeouts).toEqual([FORCED_RENDER_TIMEOUT_MS, RENDER_TIMEOUT_MS]);
+    expect([FORCED_RENDER_TIMEOUT_MS, RENDER_TIMEOUT_MS]).toEqual([900_000, 300_000]);
+  });
+
+  it('names a timed-out build in the restage error', async () => {
+    const svc = makeService();
+    execMock.error = Object.assign(new Error('Command failed: devenv build'), { killed: true, signal: 'SIGTERM' });
+
+    const out = await svc.refreshFleetYamlResult();
+
+    expect('error' in out && out.error).toContain('timed out after 900 s');
+    expect(fsMock.copies).toEqual([]);
+  });
+
+  it('names a missing fleet path in the restage error', async () => {
+    const svc = makeService();
+    const cfgPath = writeYaml(['environment:', '  - LOCAL_FLEET_PATH=/state/local/fleet.yaml', ''].join('\n'));
+
+    const out = await svc.refreshFleetYamlResult(cfgPath);
+
+    expect('error' in out && out.error).toContain('LOCAL_FLEET_SOURCE');
+    expect(fsMock.copies).toEqual([]);
+  });
+
+  it('names the copy failure in the restage error', async () => {
+    const svc = makeService();
+    fsMock.copyError = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+
+    const out = await svc.refreshFleetYamlResult(writeCfg());
+
+    expect('error' in out && out.error).toContain('EACCES');
+    expect(fsMock.renames).toEqual([]);
   });
 
   it('applyOverlay stages the fleet.yaml atomically via tmp+rename', async () => {
@@ -174,9 +265,28 @@ describe('RenderedConfigService fleet.yml staging — D1.1 desired vs staged spl
         '',
       ].join('\n'),
     );
+    const bringUpPath = join(dir, 'bring-up.yaml');
+    writeFileSync(
+      bringUpPath,
+      [
+        'processes:',
+        '  hub-api:',
+        '    namespace: hub',
+        '    command: run-hub',
+        '  fleet:',
+        '    namespace: fleet',
+        '    command: run-fleet',
+        '    environment:',
+        '      - LOCAL_FLEET_SOURCE=/nix/store/running-fleet/fleet.yml',
+        '      - LOCAL_FLEET_PATH=/state/local/fleet.yaml',
+        '',
+      ].join('\n'),
+    );
     const submittedPaths: string[] = [];
     const pc = {
       listAll: vi.fn(async () => [{ name: 'hub-api' }, { name: 'fleet' }]),
+      projectConfigFiles: vi.fn(async () => [bringUpPath]),
+      socketMtimeMs: vi.fn((): number | null => null),
       processInfo: vi.fn(async (name: string) =>
         name === 'fleet'
           ? {
@@ -192,6 +302,7 @@ describe('RenderedConfigService fleet.yml staging — D1.1 desired vs staged spl
       ),
       projectUpdate: vi.fn(async (submitted: string) => {
         submittedPaths.push(submitted);
+        return { updated: [], added: [], removed: [] };
       }),
     };
     const svc = new RenderedConfigService(pc as unknown as ProcessComposeClient);

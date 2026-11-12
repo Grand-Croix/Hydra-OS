@@ -1,130 +1,72 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import './ts-source-hook.mjs';
+
+// static imports resolve before the hook module runs, so the src modules load after it.
+
+const { pluginCandidates } = await import('../src/candidates.ts');
+const { discoverPackages, readPackageKeys } = await import('../src/discover.ts');
+const {
+  configTypePackages,
+  configTypesFile,
+  frontendBarrel,
+  frontendPackages,
+  hydraosConfigJsonSchema,
+  pluginSourcesCss,
+  rootFrontendShim,
+  rootShimSpecifier,
+} = await import('../src/generate.ts');
+const { hydraosConfigSchema, hydraosPluginEntrySchema } = await import('../src/hydraos-config.ts');
+
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const repoRoot = join(pkgRoot, '..', '..');
-const pkg = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'));
+// --schema loads every candidate's manifest, so only the build passes it, after the plugins are built.
+const emitSchema = process.argv.includes('--schema');
 
-function manifestBaseName(packageName) {
-  const slash = packageName.indexOf('/');
-  const unscoped = packageName.startsWith('@') && slash !== -1 ? packageName.slice(slash + 1) : packageName;
-  const base = unscoped.startsWith('plugin-') ? unscoped.slice('plugin-'.length) : unscoped;
-  return base.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-}
+function run() {
+  const { candidates } = pluginCandidates({
+    env: process.env,
+    cwd: process.cwd(),
+    requireFn: createRequire(import.meta.url),
+    logger: { warn: (message) => console.warn(`generate-optional-frontend: ${message}`) },
+  });
+  const { root } = candidates;
+  if (root !== undefined) console.log(`generate-optional-frontend: operator root ${root.dir}`);
+  const keys = readPackageKeys(candidates);
 
-function exportName(pkgName) {
-  return `${manifestBaseName(pkgName)}FrontendManifest`;
-}
-
-function isNodePackageSpecifier(specifier) {
-  if (typeof specifier !== 'string') return false;
-  if (specifier.length === 0 || specifier !== specifier.trim() || /\s/.test(specifier)) return false;
-  if (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('\\')) return false;
-  if (specifier.includes('\\') || specifier.includes(':')) return false;
-  return !specifier.split('/').includes('..');
-}
-
-function errorMessage(err) {
-  if (err instanceof Error && err.message !== '') return err.message;
-  if (typeof err === 'string' && err !== '') return err;
-  return 'Unknown error';
-}
-
-function localPluginsPath() {
-  const override = (process.env.BROKKR_PLUGINS_FILE ?? '').trim();
-  if (override !== '') return override;
-  const cwdFile = join(process.cwd(), 'hydraos.config.json');
-  if (existsSync(cwdFile)) return cwdFile;
-  // pnpm runs this script with the package as cwd, so the repo-root file is the fallback.
-  return join(repoRoot, 'hydraos.config.json');
-}
-
-function readLocalPluginPackages(filePath) {
-  if (!existsSync(filePath)) return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-  } catch (err) {
-    throw new Error(`Invalid ${filePath}: ${errorMessage(err)}`);
+  let rootShim;
+  if (root !== undefined) {
+    const shim = rootFrontendShim(keys);
+    const shimDir = join(root.dir, '.hydraos');
+    mkdirSync(shimDir, { recursive: true });
+    writeFileSync(join(shimDir, 'frontends.generated.mjs'), shim.module);
+    writeFileSync(join(shimDir, 'frontends.generated.d.mts'), shim.declarations);
+    rootShim = rootShimSpecifier(pkgRoot, join(shimDir, 'frontends.generated.mjs'));
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !Array.isArray(parsed.plugins)) {
-    throw new Error(`Invalid ${filePath}: expected an object with a plugins array`);
-  }
-  const packages = [];
-  const seen = new Set();
-  for (const entry of parsed.plugins) {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry) || typeof entry.package !== 'string') {
-      throw new Error(`Invalid ${filePath}: each plugin needs a string package`);
-    }
-    if (!isNodePackageSpecifier(entry.package)) {
-      throw new Error(
-        `Invalid ${filePath}: "${entry.package}" must be a Node package name, not a filesystem path or node:/file: URL`,
-      );
-    }
-    if (seen.has(entry.package)) {
-      throw new Error(`Invalid ${filePath}: package "${entry.package}" is listed twice`);
-    }
-    seen.add(entry.package);
-    packages.push(entry.package);
-  }
-  return packages;
+  writeFileSync(join(pkgRoot, 'src', 'optional-frontend.generated.ts'), frontendBarrel(keys, rootShim));
+  writeFileSync(
+    join(pkgRoot, 'src', 'plugin-sources.generated.css'),
+    pluginSourcesCss(keys, realpathSync(join(pkgRoot, 'src'))),
+  );
+  writeFileSync(join(pkgRoot, 'src', 'config-env.generated.d.ts'), configTypesFile(keys));
+  const frontends = frontendPackages(keys).map((key) => key.name);
+  console.log(`generate-optional-frontend: ${frontends.length} frontend plugin(s) [${frontends.join(', ') || 'none'}]`);
+  console.log(`generate-optional-frontend: ${configTypePackages(keys).length} typed plugin config(s)`);
+
+  if (!emitSchema) return;
+  const packages = discoverPackages(candidates);
+  const schema = hydraosConfigJsonSchema({ file: hydraosConfigSchema, entry: hydraosPluginEntrySchema, packages });
+  mkdirSync(join(pkgRoot, 'dist'), { recursive: true });
+  writeFileSync(join(pkgRoot, 'dist', 'hydraos.config.schema.json'), `${JSON.stringify(schema, null, 2)}\n`);
+  console.log(`generate-optional-frontend: dist/hydraos.config.schema.json for ${packages.length} package(s)`);
 }
 
-const found = [];
-for (const dep of Object.keys(pkg.optionalDependencies ?? {})) {
-  if (!dep.startsWith('@hydrahost/plugin-')) continue;
-  try {
-    import.meta.resolve(`${dep}/frontend-manifest`);
-  } catch {
-    continue;
-  }
-  found.push({ pkg: dep, name: exportName(dep) });
+try {
+  run();
+} catch (err) {
+  console.error(`generate-optional-frontend: ${err instanceof Error ? err.message : err}`);
+  process.exit(1);
 }
-
-const seenPackages = new Set(found.map((entry) => entry.pkg));
-// src/frontend.ts imports this package itself; generating it again would mount the manifest twice.
-seenPackages.add('@hydrahost/plugin-webvm-terminal');
-for (const packageName of readLocalPluginPackages(localPluginsPath())) {
-  if (seenPackages.has(packageName)) continue;
-  try {
-    import.meta.resolve(`${packageName}/frontend-manifest`);
-  } catch {
-    continue;
-  }
-  seenPackages.add(packageName);
-  found.push({ pkg: packageName, name: exportName(packageName) });
-}
-
-// Sorted only to keep the emitted file stable; the user-visible rail order is SIDEBAR_ORDER in src/frontend.ts.
-found.sort((a, b) => a.pkg.localeCompare(b.pkg));
-
-const header = `// GENERATED by scripts/generate-optional-frontend.mjs — DO NOT EDIT, DO NOT COMMIT.
-// Frontend manifests for the optional plugins this tree installs; empty where none are present.\n`;
-
-const usedBindings = new Set();
-const imports = [];
-const bindings = [];
-for (const entry of found) {
-  let binding = entry.name;
-  let suffix = 2;
-  while (usedBindings.has(binding)) {
-    binding = `${entry.name}${suffix}`;
-    suffix += 1;
-  }
-  usedBindings.add(binding);
-  const spec = binding === entry.name ? entry.name : `${entry.name} as ${binding}`;
-  imports.push(`import { ${spec} } from '${entry.pkg}/frontend-manifest';`);
-  bindings.push(binding);
-}
-const importBlock = imports.join('\n');
-const list = bindings.join(', ');
-const body = `${importBlock ? `${importBlock}\n` : ''}import type { PluginFrontendManifest } from '@hydrahost/plugin-sdk';
-
-export const optionalFrontendManifests: PluginFrontendManifest[] = [${list}];\n`;
-
-writeFileSync(join(pkgRoot, 'src', 'optional-frontend.generated.ts'), `${header}\n${body}`);
-console.log(
-  `generate-optional-frontend: ${found.length} optional frontend plugin(s) [${found.map((f) => f.pkg).join(', ') || 'none'}]`,
-);

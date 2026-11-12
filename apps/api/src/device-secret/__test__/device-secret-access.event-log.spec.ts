@@ -5,8 +5,9 @@ import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService } from 'src/common/context/context.service';
 import type { EventLogWrite } from 'src/event-log/event-log.types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DeviceSecretAccessService, revealStashAad, revealStashKey } from '../device-secret-access.service';
-import { deriveStashKey, encryptStash } from '../reveal-stash.crypto';
+import { DeviceSecretAccessService } from '../device-secret-access.service';
+import { deriveStashKey, encryptStash, revealStashAad, revealStashKey } from '../reveal-stash.crypto';
+import { revealRedisFake } from './reveal-redis.fake';
 
 const DEVICE_ID = 'dev-1';
 const ORGANIZATION_ID = 'org-operator';
@@ -64,6 +65,8 @@ function build() {
 
   const auditEventStore = {
     findFirst: vi.fn().mockResolvedValue({
+      actor: USER_ID,
+      createdAt: new Date(),
       purpose: DeviceSecretPurpose.BMC,
       kind: DeviceSecretKind.USER,
       version: 7,
@@ -76,13 +79,7 @@ function build() {
   };
 
   const redisStore = new Map<string, string>();
-  const redis = {
-    getdel: vi.fn(async (key: string) => {
-      const value = redisStore.get(key) ?? null;
-      redisStore.delete(key);
-      return value;
-    }),
-  };
+  const redis = revealRedisFake(redisStore);
 
   const bridgeQueue = {
     enqueueSagaJob: vi.fn(async () => {
@@ -106,6 +103,8 @@ function build() {
     audit as never,
     atomPublisher as never,
     eventLog as never,
+    {} as never,
+    { hubTabEnabled: () => true } as never,
     logger as never,
   );
 
@@ -289,7 +288,9 @@ describe('DeviceSecretAccessService mirror projections', () => {
 
   it('projects a null purpose and version when no reveal request row correlates', async () => {
     const harness = build();
-    harness.auditEventStore.findFirst.mockResolvedValueOnce(null);
+    harness.auditEventStore.findFirst
+      .mockResolvedValueOnce({ actor: USER_ID, createdAt: new Date() })
+      .mockResolvedValueOnce(null);
     harness.stash('req-orphan', { token: 't' });
 
     await harness.inContext(statusRequest('req-orphan'), () => statusCall(harness, 'req-orphan'));

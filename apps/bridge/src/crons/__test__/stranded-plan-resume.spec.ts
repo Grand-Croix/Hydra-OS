@@ -114,7 +114,7 @@ describe('stranded plan resume cron', () => {
     await registeredSpec().run(new AbortController().signal);
     expect(scan).toHaveBeenCalledWith({
       graceSecs: 60,
-      staleSecs: 1800,
+      staleSecs: 2400,
       batchSize: 10,
     });
   });

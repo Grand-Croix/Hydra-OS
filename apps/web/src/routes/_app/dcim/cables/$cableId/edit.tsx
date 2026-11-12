@@ -1,5 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { DcimCableLengthUnitSchema, DcimCableStatusSchema, DcimCableTypeSchema } from '@repo/api-client';
+import type { UpdateDcimCableRequest } from '@repo/api-client';
+import {
+  DcimCableColorInputSchema,
+  DcimCableLabelInputSchema,
+  DcimCableLengthInputSchema,
+  DcimCableLengthUnitSchema,
+  DcimCableStatusSchema,
+  DcimCableTypeSchema,
+} from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -15,18 +23,31 @@ import { z } from 'zod';
 import { tsr } from '~/lib/api';
 import { enumOptions } from '~/lib/enum-options';
 
-const editSchema = z.object({
+export const editSchema = z.object({
   type: DcimCableTypeSchema.or(z.literal('')),
   status: DcimCableStatusSchema.or(z.literal('')),
-  label: z.string(),
-  color: z.string(),
-  length: z.string(),
+  label: DcimCableLabelInputSchema,
+  color: DcimCableColorInputSchema,
+  length: DcimCableLengthInputSchema,
   lengthUnit: DcimCableLengthUnitSchema.or(z.literal('')),
   description: z.string(),
   cableDetails: z.string(),
 });
 
 type EditFormData = z.infer<typeof editSchema>;
+
+// An emptied swatch has to clear the stored color, and only null does that; the other fields keep
+// their omit-to-leave-alone mapping.
+export const toUpdateCableBody = (formData: EditFormData): UpdateDcimCableRequest => ({
+  type: formData.type || undefined,
+  status: formData.status || undefined,
+  label: formData.label || undefined,
+  color: formData.color || null,
+  length: formData.length ? parseFloat(formData.length) : undefined,
+  lengthUnit: formData.lengthUnit || undefined,
+  description: formData.description || undefined,
+  cableDetails: formData.cableDetails || undefined,
+});
 
 export const Route = createFileRoute('/_app/dcim/cables/$cableId/edit')({
   staticData: { breadcrumb: 'Edit' },
@@ -82,19 +103,7 @@ function EditCablePage() {
   if (!cable) return null;
 
   const onSubmit = async (formData: EditFormData) => {
-    await updateMutation.mutateAsync({
-      params: { id: cableId },
-      body: {
-        type: formData.type || undefined,
-        status: formData.status || undefined,
-        label: formData.label || undefined,
-        color: formData.color || undefined,
-        length: formData.length ? parseFloat(formData.length) : undefined,
-        lengthUnit: formData.lengthUnit || undefined,
-        description: formData.description || undefined,
-        cableDetails: formData.cableDetails || undefined,
-      },
-    });
+    await updateMutation.mutateAsync({ params: { id: cableId }, body: toUpdateCableBody(formData) });
     await queryClient.invalidateQueries({ queryKey: ['dcim-cables'] });
     await queryClient.invalidateQueries({ queryKey: ['dcim-cable', cableId] });
     navigate({ to: '/dcim/cables/$cableId', params: { cableId } });

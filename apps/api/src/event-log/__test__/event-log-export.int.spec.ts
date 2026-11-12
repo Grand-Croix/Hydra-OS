@@ -379,6 +379,7 @@ describe.skipIf(!connectionString)('event-log export (integration, live DB)', ()
       { actorId: 'u-9' },
       { includeSystemActors: true },
       { actorType: 'SYSTEM' },
+      { actorType: 'SYSTEM', includeSystemActors: true },
       { from: new Date(origin.getTime() + 3 * MINUTE_MS) },
       { to: new Date(origin.getTime() + 2 * MINUTE_MS) },
     ];

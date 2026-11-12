@@ -37,7 +37,7 @@ export function rackPlacementLabel(placement: Pick<RackPlacement, 'position' | '
 }
 
 export function deviceModelLabel(model: Pick<DeviceModel, 'manufacturer' | 'model'>): string {
-  return `${model.manufacturer} ${model.model}`;
+  return `${model.manufacturer.name} ${model.model}`;
 }
 
 export function deviceModelHeight(model: Pick<DeviceModel, 'heightU'>): string {
@@ -275,6 +275,19 @@ const DEVICE_TAB_GATES: Record<DeviceTabGate, (gates: TabGates) => boolean> = {
 /** The per-role device page tabs, minus the ones this device has nothing to show in. */
 export function deviceTabs(device: TabGateDevice, { passive = false } = {}): ServerTab<DeviceTabGate>[] {
   return visibleTabs(DEVICE_TABS, { ...device, passive }, DEVICE_TAB_GATES);
+}
+
+const OWN_PAGE_SEGMENTS = new Set(['', 'interfaces', 'metadata']);
+
+/** The shared tabs a device page with its own Overview, Interfaces and Metadata tabs adds: Console … Changelog. */
+export function sharedDeviceTabs(device: TabGateDevice): ServerTab<DeviceTabGate>[] {
+  return deviceTabs(device).filter((tab) => !OWN_PAGE_SEGMENTS.has(tab.segment));
+}
+
+/** A page's own tabs with the shared device tabs placed after its `after` tab, or at the end when it has none. */
+export function withSharedDeviceTabs(tabs: readonly ServerTab[], device: TabGateDevice, after: string): ServerTab[] {
+  const index = tabs.findIndex((tab) => tab.segment === after) + 1 || tabs.length;
+  return [...tabs.slice(0, index), ...sharedDeviceTabs(device), ...tabs.slice(index)];
 }
 
 /** Device tabs load one page of up to 100 rows; say so when the device has more. */

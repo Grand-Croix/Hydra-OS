@@ -5,8 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { bmDeviceUuid, simDeviceUuid } from '../../common/hub-client';
 import { RedisConnectionsService } from '../../datastore/redis-connections.service';
+import { LifecycleJobsReaderService } from '../../hub/lifecycle-jobs.reader';
 import { QueueReaderService } from '../../queues/queue-reader.service';
 import { RunnerService, type RunState } from '../../runner/runner.service';
+import { BootReadinessService } from '../boot-readiness.service';
 import { FleetOpRegistry } from '../fleet-op-registry';
 import { FleetPowerService } from '../fleet-power.service';
 import { FleetResetService } from '../fleet-reset.service';
@@ -46,7 +48,15 @@ vi.mock('ioredis', async (importOriginal) => {
 
 function makeService(inFlight: number) {
   const queueReader = { inFlightCount: vi.fn(() => Promise.resolve(inFlight)) };
-  const svc = new FleetResetService({} as never, queueReader as never, {} as never, {} as never, {} as never);
+  const svc = new FleetResetService(
+    {} as never,
+    queueReader as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    { list: vi.fn() },
+    {} as never,
+  );
   return { svc, queueReader };
 }
 
@@ -65,15 +75,15 @@ describe('FleetResetService.countActiveSagaJobs — active-saga guard', () => {
 
 const VM_ROSTER = resolveRoster({
   vmNodes: () => [
-    { name: 'cpu-1', seed: 'server' },
-    { name: 'cpu-2', seed: 'server' },
+    { name: 'cpu-1', seed: 'server', data_mac: '52:54:00:da:00:01' },
+    { name: 'cpu-2', seed: 'server', data_mac: '52:54:00:da:00:02' },
   ],
   baremetalNodes: () => [],
 });
 const DORMANT_ROSTER = resolveRoster({
   vmNodes: () => [
-    { name: 'cpu-1', seed: 'server' },
-    { name: 'disc-1', seed: 'none' },
+    { name: 'cpu-1', seed: 'server', data_mac: '52:54:00:da:00:01' },
+    { name: 'disc-1', seed: 'none', data_mac: '52:54:00:da:00:02' },
   ],
   baremetalNodes: () => [],
 });
@@ -140,6 +150,8 @@ async function makeResetService(roster: RosterNode[]) {
       { provide: FleetPowerService, useValue: power },
       { provide: FleetOpRegistry, useValue: { acquire } },
       { provide: RedisConnectionsService, useValue: { url: () => 'redis://127.0.0.1:6379' } },
+      { provide: LifecycleJobsReaderService, useValue: { list: vi.fn() } },
+      { provide: BootReadinessService, useValue: { getBootReadiness: vi.fn() } },
     ],
   }).compile();
   return { svc: moduleRef.get(FleetResetService), runner, run, power, acquire };

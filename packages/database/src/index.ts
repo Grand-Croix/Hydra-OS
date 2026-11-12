@@ -1,5 +1,6 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { FEED_SIDE_PATTERN } from '@repo/utils/feed-side';
+import { isRecord } from '@repo/utils/type-guards';
 import { Prisma, PrismaClient, type IpamRole, type PrefixStatus } from '../generated/js/client.js';
 import type { AdvancedFilterFieldConfig } from './pagination/paginate';
 
@@ -19,9 +20,61 @@ export const createPrismaClientOptions = ({ connectionString, log }: CreatePrism
 export const createPrismaClient = (options: CreatePrismaClientOptions): PrismaClient =>
   new PrismaClient(createPrismaClientOptions(options));
 
+const SERIALIZATION_PG_CODES = new Set(['40001', '40P01']);
+
+// The pg driver adapter nests the SQLSTATE under driverAdapterError; `code` is the pre-adapter shape.
+export function postgresErrorCode(meta: unknown): string | null {
+  if (!isRecord(meta)) return null;
+  const adapterError = meta.driverAdapterError;
+  if (isRecord(adapterError) && isRecord(adapterError.cause) && typeof adapterError.cause.originalCode === 'string') {
+    return adapterError.cause.originalCode;
+  }
+  return typeof meta.code === 'string' ? meta.code : null;
+}
+
+// A COMMIT-time conflict is thrown as the bare adapter error (not wrapped in PrismaClientKnownRequestError).
+function isSerializationCause(cause: unknown): boolean {
+  if (!isRecord(cause)) return false;
+  if (cause.kind === 'TransactionWriteConflict') return true;
+  return typeof cause.originalCode === 'string' && SERIALIZATION_PG_CODES.has(cause.originalCode);
+}
+
+export function isSerializationConflict(error: unknown): boolean {
+  if (isRecord(error) && error.name === 'DriverAdapterError') return isSerializationCause(error.cause);
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  if (error.code === 'P2034') return true;
+  const pgCode = postgresErrorCode(error.meta);
+  return pgCode !== null && SERIALIZATION_PG_CODES.has(pgCode);
+}
+
+export async function retrySerializationConflicts<T>(run: () => Promise<T>, maxAttempts = 5): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= maxAttempts || !isSerializationConflict(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 25 * 2 ** (attempt - 1)));
+    }
+  }
+}
+
 /** Prisma's unique-constraint failure (P2002): the race-safe signal behind every "already exists" 409. */
 export const isUniqueViolation = (error: unknown): boolean =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+
+/** Prisma's connectivity codes plus the raw socket codes adapter-pg rethrows unmapped (e.g. a resolver's EAI_AGAIN). */
+export const DATABASE_UNREACHABLE_CODES: readonly string[] = [
+  'P1001',
+  'P1008',
+  'P1017',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+];
 
 /** Distinct circuits per provider network: a circuit with both sides on one network counts once. */
 export async function providerNetworkCircuitCounts(
@@ -64,17 +117,15 @@ export const ADDRESS_IN_RANGE = Prisma.sql`ip."organizationId" = r."organization
   AND ip."vrfId" IS NOT DISTINCT FROM r."vrfId"
   AND host(ip.address)::inet BETWEEN host(r.start)::inet AND host(r."end")::inet`;
 
-/**
- * One row per termination: the port it lands on and that port's device, or the circuit of a circuit termination;
- * port columns are null when the port is gone.
- * One LEFT JOIN per `CableTerminationType` member (cable.prisma): a new member needs its own join here.
- */
+/** One row per termination: its port and the port's device, or a circuit termination's circuit; port columns are null
+ * when the port is gone. One LEFT JOIN per `CableTerminationType` member (cable.prisma): a new member needs its own. */
 export const CABLE_ENDS = Prisma.sql`(
   SELECT t."cableId", t."cableSide", t."terminationType", t."terminationId",
     COALESCE(i.name, cp.name, csp.name, pp.name, po.name, fp.name, rp.name, 'Side ' || ctm."termSide") AS "portName",
     COALESCE(i."deviceId", cp."deviceId", csp."deviceId", pp."deviceId", po."deviceId", fp."deviceId", rp."deviceId") AS "deviceId",
     ctm."circuitId",
-    i.type AS "interfaceType"
+    i.type AS "interfaceType",
+    i."deletedAt" AS "interfaceDeletedAt"
   FROM "CableTermination" t
   LEFT JOIN "Interface" i ON t."terminationType" = 'INTERFACE' AND i.id = t."terminationId"
   LEFT JOIN "ConsolePort" cp ON t."terminationType" = 'CONSOLE_PORT' AND cp.id = t."terminationId"
@@ -86,23 +137,23 @@ export const CABLE_ENDS = Prisma.sql`(
   LEFT JOIN "CircuitTermination" ctm ON t."terminationType" = 'CIRCUIT_TERMINATION' AND ctm.id = t."terminationId"
 )`;
 
-/**
- * Cables the supplier owns: every termination sits on one of its devices, or on a circuit of its organization.
- * NULL owners count as not owned, and a cable without terminations yields no row. `null` is the admin scope.
- */
+/** Live cables whose every live end is the supplier's, as in `CableRecord.cableOwnedBy` (gone port or NULL owner:
+ * not owned); `null` is the admin scope. */
 export function ownedCableIds(supplierId: string | null): Prisma.Sql {
-  if (supplierId === null) return Prisma.sql`SELECT id AS "cableId" FROM "Cable"`;
+  if (supplierId === null) return Prisma.sql`SELECT id AS "cableId" FROM "Cable" WHERE "deletedAt" IS NULL`;
   return Prisma.sql`
     SELECT e."cableId" FROM ${CABLE_ENDS} e
+    JOIN "Cable" c ON c.id = e."cableId" AND c."deletedAt" IS NULL
     LEFT JOIN "Device" d ON d.id = e."deviceId"
     LEFT JOIN "Circuit" circ ON circ.id = e."circuitId"
+    WHERE COALESCE(e."deviceId", e."circuitId") IS NOT NULL
     GROUP BY e."cableId"
     HAVING bool_and(COALESCE(d."supplierId", circ."organizationId") IS NOT DISTINCT FROM ${supplierId})
   `;
 }
 
 // Feed side: "Feed A" / "Feed B" in a label, the pattern `feedSideFromText` uses; outlets fall back to the inlet
-// that feeds them, power ports to the outlet across their cable.
+// that feeds them, power ports to the outlet across their oldest live cable (a port may carry several).
 const FEED_SIDE_SQL_PATTERN = Prisma.raw(String.raw`'\m${FEED_SIDE_PATTERN}\M'`);
 const labelFeedSide = (label: Prisma.Sql) =>
   Prisma.sql`upper(substring(lower(${label}) from ${FEED_SIDE_SQL_PATTERN}))`;
@@ -125,10 +176,12 @@ export const powerPortFeedSideSql = (
 ) => Prisma.sql`COALESCE(
   ${labelFeedSide(aliasColumn(port, 'description'))},
   (SELECT ${outletFeedSideSql('o')} FROM "CableTermination" ct
+    JOIN "Cable" cab ON cab."id" = ct."cableId" AND cab."deletedAt" IS NULL
     JOIN "CableTermination" far ON far."cableId" = ct."cableId" AND far."id" <> ct."id"
       AND far."terminationType" = 'POWER_OUTLET'::"CableTerminationType"
     JOIN "PowerOutlet" o ON o."id" = far."terminationId"${outletScope}
-    WHERE ct."terminationType" = 'POWER_PORT'::"CableTerminationType" AND ct."terminationId" = ${aliasColumn(port, 'id')})
+    WHERE ct."terminationType" = 'POWER_PORT'::"CableTerminationType" AND ct."terminationId" = ${aliasColumn(port, 'id')}
+    ORDER BY cab."createdAt", ct."id" LIMIT 1)
 )`;
 
 export interface PrefixTreeScope {
@@ -198,7 +251,7 @@ export function prefixTreeRowsSql({ organizationId, vrfId, zoneId, rootId }: Pre
         WHERE ip."organizationId" = p."organizationId"
           AND ip."deletedAt" IS NULL
           AND ip."vrfId" IS NOT DISTINCT FROM p."vrfId"
-          AND ip.address <<= p.prefix
+          AND host(ip.address)::inet <<= p.prefix
       ) AS "usedCount"
     FROM "Prefix" p
     LEFT JOIN "Vrf" v ON v.id = p."vrfId"

@@ -1,11 +1,13 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { PowerPortType, Prisma } from '@repo/database';
+import { CableTerminationType, PowerPortType, Prisma } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
+import { feedSidePillConditions, POWER_PORT_TABLE } from '@repo/device-domain';
 import type { FeedSide } from '@repo/utils';
 import { deviceRoleSummaryInclude, DeviceRoleSummaryRowSchema } from 'src/common/summary-select';
 import { z } from 'zod';
-import { listPortRecords, POWER_PORT_TABLE, type PortListQuery } from '../connected-endpoint/port-page.query';
+import { deleteUncabledPorts } from '../cable/port-delete';
+import { listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
 import { powerPortFeedSide, powerPortFeedSideIs } from '../power-feed';
 import { powerPortPaginationConfig } from './power-port.pagination';
@@ -55,7 +57,10 @@ export class PowerPortRecord extends createActiveRecord(PowerPortPersistenceSche
       query,
       powerPortPaginationConfig,
       (ids) => this.findMany({ where: { id: { in: ids } } }),
-      query.feedSide ? [powerPortFeedSideIs(query.feedSide)] : [],
+      (pills) => [
+        ...(query.feedSide ? [powerPortFeedSideIs(query.feedSide)] : []),
+        ...feedSidePillConditions(pills, powerPortFeedSideIs),
+      ],
     );
   }
 
@@ -128,7 +133,7 @@ export class PowerPortRecord extends createActiveRecord(PowerPortPersistenceSche
   static async deleteById(id: string): Promise<void> {
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
-    await record.delete();
+    await deleteUncabledPorts(CableTerminationType.POWER_PORT, [id], (tx) => record.delete({ tx }));
   }
 
   private static validateDraw(maximumDraw?: number | null, allocatedDraw?: number | null) {

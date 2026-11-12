@@ -1,0 +1,196 @@
+# Publishes @hydrahost/plugin-sdk to npm from the public mirror. Inert on GitLab.
+# The verify and check jobs run on every release tag and on manual dispatch. The publish job runs only on a
+# release tag, and only when the NPM_PUBLISH repository variable is `token` or `oidc`.
+name: Publish SDK
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # check:pack installs without a lockfile, so publish ships only the tarball whose digest check recorded
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # version omitted on purpose: derived from package.json packageManager
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm --filter @hydrahost/plugin-sdk build
+
+      - name: Check the packed tarball
+        run: pnpm --filter @hydrahost/plugin-sdk run check:pack
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      published: ${{ steps.version.outputs.published }}
+      path: ${{ steps.switch.outputs.path }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - name: Read the publish switch
+        id: switch
+        env:
+          NPM_PUBLISH: ${{ vars.NPM_PUBLISH }}
+        run: |
+          case "$NPM_PUBLISH" in
+            '') path=off ;;
+            token | oidc) path=$NPM_PUBLISH ;;
+            *)
+              echo "NPM_PUBLISH is '$NPM_PUBLISH'; set it to token or oidc, or delete it" >&2
+              exit 1
+              ;;
+          esac
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # version omitted on purpose: derived from package.json packageManager
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          # a release build never restores a cache
+          package-manager-cache: false
+
+      - name: Install npm with trusted publishing
+        run: npm install -g npm@11.21.1
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm --filter @hydrahost/plugin-sdk build
+
+      - name: Read the version and look it up on npm
+        id: version
+        working-directory: packages/plugin-sdk
+        run: |
+          version=$(node -p "require('./package.json').version")
+          # a failed lookup other than a 404 stops the run: an unknown answer must not read as unpublished
+          if out=$(npm view "@hydrahost/plugin-sdk@$version" version 2>&1); then
+            published=true
+          elif printf '%s' "$out" | grep -q E404; then
+            published=false
+          else
+            printf '%s\n' "$out" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          echo "@hydrahost/plugin-sdk $version on npm: $published"
+
+      - name: Pack
+        working-directory: packages/plugin-sdk
+        run: pnpm pack --pack-destination "$RUNNER_TEMP/sdk"
+
+      - name: Record the tarball digest
+        id: digest
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          out=$(sha256sum "$RUNNER_TEMP/sdk/hydrahost-plugin-sdk-$VERSION.tgz")
+          echo "sha256=${out%% *}" >> "$GITHUB_OUTPUT"
+          echo "$out"
+
+      # npm fails a dry run over a version that it already has
+      - name: Dry-run publish
+        if: steps.version.outputs.published == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: npm publish "$RUNNER_TEMP/sdk/hydrahost-plugin-sdk-$VERSION.tgz" --access public --dry-run
+
+      - name: Upload the tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-sdk
+          path: ${{ runner.temp }}/sdk/hydrahost-plugin-sdk-${{ steps.version.outputs.version }}.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [verify, check]
+    if: github.event_name == 'push' && needs.check.outputs.path != 'off' && needs.check.outputs.published == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Refuse a 0.x version
+        run: |
+          case "$VERSION" in
+            0.*)
+              echo "@hydrahost/plugin-sdk $VERSION is 0.x; the first npm release is 1.0.0" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Install npm with trusted publishing
+        run: npm install -g npm@11.21.1
+
+      - name: Download the tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-sdk
+          path: ${{ runner.temp }}/sdk
+
+      - name: Check the tarball digest
+        env:
+          EXPECTED: ${{ needs.check.outputs.sha256 }}
+        run: |
+          out=$(sha256sum "$RUNNER_TEMP/sdk/hydrahost-plugin-sdk-$VERSION.tgz")
+          actual=${out%% *}
+          if [ "$actual" != "$EXPECTED" ]; then
+            echo "tarball sha256 is '$actual'; the check job recorded '$EXPECTED'" >&2
+            exit 1
+          fi
+          echo "tarball sha256 matches the check job: $actual"
+
+      - name: Publish with the one-time token
+        if: needs.check.outputs.path == 'token'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "$RUNNER_TEMP/sdk/hydrahost-plugin-sdk-$VERSION.tgz" --access public --provenance
+
+      - name: Publish with trusted publishing
+        if: needs.check.outputs.path == 'oidc'
+        run: npm publish "$RUNNER_TEMP/sdk/hydrahost-plugin-sdk-$VERSION.tgz" --access public

@@ -38,7 +38,6 @@ export class InterfaceController {
         speed: body.speed,
         mgmtOnly: body.mgmtOnly,
         markConnected: body.markConnected,
-        untagged: body.untagged,
         mode: body.mode,
         description: body.description,
         linkType: body.linkType,
@@ -66,8 +65,8 @@ export class InterfaceController {
 
   @TsRestHandler(contract.deleteDcimInterface)
   async delete() {
-    return tsRestHandler(contract.deleteDcimInterface, async ({ params }) => {
-      await this.service.delete(params.id);
+    return tsRestHandler(contract.deleteDcimInterface, async ({ params, query }) => {
+      await this.service.delete(params.id, query.force);
       return { status: 204 as const, body: undefined };
     });
   }

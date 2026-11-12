@@ -1,29 +1,30 @@
-import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tabs';
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router';
+import { createFileRoute, Outlet } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { usePermissions } from '~/hooks/use-permissions';
-import { activeOrganizationTab, visibleOrganizationTabs } from '~/lib/organization-tabs';
+import { visibleOrganizationTabs } from '~/lib/organization-tabs';
 
 export const Route = createFileRoute('/_app/organizations')({
-  staticData: {
-    breadcrumb: 'Organization',
-    description: 'Manage billing, members, API keys, and organization settings',
-  },
+  staticData: { breadcrumb: 'Organization Settings' },
   component: OrganizationLayout,
 });
 
 function OrganizationLayout() {
-  useDocumentTitle('Organization');
-  const location = useLocation();
+  useDocumentTitle('Organization Settings');
   const { can } = usePermissions();
 
   const tabs = useMemo(() => visibleOrganizationTabs(can), [can]);
-  const activeTab = activeOrganizationTab(location.pathname, tabs);
 
   return (
     <div className="space-y-6">
-      <ResponsiveNavTabs tabs={tabs} activeValue={activeTab?.href ?? tabs[0]?.href} />
+      <PageHeader
+        title="Organization Settings"
+        description="Members, roles, API keys, webhooks, event log and settings of the active organization."
+      >
+        <ListingTabs tabs={tabs} />
+      </PageHeader>
       <Outlet />
     </div>
   );

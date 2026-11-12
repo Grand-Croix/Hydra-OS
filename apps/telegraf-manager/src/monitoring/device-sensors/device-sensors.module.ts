@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
+import { HostConcurrencyGovernor, MonitoringTierTracker, moreSevereTier } from '@repo/monitoring-common';
 
 import { BridgeProxyClient, undiciTransport } from '../../bridge/bridge-proxy.client';
 import { loadTelegrafManagerConfig } from '../../config/telegraf-manager.config';
+import { logWarning } from '../../logger';
 import { CachingDeviceVendorHints } from '../common/device-vendor-hints';
 import { RedfishDeviceVendorHints } from '../common/redfish-device-vendor-hints';
 import {
@@ -11,21 +13,44 @@ import {
   buildScrapePlan,
   extractPoints,
 } from '../common/scrape-plan.service';
-import { ProxyChassisStatusReader, ProxyRedfishProbeClient } from '../proxy-adapters';
+import { BmcCredentialCache, DirectRedfishProbeClient, buildBmcDispatcher } from '../direct-redfish';
+import { ProxyIpmiReader } from '../proxy-adapters';
 
 import { TargetRegistry } from '../telegraf/target-registry';
 import { TargetsModule } from '../telegraf/targets.module';
-import { buildGroupIntervalSeconds } from '../telegraf/telegraf-config';
+import { buildGroupIntervalSeconds, withZoneIntervalSeconds } from '../telegraf/telegraf-config';
 
 import { DeviceSensorsController } from './device-sensors.controller';
 import { DeviceSensorsService } from './device-sensors.service';
 import type { ScrapePlanDeps } from './device-sensors.types';
 
-function buildDeviceSensorsService(registry: TargetRegistry): DeviceSensorsService {
-  const { bridgeApiUrl } = loadTelegrafManagerConfig();
-  const proxy = new BridgeProxyClient(undiciTransport(bridgeApiUrl));
+export function buildDeviceSensorsService(
+  registry: TargetRegistry,
+  processEnv: NodeJS.ProcessEnv = process.env,
+): DeviceSensorsService {
+  const env = loadTelegrafManagerConfig(processEnv);
+  const dispatcher = buildBmcDispatcher(env.redfishTlsVerify);
+  if (!env.redfishTlsVerify) {
+    logWarning(
+      'bmc certificate verification is off for direct redfish calls; set REDFISH_TLS_VERIFY=true for a ca-trusted fleet',
+    );
+  }
+  const zone = () => registry.zoneConfig()?.config;
+  const proxy = new BridgeProxyClient(undiciTransport(env.bridgeApiUrl, env.credentialsToken));
 
-  const vendorHints = new CachingDeviceVendorHints(new RedfishDeviceVendorHints(new ProxyRedfishProbeClient(proxy)));
+  const baseIntervals = buildGroupIntervalSeconds();
+  const creds = new BmcCredentialCache(proxy);
+  // the bridge no longer sees redfish outcomes, so their tier is tracked here and floored by the bridge's.
+  const tiers = new MonitoringTierTracker(() => ({
+    degradeAfter: zone()?.degradeAfter ?? env.tierThresholds.degradeAfter,
+    unauthorizedAfter: zone()?.unauthorizedAfter ?? env.tierThresholds.unauthorizedAfter,
+    suspendAfter: zone()?.suspendAfter ?? env.tierThresholds.suspendAfter,
+    recoverSuccesses: zone()?.recoverSuccesses ?? env.tierThresholds.recoverSuccesses,
+  }));
+
+  const vendorHints = new CachingDeviceVendorHints(
+    new RedfishDeviceVendorHints(new DirectRedfishProbeClient(creds, tiers, dispatcher)),
+  );
   const scrapePlan: ScrapePlanDeps = {
     buildScrapePlan,
     buildGroupedScrapePlan,
@@ -33,13 +58,29 @@ function buildDeviceSensorsService(registry: TargetRegistry): DeviceSensorsServi
     allMeasurements: [...ALL_MEASUREMENTS, ...INFO_MEASUREMENTS],
   };
 
-  // Singleton provider -> its default host-concurrency governor is process-wide, so the per-host
-  // caps bound total BMC load across concurrent scrapes. Fresh probe per collect (adapter is stateless).
-  return new DeviceSensorsService(vendorHints, () => new ProxyRedfishProbeClient(proxy), scrapePlan, {
-    chassisStatus: new ProxyChassisStatusReader(proxy),
-    tierOf: (deviceId) => registry.tierOf(deviceId),
-    groupIntervalSeconds: buildGroupIntervalSeconds(),
-  });
+  // Singleton provider -> its governor is process-wide, so the per-host caps bound total BMC load
+  // across concurrent scrapes. Fresh probe per collect: authRejected is per scrape.
+  return new DeviceSensorsService(
+    vendorHints,
+    () => new DirectRedfishProbeClient(creds, tiers, dispatcher),
+    scrapePlan,
+    {
+      ipmi: new ProxyIpmiReader(proxy),
+      governor: new HostConcurrencyGovernor(() => ({
+        redfish: zone()?.redfishHostConcurrency ?? env.hostConcurrency.redfish,
+        ipmi: zone()?.ipmiHostConcurrency ?? env.hostConcurrency.ipmi,
+      })),
+      probeTimeoutSeconds: () => zone()?.probeTimeoutSeconds ?? env.probeTimeoutSeconds,
+      tierOf: (deviceId) => {
+        const cooldownSeconds = zone()?.halfOpenCooldownSeconds ?? env.halfOpenCooldownSeconds;
+        const floor = registry.tierOf(deviceId);
+        if (!tiers.has(deviceId)) return floor;
+        return moreSevereTier(floor ?? 'full', tiers.tierOf(deviceId, Date.now(), cooldownSeconds * 1000));
+      },
+      groupIntervalSeconds: () => withZoneIntervalSeconds(baseIntervals, registry.zoneConfig()),
+      sourceDisabled: (source) => zone()?.disabledSources?.includes(source) ?? false,
+    },
+  );
 }
 
 @Module({

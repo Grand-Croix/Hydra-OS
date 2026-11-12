@@ -35,7 +35,21 @@ describe('CableRecord', () => {
     cableTermination: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     circuitTermination: { findMany: vi.fn(), findFirst: vi.fn() },
     $queryRaw: vi.fn(),
+    $executeRaw: vi.fn(),
   };
+  const client = {
+    cable: mockDelegate,
+    ...portDelegates,
+    $transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback(client)),
+  };
+  const sqlText = (args: unknown[]) =>
+    args
+      .map((arg) =>
+        Array.isArray(arg) ? arg.join(' ') : typeof arg === 'object' && arg !== null && 'text' in arg ? arg.text : '',
+      )
+      .join(' ');
+  let deadEnds = 0;
+  let cableLive = true;
 
   const validTerminations = [
     { cableSide: CableSide.A, terminationType: CableTerminationType.INTERFACE, terminationId: 'if-1' },
@@ -44,8 +58,19 @@ describe('CableRecord', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    deadEnds = 0;
+    cableLive = true;
+    portDelegates.$queryRaw.mockImplementation(async (...args: unknown[]) => {
+      const text = sqlText(args);
+      if (text.includes('FOR UPDATE')) return cableLive ? [{ id: 'cable-1' }] : [];
+      if (text.includes('AS count FROM')) {
+        const ends = text.match(/WHERE p\."id" =|FROM "CircuitTermination" WHERE/g)?.length ?? 0;
+        return [{ count: ends - deadEnds }];
+      }
+      return [];
+    });
     portDelegates.cableTermination.findFirst.mockResolvedValue(null);
-    ActiveRecordRegistry.configureForTest({ cable: mockDelegate, ...portDelegates }, () => ({
+    ActiveRecordRegistry.configureForTest(client, () => ({
       organizationId: 'org-1',
       permissions: new Set(['dcim:read', 'dcim:create', 'dcim:update', 'dcim:delete']),
     }));
@@ -178,19 +203,6 @@ describe('CableRecord', () => {
         ConflictException,
       );
       expect(mockDelegate.create).not.toHaveBeenCalled();
-    });
-
-    it('maps a unique-index race (P2002) to a 409', async () => {
-      mockDelegate.create.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
-          code: 'P2002',
-          clientVersion: 'test',
-        }),
-      );
-
-      await expect(CableRecord.createWithTerminations({ terminations: validTerminations })).rejects.toThrow(
-        ConflictException,
-      );
     });
 
     it('allows compatible types (CONSOLE_PORT to CONSOLE_SERVER_PORT)', async () => {
@@ -456,7 +468,7 @@ describe('CableRecord', () => {
       expect(result.data.id).toBe('cable-1');
       expect(portDelegates.interface.findMany).toHaveBeenCalledWith({
         where: { id: { in: ['if-1', 'if-2'] }, device: { supplierId: 'supplier-1' } },
-        select: { id: true, name: true, device: { select: { id: true, name: true, role: true } } },
+        select: { id: true, name: true, device: { select: { id: true, name: true, role: true, zoneId: true } } },
       });
     });
   });
@@ -507,6 +519,50 @@ describe('CableRecord', () => {
 
       const result = await CableRecord.findByIdOrThrow('cable-1', 'caller-org');
       expect(result.data.id).toBe('cable-1');
+    });
+
+    describe('with one end on the supplier and the other no longer on its port', () => {
+      const cableRow = {
+        id: 'cable-1',
+        type: null,
+        status: 'CONNECTED',
+        label: null,
+        color: null,
+        length: null,
+        lengthUnit: null,
+        description: null,
+        cableDetails: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      const portsWhere = (existing: string[]) => (args: { where: { id: { in: string[] }; device?: unknown } }) =>
+        Promise.resolve(
+          args.where.device
+            ? [{ id: 'if-1' }]
+            : args.where.id.in.filter((id) => existing.includes(id)).map((id) => ({ id })),
+        );
+
+      beforeEach(() => {
+        mockDelegate.findFirst.mockResolvedValue(cableRow);
+        portDelegates.cableTermination.findMany.mockResolvedValue([
+          { terminationType: CableTerminationType.INTERFACE, terminationId: 'if-1' },
+          { terminationType: CableTerminationType.INTERFACE, terminationId: 'if-deleted' },
+        ]);
+      });
+
+      it('returns the cable when the far port was deleted', async () => {
+        portDelegates.interface.findMany.mockImplementation(portsWhere(['if-1']));
+
+        const result = await CableRecord.findByIdOrThrow('cable-1', 'caller-org');
+
+        expect(result.data.id).toBe('cable-1');
+      });
+
+      it('returns NotFound when the far port still exists on another supplier', async () => {
+        portDelegates.interface.findMany.mockImplementation(portsWhere(['if-1', 'if-deleted']));
+
+        await expect(CableRecord.findByIdOrThrow('cable-1', 'caller-org')).rejects.toThrow(NotFoundException);
+      });
     });
   });
 
@@ -614,6 +670,110 @@ describe('CableRecord', () => {
 
       await expect(CableRecord.deleteById('cable-foreign', 'caller-org')).rejects.toThrow(NotFoundException);
       expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cable soft delete', () => {
+    const cableRow = {
+      id: 'cable-1',
+      type: null,
+      status: CableStatus.CONNECTED,
+      label: null,
+      color: null,
+      length: null,
+      lengthUnit: null,
+      description: null,
+      cableDetails: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const port = { terminationType: CableTerminationType.INTERFACE, terminationId: 'if-2' };
+
+    beforeEach(() => {
+      mockDelegate.findFirst.mockResolvedValue(cableRow);
+      mockDelegate.create.mockResolvedValue(cableRow);
+      portDelegates.interface.findMany.mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
+        Promise.resolve(where.id.in.map((id) => ({ id }))),
+      );
+      portDelegates.cableTermination.findMany.mockResolvedValue([
+        { cableSide: CableSide.A, terminationType: CableTerminationType.INTERFACE, terminationId: 'if-1' },
+      ]);
+    });
+
+    it('reads a soft-deleted cable as not found', async () => {
+      mockDelegate.findFirst.mockResolvedValue(null);
+
+      await expect(CableRecord.findByIdOrThrow('cable-1')).rejects.toThrow(NotFoundException);
+      expect(mockDelegate.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'cable-1', deletedAt: null });
+    });
+
+    it('takes the per-end advisory locks before writing a new cable', async () => {
+      await CableRecord.createWithTerminations({ terminations: validTerminations }, 'org-1');
+
+      const locks = portDelegates.$executeRaw.mock.calls.filter(([sql]) =>
+        sql.join('').includes('pg_advisory_xact_lock'),
+      );
+      expect(locks.map((call) => call[1])).toEqual([
+        'cable_termination:INTERFACE:if-1',
+        'cable_termination:INTERFACE:if-2',
+      ]);
+      expect(portDelegates.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockDelegate.create.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('counts only live cables as holding a port, so one held by a soft-deleted cable is free', async () => {
+      await CableRecord.createWithTerminations({ terminations: validTerminations }, 'org-1');
+
+      expect(portDelegates.cableTermination.findFirst.mock.calls[0][0].where).toMatchObject({
+        cable: { deletedAt: null },
+      });
+    });
+
+    it('answers an owned end that went dead before the locked re-check with 404, writing nothing', async () => {
+      deadEnds = 1;
+
+      await expect(CableRecord.createWithTerminations({ terminations: validTerminations }, 'org-1')).rejects.toThrow(
+        new NotFoundException('One or more termination ports were not found'),
+      );
+      expect(mockDelegate.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps a foreign port a 403 ahead of the live check', async () => {
+      portDelegates.interface.findMany.mockResolvedValue([{ id: 'if-1' }]);
+
+      await expect(CableRecord.createWithTerminations({ terminations: validTerminations }, 'org-1')).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(portDelegates.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('answers a lost lock race on create with a 409 asking the caller to retry', async () => {
+      mockDelegate.create.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('timeout', { code: 'P2028', clientVersion: 'test' }),
+      );
+
+      await expect(CableRecord.createWithTerminations({ terminations: validTerminations }, 'org-1')).rejects.toThrow(
+        new ConflictException('The cable write conflicted with a concurrent change; please retry'),
+      );
+    });
+
+    it('answers a cable soft-deleted before the locked re-read with 404 and writes nothing', async () => {
+      cableLive = false;
+
+      await expect(CableRecord.setTermination('cable-1', CableSide.B, port, 'org-1')).rejects.toThrow(
+        new NotFoundException('Cable not found'),
+      );
+      expect(portDelegates.cableTermination.create).not.toHaveBeenCalled();
+    });
+
+    it('answers an owned port that went dead before the locked re-check with 404 and writes nothing', async () => {
+      deadEnds = 1;
+
+      await expect(CableRecord.setTermination('cable-1', CableSide.B, port, 'org-1')).rejects.toThrow(
+        new NotFoundException('One or more termination ports were not found'),
+      );
+      expect(portDelegates.cableTermination.create).not.toHaveBeenCalled();
     });
   });
 });

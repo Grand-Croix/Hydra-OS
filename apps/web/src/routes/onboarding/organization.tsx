@@ -14,6 +14,7 @@ import { Building2, ChevronRight, Loader2, Mail } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { useRequiresTwoFactorSetup } from '~/hooks/use-requires-two-factor-setup';
 import { tsr } from '~/lib/api';
 import { BRAND_NAME } from '~/lib/branding';
 import { isLocalSimulationEnabled } from '~/lib/env';
@@ -39,6 +40,7 @@ type CreateOrganizationFormData = z.infer<typeof createOrganizationSchema>;
 
 function OnboardingOrganization() {
   const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
+  const twoFactorSetupGate = useRequiresTwoFactorSetup(session, import.meta.env.DEV || isLocalSimulationEnabled());
   const { mutate: createOrganization, isPending: createOrganizationPending } = tsr.createOrganization.useMutation();
   const { mutateAsync: acceptInvitationMutation } = tsr.acceptMyInvitation.useMutation();
   const { mutateAsync: setActiveOrgMutation } = tsr.setActiveOrganization.useMutation();
@@ -186,7 +188,15 @@ function OnboardingOrganization() {
     return <Navigate to="/auth/login" />;
   }
 
-  if (!session.user.twoFactorEnabled && !import.meta.env.DEV && !isLocalSimulationEnabled()) {
+  if (twoFactorSetupGate.isPending) {
+    return (
+      <div className="flex min-h-svh flex-col items-center justify-center">
+        <Loader2 className="text-muted-foreground h-8 w-8 animate-spin" />
+      </div>
+    );
+  }
+
+  if (twoFactorSetupGate.requiresSetup) {
     const redirect = sanitizeRedirect(redirectTo);
     return <Navigate to="/auth/setup-two-factor" search={redirect ? { redirect } : {}} />;
   }

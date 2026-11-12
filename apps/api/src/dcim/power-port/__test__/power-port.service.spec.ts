@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectedEndpointService } from '../../connected-endpoint/connected-endpoint.service';
 import { PowerPortRecord } from '../power-port.record';
 import { PowerPortService } from '../power-port.service';
+import { PortCascadeService } from '../../cable/port-cascade.service';
 
 const at = new Date();
 const server = { id: 'server-1', name: 'gpu-01', role: 'Server' as const };
@@ -56,6 +57,7 @@ describe('PowerPortService feed side', () => {
           useValue: { forPorts: vi.fn(async () => () => toOutlet), forPort: vi.fn(async () => toOutlet) },
         },
         { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn().mockResolvedValue(new Map()) } },
+        { provide: PortCascadeService, useValue: {} },
       ],
     }).compile();
     service = module.get(PowerPortService);

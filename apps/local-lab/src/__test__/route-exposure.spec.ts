@@ -14,7 +14,7 @@ import { BuildController } from '../build/build.controller';
 import { type Capability, type RouteCapability } from '../common/lab-capability';
 import { LabAuthGuard } from '../common/lab-auth';
 import { LAB_PUBLIC_ROUTE, LAB_ROUTE, type LabRouteOptions } from '../common/lab-route';
-import { contract } from '../contract';
+import { capabilityRefusalMessage, contract } from '../contract';
 import { DatastoreController } from '../datastore/datastore.controller';
 import { closeDb } from '../db/db';
 import { ApiDocsController } from '../docs/api-docs.controller';
@@ -357,9 +357,13 @@ describe.each<[string, Capability]>([
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  it('allows a loopback peer', () => {
+  it('allows a loopback peer with no token below host-exec, and refuses one on a host-exec route', () => {
     vi.stubEnv('LAB_API_TOKEN', 'sekret-token');
-    expect(guard.canActivate(contextFor(name, '127.0.0.1'))).toBe(true);
+    if (capability === 'host-exec') {
+      expect(() => guard.canActivate(contextFor(name, '127.0.0.1'))).toThrow(ForbiddenException);
+    } else {
+      expect(guard.canActivate(contextFor(name, '127.0.0.1'))).toBe(true);
+    }
   });
 
   it('rejects a remote peer with no token as unauthorized, not forbidden', () => {
@@ -382,5 +386,45 @@ describe.each<[string, Capability]>([
   it('admits the host token', () => {
     vi.stubEnv('LAB_HOST_TOKEN', 'host-token');
     expect(guard.canActivate(contextFor(name, '10.0.0.5', { authorization: 'Bearer host-token' }))).toBe(true);
+  });
+});
+
+describe('a lab node container calling the lab with no token', () => {
+  const HOST_EXEC_ROUTES = Object.entries(EXPECTED).flatMap(([name, c]) => (c === 'host-exec' ? [name] : []));
+  let stateDir: string;
+  let guard: LabAuthGuard;
+
+  beforeEach(() => {
+    stateDir = mkdtempSync(join(tmpdir(), 'lab-route-container-'));
+    vi.stubEnv('LOCAL_STATE', stateDir);
+    vi.stubEnv('LAB_HOST_TOKEN', 'host-token');
+    guard = new LabAuthGuard(reflector, new AuditStore());
+  });
+
+  afterEach(() => {
+    closeDb();
+    vi.unstubAllEnvs();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  it('prices at least one route host-exec, so the probe below runs', () => {
+    expect(HOST_EXEC_ROUTES.length).toBeGreaterThan(0);
+  });
+
+  it.each(HOST_EXEC_ROUTES)('gets 401 on %s from its bridge address', (name) => {
+    expect(() => guard.canActivate(contextFor(name, '172.17.0.2'))).toThrow(UnauthorizedException);
+  });
+
+  it.each(HOST_EXEC_ROUTES)('is refused %s through a loopback forward in every mode, with the host-exec refusal outside fronted', (name) => {
+    for (const mode of ['loopback', 'direct']) {
+      vi.stubEnv('LAB_MODE', mode);
+      expect(() => guard.canActivate(contextFor(name, '127.0.0.1'))).toThrow(capabilityRefusalMessage('host-exec'));
+    }
+    vi.stubEnv('LAB_MODE', 'fronted');
+    expect(() => guard.canActivate(contextFor(name, '127.0.0.1'))).toThrow(UnauthorizedException);
+  });
+
+  it.each(HOST_EXEC_ROUTES)('is admitted on %s with the host token', (name) => {
+    expect(guard.canActivate(contextFor(name, '127.0.0.1', { authorization: 'Bearer host-token' }))).toBe(true);
   });
 });

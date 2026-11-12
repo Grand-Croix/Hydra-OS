@@ -1,0 +1,265 @@
+{
+  "scenario": {
+    "summary": "FLAT server in a zone with its own upstream resolvers: nameservers are the zone's",
+    "features": {
+      "base": "server-flat-provisioned-01",
+      "rules": []
+    },
+    "synthetic": "the zone resolves through 10.128.53.53 and 10.128.53.54"
+  },
+  "context": {
+    "device": {
+      "id": "00000000-0000-4000-8000-00000000000c",
+      "status": "ACTIVE",
+      "role": "Server",
+      "networkType": "Public",
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "createdAt": {
+        "$date": "2024-03-26T23:17:46.933Z"
+      },
+      "updatedAt": {
+        "$date": "2025-11-18T09:03:54.583Z"
+      },
+      "name": "device-1",
+      "zone": {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "networkType": "FLAT",
+        "eastWestNetworkType": null,
+        "dnsUpstreamResolvers": ["10.128.53.53", "10.128.53.54"],
+        "name": "zone-1"
+      },
+      "server": {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "lifecycleStatus": "PROVISIONED",
+        "deviceId": "00000000-0000-4000-8000-00000000000c"
+      },
+      "interfaces": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "IPMI",
+          "type": null,
+          "enabled": true,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:03",
+          "mgmtOnly": true,
+          "markConnected": true,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-00000000000c",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [
+            {
+              "id": "00000000-0000-4000-8000-000000000006",
+              "address": "10.128.0.10/24",
+              "status": "ACTIVE",
+              "deletedAt": null,
+              "vrfId": "00000000-0000-4000-8000-00000000000e",
+              "assignedObjectType": "Interface",
+              "assignedObjectId": "00000000-0000-4000-8000-000000000001",
+              "interfaceId": "00000000-0000-4000-8000-000000000001",
+              "routingPrefixId": null,
+              "routingPrefix": null,
+              "vrf": {
+                "id": "00000000-0000-4000-8000-00000000000e",
+                "name": "vrf-1"
+              }
+            }
+          ],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "name": "eno1",
+          "type": "ETHERNET_1G",
+          "enabled": false,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:01",
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-00000000000c",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-00000000000a",
+          "name": "eno2",
+          "type": "ETHERNET_1G",
+          "enabled": true,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:02",
+          "mgmtOnly": false,
+          "markConnected": true,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-00000000000c",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [
+            {
+              "id": "00000000-0000-4000-8000-00000000000d",
+              "address": "100.64.0.193/24",
+              "status": "ACTIVE",
+              "deletedAt": null,
+              "vrfId": "00000000-0000-4000-8000-00000000000e",
+              "assignedObjectType": "Interface",
+              "assignedObjectId": "00000000-0000-4000-8000-00000000000a",
+              "interfaceId": "00000000-0000-4000-8000-00000000000a",
+              "routingPrefixId": null,
+              "routingPrefix": null,
+              "vrf": {
+                "id": "00000000-0000-4000-8000-00000000000e",
+                "name": "vrf-1"
+              }
+            }
+          ],
+          "lag": null,
+          "parent": null
+        }
+      ]
+    },
+    "ipam": {
+      "prefixes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "status": "ACTIVE",
+          "role": null,
+          "vrfId": "00000000-0000-4000-8000-00000000000e",
+          "zoneId": "00000000-0000-4000-8000-000000000002",
+          "vlanId": null,
+          "bondParameters": null,
+          "prefixRoleId": "00000000-0000-4000-8000-000000000008",
+          "prefix": "10.128.0.0/24",
+          "vrf": {
+            "id": "00000000-0000-4000-8000-00000000000e",
+            "name": "vrf-1"
+          },
+          "vlan": null,
+          "prefixRole": {
+            "id": "00000000-0000-4000-8000-000000000008",
+            "slug": "management",
+            "name": "management"
+          },
+          "gateways": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000005",
+          "status": "ACTIVE",
+          "role": null,
+          "vrfId": "00000000-0000-4000-8000-00000000000e",
+          "zoneId": "00000000-0000-4000-8000-000000000002",
+          "vlanId": null,
+          "bondParameters": null,
+          "prefixRoleId": "00000000-0000-4000-8000-00000000000b",
+          "prefix": "100.64.0.0/24",
+          "vrf": {
+            "id": "00000000-0000-4000-8000-00000000000e",
+            "name": "vrf-1"
+          },
+          "vlan": null,
+          "prefixRole": {
+            "id": "00000000-0000-4000-8000-00000000000b",
+            "slug": "primary",
+            "name": "primary"
+          },
+          "gateways": [
+            {
+              "id": "00000000-0000-4000-8000-00000000000f",
+              "routingPriority": null,
+              "vrfId": "00000000-0000-4000-8000-00000000000e",
+              "gatewayIpId": "00000000-0000-4000-8000-000000000009",
+              "prefixId": "00000000-0000-4000-8000-000000000005",
+              "gatewayIp": {
+                "id": "00000000-0000-4000-8000-000000000009",
+                "address": "100.64.0.1/24",
+                "status": "RESERVED",
+                "deletedAt": null,
+                "vrfId": "00000000-0000-4000-8000-00000000000e",
+                "assignedObjectType": null,
+                "assignedObjectId": null,
+                "interfaceId": null,
+                "routingPrefixId": null
+              },
+              "vrf": {
+                "id": "00000000-0000-4000-8000-00000000000e",
+                "name": "vrf-1"
+              }
+            }
+          ]
+        }
+      ],
+      "gateways": [],
+      "vlans": [],
+      "vrfs": [],
+      "l3RouteIps": [],
+      "vrfPrefixes": [],
+      "vrfGateways": []
+    },
+    "tagAssignments": [],
+    "cabledInterfaceIds": [],
+    "prefixByIpId": {}
+  },
+  "expected": {
+    "live": [
+      "network:",
+      "  ethernets:",
+      "    eno1:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:01",
+      "      dhcp4: false",
+      "      optional: true",
+      "    eno2:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:02",
+      "      dhcp4: false",
+      "      addresses:",
+      "        - 100.64.0.193/24",
+      "      routes:",
+      "        - to: 0.0.0.0/0",
+      "          via: 100.64.0.1",
+      "          metric: 100",
+      "      nameservers:",
+      "        addresses:",
+      "          - 10.128.53.53",
+      "          - 10.128.53.54",
+      "      optional: false",
+      "  renderer: networkd",
+      "  version: 2"
+    ],
+    "deploy": [
+      "network:",
+      "  ethernets:",
+      "    eno1:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:01",
+      "      dhcp4: false",
+      "      optional: true",
+      "    eno2:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:02",
+      "      dhcp4: false",
+      "      addresses:",
+      "        - 100.64.0.193/24",
+      "      routes:",
+      "        - to: 0.0.0.0/0",
+      "          via: 100.64.0.1",
+      "          metric: 100",
+      "      nameservers:",
+      "        addresses:",
+      "          - 10.128.53.53",
+      "          - 10.128.53.54",
+      "      optional: false",
+      "  renderer: networkd",
+      "  version: 2"
+    ]
+  }
+}

@@ -14,8 +14,10 @@ import {
 } from '@repo/api-client';
 import { ZoneNetworkType } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
+import { zoneInventory } from '@repo/device-domain';
 import { toZoneAddressData } from '@repo/utils';
 import Redis from 'ioredis';
+import { assertOrganizationNotDeleted } from 'src/auth/identity-guards';
 import { DnsConfigPublisherService } from 'src/brokkr-bridge/dns/dns-config-publisher.service';
 import { DnsRecordsPublisherService } from 'src/brokkr-bridge/dns/dns-records-publisher.service';
 import { ContextService } from 'src/common/context/context.service';
@@ -28,6 +30,7 @@ import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { RegionAssignmentService } from 'src/regions/region-assignment.service';
 import { type BridgeZoneAdapterRow, getBridgesInZoneFromPrisma } from 'src/zones/bridge-zone-adapter';
+import { assertZoneHasNoLiveDevices } from './zone-delete-guard';
 import { type ZoneRedisAclCredential, ZoneRedisAclService } from './zone-redis-acl.service';
 import { zoneAclLockKey } from './zone-redis-acl.util';
 import { generateZoneId, isUuidSuffixConflict, MAX_UUID_SUFFIX_ATTEMPTS } from './zone-uuid';
@@ -80,6 +83,14 @@ export class ZonesService {
 
     const bridges = await this.getBridgesInZone(zone.data.id);
     return zone.toResponse(bridges);
+  }
+
+  async getZoneInventory(zoneId: string) {
+    const zone = await ZoneRecord.findActiveById(zoneId);
+    if (!zone) {
+      throw new NotFoundException('Zone not found');
+    }
+    return zoneInventory(this.prisma, zone.data.id, this.contextService.organizationId);
   }
 
   async createZone(dto: CreateZoneRequest) {
@@ -145,6 +156,12 @@ export class ZonesService {
 
   private async persistNewZone(zone: ZoneRecord, dto: CreateZoneRequest, redisPasswordHash?: string) {
     await ActiveRecordRegistry.transaction(async (tx) => {
+      // The share lock waits out a concurrent org delete, then re-reads its committed deletedAt.
+      const [owner] = await tx.$queryRaw<
+        Array<{ deletedAt: Date | null }>
+      >`SELECT "deletedAt" FROM "Organization" WHERE id = ${zone.data.organizationId} FOR SHARE`;
+      if (owner) assertOrganizationNotDeleted(owner);
+
       await zone.save({ tx });
 
       if (redisPasswordHash !== undefined) {
@@ -274,6 +291,7 @@ export class ZonesService {
     let revokedHash: string | null = null;
     try {
       await ActiveRecordRegistry.transaction(async (tx) => {
+        await assertZoneHasNoLiveDevices(tx, zoneId);
         const lockKey = zoneAclLockKey(zoneId);
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
 

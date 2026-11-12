@@ -28,7 +28,7 @@ Examples:
   brokkr org update-settings --name "My Org" --email "" --json       Update name, clear email`,
     )
     .action(async (flags: { name?: string; email?: string; country?: string; json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('organization:update');
       const client = getAuthenticatedClient();
 
       const hasFlags = flags.name !== undefined || flags.email !== undefined || flags.country !== undefined;

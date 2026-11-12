@@ -2,6 +2,7 @@ import { type PrismaClient } from '@repo/database';
 import { describe, expect, it, vi } from 'vitest';
 import {
   prismaActiveOrganizationSource,
+  readActiveOrganizationId,
   resolveActiveOrganizationId,
   type ActiveOrganizationSource,
 } from '../active-organization';
@@ -14,6 +15,20 @@ const source = (
 ): ActiveOrganizationSource => ({
   memberships: async () => memberships,
   lastActiveOrganizationId: async () => lastActive,
+});
+
+describe('readActiveOrganizationId', () => {
+  it('returns the string value as-is when present', () => {
+    expect(readActiveOrganizationId({ activeOrganizationId: 'org-a' })).toBe('org-a');
+  });
+
+  it('returns null for the realistic orgless-session shape (key present, value null)', () => {
+    expect(readActiveOrganizationId({ activeOrganizationId: null })).toBeNull();
+  });
+
+  it('returns null when the key is absent entirely', () => {
+    expect(readActiveOrganizationId({})).toBeNull();
+  });
 });
 
 describe('resolveActiveOrganizationId', () => {

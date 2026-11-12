@@ -257,6 +257,7 @@ async function generateScriptByStatus(
       device_id: deviceId,
       serial_port: serialPort,
       serial_baud: serialBaud,
+      purge_ttys: record.purge_ttys,
       job_id: effectiveJobId,
       kernel_network: network.params,
       pci_realloc_off: pciReallocOff,

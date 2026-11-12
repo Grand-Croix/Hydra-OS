@@ -2,18 +2,29 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
+import { ServerFilterOptionsSchema } from '@repo/api-client';
 import {
+  DeviceRole,
   DeviceSecretActorType,
   DeviceSecretKind,
   DeviceSecretPurpose,
+  DeviceStatus,
+  DeviceTestStatus,
+  DeviceTestType,
   DeviceTokenRevocationReason,
   IpxeBuildTarget,
   type Job,
   JobStatus,
   JobType,
   RequestSource,
+  ServerLifecycleStatus,
+  ServerPowerStatus,
   TeeCapability,
 } from '@repo/database';
+import { deviceSpecColumnsFixture } from '@repo/device-domain/testing';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
+import { TagAssignmentRepository } from '@repo/tags';
 import { ContractType } from '@repo/utils';
 import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
@@ -42,6 +53,13 @@ vi.mock('@repo/layers', async (importOriginal) => ({
 }));
 
 import { buildCustomizationCatalog, resolveZoneBuildId } from '@repo/layers';
+
+vi.mock('@repo/device-domain', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@repo/device-domain')>()),
+  loadDiagnosticLogStates: vi.fn(async () => new Map()),
+}));
+
+import { loadDiagnosticLogStates } from '@repo/device-domain';
 
 describe('BaremetalService', () => {
   let service: BaremetalService;
@@ -78,10 +96,13 @@ describe('BaremetalService', () => {
       updateMany: vi.fn(),
     },
     $queryRaw: vi.fn().mockResolvedValue([]),
+    $executeRaw: vi.fn(),
   };
 
   const mockLifecycleService = {
     requestProvision: vi.fn(),
+    requestPowerControl: vi.fn(),
+    requestReboot: vi.fn(),
   };
 
   const mockCloudInitProcessor = {
@@ -145,11 +166,22 @@ describe('BaremetalService', () => {
     }),
   };
 
+  const deviceDelegate = { findFirst: vi.fn(), update: vi.fn() };
+  const queryRawMock = vi.fn().mockResolvedValue([]);
+
   beforeEach(async () => {
-    ActiveRecordRegistry.configureForTest({ device: {} }, () => ({ organizationId: ORG_ID, system: true }));
+    queryRawMock.mockResolvedValue([]);
+    ActiveRecordRegistry.configureForTest({ device: deviceDelegate, $queryRaw: queryRawMock }, () => ({
+      organizationId: ORG_ID,
+      system: true,
+    }));
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         BaremetalService,
         { provide: PrismaClient, useValue: mockPrismaClient },
         { provide: BridgeCommissioningService, useValue: mockBridgeCommissioningService },
@@ -175,6 +207,7 @@ describe('BaremetalService', () => {
             revokeDeploymentTokensForDevice: mockRevokeDeploymentTokens,
           },
         },
+        { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn().mockResolvedValue(new Map()) } },
         { provide: 'LoggerServiceBaremetalService', useValue: mockLogger },
       ],
     }).compile();
@@ -192,24 +225,58 @@ describe('BaremetalService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('getBaremetalServersPaginated', () => {
+    it('loads open diagnostic logs for the page under the caller organisation and attaches them per row', async () => {
+      const meta = { page: 1, pageSize: 25, totalItems: 3, totalPages: 1 };
+      vi.spyOn(BaremetalRecord, 'findPaginated').mockResolvedValue({
+        data: [{ id: 'device-a' }, { id: 'device-b' }, { id: 'device-c' }] as never,
+        meta,
+      });
+      vi.mocked(loadDiagnosticLogStates).mockResolvedValue(
+        new Map([
+          ['device-a', { level: 'fail', reviewed: false }],
+          ['device-b', { level: 'warn', reviewed: true }],
+        ]),
+      );
+      const presentSpy = vi
+        .spyOn(BaremetalPresenter, 'toResponse')
+        .mockImplementation(
+          (device, _extras, _catalog, diagnosticLogs) => ({ id: device.id, diagnosticLogs }) as never,
+        );
+
+      const result = await service.getBaremetalServersPaginated({ page: 1, pageSize: 25 });
+
+      expect(loadDiagnosticLogStates).toHaveBeenCalledWith(['device-a', 'device-b', 'device-c'], ORG_ID);
+      expect(presentSpy).toHaveBeenCalledTimes(3);
+      expect(result).toEqual({
+        data: [
+          { id: 'device-a', diagnosticLogs: { level: 'fail', reviewed: false } },
+          { id: 'device-b', diagnosticLogs: { level: 'warn', reviewed: true } },
+          { id: 'device-c', diagnosticLogs: null },
+        ],
+        meta,
+      });
+    });
+  });
+
   describe('getBaremetalServerById', () => {
     it('should return presenter output when record found', async () => {
       const aggregate = { id: 'device-uuid-1', name: 'device-1' };
       const record = { data: aggregate } as unknown as BaremetalRecord;
       const presented = { id: 'device-uuid-1', formatted: true } as any;
 
-      const findSpy = vi.spyOn(BaremetalRecord, 'findByDeviceId').mockResolvedValue(record);
+      const findSpy = vi.spyOn(BaremetalRecord, 'findDetailByDeviceId').mockResolvedValue(record);
       const presentSpy = vi.spyOn(BaremetalPresenter, 'toResponse').mockReturnValue(presented);
 
       const result = await service.getBaremetalServerById('device-uuid-1');
 
-      expect(findSpy).toHaveBeenCalledWith('device-uuid-1', { includeDeleted: true });
-      expect(presentSpy).toHaveBeenCalledWith(aggregate, { bases: [], componentsByBase: {} });
+      expect(findSpy).toHaveBeenCalledWith('device-uuid-1');
+      expect(presentSpy).toHaveBeenCalledWith(aggregate, { tags: [], cables: 0 }, { bases: [], componentsByBase: {} });
       expect(result).toBe(presented);
     });
 
     it('should throw 404 when record is not found', async () => {
-      vi.spyOn(BaremetalRecord, 'findByDeviceId').mockResolvedValue(null);
+      vi.spyOn(BaremetalRecord, 'findDetailByDeviceId').mockResolvedValue(null);
 
       await expect(service.getBaremetalServerById('missing-uuid')).rejects.toThrow(
         new NotFoundException('Server not found'),
@@ -219,21 +286,21 @@ describe('BaremetalService', () => {
     it('fails soft to an empty catalog when hydration throws (detail read must not 500)', async () => {
       const aggregate = { id: 'device-uuid-1', name: 'device-1' };
       const record = { data: aggregate } as unknown as BaremetalRecord;
-      vi.spyOn(BaremetalRecord, 'findByDeviceId').mockResolvedValue(record);
+      vi.spyOn(BaremetalRecord, 'findDetailByDeviceId').mockResolvedValue(record);
       const presentSpy = vi.spyOn(BaremetalPresenter, 'toResponse').mockReturnValue({ ok: true } as any);
       vi.mocked(buildCustomizationCatalog).mockRejectedValueOnce(new Error('layer table unavailable'));
 
       const result = await service.getBaremetalServerById('device-uuid-1');
 
       expect(result).toEqual({ ok: true });
-      expect(presentSpy).toHaveBeenCalledWith(aggregate, { bases: [], componentsByBase: {} });
+      expect(presentSpy).toHaveBeenCalledWith(aggregate, { tags: [], cables: 0 }, { bases: [], componentsByBase: {} });
       expect(mockLogger.error).toHaveBeenCalled();
     });
 
     it('propagates ConflictException from resolveZoneBuildId (business error, not fail-soft)', async () => {
       const aggregate = { id: 'device-uuid-1', name: 'device-1' };
       const record = { data: aggregate } as unknown as BaremetalRecord;
-      vi.spyOn(BaremetalRecord, 'findByDeviceId').mockResolvedValue(record);
+      vi.spyOn(BaremetalRecord, 'findDetailByDeviceId').mockResolvedValue(record);
       vi.mocked(resolveZoneBuildId).mockRejectedValueOnce(new ConflictException('no ready build'));
 
       await expect(service.getBaremetalServerById('device-uuid-1')).rejects.toThrow(ConflictException);
@@ -372,6 +439,149 @@ describe('BaremetalService', () => {
         'zone-uuid',
       );
       expect(result).toEqual({ jobId: 'inventory-cron-device-uuid-1' });
+    });
+  });
+
+  describe('powerServer', () => {
+    const inventoryServer = (
+      server: Partial<{
+        lifecycleStatus: ServerLifecycleStatus;
+        powerStatus: ServerPowerStatus | null;
+        deployments: { id: string; endDate: Date | null; isLocked: boolean }[];
+      }> = {},
+    ) =>
+      ({
+        data: {
+          id: 'device-uuid-1',
+          zoneId: 'zone-uuid',
+          server: {
+            lifecycleStatus: ServerLifecycleStatus.INVENTORY,
+            powerStatus: ServerPowerStatus.On,
+            deployments: [],
+            ...server,
+          },
+        },
+      }) as unknown as BaremetalRecord;
+    const lifecycleJob = { data: { id: '9b2f1c3e-4d5a-4b6c-8d7e-0f1a2b3c4d5e' } };
+
+    beforeEach(() => {
+      mockContextService.requirePermission.mockImplementation(() => undefined);
+      mockLifecycleService.requestPowerControl.mockResolvedValue(lifecycleJob);
+      mockLifecycleService.requestReboot.mockResolvedValue(lifecycleJob);
+    });
+
+    it('rejects a caller without device:power-control before any lookup', async () => {
+      mockContextService.requirePermission.mockImplementation(() => {
+        throw new ForbiddenException();
+      });
+      const findSpy = vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow');
+
+      await expect(service.powerServer('device-uuid-1', 'cycle')).rejects.toThrow(ForbiddenException);
+
+      expect(mockContextService.requirePermission).toHaveBeenCalledWith('device', 'power-control');
+      expect(findSpy).not.toHaveBeenCalled();
+      expect(mockLifecycleService.requestReboot).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException and never enqueues when the device has no zone', async () => {
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({
+        data: { id: 'device-uuid-1', zoneId: null },
+      } as unknown as BaremetalRecord);
+
+      await expect(service.powerServer('device-uuid-1', 'on')).rejects.toThrow(BadRequestException);
+
+      expect(mockLifecycleService.requestPowerControl).not.toHaveBeenCalled();
+    });
+
+    it('refuses a server that is not in inventory and never enqueues', async () => {
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(
+        inventoryServer({ lifecycleStatus: ServerLifecycleStatus.PROVISIONED }),
+      );
+
+      await expect(service.powerServer('device-uuid-1', 'off')).rejects.toThrow(BadRequestException);
+
+      expect(mockLifecycleService.requestPowerControl).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { lock: 'queued', isLocked: false, lifecycleStatus: ServerLifecycleStatus.INVENTORY },
+      { lock: 'locked', isLocked: true, lifecycleStatus: ServerLifecycleStatus.INVENTORY },
+      { lock: 'locked', isLocked: true, lifecycleStatus: ServerLifecycleStatus.PROVISIONED },
+    ])(
+      'refuses a $lifecycleStatus server with an active $lock deployment, names it and never enqueues',
+      async ({ isLocked, lifecycleStatus }) => {
+        vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(
+          inventoryServer({ lifecycleStatus, deployments: [{ id: 'deployment-uuid-1', endDate: null, isLocked }] }),
+        );
+
+        const attempt = service.powerServer('device-uuid-1', 'off');
+
+        await expect(attempt).rejects.toThrow(BadRequestException);
+        await expect(attempt).rejects.toThrow(/deployment deployment-uuid-1/);
+        expect(mockLifecycleService.requestPowerControl).not.toHaveBeenCalled();
+      },
+    );
+
+    it('accepts an inventory server whose only deployment has ended', async () => {
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(
+        inventoryServer({ deployments: [{ id: 'deployment-uuid-1', endDate: new Date(), isLocked: true }] }),
+      );
+
+      await service.powerServer('device-uuid-1', 'off');
+
+      expect(mockLifecycleService.requestPowerControl).toHaveBeenCalled();
+    });
+
+    it('refuses a server mid power transition and never enqueues', async () => {
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(
+        inventoryServer({ powerStatus: ServerPowerStatus.PoweringOn }),
+      );
+
+      await expect(service.powerServer('device-uuid-1', 'cycle')).rejects.toThrow(BadRequestException);
+
+      expect(mockLifecycleService.requestReboot).not.toHaveBeenCalled();
+    });
+
+    it.each(['on', 'off'] as const)(
+      'enqueues the %s power saga for the device and returns the job id',
+      async (action) => {
+        vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(inventoryServer());
+
+        const result = await service.powerServer('device-uuid-1', action);
+
+        expect(mockLifecycleService.requestPowerControl).toHaveBeenCalledWith({
+          operation: action,
+          deviceId: 'device-uuid-1',
+          userId: USER_ID,
+          organizationId: ORG_ID,
+          source: RequestSource.UI,
+        });
+        expect(result).toEqual({ jobId: lifecycleJob.data.id });
+      },
+    );
+
+    it('enqueues the reboot saga for a cycle on a server with an unknown power state', async () => {
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(inventoryServer({ powerStatus: null }));
+
+      const result = await service.powerServer('device-uuid-1', 'cycle');
+
+      expect(mockLifecycleService.requestReboot).toHaveBeenCalledWith({
+        deviceId: 'device-uuid-1',
+        userId: USER_ID,
+        organizationId: ORG_ID,
+        source: RequestSource.UI,
+      });
+      expect(mockLifecycleService.requestPowerControl).not.toHaveBeenCalled();
+      expect(result).toEqual({ jobId: lifecycleJob.data.id });
+    });
+
+    it('logs the audited actor for the power request', async () => {
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(inventoryServer());
+
+      await service.powerServer('device-uuid-1', 'off');
+
+      expect(mockContextService.buildAuditPayload).toHaveBeenCalled();
+      expect(mockLogger.log).toHaveBeenCalledWith(expect.stringContaining(`actor=unknown (${USER_ID})`));
     });
   });
 
@@ -570,6 +780,125 @@ describe('BaremetalService', () => {
     });
   });
 
+  describe('isHealthy on single-device reads', () => {
+    const deviceRow = {
+      ...deviceSpecColumnsFixture,
+      id: 'device-uuid-1',
+      status: DeviceStatus.ACTIVE,
+      description: null,
+      primaryIp4: null,
+      primaryIp6: null,
+      oobIp: null,
+      zone: null,
+      deviceModel: null,
+      rackAssignment: null,
+      _count: {
+        interfaces: 0,
+        consolePorts: 0,
+        consoleServerPorts: 0,
+        powerPorts: 0,
+        powerOutlets: 0,
+        frontPorts: 0,
+        rearPorts: 0,
+      },
+      server: {
+        id: 'server-1',
+        lifecycleStatus: ServerLifecycleStatus.INVENTORY,
+        updatedAt: new Date('2024-01-01T00:00:00.000Z'),
+        powerStatus: null,
+        ipxeBuildTarget: null,
+        liveLayer: null,
+        ipxeBuildVersion: null,
+        purgeTtys: null,
+        storageLayouts: {},
+        netplanOverride: null,
+        vpcCapable: null,
+        teeEnabled: false,
+        teeCapable: TeeCapability.FALSE,
+        ecoMode: false,
+        hourlyPrice: '2.00',
+        floorHourlyPrice: '1.00',
+        isListed: false,
+        isInterruptible: false,
+        deployments: [],
+        serversInReservationInvite: [],
+      },
+      supplierId: 'supplier-1',
+      supplier: { id: 'supplier-1', name: 'Supplier' },
+      interfaces: [],
+      cpus: [],
+      gpus: [],
+      storageDrives: [],
+      memoryConfig: null,
+    };
+
+    const burnInRun = (testPassed: boolean) => ({
+      id: `run-${testPassed}`,
+      deviceId: 'device-uuid-1',
+      type: DeviceTestType.GpuBurnIn,
+      status: DeviceTestStatus.Completed,
+      testPassed,
+      endTime: new Date('2024-02-01T00:00:00.000Z'),
+    });
+
+    const latestRuns = (runs: unknown[]) =>
+      queryRawMock.mockImplementation(async (sql: TemplateStringsArray) =>
+        sql.join('').includes('"DeviceTestRun"') ? runs : [],
+      );
+
+    beforeEach(() => {
+      deviceDelegate.findFirst.mockResolvedValue(deviceRow);
+    });
+
+    it('detail read reports a failed latest burn-in as unhealthy', async () => {
+      latestRuns([burnInRun(false)]);
+
+      const result = await service.getBaremetalServerById('device-uuid-1');
+
+      expect(result.isHealthy).toBe(false);
+    });
+
+    it('detail read reports a passed latest burn-in as healthy', async () => {
+      latestRuns([burnInRun(true)]);
+
+      const result = await service.getBaremetalServerById('device-uuid-1');
+
+      expect(result.isHealthy).toBe(true);
+    });
+
+    it('detail read reports unknown health as null when no completed run exists', async () => {
+      latestRuns([]);
+
+      const result = await service.getBaremetalServerById('device-uuid-1');
+
+      expect(result.isHealthy).toBeNull();
+    });
+
+    it('updateListing re-hydrates the failed run that save() drops from the reloaded row', async () => {
+      latestRuns([burnInRun(false)]);
+      deviceDelegate.update.mockResolvedValue({ ...deviceRow, server: { ...deviceRow.server, isListed: true } });
+
+      const result = await service.updateListing('device-uuid-1', {
+        hourlyPrice: 2,
+        isListed: true,
+        billingFrequency: 'Weekly',
+      });
+
+      expect(deviceDelegate.update).toHaveBeenCalled();
+      expect(result.isHealthy).toBe(false);
+    });
+
+    it('updateNickname re-hydrates the failed run that save() drops from the reloaded row', async () => {
+      latestRuns([burnInRun(false)]);
+      deviceDelegate.update.mockResolvedValue({ ...deviceRow, nickname: 'new-name' });
+
+      const result = await service.updateNickname('device-uuid-1', 'new-name');
+
+      expect(result.dcim.nickname).toBe('new-name');
+      expect(result.isHealthy).toBe(false);
+    });
+  });
+
   const decommissionJobFixture: Job = {
     id: 'job-1',
     job: {},
@@ -611,6 +940,66 @@ describe('BaremetalService', () => {
       await expect(service.updateServerToDecommissioned('device-uuid-1')).rejects.toThrow(BadRequestException);
     });
 
+    it('should throw BadRequestException when device has an active reservation invite', async () => {
+      mockContextService.requirePermission.mockImplementation(() => undefined);
+      const record = {
+        data: {
+          id: 'device-uuid-1',
+          server: {
+            deployments: [],
+            serversInReservationInvite: [
+              {
+                reservationInvite: {
+                  dateAccepted: null,
+                  dateDeleted: null,
+                  dateExpires: new Date(Date.now() + 86_400_000),
+                },
+              },
+            ],
+          },
+        },
+        decommission: vi.fn(),
+      };
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
+
+      await expect(service.updateServerToDecommissioned('device-uuid-1')).rejects.toThrow(
+        'Cannot decommission device with an active reservation invite',
+      );
+      expect(record.decommission).not.toHaveBeenCalled();
+    });
+
+    it('re-checks the guards on the in-transaction read so an invite created meanwhile still blocks', async () => {
+      mockContextService.requirePermission.mockImplementation(() => undefined);
+      const invitedRead = {
+        data: {
+          id: 'device-uuid-1',
+          server: {
+            deployments: [],
+            serversInReservationInvite: [
+              {
+                reservationInvite: {
+                  dateAccepted: null,
+                  dateDeleted: null,
+                  dateExpires: new Date(Date.now() + 86_400_000),
+                },
+              },
+            ],
+          },
+        },
+        decommission: vi.fn(),
+      };
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow')
+        .mockResolvedValueOnce({
+          data: { id: 'device-uuid-1', server: { deployments: [] } },
+        } as unknown as BaremetalRecord)
+        .mockResolvedValueOnce(invitedRead as unknown as BaremetalRecord);
+
+      await expect(service.updateServerToDecommissioned('device-uuid-1')).rejects.toThrow(
+        'Cannot decommission device with an active reservation invite',
+      );
+      expect(invitedRead.decommission).not.toHaveBeenCalled();
+    });
+
     it('soft-deletes interfaces + their IPs, invalidates secrets, and emits SoftDeleted (no active deployment)', async () => {
       mockContextService.requirePermission.mockImplementation(() => undefined);
       const record = {
@@ -645,6 +1034,26 @@ describe('BaremetalService', () => {
       );
       expect(mockEventEmit).toHaveBeenCalledWith(DeviceLifecycleEvent.SoftDeleted, { deviceId: 'device-uuid-1' });
       expect(result).toEqual({ success: true });
+    });
+
+    it('decommissioning a server soft-deletes its cables after the device save, in the same transaction, freeing its switch port', async () => {
+      mockContextService.requirePermission.mockImplementation(() => undefined);
+      const record = {
+        data: { id: 'device-uuid-1', server: { deployments: [] } },
+        decommission: vi.fn(),
+        save: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
+      vi.spyOn(BaremetalRecord, 'createJob').mockResolvedValue(decommissionJobFixture);
+      mockTx.interface.findMany.mockResolvedValue([]);
+      mockTx.interface.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.updateServerToDecommissioned('device-uuid-1');
+
+      const [[sql, ports]] = mockTx.$executeRaw.mock.calls;
+      expect(sql.join('')).toContain('UPDATE "Cable"');
+      expect(ports.values).toContainEqual(['device-uuid-1']);
+      expect(mockTx.$executeRaw.mock.invocationCallOrder[0]).toBeGreaterThan(record.save.mock.invocationCallOrder[0]);
     });
 
     it('revokes BROKKR_LIVE and DEPLOYMENT_OS tokens after the decommission commits', async () => {
@@ -742,6 +1151,58 @@ describe('BaremetalService', () => {
         where: { deviceId: 'device-uuid-1', deletedAt: null },
         data: { deletedAt: expect.any(Date) },
       });
+    });
+  });
+
+  describe('getServerFilterOptions', () => {
+    const ORG_ID = 'org-1';
+
+    it('throws when organization is missing', async () => {
+      mockOrganizationsService.getOrganization.mockResolvedValue(null);
+
+      await expect(service.getServerFilterOptions(ORG_ID)).rejects.toThrow(NotFoundException);
+    });
+
+    it('builds All-prefixed deviceStatuses, derived statuses, and a schema-valid payload', async () => {
+      mockOrganizationsService.getOrganization.mockResolvedValue({ id: ORG_ID });
+      vi.spyOn(BaremetalRecord, 'getServerFilterOptionsRaw').mockResolvedValue({
+        gpuCounts: [8, 2],
+        gpuModels: ['H100', 'A100'],
+        memorySizes: [2048, 1024],
+        statusTuples: [
+          { rawStatus: 'inventory', deviceRole: DeviceRole.Server, hasActiveDeployment: false },
+          { rawStatus: 'inventory', deviceRole: DeviceRole.Server, hasActiveDeployment: true },
+          { rawStatus: 'provisioned', deviceRole: DeviceRole.Server, hasActiveDeployment: false },
+        ],
+      });
+
+      const result = await service.getServerFilterOptions(ORG_ID);
+
+      expect(BaremetalRecord.getServerFilterOptionsRaw).toHaveBeenCalledWith(ORG_ID, undefined);
+      expect(result.deviceStatuses).toEqual(['All', 'Planned', 'Staged', 'Active', 'Maintenance']);
+      expect(result.statuses).toEqual(['Inventory', 'Provisioned', 'Queued']);
+      expect(result.gpuCounts).toEqual([2, 8]);
+      expect(result.memorySizes).toEqual([1, 2]);
+      expect(result.healthStates).toEqual(['Healthy', 'Unhealthy']);
+      expect(ServerFilterOptionsSchema.parse(result)).toEqual(result);
+    });
+
+    it('remaps inventory to Queued only through the active-deployment branch', async () => {
+      mockOrganizationsService.getOrganization.mockResolvedValue({ id: ORG_ID });
+      vi.spyOn(BaremetalRecord, 'getServerFilterOptionsRaw').mockResolvedValue({
+        gpuCounts: [],
+        gpuModels: [],
+        memorySizes: [],
+        statusTuples: [
+          { rawStatus: 'inventory', deviceRole: DeviceRole.Server, hasActiveDeployment: false },
+          { rawStatus: 'offline', deviceRole: DeviceRole.Server, hasActiveDeployment: true },
+        ],
+      });
+
+      const result = await service.getServerFilterOptions(ORG_ID);
+
+      expect(result.statuses).toEqual(['Inventory', 'Offline']);
+      expect(result.statuses).not.toContain('Queued');
     });
   });
 

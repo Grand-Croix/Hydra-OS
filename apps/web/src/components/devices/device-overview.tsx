@@ -12,6 +12,7 @@ import { tsr } from '~/lib/api';
 import { SessionsTable } from '~/routes/_app/bgp/-sessions-table';
 import { DeviceModelChip } from './device-chips';
 import type { DeviceRoleConfig, RoleDevice } from './device-roles';
+import { useDeviceAccess } from './use-device-access';
 
 function PrimaryIpRow({ label, ip }: { label: string; ip: DevicePrimaryIp | null }) {
   return (
@@ -75,6 +76,7 @@ export function DeviceOverview<D extends RoleDevice>({
   deviceId: string;
 }) {
   const { item: device } = config.useItem(deviceId);
+  const access = useDeviceAccess();
   if (!device) return null;
   const { rackAssignment } = device;
 
@@ -85,8 +87,15 @@ export function DeviceOverview<D extends RoleDevice>({
           icon={IdCard}
           title="Identity"
           action={
-            !device.deletedAt && (
-              <ButtonLink variant="ghost" size="sm" className="h-7 px-2" {...config.edit(deviceId)}>
+            !device.deletedAt &&
+            access.canEdit && (
+              <ButtonLink
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2"
+                disabled={access.pending}
+                {...config.edit(deviceId)}
+              >
                 <Pencil className="mr-1 h-3 w-3" />
                 Edit
               </ButtonLink>

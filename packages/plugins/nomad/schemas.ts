@@ -1,3 +1,4 @@
+import { envDefault, envParsed } from '@hydrahost/plugin-sdk';
 import { z } from 'zod';
 
 /** Primary shipped jobspec id (filename without .hcl). Shared by contract + runtime allowlist. */
@@ -10,27 +11,49 @@ export type ShippedJobspecId = (typeof SHIPPED_JOBSPEC_IDS)[number];
 /** Nomad plugin settings from host env (see README / plugins-config). Nothing hardcoded. */
 export const NomadConfigSchema = z
   .object({
-    address: z.string().url().describe('Nomad HTTP API base URL (NOMAD_ADDR), e.g. http://127.0.0.1:4646.'),
-    token: z.string().min(1).describe('Nomad ACL token SecretID (NOMAD_TOKEN). Sent as the X-Nomad-Token header.'),
+    address: z
+      .string()
+      .url()
+      .default(envDefault('NOMAD_ADDR'))
+      .describe('Nomad HTTP API base URL (NOMAD_ADDR), e.g. http://127.0.0.1:4646.'),
+    token: z
+      .string()
+      .min(1)
+      .default(envDefault('NOMAD_TOKEN'))
+      .describe('Nomad ACL token SecretID (NOMAD_TOKEN). Sent as the X-Nomad-Token header.'),
     namespace: z
       .string()
       .min(1)
-      .default('default')
+      .default(envDefault('NOMAD_NAMESPACE', 'default'))
       .describe('Nomad namespace for API requests (NOMAD_NAMESPACE). Defaults to "default".'),
-    region: z.string().min(1).optional().describe('Nomad region (NOMAD_REGION). Omit to use the Nomad agent default.'),
+    region: z
+      .string()
+      .default(envDefault('NOMAD_REGION'))
+      .transform((value) => value || undefined)
+      .pipe(z.string().min(1).optional())
+      .describe('Nomad region (NOMAD_REGION). Omit to use the Nomad agent default.'),
     timeoutMs: z
       .number()
       .int()
       .positive()
-      .default(30_000)
+      .default(
+        envParsed(
+          'NOMAD_HTTP_TIMEOUT_MS',
+          (raw) => {
+            const value = Number(raw);
+            return Number.isFinite(value) ? value : undefined;
+          },
+          30_000,
+        ),
+      )
       .describe('HTTP client timeout in milliseconds (NOMAD_HTTP_TIMEOUT_MS).'),
     tlsSkipVerify: z
       .boolean()
-      .default(false)
+      .default(envParsed('NOMAD_SKIP_VERIFY', (raw) => ['true', '1'].includes(raw.toLowerCase()), false))
       .describe('When true, skip TLS certificate verification (NOMAD_SKIP_VERIFY). Intended for lab use only.'),
     adminOrganizationId: z
       .string()
-      .default('')
+      .default(envDefault('BROKKR_ADMIN_ORG_ID'))
       .describe(
         'Organization UUID allowed to call the Nomad orchestration API (BROKKR_ADMIN_ORG_ID). ' +
           'Empty string disables the org-id grant, leaving only the instance-operator designation.',
@@ -97,6 +120,38 @@ export const NomadStopResultSchema = z.object({
   purge: z.boolean().describe('Whether purge was requested'),
 });
 export type NomadStopResult = z.infer<typeof NomadStopResultSchema>;
+
+/** Body for POST /plugins/nomad/var-upsert. */
+export const NomadVarUpsertRequestSchema = z
+  .object({
+    path: z
+      .string()
+      .min(1)
+      .regex(/^[A-Za-z0-9._~-]+(\/[A-Za-z0-9._~-]+)*$/, 'path must be slash-separated segments of [A-Za-z0-9._~-]')
+      .describe('Nomad Variable path to upsert (e.g. "brokkr-bridge/env"); no leading/trailing/empty segments'),
+    items: z
+      .record(z.string())
+      .refine((items) => Object.keys(items).length > 0, 'items must contain at least one key')
+      .describe('Desired full Items map; the write replaces the stored Items wholesale'),
+    namespace: z.string().min(1).optional().describe('Nomad namespace override for this request'),
+    createOnly: z
+      .boolean()
+      .optional()
+      .describe(
+        'When true an existing variable is left as stored and reported unchanged, so a generated value is never rotated',
+      ),
+  })
+  .describe('Idempotent create-or-replace of one Nomad Variable; responses never echo values');
+export type NomadVarUpsertRequest = z.infer<typeof NomadVarUpsertRequestSchema>;
+
+export const NomadVarUpsertResultSchema = z.object({
+  status: z
+    .enum(['written', 'unchanged', 'error'])
+    .describe('written = value stored and verified; unchanged = stored Items already equal; error = see error'),
+  path: z.string().describe('Variable path the result refers to'),
+  error: z.string().nullable().describe('Failure reason when status is error; never contains variable values'),
+});
+export type NomadVarUpsertResult = z.infer<typeof NomadVarUpsertResultSchema>;
 
 /** Query for GET /plugins/nomad/allocs. */
 export const NomadAllocsQuerySchema = z.object({
@@ -318,6 +373,14 @@ export const NomadJobRequestSchema = z
       .describe('Shipped jobspec id. Used when job and jobHCL are omitted (defaults to bridge-services).'),
     jobHCL: z.string().min(1).optional().describe('Inline Nomad job HCL. Takes precedence over jobspecId.'),
     job: z.record(z.unknown()).optional().describe('Already-parsed Nomad Job JSON; skips parse when set.'),
+    source: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'Submit only: original HCL stored on the Nomad job Submission when job is pre-parsed ' +
+          '(defaults to the HCL parsed by this request). Lets the Nomad UI show the spec and keep variables on edit.',
+      ),
     variables: NomadVariablesSchema.optional().describe('Values for Nomad parse Variables (JSON-encoded).'),
     namespace: z.string().min(1).optional().describe('Nomad namespace override for this request.'),
     diff: z.boolean().optional().describe('Plan only: request a Diff object (default true).'),

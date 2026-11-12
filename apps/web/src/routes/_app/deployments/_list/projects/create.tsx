@@ -4,6 +4,7 @@ import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { DEPLOYMENT_PROJECT_NAME_MAX, DeploymentProjectNameSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import {
   Dialog,
@@ -19,7 +20,7 @@ import { tsr } from '~/lib/api';
 import { DEPLOYMENT_PROJECTS_KEY } from '~/lib/query-keys';
 
 const createProjectSchema = z.object({
-  name: z.string().min(1, 'Project name is required'),
+  name: DeploymentProjectNameSchema,
 });
 
 type CreateProjectFormData = z.infer<typeof createProjectSchema>;
@@ -28,7 +29,7 @@ export const Route = createFileRoute('/_app/deployments/_list/projects/create')(
   component: CreateProjectRoute,
 });
 
-function CreateProjectRoute() {
+export function CreateProjectRoute() {
   const navigate = useNavigate();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -69,6 +70,7 @@ function CreateProjectRoute() {
               name="name"
               label="Project Name"
               placeholder="Example Project"
+              maxLength={DEPLOYMENT_PROJECT_NAME_MAX}
               autoFocus
             />
           </div>
@@ -76,7 +78,9 @@ function CreateProjectRoute() {
             <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>
               Cancel
             </Button>
-            <FormSubmitButton pending={isPending}>Create Project</FormSubmitButton>
+            <FormSubmitButton control={form.control} pending={isPending}>
+              Create Project
+            </FormSubmitButton>
           </DialogFooter>
         </form>
       </DialogContent>

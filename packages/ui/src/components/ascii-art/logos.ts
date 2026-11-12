@@ -25,6 +25,15 @@ export const ASCII_LOGOS = [
 ███████▀ ██  ▀███  ▀████▀  ██  ▀███ ██  ▀███ ██  ▀███`,
 ] as const;
 
+export const HYDRA_ASCII_LOGOS = [
+  `██╗  ██╗██╗   ██╗██████╗ ██████╗  █████╗
+██║  ██║╚██╗ ██╔╝██╔══██╗██╔══██╗██╔══██╗
+███████║ ╚████╔╝ ██║  ██║██████╔╝███████║
+██╔══██║  ╚██╔╝  ██║  ██║██╔══██╗██╔══██║
+██║  ██║   ██║   ██████╔╝██║  ██║██║  ██║
+╚═╝  ╚═╝   ╚═╝   ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝`,
+] as const;
+
 export type AsciiLogoIndex = number;
 
 export function getRandomLogo(): string {

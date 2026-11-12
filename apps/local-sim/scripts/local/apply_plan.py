@@ -22,13 +22,16 @@ class NodeAction(StrEnum):
     FULL_REBUILD_REQUIRED = "full-rebuild-required"
 
 
+# a full rebuild recreates every desired node in turn; one six-node rebuild on the Linux lab host took 699.5 s
+_FULL_REBUILD_PER_NODE_SEC = 117
+
 _ETA = {
     NodeAction.NOOP: 0,
     NodeAction.HOT_NODE: 10,
     NodeAction.NODE_DISK: 12,
     NodeAction.ADD_NODE: 90,
     NodeAction.REMOVE_TERMINAL_NODE: 5,
-    NodeAction.FULL_REBUILD_REQUIRED: 240,
+    NodeAction.FULL_REBUILD_REQUIRED: _FULL_REBUILD_PER_NODE_SEC,
 }
 
 
@@ -79,10 +82,16 @@ def _classify_changed(node: NodeChange, host_os: HostOS) -> tuple[NodeAction, st
     return NodeAction.NOOP, "no instantiating change", False
 
 
+def _full_rebuild_eta(diff: FleetDiff) -> int:
+    return _FULL_REBUILD_PER_NODE_SEC * (diff.summary.added + diff.summary.changed + diff.summary.unchanged)
+
+
 def build_apply_plan(diff: FleetDiff, host_os: HostOS) -> ApplyPlan:
     # no applied manifest means we have no per-node baseline; agree with diff()'s severity.
     if diff.applied_digest is None:
-        return ApplyPlan(fallback_full_rebuild=True, reason="no applied manifest — full rebuild")
+        return ApplyPlan(
+            fallback_full_rebuild=True, reason="no applied manifest — full rebuild", eta_sec=_full_rebuild_eta(diff)
+        )
 
     nodes = diff.nodes
     items: list[PlanItem] = []
@@ -136,6 +145,6 @@ def build_apply_plan(diff: FleetDiff, host_os: HostOS) -> ApplyPlan:
     fallback = any(i.action == NodeAction.FULL_REBUILD_REQUIRED for i in items)
     reason = next((i.reason for i in items if i.action == NodeAction.FULL_REBUILD_REQUIRED), None)
     data_loss = any(i.data_loss for i in items)
-    eta = _ETA[NodeAction.FULL_REBUILD_REQUIRED] if fallback else sum(_ETA[i.action] for i in items)
+    eta = _full_rebuild_eta(diff) if fallback else sum(_ETA[i.action] for i in items)
 
     return ApplyPlan(fallback_full_rebuild=fallback, reason=reason, data_loss=data_loss, eta_sec=eta, items=items)

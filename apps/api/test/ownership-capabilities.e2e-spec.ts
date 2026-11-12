@@ -5,8 +5,8 @@ import { permissionKey } from '@repo/auth/rbac';
 import { OrganizationMembershipRole } from '@repo/database';
 import type { Server } from 'http';
 import request, { type Response } from 'supertest';
-import { AppModule } from '../src/app.module';
 import { seedBypassUser } from '../src/common/bootstrap/seed-bypass-user';
+import { composeHubModule } from '../src/hub-module';
 import { MAIN_APP_PERMISSIONS } from '../src/permissions/permissions.constants';
 import { PrismaClient } from '../src/prisma/prisma.client';
 import { makeAuthzFixtures } from './support/authz-fixtures';
@@ -31,7 +31,9 @@ describe('ownership capability authorization (e2e, isolated database)', () => {
   const allPermissionKeys = MAIN_APP_PERMISSIONS.map(({ resource, action }) => permissionKey(resource, action));
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [await composeHubModule({ applyPluginMigrations: false })],
+    }).compile();
     app = moduleFixture.createNestApplication();
     await app.init();
     server = app.getHttpServer() as Server;
@@ -158,6 +160,23 @@ describe('ownership capability authorization (e2e, isolated database)', () => {
       .patch(`${API}/organizations/memberships/${memberId}/role-assignment`)
       .set('Cookie', cookie)
       .send({ roleId });
+
+  // Pins that real request provenance (not silent nulls) reaches the audit write, proving the
+  // ContextService/EventLogService DI wiring and that ALS survives to better-auth's hook time.
+  it('records a session.signed-in event log row with real request provenance from a real sign-in', async () => {
+    const { org, user } = await sessionActor(memberRoleId);
+
+    const row = await prisma.eventLog.findFirstOrThrow({
+      where: { actorId: user.id, actionKey: 'session.signed-in' },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    expect(row).toMatchObject({ organizationId: org.id, outcome: 'SUCCEEDED' });
+    expect(row.requestId).not.toBeNull();
+    expect(row.method).toBe('POST');
+    expect(row.path).toBe('/api/v1/auth/sign-in/email');
+    expect(row.ipAddress).not.toBeNull();
+  });
 
   it('allows an owner-capable session to grant owner access in its organization', async () => {
     const owner = await sessionActor(ownerRoleId);

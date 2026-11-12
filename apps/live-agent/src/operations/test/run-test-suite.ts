@@ -1,7 +1,5 @@
 import { isRecord } from '@repo/utils';
 import { getHandler, registerOperation } from '../../dispatch/registry';
-import { runGpuBurn } from '../benchmark/gpu-burn';
-import { runNccl } from '../benchmark/nccl';
 
 async function callTestHandler(
   op: string,
@@ -27,16 +25,9 @@ export function registerRunTestSuite(): void {
       callTestHandler('test.security', {}, ctx),
     ]);
 
-    const [gpuBurnRaw, ncclRaw, stress] = await Promise.all([
-      runGpuBurn(duration).catch(() => null),
-      runNccl().catch(() => null),
-      callTestHandler('test.stress', { duration, intensity }, ctx),
-    ]);
+    const stress = await callTestHandler('test.stress', { duration, intensity }, ctx);
 
-    const gpuBurn = gpuBurnRaw !== null ? { gpu_burn_in: gpuBurnRaw } : null;
-    const nccl = ncclRaw !== null ? { nccl: ncclRaw } : null;
-
-    const results: (Record<string, unknown> | null)[] = [conn, gpuBurn, nccl, perf, sec, stress];
+    const results: (Record<string, unknown> | null)[] = [conn, perf, sec, stress];
 
     const merged: Record<string, unknown> = {};
     let successful = 0;

@@ -10,9 +10,11 @@ import type {
 import {
   buildPaginatedResponse,
   defaultSortTerms,
+  isNoneSelector,
   parseFiltersString,
   resolvePageSize,
   resolveSortTerms,
+  yesNoWanted,
 } from '@repo/database/pagination';
 
 // Raw-SQL twins of paginateQuery's filter/search/sort/page handling, for lists whose scope
@@ -81,6 +83,12 @@ function comparable(column: Prisma.Sql, value: string, config: AdvancedFilterFie
   }
 }
 
+// Twin of paginateQuery's noneCondition: the sentinel selects unset, which is null or empty.
+function rawNoneCondition(operator: 'eq' | 'neq', column: Prisma.Sql) {
+  const unset = Prisma.sql`(${column} IS NULL OR ${column}::text = '')`;
+  return operator === 'eq' ? unset : Prisma.sql`NOT ${unset}`;
+}
+
 // SQL twin of paginateQuery's `filters` operators, including its valueMultiplier buckets and optionalRelation `neq`.
 function advancedCondition(
   column: Prisma.Sql,
@@ -88,7 +96,14 @@ function advancedCondition(
   value: string,
   config: AdvancedFilterFieldConfig,
 ) {
+  if (isNoneSelector(config, operator, value)) {
+    return rawNoneCondition(operator === 'eq' ? 'eq' : 'neq', column);
+  }
   if (operator === 'eq' && config.allowedValues && !config.allowedValues.includes(value)) return null;
+  if (config.type === 'boolean') {
+    const wanted = yesNoWanted(operator, value);
+    return wanted === null ? null : Prisma.sql`${column} = ${wanted}`;
+  }
   if (operator === 'contains') return Prisma.sql`${column}::text ILIKE ${containsPattern(value)} ESCAPE '\\'`;
   const bound = comparable(column, value, config);
   if (!bound) return null;

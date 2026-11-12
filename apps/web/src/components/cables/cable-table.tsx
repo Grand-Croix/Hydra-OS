@@ -2,24 +2,23 @@ import { DcimCableStatusSchema, DcimCableTypeSchema, type DcimCable } from '@rep
 import { CableStatusBadge, TypeMismatchIcon } from '@repo/domain-ui/components/cable-badges';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import { enumFilter, numberFilter, textFilter, yesNoFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
-import { cableLabel, cableLengthLabel, cableTypeLabel, uniqueNames } from '@repo/utils';
+import { cableLabel, cableLengthLabel, cableTypeLabel } from '@repo/utils';
 import { keepPreviousData } from '@tanstack/react-query';
 import { useMemo, type ReactNode } from 'react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
+import { useRackFilter, useZoneFilter } from '~/components/filter-fields';
 import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
 import { tsr } from '~/lib/api';
 import { CableEndCell } from './cable-cells';
 import { CABLES_KEY } from './use-cable';
-
-const OPTION_QUERY = { query: { pageSize: 100 } };
-const FLAG_OPTIONS = ['Yes', 'No'];
 
 const columns: ServerColumnDef<DcimCable>[] = [
   {
@@ -96,20 +95,20 @@ const columns: ServerColumnDef<DcimCable>[] = [
 ];
 
 function useCableFilterFields(): FilterFieldConfig[] {
-  const zones = tsr.getZones.useQuery({ queryKey: ['zones', 'filter-options'], queryData: OPTION_QUERY });
-  const racks = tsr.listDcimRacks.useQuery({ queryKey: ['dcim-racks', 'filter-options'], queryData: OPTION_QUERY });
+  const zone = useZoneFilter();
+  const rack = useRackFilter();
   return useMemo(
     () => [
-      { field: 'zone', label: 'Zone', type: 'enum', options: uniqueNames(zones.data?.body.data) },
-      { field: 'rack', label: 'Rack', type: 'enum', options: uniqueNames(racks.data?.body.data) },
-      { field: 'device', label: 'Device', type: 'string' },
-      { field: 'type', label: 'Type', type: 'enum', options: [...DcimCableTypeSchema.options] },
-      { field: 'status', label: 'Status', type: 'enum', options: [...DcimCableStatusSchema.options] },
-      { field: 'length', label: 'Length', type: 'number' },
-      { field: 'unterminated', label: 'Unterminated', type: 'enum', options: FLAG_OPTIONS },
-      { field: 'typeMismatch', label: 'Type mismatch', type: 'enum', options: FLAG_OPTIONS },
+      zone,
+      rack,
+      textFilter('device', 'Device'),
+      enumFilter('type', 'Type', DcimCableTypeSchema.options),
+      enumFilter('status', 'Status', DcimCableStatusSchema.options),
+      numberFilter('length', 'Length'),
+      yesNoFilter('unterminated', 'Unterminated'),
+      yesNoFilter('typeMismatch', 'Type mismatch'),
     ],
-    [zones.data, racks.data],
+    [zone, rack],
   );
 }
 
@@ -127,7 +126,7 @@ export function CableTable({ blankSlate }: { blankSlate?: ReactNode }) {
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
   const hasFilters = Boolean(table.search) || table.activeFilters.length > 0 || tagId.length > 0;
-  const isBlankSlate = blankSlate && !isLoading && !isFetching && rows.length === 0 && !hasFilters;
+  const isBlankSlate = blankSlate && !isLoading && !isFetching && meta?.totalItems === 0 && !hasFilters;
 
   return (
     <>

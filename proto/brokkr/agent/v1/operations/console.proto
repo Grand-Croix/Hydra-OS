@@ -1,0 +1,92 @@
+// console.* operations — interactive shell sessions on a bridge host.
+//
+// Dispatched by the hub over the agent channel when an operator opens a
+// shell. ``console.open`` only spawns the session and returns; the PTY
+// bytes then flow over ``AgentService.ConsoleStream`` (see agent.proto),
+// which the agent dials out with the session id and token delivered here.
+//
+// SECURITY: ``producer_token`` is a single-use credential. It rides ONLY
+// on the agent channel (TLS + per-bridge bearer token) and must never
+// appear in a log line, argv, or a result payload.
+
+syntax = "proto3";
+
+package brokkr.agent.v1.operations;
+
+// ---------------------------------------------------------------------------
+// Reusable types
+// ---------------------------------------------------------------------------
+
+// Which OS identity the shell runs as. Only the unprivileged admin account
+// is offered; it escalates with explicit sudo so the host journal records it.
+enum ConsoleProfile {
+  CONSOLE_PROFILE_UNSPECIFIED = 0;
+
+  // The host's ``hydra-admin`` user created during host preparation.
+  CONSOLE_PROFILE_HYDRA_ADMIN = 1;
+}
+
+// ---------------------------------------------------------------------------
+// console.open
+// ---------------------------------------------------------------------------
+
+// Input for console.open — spawn a PTY session and dial ConsoleStream.
+message ConsoleOpenInput {
+  // Hub-minted session id (UUID). Echoed in the HELLO frame so the hub
+  // can rendezvous the stream with the session it created.
+  string session_id = 1;
+
+  // Single-use token presented in the HELLO frame to prove this stream
+  // belongs to the dispatched session. Never logged.
+  string producer_token = 2;
+
+  // OS identity the shell runs as.
+  ConsoleProfile profile = 3;
+
+  // Operator who opened the session; written to the host journal only.
+  string operator_email = 4;
+
+  // Initial PTY width in columns.
+  uint32 cols = 5;
+
+  // Initial PTY height in rows.
+  uint32 rows = 6;
+
+  // Seconds without I/O in either direction before the agent closes the session.
+  uint32 idle_timeout_seconds = 7;
+
+  // Hard ceiling in seconds on total session duration regardless of activity.
+  uint32 max_lifetime_seconds = 8;
+}
+
+message ConsoleOpenOutput {
+  // OS process id of the spawned console child.
+  int64 child_pid = 1;
+
+  // True exactly when the child was spawned. (The source Zod schema uses
+  // z.literal(true); failures surface as OperationError.)
+  bool started = 2;
+
+  // ISO-8601 UTC timestamp at which the child process started.
+  string started_at = 3;
+}
+
+// ---------------------------------------------------------------------------
+// console.close
+// ---------------------------------------------------------------------------
+
+// Input for console.close — terminate a session the hub no longer wants
+// (browser gone past grace, operator close, idle/lifetime on the hub side).
+message ConsoleCloseInput {
+  // Session to terminate; matches the ConsoleOpenInput.session_id.
+  string session_id = 1;
+
+  // Human-readable reason for the host journal, e.g. "operator_close".
+  string reason = 2;
+}
+
+message ConsoleCloseOutput {
+  // True when a live session was found and signalled; false when the
+  // session was already gone (idempotent — not an error).
+  bool stopped = 1;
+}

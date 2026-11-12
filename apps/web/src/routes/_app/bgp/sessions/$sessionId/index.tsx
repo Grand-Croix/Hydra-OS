@@ -4,7 +4,7 @@ import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { ArrowDownToLine, ArrowUpFromLine, ShieldCheck } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
-import { AddressChip, AsnChip, DeviceChip, SummaryChip } from '~/components/summary-chips';
+import { AddressChip, AsnChip, CircuitChip, DeviceChip, SummaryChip } from '~/components/summary-chips';
 
 const parentRoute = getRouteApi('/_app/bgp/sessions/$sessionId');
 
@@ -36,7 +36,7 @@ function BgpSessionOverview() {
         <FactCard
           icon={ShieldCheck}
           title="Policy"
-          description="Shared template and the route filters on each direction."
+          description="Shared template, the route filters on each direction and the circuit that carries it."
         >
           <SummaryRow label="Peer group">
             <SummaryChip kind="peerGroup" summary={session.peerGroup} />
@@ -46,6 +46,9 @@ function BgpSessionOverview() {
           </SummaryRow>
           <SummaryRow label="Prefix list out">
             <SummaryChip kind="prefixList" summary={session.prefixListOut} />
+          </SummaryRow>
+          <SummaryRow label="Circuit">
+            <CircuitChip summary={session.circuit} />
           </SummaryRow>
         </FactCard>
       </div>

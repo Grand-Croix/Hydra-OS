@@ -10,6 +10,9 @@ import {
   DeviceSecretVersionMetaSchema,
   DeviceSecretVersionParamsSchema,
   DeviceSecretWriteRequestSchema,
+  ZoneSnmpCredentialsParamsSchema,
+  ZoneSnmpCredentialsRequestSchema,
+  ZoneSnmpCredentialsResponseSchema,
 } from '../schemas/device-secrets';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
@@ -82,7 +85,7 @@ export const deviceSecretRoutes = c.router({
     },
     summary: 'Poll an async reveal request for the decrypted secret',
     description:
-      'Returns pending while the bridge round-trip is in flight, ready (with the plaintext, once) when the bridge has replied, or unavailable if the bridge is offline / the request timed out. The plaintext is returned exactly once then discarded. Gated to operator Owners/Admins, session auth only.',
+      'Returns pending while the bridge round trip is in flight, within 45 s of the request; ready with the plaintext, returned once and then discarded; or unavailable, which is terminal: the secret was already returned, the request expired with no reply (45 s), the reply could not be opened, or hub crypto is dormant. Request a new reveal to retry. Returns 404 unless the caller made the request. Gated to operator Owners/Admins, session auth only.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -100,6 +103,25 @@ export const deviceSecretRoutes = c.router({
     summary: 'List a device’s secret audit trail',
     description:
       'Returns the device-secret audit events for the device, newest first, as a paginated envelope. Metadata only — rows never contain secret material, and actor ids are resolved to a display label (user email or data center name) where possible. Gated to operator Owners/Admins, session auth only. Returns 404 if the device does not exist.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
+
+  writeZoneSnmpCredentials: {
+    method: 'POST',
+    path: '/zones/:zoneId/snmp-credentials',
+    pathParams: ZoneSnmpCredentialsParamsSchema,
+    body: ZoneSnmpCredentialsRequestSchema,
+    responses: {
+      200: ZoneSnmpCredentialsResponseSchema,
+      400: ErrorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+    summary: 'Set the zone default SNMP credentials for PDUs or switches',
+    description:
+      'Saves the v3 or v2c credentials as the zone default for the given roles, sealed and audited as a zone secret. A PDU or switch with its own SNMP secret keeps it; one without uses the default. Gated to operator Owners/Admins, session auth only. Returns 404 if the zone does not exist, 409 if the zone has no enrolled bridge key.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

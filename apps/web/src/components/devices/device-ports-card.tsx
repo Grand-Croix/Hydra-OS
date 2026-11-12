@@ -1,14 +1,15 @@
 import { withFirstPageNote } from '@repo/domain-ui/components/device-views';
+import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { DataTable } from '@repo/ui/components/data-table';
 import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { entityIcon } from '~/components/entity-chip';
-import { EntityPanel } from '~/components/entity-panel';
+import { RowEntityPanel } from '~/components/entity-panel';
 import { PORT_KINDS, type BasePortRow, type PortKind, type PortKindConfig } from '~/components/ports/port-kinds';
 import { portColumns } from '~/components/ports/port-list';
 
-// The shared port pages filter through URL params; a tab can stack several port cards, so these keep their own state.
+// The shared port pages filter through URL params; a tab can stack several port cards, so these keep their own paging and share `?panel=` by row id.
 const DEVICE_PORTS_PAGE = { page: 1, pageSize: 100 };
 const DEVICE_SCOPED_COLUMNS = new Set(['device', 'tags', 'description']);
 
@@ -30,7 +31,7 @@ function DevicePortsCardView<Row extends BasePortRow>({
   description,
 }: Omit<DevicePortsCardProps<PortKind>, 'kind'> & { config: PortKindConfig<Row> }) {
   const queryClient = useQueryClient();
-  const [panelId, setPanelId] = useState<string>();
+  const panel = useUrlPanel();
   const columns = useMemo(
     () =>
       portColumns(config, () => void queryClient.invalidateQueries({ queryKey: [config.listKey] })).filter(
@@ -40,7 +41,6 @@ function DevicePortsCardView<Row extends BasePortRow>({
   );
   const { rows, meta, isPending } = config.useList({ ...DEVICE_PORTS_PAGE, deviceId });
   const Icon = entityIcon(config.entityKind);
-  const index = rows.findIndex((row) => row.id === panelId);
 
   return (
     <Card>
@@ -58,15 +58,10 @@ function DevicePortsCardView<Row extends BasePortRow>({
           enablePagination
           defaultPageSize={25}
           emptyMessage={isPending ? 'Loading…' : `No ${config.plural.toLowerCase()} on this device`}
-          onRowClick={(row) => setPanelId(row.id)}
+          onRowClick={(row) => panel.openPanel(row.id)}
         />
       </CardContent>
-      <EntityPanel
-        kind={config.entityKind}
-        id={panelId}
-        onClose={() => setPanelId(undefined)}
-        onStep={(delta) => setPanelId(rows[index + delta]?.id ?? panelId)}
-      />
+      <RowEntityPanel rows={rows.map((row) => ({ id: row.id, kind: config.entityKind }))} panel={panel} />
     </Card>
   );
 }

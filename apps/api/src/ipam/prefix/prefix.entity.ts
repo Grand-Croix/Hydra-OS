@@ -10,7 +10,6 @@ interface PrefixChangeSet {
   gatewayIpId: boolean;
   vrrpVipId: boolean;
   prefixRoleId: boolean;
-  enableVlanTag: boolean;
   bondParameters: boolean;
   description: boolean;
 }
@@ -35,7 +34,6 @@ export class PrefixEntity {
       gatewayIpId: false,
       vrrpVipId: false,
       prefixRoleId: false,
-      enableVlanTag: false,
       bondParameters: false,
       description: false,
     };
@@ -58,7 +56,6 @@ export class PrefixEntity {
         vrrpVipId: null,
         associatedPrefixId: null,
         prefixRoleId: input.prefixRoleId ?? null,
-        enableVlanTag: input.enableVlanTag ?? false,
         bondParameters: input.bondParameters ?? null,
         createdAt: new Date(0),
         updatedAt: new Date(0),
@@ -148,10 +145,6 @@ export class PrefixEntity {
     if (input.prefixRoleId !== undefined && (input.prefixRoleId ?? null) !== this._prefix.prefixRoleId) {
       this._prefix.prefixRoleId = input.prefixRoleId ?? null;
       this._changes.prefixRoleId = true;
-    }
-    if (input.enableVlanTag !== undefined) {
-      this._prefix.enableVlanTag = input.enableVlanTag;
-      this._changes.enableVlanTag = true;
     }
     if (input.bondParameters !== undefined) {
       this._prefix.bondParameters = input.bondParameters ?? null;

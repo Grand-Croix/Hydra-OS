@@ -25,10 +25,13 @@
     "lint": "eslint ."
   },
   "dependencies": {
+    "@repo/utils": "workspace:*",
+    "js-yaml": "^4.3.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.9.0",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"

@@ -111,6 +111,8 @@ export const StorageLayoutsSchema = z.object({
     .describe('Default disk layout configuration'),
 });
 
+export type StorageLayouts = z.infer<typeof StorageLayoutsSchema>;
+
 export const DefaultDiskLayoutsSchema = z.array(
   z.object({
     config: z.string().describe('RAID configuration (e.g. RAID1, JBOD)'),
@@ -167,7 +169,7 @@ export const InventoryListingSchema = z.object({
     .object({
       ipv4: z.string().optional().nullable().describe('Primary IPv4 address'),
       ipv6: z.string().optional().nullable().describe('Primary IPv6 address'),
-      networkType: z.string().describe('Network connection type'),
+      networkType: z.string().nullable().describe('Network connection type'),
       vpcCapable: z.boolean().describe('Whether the device supports VPC networking'),
     })
     .describe('Network configuration and capabilities'),

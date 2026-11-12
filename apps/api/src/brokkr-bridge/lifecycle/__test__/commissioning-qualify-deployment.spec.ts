@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { LayerKind } from '@repo/database';
 import { LayerRecord } from '@repo/layers';
+import { DeploymentProjectRecord } from 'src/deployments/deployment-project.record';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { Mock, vi } from 'vitest';
 import { DeviceContextService } from '../../device-context.service';
@@ -34,13 +35,25 @@ const STORAGE_LAYOUTS: StorageLayoutData = {
   },
 };
 
-function makeDevice(overrides?: Partial<{ supplierId: string | null; zone: { organizationId: string } | null }>) {
+const NO_QUALIFYING_STORAGE_LAYOUTS: StorageLayoutData = {
+  configs: [],
+  default: { os_disks_group: null, data_disks_groups: [], cold_storage_disks_groups: [] },
+};
+
+function makeDevice(
+  overrides?: Partial<{
+    supplierId: string | null;
+    zone: { organizationId: string } | null;
+    storageLayouts: StorageLayoutData;
+  }>,
+) {
+  const { storageLayouts, ...rest } = overrides ?? {};
   return {
     id: DEVICE_ID,
     supplierId: 'org-1',
     zone: { organizationId: 'org-1' },
-    server: { id: 'server-1', storageLayouts: STORAGE_LAYOUTS },
-    ...overrides,
+    server: { id: 'server-1', storageLayouts: storageLayouts ?? STORAGE_LAYOUTS },
+    ...rest,
   };
 }
 
@@ -108,9 +121,11 @@ describe('BridgeCommissioningService — createQualifyDeployment guard paths', (
     mockDeviceFindUnique.mockResolvedValue(makeDevice({ supplierId: null, zone: null }));
     mockOsFindUnique.mockResolvedValue({ id: 'os-1' });
     vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue({ id: 'layer-1', kind: LayerKind.BASE } as any);
+    const findOrCreateSpy = vi.spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped');
 
     await expect(qualify()).rejects.toThrow(BadRequestException);
     await expect(qualify()).rejects.toThrow(/no owning organization/);
+    expect(findOrCreateSpy).not.toHaveBeenCalled();
   });
 
   it('rejects when the organization has no owner-capable member', async () => {
@@ -118,9 +133,11 @@ describe('BridgeCommissioningService — createQualifyDeployment guard paths', (
     mockOsFindUnique.mockResolvedValue({ id: 'os-1' });
     vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue({ id: 'layer-1', kind: LayerKind.BASE } as any);
     mockMemberFindMany.mockResolvedValue([]);
+    const findOrCreateSpy = vi.spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped');
 
     await expect(qualify()).rejects.toThrow(BadRequestException);
     await expect(qualify()).rejects.toThrow(/no owner-capable member/);
+    expect(findOrCreateSpy).not.toHaveBeenCalled();
     expect(mockMemberFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -152,5 +169,14 @@ describe('BridgeCommissioningService — createQualifyDeployment guard paths', (
     ]);
 
     await expect(qualify()).rejects.toThrow(/no owner-capable member/);
+  });
+
+  it('rejects when the device has no storage layouts that qualify for provision', async () => {
+    mockDeviceFindUnique.mockResolvedValue(makeDevice({ storageLayouts: NO_QUALIFYING_STORAGE_LAYOUTS }));
+    const findOrCreateSpy = vi.spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped');
+
+    await expect(qualify()).rejects.toThrow(BadRequestException);
+    await expect(qualify()).rejects.toThrow(/no storage layouts that qualify/);
+    expect(findOrCreateSpy).not.toHaveBeenCalled();
   });
 });

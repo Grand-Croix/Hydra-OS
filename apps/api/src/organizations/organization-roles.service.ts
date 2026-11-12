@@ -7,6 +7,10 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { EventLogService } from 'src/event-log/event-log.service';
 import type { EventLogMetadata } from 'src/event-log/event-log.types';
 import { LoggerService } from 'src/logger/logger.service';
+import { recordMemberRoleChanged } from 'src/organizations/members/member-role-changed-event';
+import { assertRoleNotLocked } from 'src/organizations/members/sso-role-lock';
+import { OrganizationSsoRepository } from 'src/organizations/sso/organization-sso.repository';
+import { PrismaClient } from 'src/prisma/prisma.client';
 
 interface RoleEvent {
   resource: string;
@@ -24,6 +28,8 @@ export class OrganizationRolesService {
     private readonly rbacService: RbacService,
     private readonly eventLog: EventLogService,
     @Logger(OrganizationRolesService.name) private readonly logger: LoggerService,
+    private readonly prisma: PrismaClient,
+    private readonly ssoRepository: OrganizationSsoRepository,
   ) {}
 
   list() {
@@ -112,18 +118,25 @@ export class OrganizationRolesService {
 
   async assignToMember(memberId: string, roleId: string) {
     const handle = this.contextService.requirePermission('member', 'change-role');
+    const organizationId = this.contextService.organizationId;
+    await this.assertRoleEditable(organizationId, memberId);
+    const actor = this.contextService.actorFields();
+    const request = this.contextService.requestFields();
+    const requestId = this.contextService.requestId ?? null;
     const result = await this.rbacService.assignRoleToMember(
-      this.contextService.organizationId,
+      organizationId,
       memberId,
       roleId,
       { userId: this.contextService.userId, permissions: this.contextService.permissions },
-      this.emitFor({
-        resource: 'member',
-        action: 'role-changed',
-        actionKey: 'member.role-changed',
-        targetId: memberId,
-        metadata: { assignedRoleId: roleId },
-      }),
+      (tx) =>
+        recordMemberRoleChanged(this.eventLog, tx, {
+          organizationId,
+          membershipId: memberId,
+          roleId,
+          actor,
+          request,
+          requestId,
+        }),
     );
     this.supersede(handle);
     return result;
@@ -283,5 +296,16 @@ export class OrganizationRolesService {
 
   private logOwnerAudit(action: string, details: Record<string, string>): void {
     this.logger.log(JSON.stringify({ action, ...details, ...this.contextService.buildAuditPayload() }));
+  }
+
+  /** Same IdP lock gate as the legacy-role endpoint (`assertRoleNotLocked`). */
+  private async assertRoleEditable(organizationId: string, memberId: string): Promise<void> {
+    const member = await this.prisma.member.findUnique({
+      where: { id: memberId },
+      select: { user: { select: { email: true } } },
+    });
+    if (!member) return;
+    const provider = await this.ssoRepository.findLockGateInfo(organizationId);
+    assertRoleNotLocked(member.user.email, provider);
   }
 }

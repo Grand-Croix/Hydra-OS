@@ -28,6 +28,7 @@ let
     "editable"
     "danger"
     "secret"
+    "portable"
     "alias"
     "overrideFrom"
   ] (_: null);
@@ -100,6 +101,11 @@ let
       group = "Email";
       description = "Web UI / API where captured local email is read.";
     };
+    dex = port slotPorts.dex {
+      label = "Dex OIDC IdP";
+      group = "Auth";
+      description = "Local dex OIDC issuer (processes.dex) used for org SSO.";
+    };
     redfish = port slotPorts.redfish {
       label = "Redfish (sushy)";
       group = "Fleet";
@@ -166,6 +172,12 @@ let
       group = "Control center";
       editable = false;
       description = "Vite dev server for the control center SPA, which proxies /api to the control center API.";
+    };
+    docs = port slotPorts.docs {
+      label = "Docs site";
+      group = "Control center";
+      editable = false;
+      description = "Vite dev server for the docs site (the `docs` process), which the Get started page links to. Nothing listens on it while stack.docs.enable is false.";
     };
     hubWeb = port slotPorts.hubWeb {
       label = "Hub web SPA";
@@ -320,6 +332,11 @@ let
         default = false;
         description = "Whether the value is a credential and must be masked. Declared here so no consumer has to guess from the knob's name.";
       };
+      portable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether a scenario bundle may carry this knob's value. Secrets and slot- or host-specific paths never travel, whatever this says.";
+      };
       alias = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
@@ -402,6 +419,10 @@ let
       secret = lib.mkOption {
         type = lib.types.bool;
         description = "Whether the value is a credential and must be masked.";
+      };
+      portable = lib.mkOption {
+        type = lib.types.bool;
+        description = "Whether a scenario bundle may carry this knob's value.";
       };
       alias = lib.mkOption {
         type = lib.types.listOf lib.types.str;
@@ -555,6 +576,8 @@ let
     lib.findFirst (v: v != null) null (map (k: lib.attrByPath (base ++ [ k ]) null config) keys);
   keysOf = parts: meta: [ (lib.last parts) ] ++ meta.alias;
 
+  nonPortablePath = import ../lib/knob-portable.nix { inherit lib; };
+
   entryFor =
     path: meta:
     let
@@ -577,6 +600,7 @@ let
         overrideFrom
         ;
       pinEnv = pinEnvByPath.${path} or null;
+      portable = meta.portable && !meta.secret && !(nonPortablePath path);
       description = require "description" (
         if isOpt then descOf (o.description or null) else meta.description
       );
@@ -680,6 +704,13 @@ let
         label = "Generated fleet nodes";
         group = "Scale";
         description = "How many nodes the generator produces for a slot at or above 1, where the node set is derived rather than the literal committed four. Slot 0 keeps its four literal nodes whatever this says, so changing it there does nothing.";
+      };
+      docs.enable = knob {
+        type = lib.types.bool;
+        default = true;
+        label = "Docs site";
+        group = "Behavior";
+        description = "Run the docs site (apps/docs) as the `docs` process on the `docs` port, so the control center's Get started page and Apps sidebar link to a live self-hosting guide. False keeps the process declared but disabled, which saves one Vite dev server; the first page load compiles MDX and diagrams and can take tens of seconds.";
       };
     };
 

@@ -8,6 +8,8 @@ import { formatIpAddress } from '@repo/utils';
 
 import { useCopyToClipboard } from '@repo/ui/hooks/use-copy-to-clipboard';
 
+import { hostHttpsUrl } from '~/lib/ip-utils';
+
 const parentRoute = getRouteApi('/_app/dcim/bridges/$bridgeId');
 
 export const Route = createFileRoute('/_app/dcim/bridges/$bridgeId/')({
@@ -86,11 +88,7 @@ function NetColumn({ title, ips, detailed }: { title: string; ips: NetIp[]; deta
                 {window.isSecureContext && <CopyButton value={formatIpAddress(ip.address)} />}
                 {/* External-link icon browses to the live host over https. */}
                 <a
-                  href={
-                    formatIpAddress(ip.address).includes(':')
-                      ? `https://[${formatIpAddress(ip.address)}]`
-                      : `https://${formatIpAddress(ip.address)}`
-                  }
+                  href={hostHttpsUrl(ip.address)}
                   target="_blank"
                   rel="noreferrer"
                   title="Open host"

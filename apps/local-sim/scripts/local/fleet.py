@@ -9,15 +9,18 @@ from __future__ import annotations
 import argparse
 import functools
 import ipaddress
+import json
 import os
 import shutil
 import sys
 from pathlib import Path
+from typing import Literal
 
 import redis
 import yaml
+from pydantic import ValidationError
 
-from local import applied, progress
+from local import applied, host_ledger, progress, verify
 from local.applied import FleetDiff
 from local.apply_exec import (
     _execute_item,
@@ -37,8 +40,13 @@ from local.daemons import (
     stop_socket_vmnet,
     stop_sushy_emulator,
 )
-from local.derived import effective_bmc_ip, effective_console_port, effective_node_ip, managed_tag_for_slot, node_uuid
-from local.device_atoms import live_seeded_atoms, scan_retired_sim_devices, withdraw_device_atoms
+from local.derived import effective_bmc_ip, effective_console_port, effective_node_ip, node_uuid
+from local.device_atoms import (
+    live_seeded_atoms,
+    scan_retired_sim_devices,
+    stale_netplan_suffixes,
+    withdraw_device_atoms,
+)
 from local.grub_build import build_grub_binaries
 from local.host_os import accel_forced, detect_accel, host_os
 from local.live_initrd import build_bridge_agent_initrd, build_live_initrd
@@ -51,8 +59,13 @@ from local.network import (
     bmc_lo_aliases,
     ensure_data_plane_bridge,
     iface_addrs,
+    lo_aliases,
+    log_priv_failure,
+    nat_rules,
+    reject_routes,
     remove_bmc_reject_route,
     remove_bootptab,
+    remove_bridge_nat,
     remove_lo0_alias,
     remove_lo_alias,
     write_bootptab,
@@ -65,6 +78,11 @@ from local.prefetch import (
     wait_for_spoke_on_host,
 )
 from local.process_utils import (
+    VirshUnusable,
+    _domain_metadata,
+    _own_tag,
+    _require_slot_owned,
+    _slot_owns_domain,
     cmd_succeeds,
     ensure_sudo_cached,
     iface_ipv4,
@@ -156,22 +174,18 @@ def preflight(fleet: Fleet | None = None) -> None:
     """
     s = get_settings()
     is_mac = host_os() == "macos"
-    pm = "brew install" if is_mac else "apt install"
-    from local.host_os import host_arch
+    from local.host_os import host_arch, pkg_hint, qemu_system_pkg_hint
 
-    qemu_bin = "qemu-system-aarch64" if host_arch() == "arm64" else "qemu-system-x86_64"
+    arch = host_arch()
+    qemu_bin = "qemu-system-aarch64" if arch == "arm64" else "qemu-system-x86_64"
 
     issues: list[str] = []
     if not s.paths.fleet_path.is_file():
         issues.append(f"missing {s.paths.fleet_path}")
-    if is_mac:
-        qemu_pkg_hint = f"{pm} qemu"
-    else:
-        qemu_pkg_hint = f"{pm} qemu-system-arm" if qemu_bin.endswith("aarch64") else f"{pm} qemu-system-x86"
     for tool, hint in [
-        ("virsh", f"{pm} libvirt" if is_mac else f"{pm} libvirt-clients"),
-        ("qemu-img", f"{pm} qemu" if is_mac else f"{pm} qemu-utils"),
-        (qemu_bin, qemu_pkg_hint),
+        ("virsh", "brew install libvirt" if is_mac else pkg_hint("libvirt-clients", "libvirt-client", "libvirt")),
+        ("qemu-img", "brew install qemu" if is_mac else pkg_hint("qemu-utils", "qemu-img", "qemu-img")),
+        (qemu_bin, "brew install qemu" if is_mac else qemu_system_pkg_hint(arch)),
     ]:
         if not shutil.which(tool):
             issues.append(f"{tool} not on PATH ({hint})")
@@ -181,9 +195,12 @@ def preflight(fleet: Fleet | None = None) -> None:
         issues.append(f"missing ipmi_sim ({s.paths.ipmi_sim}) — build devenv/pkgs/openipmi.nix / run: task setup")
     if not s.paths.sushy.is_file():
         issues.append("missing sushy-emulator — run: task setup")
-    reachable, libvirt_err = _libvirt_probe()
-    if not reachable:
-        issues.append(_libvirt_issue(libvirt_err, is_mac))
+    # Without virsh the probe raises FileNotFoundError before the collected issues are reported;
+    # the "virsh not on PATH" issue above already names the fix.
+    if shutil.which("virsh"):
+        reachable, libvirt_err = _libvirt_probe()
+        if not reachable:
+            issues.append(_libvirt_issue(libvirt_err, is_mac))
     if not is_mac:
         _ensure_memlock(issues)
     report_accel_degradation(fleet)
@@ -217,8 +234,56 @@ def _libvirt_probe() -> tuple[bool, str]:
     ``cmd_succeeds`` discards stderr, which is where the real cause lives — a socket
     'Permission denied' reads identically to a stopped daemon by exit status alone.
     """
-    res = run("virsh", "--connect", get_settings().paths.libvirt_uri, "list", check=False, capture=True)
+    paths = get_settings().paths
+    res = run(paths.virsh_bin, "--connect", paths.libvirt_uri, "list", check=False, capture=True)
     return res.returncode == 0, (res.stderr or "").strip()
+
+
+def _require_libvirt_for_teardown() -> None:
+    """Raise ``VirshUnusable`` unless libvirt answers. The sim's socket URI never auto-spawns the macOS
+    daemon that ``stack-down`` stops, but a plain session URI starts libvirt's short-lived one on that socket."""
+    # a host without virsh holds no libvirt domains, so a bare-metal-only nuke has nothing to sweep
+    if shutil.which(str(get_settings().paths.virsh_bin)) is None:
+        return
+    reachable, err = _libvirt_probe()
+    if not reachable and host_os() == "macos":
+        log.info("libvirt is down; start a short-lived session daemon for the teardown")
+        run(get_settings().paths.virsh_bin, "--connect", "qemu:///session", "list", check=False, capture=True)
+        reachable, err = _libvirt_probe()
+    if not reachable:
+        raise VirshUnusable(err)
+
+
+# the same default the shell probes expand from ${BROKK_LIBVIRT_SOCKETS:-...}
+_LIBVIRT_SOCKETS_DEFAULT = "/var/run/libvirt/libvirt-sock /run/libvirt/virtqemud-sock"
+
+
+def _libvirt_socket_group() -> str:
+    """The group that owns the system libvirt socket, 'libvirt' when no socket can be stat'ed."""
+    import grp
+
+    for sock in (os.environ.get("BROKK_LIBVIRT_SOCKETS") or _LIBVIRT_SOCKETS_DEFAULT).split():
+        try:
+            return grp.getgrgid(os.stat(Path(sock)).st_gid).gr_name
+        except (OSError, KeyError):
+            continue
+    return "libvirt"
+
+
+def _libvirt_group_membership(group: str) -> Literal["live", "stale", "absent"]:
+    """Whether this process holds ``group`` (live), only the group database lists the user in it
+    (stale: usermod ran after this login), or neither (absent)."""
+    import grp
+    import pwd
+
+    try:
+        gid = grp.getgrnam(group).gr_gid
+    except KeyError:
+        return "absent"
+    if gid in os.getgroups():
+        return "live"
+    pw = pwd.getpwuid(os.getuid())
+    return "stale" if gid in os.getgrouplist(pw.pw_name, pw.pw_gid) else "absent"
 
 
 def _libvirt_issue(err: str, is_mac: bool) -> str:
@@ -228,11 +293,23 @@ def _libvirt_issue(err: str, is_mac: bool) -> str:
     their uid, sends them down the wrong path for an afternoon.
     """
     if "permission denied" in err.lower():
-        fix = (
-            "check the session socket's owner, then 'sudo brew services restart libvirt'"
-            if is_mac
-            else "add yourself to the 'libvirt' group ('sudo usermod -aG libvirt $USER'), then log out and back in"
-        )
+        if is_mac:
+            fix = "check the session socket's owner, then 'sudo brew services restart libvirt'"
+        else:
+            group = _libvirt_socket_group()
+            membership = _libvirt_group_membership(group)
+            if membership == "stale":
+                fix = (
+                    f"the '{group}' group is in the database but not in this process — start a new login, "
+                    "then restart the stack from it ('task down && task up'); a control-center recreate keeps "
+                    "the old groups"
+                )
+            elif membership == "live":
+                fix = f"this process already holds the '{group}' group — check the socket's owner and mode"
+            else:
+                fix = (
+                    f"add yourself to the '{group}' group ('sudo usermod -aG {group} $USER'), then log out and back in"
+                )
         return f"libvirt socket refuses this user (permission denied) — {fix}"
     start = "sudo brew services start libvirt" if is_mac else "sudo systemctl start libvirtd"
     return f"libvirt not reachable ({start})" + (f": {err}" if err else "")
@@ -364,23 +441,32 @@ def per_node_setup(fleet: Fleet) -> None:
         _setup_one_node(fleet, node, idx)
 
 
+def _undefine_stale(name: str) -> None:
+    if virsh("domstate", name, check=False, capture=True).stdout.strip() == "running":
+        virsh("destroy", name, check=False, capture=True)
+    virsh("undefine", name, "--nvram", check=False, capture=True)
+    stop_sushy_emulator(name)
+    purge_ipmi_sim(name)
+
+
 def _reclaim_stale_uuid(node: Node) -> None:
-    """Undefine any prior incarnation of ``node`` that still owns its domain UUID.
+    """Undefine any prior incarnation of ``node`` that still owns its domain UUID or its name.
 
     The UUID derives from the stable IPMI MAC, not the node name, so a renamed node
     computes the same UUID and libvirt refuses ``define`` while the old name holds it.
-    Reclaim on that stable identity; no-op when unclaimed or already correctly owned.
+    Only this slot's domains are reclaimed: a sibling's or an untagged one raises ``SlotConflictError``.
+    Every ``define`` runs after this, so a domain holding ``node.name`` is checked whatever its UUID.
     """
+    owns_name = _require_slot_owned(node.name)
     target_uuid = node_uuid(node.ipmi_mac)
     stale = virsh("domname", target_uuid, check=False, capture=True).stdout.strip()
-    if not stale or stale == node.name:
-        return
-    log.info(f"reclaim uuid {target_uuid} from stale domain {stale!r} (renamed node)")
-    if virsh("domstate", stale, check=False, capture=True).stdout.strip() == "running":
-        virsh("destroy", stale, check=False, capture=True)
-    virsh("undefine", stale, "--nvram", check=False, capture=True)
-    stop_sushy_emulator(stale)
-    purge_ipmi_sim(stale)
+    if stale and stale != node.name and _require_slot_owned(stale):
+        log.info(f"reclaim uuid {target_uuid} from stale domain {stale!r} (renamed node)")
+        _undefine_stale(stale)
+    holder = virsh("domuuid", node.name, check=False, capture=True).stdout.strip()
+    if holder and holder.lower() != target_uuid and owns_name:
+        log.info(f"reclaim name {node.name!r} from a stale domain with uuid {holder}")
+        _undefine_stale(node.name)
 
 
 def _setup_one_node(fleet: Fleet, node: Node, idx: int) -> None:
@@ -795,12 +881,6 @@ def _make_console_logs_readable(fleet: Fleet) -> None:
 # ===== cmd_down =====
 
 
-# Namespace tagging every sim domain (templates/domain.xml.j2) so teardown finds all
-# app-managed VMs by tag — including orphans removed from the config. The tag VALUE is
-# per-slot (managed_tag_for_slot) so one stack's sweep never matches a sibling's domains.
-BROKKR_DOMAIN_NS = "https://brokkr.local/sim/v1"
-
-
 def brokkr_tagged_domains(tag: str | None = None) -> list[str]:
     """Names of all defined libvirt domains carrying this slot's managed tag.
 
@@ -810,13 +890,10 @@ def brokkr_tagged_domains(tag: str | None = None) -> list[str]:
     a sibling's ``brokkr-local-s<N>``.
     """
     if tag is None:
-        tag = managed_tag_for_slot(get_settings().sim.slot)
+        tag = _own_tag()
     out = []
     for name in virsh("list", "--all", "--name", capture=True, check=False).stdout.split():
-        if not name.strip():
-            continue
-        res = virsh("metadata", name, "--uri", BROKKR_DOMAIN_NS, capture=True, check=False)
-        if f">{tag}<" in res.stdout:
+        if name.strip() and f">{tag}<" in _domain_metadata(name):
             out.append(name)
     return out
 
@@ -830,21 +907,64 @@ def cmd_down(args: argparse.Namespace) -> int:
     return 0
 
 
+def _normalized_network(cidr: str) -> str | None:
+    try:
+        return str(ipaddress.ip_network(cidr, strict=False))
+    except ValueError:
+        return None
+
+
+def _generation_cidrs(fleet: Fleet | None, prev: applied.AppliedManifest | None, key: str) -> list[str]:
+    """``key``'s network (``cidr`` or ``bmc_cidr``) in the current fleet and in the applied manifest,
+    normalized and deduplicated. Teardown sweeps both: after a cidr change the host still carries the
+    applied generation's aliases, routes and NAT rule. ``_ledgered`` adds every generation the manifest missed."""
+    raw = [getattr(fleet.network, key) if fleet else "", prev.network.get(key, "") if prev else ""]
+    return list(dict.fromkeys(n for c in raw if c and (n := _normalized_network(c))))
+
+
+def _generation_aliases(fleet: Fleet | None, prev: applied.AppliedManifest | None) -> list[str]:
+    current = [effective_bmc_ip(n, fleet.network.bmc_cidr, i) for i, n in enumerate(fleet.nodes)] if fleet else []
+    return list(dict.fromkeys(current + ([n.bmc_ip for n in prev.nodes] if prev else [])))
+
+
+def _ledgered(ledger: list[host_ledger.LedgerEntry], kind: str) -> list[str]:
+    return [e.value for e in ledger if e.kind == kind]
+
+
+def _ledgered_nat_pairs(ledger: list[host_ledger.LedgerEntry]) -> list[tuple[str, str]]:
+    return [(e.bridge, e.value) for e in ledger if e.kind == "bridge-nat" and e.bridge]
+
+
 def _vm_down(fleet: Fleet | None) -> None:
+    """Power the VM plane off and release its BMC-plane bindings for the current and the applied
+    generation (see ``_generation_cidrs``)."""
     s = get_settings()
+    prev = applied.read()
     if fleet is not None:
         # Power the VMs off FIRST (virsh needs no sudo, so a later ipmi_sim/lo-alias sudo stall can't
         # leave domains running). check=False so a destroy race can't abort teardown; domains stay DEFINED.
         for node in fleet.nodes:
-            if cmd_succeeds("virsh", "--connect", s.paths.libvirt_uri, "dominfo", node.name):
-                if virsh("domstate", node.name, capture=True, check=False).stdout.strip() == "running":
-                    log.info(f"power off domain {node.name}")
-                    virsh("destroy", node.name, check=False, capture=True)
-        for idx, node in enumerate(fleet.nodes):
+            if not cmd_succeeds(s.paths.virsh_bin, "--connect", s.paths.libvirt_uri, "dominfo", node.name):
+                continue
+            if not _slot_owns_domain(node.name):
+                continue
+            if virsh("domstate", node.name, capture=True, check=False).stdout.strip() == "running":
+                log.info(f"power off domain {node.name}")
+                virsh("destroy", node.name, check=False, capture=True)
+        for node in fleet.nodes:
             stop_sushy_emulator(node.name)
             purge_ipmi_sim(node.name)
-            remove_lo0_alias(effective_bmc_ip(node, fleet.network.bmc_cidr, idx))
-        remove_bmc_reject_route(fleet.network.bmc_cidr)
+    ledger = host_ledger.read()
+    for ip in dict.fromkeys(_generation_aliases(fleet, prev) + _ledgered(ledger, "lo-alias")):
+        remove_lo0_alias(ip)
+    for cidr in dict.fromkeys(_generation_cidrs(fleet, prev, "bmc_cidr") + _ledgered(ledger, "bmc-route")):
+        remove_bmc_reject_route(cidr)
+    if host_os() != "macos":
+        # the bridge stays up, so only its current pair keeps its NAT; every retired pair is removed
+        current = (s.paths.data_bridge, (_generation_cidrs(fleet, prev, "cidr") or [""])[0])
+        for bridge, cidr in _ledgered_nat_pairs(ledger):
+            if (bridge, cidr) != current:
+                remove_bridge_nat(bridge, cidr)
     if host_os() == "macos":
         remove_bootptab()
         # Revoke unconditionally (not gated on network.dhcp): dhcp may have been flipped off before
@@ -865,6 +985,11 @@ def cmd_nuke(args: argparse.Namespace) -> int:
     Unlike ``cmd_down`` (current nodes only), this also sweeps every orphan — tagged
     domains, ipmi_sim config dirs, sushy procs, BMC-plane lo aliases.
     """
+    try:
+        _require_libvirt_for_teardown()
+    except VirshUnusable as e:
+        log.error(f"nuke refused: libvirt is unreachable, so this slot's domains stay defined ({e})")
+        return 1
     cmd_down(args)
     fleet = load_fleet()
     _ops_for(fleet).nuke(fleet)
@@ -876,6 +1001,7 @@ def cmd_nuke(args: argparse.Namespace) -> int:
 
 def _vm_nuke_extras(fleet: Fleet | None) -> None:
     s = get_settings()
+    prev = applied.read()
 
     # Orphaned managed domains (removed from the fleet, still defined) — scoped to this
     # slot's tag so a sibling stack's domains are never swept.
@@ -890,10 +1016,13 @@ def _vm_nuke_extras(fleet: Fleet | None) -> None:
     for name in ipmi_sim_registered_names():
         log.info(f"purge orphan ipmi_sim {name}")
         purge_ipmi_sim(name)
-    if fleet is not None:
-        for ip in bmc_lo_aliases(fleet.network.bmc_cidr):
-            remove_lo_alias(ip)
-        remove_bmc_reject_route(fleet.network.bmc_cidr)
+    ledger = host_ledger.read()
+    bmc_cidrs = list(dict.fromkeys(_generation_cidrs(fleet, prev, "bmc_cidr") + _ledgered(ledger, "bmc-route")))
+    swept = [ip for cidr in bmc_cidrs for ip in bmc_lo_aliases(cidr)]
+    for ip in dict.fromkeys(swept + _ledgered(ledger, "lo-alias")):
+        remove_lo_alias(ip)
+    for cidr in bmc_cidrs:
+        remove_bmc_reject_route(cidr)
 
     log.info("remove overlays")
     for f in s.state.overlay_root.glob("*.img"):
@@ -905,10 +1034,20 @@ def _vm_nuke_extras(fleet: Fleet | None) -> None:
     for f in s.state.sushy_conf_dir.glob("*.conf.py"):
         f.unlink()
     if host_os() != "macos":
+        pairs = _ledgered_nat_pairs(ledger)
+        for bridge, cidr in pairs:
+            remove_bridge_nat(bridge, cidr)
         log.info(f"delete L2 data-plane bridge {s.paths.data_bridge}")
-        # pass the CIDR (when a fleet is loaded) so the NAT MASQUERADE rule is removed too.
-        nat_cidr = [str(ipaddress.ip_network(fleet.network.cidr, strict=False))] if fleet is not None else []
-        sudo_priv("bridge-del", s.paths.data_bridge, *nat_cidr, check=False)
+        # pass every generation's CIDR so each NAT MASQUERADE rule is removed too.
+        cidrs = list(
+            dict.fromkeys(_generation_cidrs(fleet, prev, "cidr") + [c for b, c in pairs if b == s.paths.data_bridge])
+        )
+        res = sudo_priv("bridge-del", s.paths.data_bridge, *cidrs, check=False, capture=True)
+        if res.returncode == 0:
+            for cidr in cidrs:
+                host_ledger.forget(host_ledger.LedgerEntry("bridge-nat", cidr, s.paths.data_bridge))
+        else:
+            log_priv_failure("bridge-del", (s.paths.data_bridge, *cidrs), res)
 
 
 def _seed_hub() -> None:
@@ -918,25 +1057,34 @@ def _seed_hub() -> None:
     run("bash", str(seed_script))
 
 
-def _withdraw_retired_atoms(desired: Fleet) -> None:
+def _withdraw_stale_atoms(desired: Fleet) -> None:
     """Redis half of ``49-device-prune``: drop the bridge atoms of every sim device the seed just
-    retired, or the bridge boots a node recreated at that position as its dead predecessor.
+    retired, or the bridge boots a node recreated at that position as its dead predecessor. A kept
+    device's ``config:netplan:*`` atom goes too when it carries an address outside the desired data
+    cidr or cannot be parsed: the bridge would keep serving an earlier network until its TTL lapses.
 
-    The retired set comes from Redis, not the manifest diff — ``_full_rebuild`` clears the applied
-    manifest before seeding, and a ``seed: none`` flip at a kept position is not a removed node. A
-    Redis failure only warns: the hub reconciler retires the same atoms on its next tick.
+    Both sets come from Redis, not the manifest — ``cmd_nuke`` clears the applied manifest before
+    seeding (a rebuild that fails past the nuke leaves no record of the old cidr), and a ``seed: none``
+    flip at a kept position is not a removed node. A Redis failure only warns: the hub reconciler
+    retires the same atoms on its next tick.
     """
     try:
         r = redis.Redis.from_url(get_settings().stores.bridge_redis_url, decode_responses=True)
         try:
-            retired = scan_retired_sim_devices(r, live_seeded_atoms(desired))
-            if not retired:
-                return
-            log.info(f"withdrawing bridge atoms for {len(retired)} retired device(s)")
+            live = live_seeded_atoms(desired)
+            retired = scan_retired_sim_devices(r, live)
+            if retired:
+                log.info(f"withdrawing bridge atoms for {len(retired)} retired device(s)")
             for zone_id, device_id in retired:
                 counts = withdraw_device_atoms(r, zone_id, device_id)
                 pointers, atoms = counts["pointers_deleted"], counts["atoms_deleted"]
                 log.detail(f"{zone_id}:{device_id}: {pointers} pointer(s), {atoms} atom(s)")
+            cidr = desired.network.cidr
+            for zone_id, device_id in sorted(live):
+                stale = stale_netplan_suffixes(r, zone_id, device_id, cidr)
+                if stale:
+                    log.detail(f"{zone_id}:{device_id}: withdrawing {', '.join(stale)} (not rendered for {cidr})")
+                    withdraw_device_atoms(r, zone_id, device_id, suffixes=stale)
         finally:
             r.close()
     except redis.RedisError as error:
@@ -946,7 +1094,7 @@ def _withdraw_retired_atoms(desired: Fleet) -> None:
 def _full_rebuild(args: argparse.Namespace, desired: Fleet) -> int:
     cmd_nuke(args)
     _seed_hub()  # nuke→seed→withdraw→init→up — cmd_init's _node_device_ids needs up-to-date Device rows
-    _withdraw_retired_atoms(desired)
+    _withdraw_stale_atoms(desired)
     rc = cmd_init(args)
     if rc != 0:
         return rc
@@ -973,7 +1121,10 @@ def _commit_applied(desired: Fleet) -> bool:
     return True
 
 
-@_records_failure("fleet apply failed")
+# the lab's draft preview keys its 400 on this exit; keep it distinct from apply's 1/2/3
+PLAN_INVALID_SOURCE_EXIT = 4
+
+
 def cmd_apply(args: argparse.Namespace) -> int:
     """Apply pending config with minimal per-node ops; full rebuild only on identity shifts.
 
@@ -983,13 +1134,26 @@ def cmd_apply(args: argparse.Namespace) -> int:
     is seeded from ``$LOCAL_FLEET_SOURCE`` only when ``LOCAL_FLEET_PATH`` is unpinned.
     """
     source = getattr(args, "source", None)
+    # outside the recorded section: the lab dry-runs every save, so a refused draft must not mark the fleet failed
     if getattr(args, "plan", False):
         path = _desired_fleet_path(source)
-        desired = Fleet.model_validate(yaml.safe_load(path.read_text()))
+        try:
+            desired = Fleet.model_validate(yaml.safe_load(path.read_text()))
+        except ValidationError as exc:
+            # the lab maps this exit to a 400 carrying stderr, so stderr is only the schema's reasons
+            for err in exc.errors():
+                loc = ".".join(str(x) for x in err["loc"])
+                msg = err["msg"].removeprefix("Value error, ")
+                print(f"{loc}: {msg}" if loc else msg, file=sys.stderr)
+            return PLAN_INVALID_SOURCE_EXIT
         plan, _ = _compute_plan(desired)
         print(plan.model_dump_json(by_alias=True))
         return 0
+    return _apply(args, source)
 
+
+@_records_failure("fleet apply failed")
+def _apply(args: argparse.Namespace, source: str | None) -> int:
     if source is not None:
         if os.environ.get("LOCAL_FLEET_PATH"):
             raise SystemExit("--source conflicts with LOCAL_FLEET_PATH (both pin the desired topology) — unset one")
@@ -1045,7 +1209,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
     if any(i.action == NodeAction.ADD_NODE for i in actionable):
         log.info("seeding hub for add-node")
         _seed_hub()
-        _withdraw_retired_atoms(desired)
+        _withdraw_stale_atoms(desired)
 
     render_xmls()
     _refresh_data_network_if_needed(desired, plan)
@@ -1099,6 +1263,15 @@ def cmd_ensure_bridge(args: argparse.Namespace) -> int:  # noqa: ARG001
     return 0
 
 
+def cmd_withdraw_atoms(args: argparse.Namespace) -> int:  # noqa: ARG001
+    """Withdraw the bridge atoms of devices the staged fleet retired (the lab's rebuild under its anchor)"""
+    desired = load_fleet()
+    if desired is None:
+        raise SystemExit("no fleet.yml found — run `task up` (or fleet:init) first")
+    _withdraw_stale_atoms(desired)
+    return 0
+
+
 def cmd_node(args: argparse.Namespace) -> int:
     """Run one per-node lifecycle verb (VM nodes only)."""
     fleet = load_fleet()
@@ -1114,12 +1287,88 @@ def cmd_verify(args: argparse.Namespace) -> int:
     """Verify the applied fleet's live daemons/domains; ``--heal`` repairs healable findings."""
     fleet = load_fleet()
     manifest = applied.read()
+    source = getattr(args, "source", None)
+    desired = Fleet.model_validate(yaml.safe_load(Path(source).read_text())) if source else None
     return run_verify(
-        fleet, manifest, heal=args.heal, as_json=args.json, probe_budget_seconds=args.probe_budget_seconds
+        fleet,
+        manifest,
+        heal=args.heal,
+        as_json=args.json,
+        probe_budget_seconds=args.probe_budget_seconds,
+        desired=desired,
     )
 
 
+def cmd_sweep_host(args: argparse.Namespace) -> int:
+    """List the sim host state no registered slot owns — loopback /32 aliases, reject routes and
+    bridge-nat rules outside every slot's bindings and in no slot's ledger — and with ``--yes`` remove it.
+
+    Refuses when the stack registry cannot be read or any registered slot has no readable manifest: that
+    slot's live state would otherwise fall back to its default bindings and read as unowned. Exits 0 when
+    the listing or every removal succeeded, 1 on a refusal or a failed delete."""
+    slots = verify._registered_slots()
+    if slots is None:
+        log.error(f"refusing to sweep: the stack registry at {verify._registry_dir()} cannot be read")
+        return 1
+    bindings = [verify._slot_bindings(slot) for slot in sorted(set(slots))]
+    unread = [f"slot {b.slot}" for b in bindings if not b.manifest_present]
+    if unread:
+        log.error(
+            f"refusing to sweep: {', '.join(unread)} has no readable applied manifest, so its live state "
+            "would read as unowned — bring it up or release it first"
+        )
+        return 1
+    if args.yes:
+        ensure_sudo_cached()
+    rules = nat_rules() if host_os() != "macos" else []
+    if rules is None:
+        log.warn("NAT rules not listed: sudo -n refused the helper's nat-list — re-run after `sudo -v`")
+    live = verify.LiveState(lo_aliases=lo_aliases(), reject_routes=reject_routes(), nat_rules=rules)
+    _, unowned = verify.split_by_owner(verify.stale_host_entries(live, bindings), [], bindings)
+    deletes = _sweep_deletes(unowned)
+    if not deletes:
+        log.success("no unowned sim host state")
+        return 0
+    for verb, *verb_args in deletes:
+        log.info(f"unowned: {verb} {' '.join(verb_args)}")
+    if not args.yes:
+        log.info("dry run — re-run with --yes (task sim:host:sweep -- --yes) to remove them")
+        return 0
+    failed = False
+    for verb, *verb_args in deletes:
+        res = sudo_priv(verb, *verb_args, check=False, capture=True)
+        if res.returncode != 0:
+            log_priv_failure(verb, tuple(verb_args), res)
+            failed = True
+    return 1 if failed else 0
+
+
+def _sweep_deletes(unowned: verify.StaleEntries) -> list[tuple[str, ...]]:
+    """The sim-priv delete for each unowned entry, keyed to the verb that installed its shape."""
+    return [
+        *(("lo-del", ip) for ip in unowned.aliases),
+        *(("bmc-route-del", cidr) for cidr in unowned.routes),
+        *(("nat-del", bridge, cidr) for bridge, cidr in verify.nat_del_pairs(unowned.rules)),
+        *(("bridge-del", r.bridge) for r in unowned.rules if r.shape == "forward-related" and r.bridge),
+    ]
+
+
 # ===== CLI =====
+
+# exit-code ladder: 0 ok, 1 failure, 2 drift, 3 deferred to the lab (cmd_apply), and this one, which the
+# lab reads as a refused fleet document. 3 is taken, so a refusal can never read as deferred bare-metal drift.
+INVALID_DOCUMENT_EXIT = 4
+
+
+def _validation_reason(exc: ValidationError) -> str:
+    """One clause per pydantic error, led by its dotted field path. Inputs stay out of it, so a rejected
+    credential is never echoed back."""
+    clauses = []
+    for err in exc.errors(include_url=False, include_input=False):
+        loc = ".".join(str(part) for part in err["loc"])
+        msg = err["msg"].removeprefix("Value error, ")
+        clauses.append(f"{loc}: {msg}" if loc else msg)
+    return "; ".join(clauses)
 
 
 def main() -> int:
@@ -1155,6 +1404,12 @@ def main() -> int:
     )
     p_bridge.set_defaults(func=cmd_ensure_bridge)
 
+    p_withdraw = sub.add_parser(
+        "withdraw-atoms",
+        help="withdraw the bridge atoms of devices the staged fleet retired (Redis cleanup of a full rebuild)",
+    )
+    p_withdraw.set_defaults(func=cmd_withdraw_atoms)
+
     p_diff = sub.add_parser("diff", help="print desired-vs-applied drift JSON (exit 2 on drift)")
     p_diff.add_argument("--source", default=None, help="desired topology path (default: staged fleet.yml)")
     p_diff.set_defaults(func=cmd_diff)
@@ -1166,7 +1421,11 @@ def main() -> int:
             " exit 2 if all-noop with unresolved drift"
         ),
     )
-    p_apply.add_argument("--plan", action="store_true", help="print the classified plan as JSON and exit")
+    p_apply.add_argument(
+        "--plan",
+        action="store_true",
+        help="print the classified plan as JSON and exit; exit 4 with the schema's reasons if the source is invalid",
+    )
     p_apply.add_argument("--allow-data-loss", action="store_true", help="permit per-node disk recreate")
     p_apply.add_argument(
         "--source", default=None, help="desired topology path for --plan and apply (default: staged fleet.yml)"
@@ -1206,7 +1465,18 @@ def main() -> int:
         default=DEFAULT_PROBE_BUDGET_SECONDS,
         help="stop dialling bare-metal BMCs after this many seconds so the report still prints (default: %(default)s)",
     )
+    p_verify.add_argument(
+        "--source", default=None, help="desired topology --heal refuses on drift against (default: staged fleet.yml)"
+    )
     p_verify.set_defaults(func=cmd_verify)
+
+    p_sweep = sub.add_parser(
+        "sweep-host",
+        help="list sim host state (loopback aliases, reject routes, NAT rules) no registered slot owns; "
+        "--yes removes it",
+    )
+    p_sweep.add_argument("--yes", action="store_true", help="remove the listed entries (default: list only)")
+    p_sweep.set_defaults(func=cmd_sweep_host)
 
     args = p.parse_args()
     try:
@@ -1215,6 +1485,12 @@ def main() -> int:
         # preflight/bm_preflight already logged each issue; re-emitting the joined string reads as
         # a third, distinct error. The handler exists to suppress the traceback.
         return 1
+    except ValidationError as e:
+        # only the fleet document is a refusal; a settings error is a broken install and keeps its traceback
+        if e.title != Fleet.__name__:
+            raise
+        print(json.dumps({"error": _validation_reason(e)}))
+        return INVALID_DOCUMENT_EXIT
 
 
 if __name__ == "__main__":

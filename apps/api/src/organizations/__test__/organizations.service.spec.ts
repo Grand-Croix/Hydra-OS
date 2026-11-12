@@ -1,8 +1,9 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { OrganizationMembershipRole, TenantType } from '@repo/database';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextService } from '../../common/context/context.service';
+import { DeploymentProjectRecord } from '../../deployments/deployment-project.record';
 import { OrganizationsService } from '../organizations.service';
 
 const { Owner, Member } = OrganizationMembershipRole;
@@ -45,8 +46,14 @@ function build(opts: {
   const allowedOrgTypes = { getAllowedOrgTypes: () => opts.allowedTypes ?? [TenantType.DemandCustomer] };
   const logger = { warn: vi.fn(), log: vi.fn() };
   const rbacResolver = { resolveEffectivePermissions: vi.fn().mockResolvedValue(new Set<string>()) };
-  const membershipsRepo = { create: vi.fn().mockResolvedValue({}) };
-  const prisma = { $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+  const membershipsRepo = {
+    create: vi.fn().mockResolvedValue({}),
+    requireSystemRoleId: vi.fn().mockResolvedValue('role-owner'),
+    countLiveOwnedOrganizations: vi.fn().mockResolvedValue(0),
+  };
+  const prisma = {
+    $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({ $executeRaw: vi.fn() })),
+  };
   const eventLog = { recordInTransaction: vi.fn().mockResolvedValue(undefined) };
   const service = new OrganizationsService(
     repo as never,
@@ -60,7 +67,7 @@ function build(opts: {
     eventLog as never,
     logger as never,
   );
-  return { service, repo, logger, ctx, eventLog };
+  return { service, repo, logger, ctx, eventLog, membershipsRepo };
 }
 
 describe('OrganizationsService.create — server-side tenant-type enforcement', () => {
@@ -70,6 +77,34 @@ describe('OrganizationsService.create — server-side tenant-type enforcement', 
       ForbiddenException,
     );
     expect(repo.createOrganization).not.toHaveBeenCalled();
+  });
+});
+
+describe('OrganizationsService.create — duplicate name', () => {
+  it('propagates the 409 and adds no membership when the name is taken', async () => {
+    const { service, repo, membershipsRepo } = build({});
+    repo.createOrganization.mockRejectedValue(new ConflictException('An organization with this name already exists'));
+
+    const attempt = service.create({ name: 'Taken', type: 'DemandCustomer' }, 'u1');
+
+    await expect(attempt).rejects.toBeInstanceOf(ConflictException);
+    await expect(attempt).rejects.toThrow('An organization with this name already exists');
+    expect(membershipsRepo.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('OrganizationsService.create — default project', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('mints the org default project through the shared race-safe get-or-create', async () => {
+    const findOrCreateSpy = vi
+      .spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped')
+      .mockResolvedValue({ id: 'proj-1' } as never);
+    const { service } = build({});
+
+    await service.create({ name: 'Acme', type: 'DemandCustomer' }, 'u1');
+
+    expect(findOrCreateSpy).toHaveBeenCalledWith('org-1');
   });
 });
 

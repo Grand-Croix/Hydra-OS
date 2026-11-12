@@ -53,6 +53,16 @@ describe('StackRegistryClient', () => {
     expect(await new StackRegistryClient(dir, async () => false).ownerOfSlot(2)).toBe(checkout);
   });
 
+  it('names the slot a checkout holds, and null for one that holds none', () => {
+    const dir = registryDir(newTmpDir());
+    writeEntry(dir, 3, { checkout: '/repo/a' });
+    writeEntry(dir, 5, { checkout: '/repo/b' });
+    const client = new StackRegistryClient(dir);
+
+    expect(client.slotOf('/repo/b')).toBe(5);
+    expect(client.slotOf('/repo/c')).toBeNull();
+  });
+
   it('treats an entry whose checkout dir is gone as stale', async () => {
     const dir = registryDir(newTmpDir());
     writeEntry(dir, 2, { checkout: join(newTmpDir(), 'deleted-checkout'), pcDaemonPid: process.pid });

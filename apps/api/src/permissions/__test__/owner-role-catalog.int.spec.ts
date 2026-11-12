@@ -1,8 +1,9 @@
 import { isOwnerCapable } from '@repo/auth/rbac';
 import { createPrismaClient, type PrismaClient } from '@repo/database';
-import { MAIN_APP_PERMISSIONS } from 'src/permissions/permissions.constants';
+import { MAIN_APP_PERMISSIONS, MAIN_APP_SYSTEM_ROLES } from 'src/permissions/permissions.constants';
 import { seedPermissions } from 'src/scripts/rbac/permissions';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { seedPermissionRows } from './seed-permission-rows';
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -12,24 +13,50 @@ function permissionKey(resource: string, action: string): string {
 
 const catalogKeys = MAIN_APP_PERMISSIONS.map((permission) => permissionKey(permission.resource, permission.action));
 
+async function loadSystemRolePermissionKeys(prisma: PrismaClient, slug: string): Promise<string[]> {
+  const rows = await prisma.rolePermission.findMany({
+    where: { role: { slug, isSystem: true, organizationId: null, archivedAt: null } },
+    select: { permission: { select: { resource: true, action: true } } },
+  });
+  return rows.map((row) => permissionKey(row.permission.resource, row.permission.action));
+}
+
 function catalogKeysPersistedButUnheld(persisted: Set<string>, held: Set<string>): string[] {
   return catalogKeys.filter((key) => persisted.has(key) && !held.has(key));
 }
 
+describe('system role permission definitions', () => {
+  const permissionsBySlug = new Map(MAIN_APP_SYSTEM_ROLES.map((role) => [role.slug, new Set(role.permissions)]));
+
+  it.each(['organization:delete', 'organization:manage-owners'])(
+    'grants %s to the owner system role only',
+    (key) => {
+      expect(permissionsBySlug.get('owner')?.has(key)).toBe(true);
+      expect(permissionsBySlug.get('admin')?.has(key)).toBe(false);
+      expect(permissionsBySlug.get('member')?.has(key)).toBe(false);
+    },
+  );
+
+  it('grants organization:configure-sso to the owner and admin system roles, not member', () => {
+    expect(permissionsBySlug.get('owner')?.has('organization:configure-sso')).toBe(true);
+    expect(permissionsBySlug.get('admin')?.has('organization:configure-sso')).toBe(true);
+    expect(permissionsBySlug.get('member')?.has('organization:configure-sso')).toBe(false);
+  });
+});
+
 describe.skipIf(!connectionString)('owner system role capability (integration, live DB)', () => {
   let prisma: PrismaClient;
   let ownerPermissions: string[];
+  let adminPermissions: string[];
   let persistedKeys: Set<string>;
 
   beforeAll(async () => {
     prisma = createPrismaClient({ connectionString: connectionString! });
+    await seedPermissionRows(prisma, MAIN_APP_PERMISSIONS);
     await seedPermissions(prisma);
 
-    const rows = await prisma.rolePermission.findMany({
-      where: { role: { slug: 'owner', isSystem: true, organizationId: null, archivedAt: null } },
-      select: { permission: { select: { resource: true, action: true } } },
-    });
-    ownerPermissions = rows.map((row) => permissionKey(row.permission.resource, row.permission.action));
+    ownerPermissions = await loadSystemRolePermissionKeys(prisma, 'owner');
+    adminPermissions = await loadSystemRolePermissionKeys(prisma, 'admin');
 
     const persisted = await prisma.permission.findMany({ select: { resource: true, action: true } });
     persistedKeys = new Set(persisted.map((row) => permissionKey(row.resource, row.action)));
@@ -59,6 +86,13 @@ describe.skipIf(!connectionString)('owner system role capability (integration, l
 
     expect(persistedCatalog.length).toBeGreaterThan(0);
     expect(isOwnerCapable(persistedCatalog, ownerPermissions)).toBe(true);
+  });
+
+  it('persists the admin system role exactly as the catalog defines it', () => {
+    const defined = MAIN_APP_SYSTEM_ROLES.find((role) => role.slug === 'admin')?.permissions ?? [];
+
+    expect(defined.length).toBeGreaterThan(0);
+    expect([...adminPermissions].sort()).toEqual([...defined].sort());
   });
 
   it('flags a single withheld permission, so a clean result is a real one', () => {

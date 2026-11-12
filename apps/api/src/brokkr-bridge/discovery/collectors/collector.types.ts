@@ -74,6 +74,8 @@ export interface DeviceMutation {
   warnings?: string[];
   // the collector dropped malformed rows, so `pciDevices` is not the full bus — suppresses the stale-row prune
   pciDevicesPartial?: boolean;
+  // applyMutations re-checks the status at commit: the composer's snapshot can be stale
+  resetLifecycle?: boolean;
 }
 
 export interface ServerMutation {

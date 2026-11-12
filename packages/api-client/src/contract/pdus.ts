@@ -61,7 +61,7 @@ export const pduRoutes = c.router({
     method: 'DELETE',
     path: '/pdus/:deviceId',
     pathParams: DeviceIdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Decommission PDU',
     description: 'Decommissions (soft-deletes) a power distribution unit by its Device UUID.',

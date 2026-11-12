@@ -74,9 +74,7 @@ export const forceBootDevice = {
       .number()
       .int()
       .nonnegative()
-      .describe(
-        'Number of non-current entries removed. Zero when boot_current or boot_order is missing (no-op fast path).',
-      ),
+      .describe('Number of non-current entries removed. Zero when boot_order is empty or missing (no-op fast path).'),
   }),
 } as const;
 

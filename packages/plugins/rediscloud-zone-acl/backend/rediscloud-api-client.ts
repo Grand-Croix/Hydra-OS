@@ -11,13 +11,27 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const TASK_POLL_INTERVAL_MS = 2_000;
 const TASK_POLL_MAX_ATTEMPTS = 60;
 
+export type RedisCloudPlanType = 'pro' | 'fixed';
+
+export interface ResolvedSubscription {
+  id: number;
+  planType: RedisCloudPlanType;
+}
+
+// Pro first so an account holding both plan types keeps resolving a same-named Pro subscription
+const PLAN_SEARCH_ORDER: RedisCloudPlanType[] = ['pro', 'fixed'];
+
+const PLAN_BASE_PATHS: Record<RedisCloudPlanType, string> = {
+  pro: '/subscriptions',
+  fixed: '/fixed/subscriptions',
+};
+
+// ProcessorResponse.error not-found codes (e.g. "ACL_USER_NOT_FOUND") all end in "_NOT_FOUND".
 function isNotFoundTaskError(task: TaskEnvelope): boolean {
   const error = task.response?.error;
-  if (!error) return false;
-  if (typeof error.status === 'string' && error.status.startsWith('404')) return true;
-  if (typeof error.type === 'string' && error.type.endsWith('_NOT_FOUND')) return true;
-  const description = typeof error.description === 'string' ? error.description : '';
-  return /not found|does not exist|no such/i.test(description);
+  if (typeof error === 'string' && error.endsWith('_NOT_FOUND')) return true;
+  const additionalInfo = task.response?.additionalInfo ?? '';
+  return /not found|does not exist|no such/i.test(additionalInfo);
 }
 
 @Injectable()
@@ -26,27 +40,34 @@ export class RedisCloudApiClient {
 
   constructor(@Inject(REDISCLOUD_ZONE_ACL_CONFIG_TOKEN) private readonly config: RedisCloudZoneAclConfig) {}
 
-  async resolveSubscriptionId(name: string): Promise<number> {
-    const response = await this.request('GET', '/subscriptions');
-    const parsed = SubscriptionListSchema.parse(response);
-    const match = parsed.subscriptions.find((subscription) => subscription.name === name);
-    if (!match) {
-      this.logger.warn(`RedisCloud subscription "${name}" not found`);
-      throw new BadGatewayException({ message: 'RedisCloud subscription not found' });
+  async resolveSubscription(name: string): Promise<ResolvedSubscription> {
+    for (const planType of PLAN_SEARCH_ORDER) {
+      const response = await this.request('GET', PLAN_BASE_PATHS[planType]);
+      if (response === null) continue;
+      const match = SubscriptionListSchema.parse(response).subscriptions.find(
+        (subscription) => subscription.name === name,
+      );
+      if (match) return { id: match.id, planType };
     }
-    return match.id;
+    this.logger.warn(`RedisCloud subscription "${name}" not found in Pro or Essentials subscriptions`);
+    throw new BadGatewayException({ message: 'RedisCloud subscription not found' });
   }
 
-  async resolveDatabaseId(subscriptionId: number, name: string): Promise<number> {
-    const response = await this.request('GET', `/subscriptions/${subscriptionId}/databases`);
+  async resolveDatabaseId(subscription: ResolvedSubscription, name: string): Promise<number> {
+    const response = await this.request(
+      'GET',
+      `${PLAN_BASE_PATHS[subscription.planType]}/${subscription.id}/databases`,
+    );
     const parsed = DatabaseListSchema.parse(response);
-    const databases = parsed.subscription.flatMap((entry) => entry.databases);
-    const match = databases.find((database) => database.name === name);
+    const entries = Array.isArray(parsed.subscription) ? parsed.subscription : [parsed.subscription];
+    const match = entries.flatMap((entry) => entry.databases).find((database) => database.name === name);
     if (!match) {
-      this.logger.warn(`RedisCloud database "${name}" not found in subscription ${subscriptionId}`);
+      this.logger.warn(
+        `RedisCloud database "${name}" not found in ${subscription.planType} subscription ${subscription.id}`,
+      );
       throw new BadGatewayException({ message: 'RedisCloud database not found' });
     }
-    return match.id;
+    return match.databaseId;
   }
 
   async createAclRule(name: string, redisRule: string): Promise<number> {
@@ -106,7 +127,7 @@ export class RedisCloudApiClient {
         return current;
       }
       if (current.status === TaskStatus.ProcessingError) {
-        const detail = current.response?.error?.description ?? current.description ?? 'unknown';
+        const detail = current.response?.additionalInfo ?? current.response?.error ?? current.description ?? 'unknown';
         if (opts?.tolerateNotFound && isNotFoundTaskError(current)) {
           this.logger.log(`RedisCloud ${path} already absent (${detail}); treating deletion as success`);
           return current;

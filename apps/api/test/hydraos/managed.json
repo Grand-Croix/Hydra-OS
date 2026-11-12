@@ -1,0 +1,9 @@
+{
+  "plugins": [],
+  "bind": {
+    "hydraos/operator-policy/v1": "managed-edition",
+    "hydraos/org-type-policy/v1": "managed-edition",
+    "hydraos/supply-tenancy-policy/v1": "managed-edition",
+    "hydraos/zone-telemetry-policy/v1": "managed-edition"
+  }
+}

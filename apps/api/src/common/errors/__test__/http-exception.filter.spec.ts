@@ -93,4 +93,21 @@ describe('HttpExceptionFilter', () => {
       expect.objectContaining({ statusCode: 409, message: 'Zone already attached', colocationId: 'c-1', facility: null }),
     );
   });
+
+  it('drops the cause key from structured bodies while keeping other detail fields', () => {
+    const { argsHost, json } = host('/api/v1/regions');
+
+    filter.catch(
+      new ConflictException({
+        message: 'Zone already attached',
+        detail: 'disk layout locked',
+        cause: { internal: 'detail' },
+      }),
+      argsHost,
+    );
+
+    const body = json.mock.calls[0][0] as Record<string, unknown>;
+    expect(body).toMatchObject({ statusCode: 409, message: 'Zone already attached', detail: 'disk layout locked' });
+    expect(body.cause).toBeUndefined();
+  });
 });

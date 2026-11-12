@@ -695,7 +695,7 @@ describe('Dispatcher stall detection', () => {
     expect(error).toBeInstanceOf(DispatchStalled);
     expect(error).toMatchObject({
       name: 'DispatchStalled',
-      message: 'dispatch stalled for work work-stalled-1 after 2s without progress',
+      message: 'work work-stalled-1 returned no result and no progress for 2.0s (last: no progress reported)',
       work_id: 'work-stalled-1',
       last_progress: null,
       stall_seconds: 2,
@@ -944,6 +944,59 @@ describe('Dispatcher stall detection', () => {
       stall_seconds: 0.3,
     });
     expect(publisher.getProgress).toHaveBeenCalledTimes(3);
+  });
+
+  it('carries the last progress line in the DispatchStalled message', async () => {
+    const { dispatcher, registry, publisher } = buildRig();
+    const handle = registry.register('dev-stall-last-line');
+    publisher.setProgress('work-stall-last-line', { progress: '0.6', message: 'installing docker', _ts: '1' });
+
+    const dispatchPromise = dispatcher.dispatch(
+      'dev-stall-last-line',
+      'storage.wipeDisks',
+      {},
+      { timeoutS: 30, stallTimeoutS: 2, workId: 'work-stall-last-line' },
+    );
+    await handle.queue.get();
+    const errorPromise = dispatchPromise.catch((error: unknown) => error);
+
+    // First poll (t=2s) observes the snapshot and resets the clock; second poll (t=4s) sees it frozen.
+    await vi.advanceTimersByTimeAsync(4_000);
+    const error = await errorPromise;
+
+    expect(error).toBeInstanceOf(DispatchStalled);
+    expect((error as Error).message).toBe(
+      'work work-stall-last-line returned no result and no progress for 2.0s (last: installing docker)',
+    );
+  });
+
+  it('appends the still-progressing line to the DispatchTimeout message when the budget caps an advancing job', async () => {
+    const { dispatcher, registry, publisher } = buildRig();
+    const handle = registry.register('dev-cap-progressing');
+    let tick = 0;
+    publisher.getProgress.mockImplementation(async () => ({
+      progress: '0.5',
+      message: 'installing docker',
+      _ts: String((tick += 1)),
+    }));
+
+    const dispatchPromise = dispatcher.dispatch(
+      'dev-cap-progressing',
+      'storage.wipeDisks',
+      {},
+      { timeoutS: 3, stallTimeoutS: 1, workId: 'work-cap-progressing' },
+    );
+    await handle.queue.get();
+    const errorPromise = dispatchPromise.catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(3_000);
+    const error = await errorPromise;
+
+    expect(error).toBeInstanceOf(DispatchTimeout);
+    expect(error).not.toBeInstanceOf(DispatchStalled);
+    expect((error as Error).message).toBe(
+      "operation 'storage.wipeDisks' on device 'dev-cap-progressing' timed out after 3s (still progressing: installing docker)",
+    );
   });
 
   it('warns once naming the device and work id when the stall detector fires', async () => {

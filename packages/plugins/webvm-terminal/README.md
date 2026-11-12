@@ -15,13 +15,13 @@ CheerpX needs `SharedArrayBuffer`, which browsers only expose to **cross-origin-
 
 ## Host requirements
 
-The host must serve a cross-origin-isolated document at the path the sidebar entry points to (`/webvm-terminal`) that renders `TerminalWindow`, and its CSP must allow `https://cxrtnc.leaningtech.com` (script/connect), `wss://disks.webvm.io` (connect), `'wasm-unsafe-eval'`, and `worker-src blob:`. See `apps/web/webvm-terminal.html`, the `webvmTerminalHeaders` Vite plugin, and the matching middleware in `apps/api/src/main.ts`.
+The host must serve a cross-origin-isolated document at the path the sidebar entry points to (`/webvm-terminal`) that renders `TerminalWindow`, and its CSP must allow `https://cxrtnc.leaningtech.com` (script/connect), `wss://disks.webvm.io` and `data:` (connect), `'wasm-unsafe-eval'`, and `worker-src blob:`. `plugin.ts` declares that page in `documents`: its paths, the `webvm-terminal.html` file, the COOP and COEP headers and these CSP sources. While the plugin is enabled, the hub serves those paths with those headers and sources only, and every other response gets the CSP of the other enabled plugins. See `apps/web/webvm-terminal.html`, the `webvmTerminalHeaders` Vite plugin, and the document middleware in `apps/api/src/common/plugin-documents.ts`.
 
 ## Configuration
 
-| Env var                  | Required | Description                                                                                                            |
-| ------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `WEBVM_TERMINAL_ENABLED` | no       | Set to `false` to disable the plugin (hides the sidebar entry). Any other value — including unset — leaves it enabled. |
+| Env var                                 | Required | Description                                                                                         |
+| --------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| `HYDRAOS_PLUGIN_WEBVM_TERMINAL_ENABLED` | no       | `true` or `false`. Set to `false` to disable the plugin (hides the sidebar entry). Unset, it is on. |
 
 The plugin takes no other settings and needs no secrets — it is frontend-only.
 

@@ -15,6 +15,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { OrganizationWebhooksController } from '../organization-webhooks.controller';
 import { OrganizationWebhooksService } from '../organization-webhooks.service';
 
+vi.mock('src/webhook/webhook.types', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('src/webhook/webhook.types')>()),
+  assertSafeDeliveryUrl: vi.fn().mockResolvedValue({ address: '93.184.216.34', family: 4 }),
+}));
+
 const ORG = 'org-1';
 const WEBHOOK_ID = '9f0f1d6e-0000-4000-8000-000000000001';
 const ENDPOINT = 'https://hooks.example.com/brokkr';

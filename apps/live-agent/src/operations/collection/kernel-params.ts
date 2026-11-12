@@ -122,6 +122,23 @@ interface HardwareAnalysis {
   system_manufacturer: string;
 }
 
+// Match on the display device class (03xx) and PCI vendor id, never on vendor names in
+// free text: "ATI" occurs inside "Corporation" and "Communication" on GPU-less hosts.
+const DISPLAY_DEVICE = /\[03[0-9a-f]{2}\]:.*\[([0-9a-f]{4}):[0-9a-f]{4}\]/i;
+const NVIDIA_VENDOR_ID = '10de';
+const AMD_GPU_VENDOR_ID = '1002';
+
+function detectGpuVendor(lspciNn: string): 'nvidia' | 'amd' | 'none' {
+  const vendors = new Set<string>();
+  for (const line of lspciNn.split('\n')) {
+    const vendor = DISPLAY_DEVICE.exec(line)?.[1];
+    if (vendor) vendors.add(vendor.toLowerCase());
+  }
+  if (vendors.has(NVIDIA_VENDOR_ID)) return 'nvidia';
+  if (vendors.has(AMD_GPU_VENDOR_ID)) return 'amd';
+  return 'none';
+}
+
 async function analyzeHardware(parsed: Categories): Promise<HardwareAnalysis> {
   const analysis: HardwareAnalysis = {
     gpu_type: 'unknown',
@@ -133,15 +150,10 @@ async function analyzeHardware(parsed: Categories): Promise<HardwareAnalysis> {
 
   try {
     const lspci = await run('lspci', ['-nn'], { timeout_ms: 10_000 });
-    const upper = lspci.stdout.toUpperCase();
-    if (upper.includes('NVIDIA')) {
-      analysis.gpu_type = 'nvidia';
+    analysis.gpu_type = detectGpuVendor(lspci.stdout);
+    if (analysis.gpu_type === 'nvidia') {
       const hasNomodeset = parsed.display.some((p) => p.includes('nomodeset'));
       analysis.gpu_compatibility = hasNomodeset ? 'configured' : 'needs_nomodeset';
-    } else if (upper.includes('AMD') || upper.includes('ATI')) {
-      analysis.gpu_type = 'amd';
-    } else {
-      analysis.gpu_type = 'none';
     }
   } catch {
     analysis.gpu_type = 'unknown';

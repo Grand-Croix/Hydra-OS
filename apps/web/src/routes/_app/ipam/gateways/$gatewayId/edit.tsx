@@ -26,7 +26,7 @@ export const Route = createFileRoute('/_app/ipam/gateways/$gatewayId/edit')({
   component: EditGatewayPage,
 });
 
-function EditGatewayPage() {
+export function EditGatewayPage() {
   const { gatewayId } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -67,17 +67,24 @@ function EditGatewayPage() {
     enabled: !!selectedPrefixId,
   });
 
+  // The API does not require a gateway's IP to lie inside its prefix, so the saved IP stays on offer while the
+  // prefix is unchanged; dropping it would leave the form unsaveable.
+  const savedGatewayIp = gateway && selectedPrefixId === gateway.prefixId ? gateway.gatewayIp : null;
+  const ipsInPrefix = ipsData?.status === 200 ? ipsData.body : null;
+  const gatewayIpOptions = ipsInPrefix ? ipsInPrefix.map((ip) => ({ label: ip.address, value: ip.id })) : [];
+  if (savedGatewayIp && !gatewayIpOptions.some((option) => option.value === savedGatewayIp.id)) {
+    gatewayIpOptions.push({ label: savedGatewayIp.address, value: savedGatewayIp.id });
+  }
+
   useEffect(() => {
-    if (selectedGatewayIpId && ipsData?.status === 200 && !ipsData.body.some((ip) => ip.id === selectedGatewayIpId)) {
+    if (!selectedGatewayIpId || !ipsInPrefix || selectedGatewayIpId === savedGatewayIp?.id) return;
+    if (!ipsInPrefix.some((ip) => ip.id === selectedGatewayIpId)) {
       setValue('gatewayIpId', '');
     }
-  }, [selectedGatewayIpId, ipsData, setValue]);
+  }, [selectedGatewayIpId, ipsInPrefix, savedGatewayIp?.id, setValue]);
 
   if (isLoading) return <Skeleton className="h-64" />;
   if (!gateway) return null;
-
-  const gatewayIpOptions =
-    ipsData?.status === 200 ? ipsData.body.map((ip) => ({ label: ip.address, value: ip.id })) : [];
 
   const onSubmit = async (formData: EditGatewayFormData) => {
     await updateMutation.mutateAsync({

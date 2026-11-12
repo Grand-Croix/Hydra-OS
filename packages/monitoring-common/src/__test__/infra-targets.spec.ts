@@ -76,7 +76,7 @@ function makeDeps(ids: string[], data: Record<string, Record<string, unknown>>):
     iterActiveDeviceIds: async function* () {
       for (const id of ids) yield id;
     },
-    getCachedDeviceData: async (_cache, id) => data[id] ?? null,
+    getCachedDeviceTelemetry: async (_cache, id) => data[id] ?? null,
   };
 }
 

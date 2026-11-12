@@ -1,8 +1,10 @@
 import { CommandCheck } from '@/components/command-check';
 import { WikiLink } from '@/components/wiki-link';
 
+import { LAB_RESTART_COMMAND } from './constants';
 import { Code, DeployCta, Expand, H, LI, Note, OL, OLA, OpsCta, P, Small, Term, UL } from './prose';
 import type { WikiEntry } from './types';
+import { Port } from './wiki-port';
 
 export const HOW_TO_ENTRIES: WikiEntry[] = [
   {
@@ -51,9 +53,10 @@ export const HOW_TO_ENTRIES: WikiEntry[] = [
         </P>
         <H>What the change costs</H>
         <P>
-          <Term>Cost of this change</Term> classifies your draft with the engine planner and changes nothing. Each node
-          card then says what applying does to that node, how long it takes, and whether it wipes that disk.{' '}
-          <Term>Rebuild fleet</Term> is destructive: it nukes, re-seeds, and rebuilds every machine.
+          <Term>Preview apply cost</Term> classifies your unsaved draft with the engine planner and changes nothing.
+          After you save, each node card says what the apply does to that node. Apply from the fleet row in the panel.{' '}
+          <Term>Rebuild fleet</Term>, under Advanced, is a reset: it nukes and rebuilds every VM and skips the iPXE
+          re-bake and the bare-metal steps.
         </P>
         <H>Then apply</H>
         <P>
@@ -164,8 +167,8 @@ export const HOW_TO_ENTRIES: WikiEntry[] = [
     body: (
       <>
         <Note>
-          📍 You're reading this <em>inside</em> the running control center (the web UI on <Code>:5175</Code>), so the
-          cockpit is already up. To start using it, go to <Term>Bring the stack up</Term> just below. The full
+          📍 You're reading this <em>inside</em> the running control center (the web UI on <Port of="lab-web" />
+          ), so the cockpit is already up. To start using it, go to <Term>Bring the stack up</Term> just below. The full
           from-scratch setup (for a new machine or a teammate) follows after — the repo's <Code>README.md</Code> and{' '}
           <Code>devenv/README.md</Code> are the authoritative walkthrough.
         </Note>
@@ -218,7 +221,7 @@ export const HOW_TO_ENTRIES: WikiEntry[] = [
           once before it needs <Code>sudo</Code>, and it is idempotent, so re-running it resumes after any failure.
         </P>
         <CommandCheck
-          command={'curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Brokkr/master/install.sh | sh'}
+          command={'curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Hydra-OS/master/install.sh | sh'}
           hint="Set BROKKR_DIR to clone elsewhere, BROKKR_REPO_URL for a fork, or BROKKR_NO_UP=1 to stop once the environment is ready."
         />
         <P>The three steps below are what that command runs. Do them by hand if you would rather.</P>
@@ -249,17 +252,16 @@ export const HOW_TO_ENTRIES: WikiEntry[] = [
           <Code>task up</Code>.
         </P>
         <CommandCheck command={'( cd "$(git rev-parse --show-toplevel)" && task setup )'} />
-        <Expand summary="Hub/spoke checkouts live somewhere else?">
+        <Expand summary="Hub checkout lives somewhere else?">
           <Small>
-            Point the engine at them with <Code>HUB_REPO_PATH</Code> / <Code>SPOKE_REPO_PATH</Code> in a repo-root{' '}
-            <Code>.env</Code> (or <Code>.envrc.local</Code>) — or via <Code>config.polyrepo</Code> in{' '}
-            <Code>devenv.local.nix</Code>. Only needed when they aren't the in-repo <Code>apps/api</Code> +{' '}
-            <Code>apps/bridge</Code>.
+            Point the engine at it with <Code>HUB_REPO_PATH</Code> in a repo-root <Code>.env</Code> (or{' '}
+            <Code>.envrc.local</Code>) — or via <Code>config.polyrepo</Code> in <Code>devenv.local.nix</Code>. The spoke
+            runs from that same checkout, so it takes no path of its own. Only needed when the hub isn't the in-repo{' '}
+            <Code>apps/api</Code>.
           </Small>
           <CommandCheck
             command={`cat >> "$(git rev-parse --show-toplevel)/.env" <<'EOF'
 HUB_REPO_PATH=/absolute/path/to/hub
-SPOKE_REPO_PATH=/absolute/path/to/spoke
 EOF`}
             hint="Swap in your real paths. The .env at the repo root is read by the devenv."
           />
@@ -269,18 +271,21 @@ EOF`}
         <P>
           One command brings up everything — the <WikiLink slug="datastore">datastores</WikiLink>, the{' '}
           <WikiLink slug="hub">hub</WikiLink>, the <WikiLink slug="spoke">spoke</WikiLink>, the simulated{' '}
-          <WikiLink slug="fleet">fleet</WikiLink>, and <em>this control center</em> (API on <Code>:3002</Code>, web on{' '}
-          <Code>:5175</Code>). There's no separate "start the control center" step; it comes up with the rest under
-          process-compose, and the first run installs the passwordless sudo drop-in for the fleet's privileged daemons
-          (one prompt).
+          <WikiLink slug="fleet">fleet</WikiLink>, and <em>this control center</em> (API on <Port of="lab" />, web on{' '}
+          <Port of="lab-web" />
+          ). There's no separate "start the control center" step; it comes up with the rest under process-compose, and
+          the first run installs the passwordless sudo drop-in for the fleet's privileged daemons (one prompt).
         </P>
         <CommandCheck
           command={'( cd "$(git rev-parse --show-toplevel)" && task up )'}
           hint="Idempotent — re-run to reconcile a wedged stack. Watch with task logs, check task status, stop with task down."
         />
         <Expand summary="Just want to restart the control center on its own?">
-          <Small>Bounce only the cockpit processes (leaving the rest of the stack up):</Small>
-          <CommandCheck command="devenv processes restart lab lab-web" />
+          <Small>
+            Bounce only the control-center API, leaving the rest of the stack up. Name <Code>lab-web</Code> instead to
+            bounce the web.
+          </Small>
+          <CommandCheck command={LAB_RESTART_COMMAND} />
           <Small>
             Running it standalone (two terminals): <Code>pnpm --filter local-lab serve</Code> for the API and{' '}
             <Code>pnpm --filter local-lab-web dev</Code> for the web. Run the API <em>built</em> (<Code>serve</Code>),
@@ -324,8 +329,8 @@ EOF`}
           hint="Prints the host stacks table: every claimed slot, its checkout, and whether it is up."
         />
         <P>
-          The <WikiLink slug="overview">Overview</WikiLink> page shows the same table, but only once a second stack is
-          registered.
+          The <WikiLink slug="overview">Overview</WikiLink> page shows the same table. With one stack it says only this
+          slot is claimed.
         </P>
         <H>Stop or move a stack</H>
         <UL>

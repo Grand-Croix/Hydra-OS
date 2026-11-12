@@ -5,7 +5,7 @@ import { type Control, type FieldValues, type UseFormSetValue, useFormState } fr
 import { Button } from '@repo/ui/components/button';
 import { CloudInitEditor } from '@repo/ui/provision/cloud-init-editor';
 import { cn } from '@repo/ui/utils';
-import { DiskLayoutSelector, type StorageLayouts } from './disk-layout-selector';
+import { arrayLevelErrorMessages, DiskLayoutSelector, type StorageLayouts } from './disk-layout-selector';
 
 function getNestedErrors(errors: Record<string, any>, prefixes: { fieldPrefix: string; label: string }[]) {
   const grouped: { fieldPrefix: string; label: string; errors: string[] }[] = [];
@@ -15,11 +15,7 @@ function getNestedErrors(errors: Record<string, any>, prefixes: { fieldPrefix: s
     const fieldError = errors[fieldPrefix];
     if (!fieldError) continue;
 
-    const messages: string[] = [];
-
-    if (fieldError.message) {
-      messages.push(fieldError.message);
-    }
+    const messages = arrayLevelErrorMessages(fieldError);
 
     if (Array.isArray(fieldError)) {
       for (const item of fieldError) {

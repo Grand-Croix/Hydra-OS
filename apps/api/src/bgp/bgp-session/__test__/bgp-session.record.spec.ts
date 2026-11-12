@@ -1,6 +1,6 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { BgpSessionStatus } from '@repo/database';
+import { BgpSessionStatus, Prisma } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BgpSessionRecord, bgpSessionInclude } from '../bgp-session.record';
 
@@ -30,6 +30,7 @@ describe('BgpSessionRecord', () => {
     peerGroupId: null,
     prefixListInId: null,
     prefixListOutId: null,
+    circuitId: null,
     organizationId: orgId,
     device: null,
     localAsn: null,
@@ -39,6 +40,7 @@ describe('BgpSessionRecord', () => {
     peerGroup: null,
     prefixListIn: null,
     prefixListOut: null,
+    circuit: null,
     organization: { id: orgId, name: 'Hydra Host' },
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -49,6 +51,7 @@ describe('BgpSessionRecord', () => {
   const mockAsnDelegate = { findUnique: vi.fn() };
   const mockIpAddressDelegate = { findUnique: vi.fn() };
   const mockDeviceDelegate = { findUnique: vi.fn() };
+  const mockCircuitDelegate = { findUnique: vi.fn() };
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -60,6 +63,7 @@ describe('BgpSessionRecord', () => {
         asn: mockAsnDelegate,
         ipAddress: mockIpAddressDelegate,
         device: mockDeviceDelegate,
+        circuit: mockCircuitDelegate,
       },
       () => ({
         organizationId: orgId,
@@ -118,6 +122,36 @@ describe('BgpSessionRecord', () => {
       expect(mockDelegate.findMany).toHaveBeenCalledWith(expect.objectContaining({ include: bgpSessionInclude }));
     });
 
+    it('reads filter pills by name, ASN number and status', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({
+        filters:
+          'device:contains:edge|zone:eq:ams1|remoteAsn:eq:64512|peerGroup:eq:transit|circuit:eq:CID-1|status:eq:ACTIVE',
+      });
+
+      expect(mockDelegate.findMany.mock.calls[0][0].where.AND).toEqual(
+        expect.arrayContaining([
+          { device: { name: { contains: 'edge', mode: 'insensitive' } } },
+          { device: { zone: { name: { equals: 'ams1', mode: 'insensitive' } } } },
+          { remoteAsn: { asn: 64512 } },
+          { peerGroup: { name: { equals: 'transit', mode: 'insensitive' } } },
+          { circuit: { cid: { equals: 'CID-1', mode: 'insensitive' } } },
+          { status: 'ACTIVE' },
+        ]),
+      );
+    });
+
+    it('keeps sessions without a peer group when the peer group pill is negated', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({ filters: 'peerGroup:neq:transit' });
+
+      expect(mockDelegate.findMany.mock.calls[0][0].where.AND).toEqual([
+        { NOT: { peerGroup: { name: { equals: 'transit', mode: 'insensitive' } } } },
+      ]);
+    });
+
     it('filters by zone through the device relation', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
 
@@ -155,6 +189,16 @@ describe('BgpSessionRecord', () => {
             ],
           },
         }),
+      );
+    });
+
+    it('filters by the circuit carrying the session', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await BgpSessionRecord.listPaginated({ circuitId: 'c-1' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { organizationId: orgId, AND: [{ circuitId: 'c-1' }] } }),
       );
     });
 
@@ -311,6 +355,7 @@ describe('BgpSessionRecord', () => {
       mockAsnDelegate.findUnique.mockResolvedValue({ id: 'a-any' });
       mockIpAddressDelegate.findUnique.mockResolvedValue({ id: 'ip-any' });
       mockDeviceDelegate.findUnique.mockResolvedValue({ id: 'd-1' });
+      mockCircuitDelegate.findUnique.mockResolvedValue({ id: 'c-1' });
       mockDelegate.create.mockResolvedValue(fullSession);
 
       await BgpSessionRecord.create({
@@ -323,6 +368,7 @@ describe('BgpSessionRecord', () => {
         peerGroupId: 'pg-1',
         prefixListInId: 'pl-in',
         prefixListOutId: 'pl-out',
+        circuitId: 'c-1',
       });
 
       expect(mockDelegate.create).toHaveBeenCalledWith({
@@ -335,6 +381,7 @@ describe('BgpSessionRecord', () => {
           peerGroupId: 'pg-1',
           prefixListInId: 'pl-in',
           prefixListOutId: 'pl-out',
+          circuitId: 'c-1',
         }),
         include: bgpSessionInclude,
       });
@@ -396,6 +443,19 @@ describe('BgpSessionRecord', () => {
       expect(mockDelegate.create).not.toHaveBeenCalled();
     });
 
+    it('rejects a circuit outside the caller org', async () => {
+      mockCircuitDelegate.findUnique.mockResolvedValue(null);
+      await expect(BgpSessionRecord.create({ name: 'x', circuitId: 'other-tenant-circuit' })).rejects.toThrow(
+        NotFoundException,
+      );
+
+      expect(mockCircuitDelegate.findUnique).toHaveBeenCalledWith({
+        where: { id: 'other-tenant-circuit', organizationId: orgId },
+        select: { id: true },
+      });
+      expect(mockDelegate.create).not.toHaveBeenCalled();
+    });
+
     it('rejects a null-org (platform) parent on the tenant write path', async () => {
       mockBgpPeerGroupDelegate.findUnique.mockImplementation((args: { where: { organizationId?: unknown } }) =>
         Promise.resolve(args.where.organizationId === null ? { id: 'platform-pg' } : null),
@@ -442,6 +502,20 @@ describe('BgpSessionRecord', () => {
       expect(mockDelegate.update).not.toHaveBeenCalled();
     });
 
+    it('unlinks the circuit without a reachability check', async () => {
+      mockDelegate.findFirst.mockResolvedValue({
+        ...fullSession,
+        circuitId: 'c-1',
+        circuit: { id: 'c-1', cid: 'CKT-1' },
+      });
+      mockDelegate.update.mockResolvedValue(fullSession);
+
+      await BgpSessionRecord.updateById('s-1', { circuitId: null });
+
+      expect(mockCircuitDelegate.findUnique).not.toHaveBeenCalled();
+      expect(mockDelegate.update).toHaveBeenCalledWith(expect.objectContaining({ data: { circuitId: null } }));
+    });
+
     it('drops any client-supplied organizationId from the update body', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullSession);
       mockDelegate.update.mockResolvedValue(fullSession);
@@ -453,6 +527,28 @@ describe('BgpSessionRecord', () => {
 
       const updateCall = mockDelegate.update.mock.calls[0][0];
       expect(updateCall.data).not.toHaveProperty('organizationId');
+    });
+  });
+
+  describe('duplicate names', () => {
+    const duplicate = () =>
+      new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'test' });
+
+    it('refuses creating a session whose name the organization already uses', async () => {
+      mockDelegate.create.mockRejectedValue(duplicate());
+
+      await expect(BgpSessionRecord.create({ name: 'upstream-cogent' })).rejects.toThrow(
+        new ConflictException('BGP session name must be unique per organization'),
+      );
+    });
+
+    it('refuses renaming a session to a name the organization already uses', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullSession);
+      mockDelegate.update.mockRejectedValue(duplicate());
+
+      await expect(BgpSessionRecord.updateById('s-1', { name: 'taken' })).rejects.toThrow(
+        new ConflictException('BGP session name must be unique per organization'),
+      );
     });
   });
 

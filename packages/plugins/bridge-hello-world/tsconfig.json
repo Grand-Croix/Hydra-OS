@@ -5,6 +5,6 @@
     "rootDir": ".",
     "declaration": true
   },
-  "include": ["plugin.ts", "schemas.ts", "backend", "agent"],
+  "include": ["plugin.ts", "schemas.ts", "config.d.ts", "backend", "agent"],
   "exclude": ["node_modules", "dist"]
 }

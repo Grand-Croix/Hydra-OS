@@ -1,23 +1,11 @@
 // benchmark.* operations — GPU validation.
 //
-// Long-running ops (30+ min gpu-burn + NCCL) emit work.progress envelopes
-// at phase boundaries so saga logs show liveness.
-//
-// Defaults: zero-value benchmark_type → BENCHMARK_TYPE_ALL; zero-value
-// duration ("") → "30m". Applied by the agent handler.
+// benchmark.runGpuval runs for hours and emits a work.progress envelope for
+// each gpuval event, so saga logs show liveness.
 
 syntax = "proto3";
 
 package brokkr.agent.v1.operations;
-
-// BenchmarkType — 'all' runs both gpu-burn and NCCL; the singles skip
-// the other. Agent MUST treat UNSPECIFIED as ALL.
-enum BenchmarkType {
-  BENCHMARK_TYPE_UNSPECIFIED = 0;
-  BENCHMARK_TYPE_ALL = 1;
-  BENCHMARK_TYPE_GPU_BURN = 2;
-  BENCHMARK_TYPE_NCCL = 3;
-}
 
 // benchmark.checkCcMode — detects NVIDIA Confidential Compute mode.
 // CC-enabled GPUs can't run the benchmarks; the saga skips them when
@@ -49,51 +37,38 @@ message BenchmarkCheckGpusOutput {
   optional string gpu_check_error = 4;
 }
 
-// benchmark.runBenchmarks — compound operation. Orchestrates:
-//   1. gpu-burn binary (duration-bounded, e.g. '30m')
-//   2. NCCL all-reduce test
-// Emits work.progress envelopes at phase boundaries:
-//   - gpu_burn_start, gpu_burn_done
-//   - nccl_start, nccl_done
-// (upload + hub-report stay on the bridge — no envelope for them.)
+// benchmark.runGpuval — runs the gpuval-runner image once and returns its
+// report.json, validated against the gpuval.report/v1 schema.
+message BenchmarkRunGpuvalInput {
+  // Full reference of the gpuval-runner image.
+  string runner_image = 1;
 
-// BenchmarkRunBenchmarksInput — parameters for the benchmark suite.
-message BenchmarkRunBenchmarksInput {
-  // Which benchmark(s) to run. See BenchmarkType.
-  // Agent MUST treat BENCHMARK_TYPE_UNSPECIFIED as BENCHMARK_TYPE_ALL
-  // (Zod source default).
-  BenchmarkType benchmark_type = 1;
-
-  // Duration string passed to gpu-burn, e.g. '30m', '1h'. NCCL duration is
-  // fixed per-iteration.
-  // Agent MUST treat empty string as "30m" (Zod source default).
-  string duration = 2;
-}
-
-// BenchmarkRunBenchmarksOutput — combined result of the benchmark suite.
-message BenchmarkRunBenchmarksOutput {
-  // Echoes the input benchmark_type for downstream result classification.
-  string benchmark_type = 1;
-
-  // Merged per-benchmark result dict, e.g. { "gpu_burn": {...}, "nccl": {...} }.
-  // Opaque shape — hub consumes as JSON. JSON-encoded bytes to match the
-  // work.proto convention for opaque payloads.
-  bytes gpu_benchmarks = 2;
-
-  // Overall gpu-burn pass/fail verdict; false when skipped.
-  bool gpu_burn_passed = 3;
-
-  // Overall NCCL pass/fail verdict; false when skipped.
-  bool nccl_passed = 4;
-}
-
-message BenchmarkRunInferenceBenchmarksInput {
-  repeated string suites = 1;
+  // Registry prefix with trailing slash for the test images.
   string image_prefix = 2;
-  string runner_tag = 3;
+
+  // quick, standard or full.
+  string profile = 3;
+
+  // Tiers or test ids to run instead of the whole profile (gpuval --only).
+  repeated string tests = 4;
+
+  // GPU count the host must have.
+  optional int32 expect_gpus = 5;
+
+  // Names the output directory of the run on the scratch disk.
+  string run_id = 6;
+
+  // Seconds the run may take before the agent stops it.
+  int32 timeout_s = 7;
+
+  optional string hf_endpoint = 8;
+  optional string hf_token = 9;
 }
 
-message BenchmarkRunInferenceBenchmarksOutput {
-  bytes summaries = 1;
-  repeated string failed_suites = 2;
+message BenchmarkRunGpuvalOutput {
+  // gpuval exit code: 0 for pass or warn, 1 for fail, 2 for incomplete.
+  int32 exit_code = 1;
+
+  // report.json as JSON-encoded bytes, the work.proto convention for opaque payloads.
+  bytes report = 2;
 }

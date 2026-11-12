@@ -24,8 +24,8 @@ function recordingReply(): { reply: any; recorded: RecordedReply } {
       recorded.body = payload;
       return reply;
     },
-    async redirect(location: string) {
-      recorded.status = recorded.status ?? 302;
+    async redirect(location: string, code?: number) {
+      recorded.status = code ?? null;
       recorded.headers['location'] = location;
       recorded.redirected = location;
       return reply;

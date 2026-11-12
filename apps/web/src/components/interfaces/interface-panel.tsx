@@ -17,6 +17,7 @@ export const interfacePanel = definePanel<DcimInterfaceDetail>(entityIcon('inter
   useItem: useInterface,
   title: (iface) => iface.name,
   status: (iface) => <ConnectionPathBadge status={iface.pathStatus} />,
+  counts: (iface) => [{ label: 'IP addresses', value: iface.ipAddresses.length }],
   sections: (iface) => (
     <>
       <DetailSection icon={Info} title="Interface">

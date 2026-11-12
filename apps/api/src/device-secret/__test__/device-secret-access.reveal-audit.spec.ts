@@ -8,8 +8,9 @@ import {
 import { Buffer } from 'node:buffer';
 import { AuthType } from 'src/auth/identity-context';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DeviceSecretAccessService, revealStashAad, revealStashKey } from '../device-secret-access.service';
-import { deriveStashKey, encryptStash } from '../reveal-stash.crypto';
+import { DeviceSecretAccessService } from '../device-secret-access.service';
+import { deriveStashKey, encryptStash, revealStashAad, revealStashKey } from '../reveal-stash.crypto';
+import { revealRedisFake } from './reveal-redis.fake';
 
 const SEALED = {
   zoneId: 'zone-1',
@@ -54,6 +55,8 @@ function makeHarness(opts: { privateKey?: Buffer | null } = {}) {
   };
   const auditEventStore: { findFirst: ReturnType<typeof vi.fn> } = {
     findFirst: vi.fn().mockResolvedValue({
+      actor: 'user-1',
+      createdAt: new Date(),
       purpose: DeviceSecretPurpose.BMC,
       kind: DeviceSecretKind.USER,
       version: 7,
@@ -65,13 +68,7 @@ function makeHarness(opts: { privateKey?: Buffer | null } = {}) {
     $transaction: vi.fn(async (cb: (tx: unknown) => unknown) => cb(prisma)),
   };
   const redisStore = new Map<string, string>();
-  const redis = {
-    getdel: vi.fn(async (k: string) => {
-      const v = redisStore.get(k) ?? null;
-      redisStore.delete(k);
-      return v;
-    }),
-  };
+  const redis = revealRedisFake(redisStore);
   const bridgeQueue = { enqueueSagaJob: vi.fn().mockResolvedValue(undefined) };
   const hubPriv = Buffer.from('0123456789abcdef0123456789abcdef', 'utf8');
   const zoneCryptoConfig = { privateKey: 'privateKey' in opts ? opts.privateKey : hubPriv };
@@ -90,6 +87,8 @@ function makeHarness(opts: { privateKey?: Buffer | null } = {}) {
     audit as never,
     atomPublisher as never,
     eventLog as never,
+    {} as never,
+    { hubTabEnabled: () => true } as never,
     logger as never,
   );
   return {
@@ -164,8 +163,8 @@ describe('DeviceSecretAccessService reveal auditing', () => {
     expect(auditRecord).not.toHaveBeenCalled();
   });
 
-  it('flags correlationMissing when delivering without a preceding request row', async () => {
-    const { service, auditRecord, redisStore, hubPriv, auditEventStore } = makeHarness();
+  it('answers 404 without touching the stash when no request row exists', async () => {
+    const { service, auditRecord, redisStore, redis, hubPriv, auditEventStore } = makeHarness();
     auditEventStore.findFirst.mockResolvedValueOnce(null);
     const requestId = 'req-orphan';
     redisStore.set(
@@ -177,13 +176,11 @@ describe('DeviceSecretAccessService reveal auditing', () => {
       ),
     );
 
-    const status = await service.getRevealStatus('dev-1', requestId);
+    await expect(service.getRevealStatus('dev-1', requestId)).rejects.toBeInstanceOf(NotFoundException);
 
-    expect(status.status).toBe('ready');
-    expect(auditRecord.mock.calls[0][0]).toMatchObject({
-      event: DeviceSecretAuditEventType.REVEAL_DELIVERED,
-      payload: { correlationMissing: true },
-    });
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(redisStore.has(revealStashKey('dev-1', requestId))).toBe(true);
+    expect(auditRecord).not.toHaveBeenCalled();
   });
 
   it('still delivers the secret when the delivery audit write fails', async () => {
@@ -208,7 +205,7 @@ describe('DeviceSecretAccessService reveal auditing', () => {
     const { service, auditRecord, redis } = makeHarness({ privateKey: null });
     const status = await service.getRevealStatus('dev-1', 'req-dormant');
     expect(status).toEqual({ status: 'unavailable', secret: null });
-    expect(redis.getdel).not.toHaveBeenCalled();
+    expect(redis.eval).not.toHaveBeenCalled();
     expect(auditRecord).not.toHaveBeenCalled();
   });
 

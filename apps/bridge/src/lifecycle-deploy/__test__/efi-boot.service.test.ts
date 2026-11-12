@@ -19,6 +19,15 @@ function makeLogger(): ContextLogger {
   return new ContextLogger();
 }
 
+function makeSpyLogger() {
+  return {
+    debug: vi.fn().mockResolvedValue(undefined),
+    info: vi.fn().mockResolvedValue(undefined),
+    warning: vi.fn().mockResolvedValue(undefined),
+    error: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
 function makeService(dispatch: EfiBootDispatchFn, jobId = JOB_ID, deviceId = DEVICE_ID): EfiBootService {
   return new EfiBootService(jobId, deviceId, dispatch, makeLogger());
 }
@@ -157,22 +166,44 @@ describe('EfiBootService.forceBootDevice', () => {
     await expect(service.forceBootDevice()).rejects.toThrow(/Force boot device failed/);
   });
 
-  it('null boot_current/boot_order triggers the missing-info warning', async () => {
+  it('a null boot_order triggers the no-op warning', async () => {
     const dispatch = vi.fn().mockResolvedValue({
       boot_current: null,
       boot_order: null,
       entries_removed: 0,
     });
-    const logger = {
-      debug: vi.fn().mockResolvedValue(undefined),
-      info: vi.fn().mockResolvedValue(undefined),
-      warning: vi.fn().mockResolvedValue(undefined),
-      error: vi.fn().mockResolvedValue(undefined),
-    };
+    const logger = makeSpyLogger();
     const service = new EfiBootService(JOB_ID, DEVICE_ID, dispatch, logger);
 
     await service.forceBootDevice();
-    expect(logger.warning).toHaveBeenCalledWith('Missing boot current or boot order information', { jobId: JOB_ID });
+    expect(logger.warning).toHaveBeenCalledWith('Firmware reported no boot order; EFI prune was a no-op', {
+      jobId: JOB_ID,
+    });
+  });
+
+  it('an empty boot_order triggers the no-op warning', async () => {
+    const dispatch = vi.fn().mockResolvedValue({ boot_current: null, boot_order: [], entries_removed: 0 });
+    const logger = makeSpyLogger();
+    const service = new EfiBootService(JOB_ID, DEVICE_ID, dispatch, logger);
+
+    await service.forceBootDevice();
+    expect(logger.warning).toHaveBeenCalledWith('Firmware reported no boot order; EFI prune was a no-op', {
+      jobId: JOB_ID,
+    });
+  });
+
+  it('does not warn when firmware reports no boot_current but entries were pruned', async () => {
+    const dispatch = vi.fn().mockResolvedValue({
+      boot_current: null,
+      boot_order: ['0002', '0001', '0000'],
+      entries_removed: 3,
+    });
+    const logger = makeSpyLogger();
+    const service = new EfiBootService(JOB_ID, DEVICE_ID, dispatch, logger);
+
+    await service.forceBootDevice();
+    expect(logger.warning).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith('Removed 3 boot entries', { jobId: JOB_ID });
   });
 });
 

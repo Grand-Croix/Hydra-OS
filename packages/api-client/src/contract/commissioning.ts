@@ -284,7 +284,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Cancel an in-flight commissioning',
     description:
-      'Soft-deletes the commissioning device and best-effort removes any queued BullMQ job and in-flight saga plans.',
+      'Soft-deletes the commissioning Device, its interfaces and their IP addresses, which frees the BMC IP for re-commissioning, and best-effort removes any queued BullMQ job and in-flight saga plans.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

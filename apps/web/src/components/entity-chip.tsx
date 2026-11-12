@@ -1,5 +1,5 @@
 import { createEntityChip, type EntityKindDef } from '@repo/ui/components/link-chip';
-import { linkOptions } from '@tanstack/react-router';
+import { linkOptions, type LinkOptions } from '@tanstack/react-router';
 import {
   ArrowLeftRight,
   Bookmark,
@@ -198,6 +198,11 @@ export type EntityKind = keyof typeof KINDS;
 
 export function entityIcon(kind: EntityKind): LucideIcon {
   return KINDS[kind].icon;
+}
+
+export function entityLink(kind: EntityKind, id: string): LinkOptions | null {
+  const { route } = KINDS[kind];
+  return route ? route(id) : null;
 }
 
 export const EntityChip = createEntityChip(KINDS);

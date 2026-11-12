@@ -36,6 +36,12 @@ class FakeCache implements AgentTokenCache {
     return this.get(key);
   }
 
+  async secretGetDel(key: string): Promise<string | null> {
+    const value = this.store.get(key) ?? null;
+    this.store.delete(key);
+    return value;
+  }
+
   async acquireLock(lockKey: string): Promise<string | null> {
     if (this.locks.has(lockKey)) return null;
     const token = `lock-${lockKey}`;

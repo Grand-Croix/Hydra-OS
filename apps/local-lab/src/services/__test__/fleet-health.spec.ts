@@ -1,4 +1,4 @@
-import { deriveFleetStatus, type FleetProgress } from '../fleet-health';
+import { bringupReady, deriveFleetStatus, type FleetProgress } from '../fleet-health';
 import type { PcProcess } from '../proc-health';
 
 const proc = (o: Partial<PcProcess>): PcProcess => ({ name: 'fleet', status: 'Running', ...o });
@@ -112,21 +112,23 @@ describe('deriveFleetStatus', () => {
     expect(deriveFleetStatus(undefined, null, 4, 0, NOW).health).toBe('idle');
   });
 
-  it('surfaces lastError in the stopped/failed detail when the engine recorded none', () => {
+  it('surfaces lastError in the failed detail when the engine recorded none', () => {
+    const failed = deriveFleetStatus(proc({ status: 'Error', exit_code: 1 }), null, 4, 0, NOW, 'boom from stderr');
+    expect(failed.health).toBe('failed');
+    expect(failed.detail).toBe('boom from stderr');
+  });
+
+  it('never promotes a log tail to the detail of a clean stop', () => {
     const stopped = deriveFleetStatus(
       proc({ status: 'Completed', is_ready: '-', exit_code: -1 }),
       null,
       4,
       0,
       NOW,
-      'spoke: 404 brokkr-discovery-x.img',
+      'RTNETLINK answers: No such process',
     );
     expect(stopped.health).toBe('stopped');
-    expect(stopped.detail).toContain('spoke: 404');
-
-    const failed = deriveFleetStatus(proc({ status: 'Error', exit_code: 1 }), null, 4, 0, NOW, 'boom from stderr');
-    expect(failed.health).toBe('failed');
-    expect(failed.detail).toBe('boom from stderr');
+    expect(stopped.detail).not.toContain('RTNETLINK');
   });
 
   it('prefers the engine-recorded prog.error over lastError', () => {
@@ -285,5 +287,120 @@ describe('deriveFleetStatus — dormant discoverable nodes', () => {
 
     expect(s.health).toBe('coming-up');
     expect(s.machinesDormant).toBe(2);
+  });
+});
+
+describe('deriveFleetStatus — a supervisor that exited after the fleet came up', () => {
+  it('reads a clean supervisor exit with every machine running as ready', () => {
+    const s = deriveFleetStatus(proc({ status: 'Completed', is_ready: '-', exit_code: -1 }), null, 6, 6, NOW);
+    expect(s.health).toBe('ready');
+    expect(s.detail).toBe('ready · 6/6 VMs running');
+  });
+
+  it('still names a down spoke for such a fleet', () => {
+    const s = deriveFleetStatus(proc({ status: 'Completed', exit_code: 0 }), null, 6, 6, NOW, undefined, ['spoke']);
+    expect(s.health).toBe('degraded');
+  });
+
+  it('keeps a clean exit with machines missing stopped', () => {
+    expect(deriveFleetStatus(proc({ status: 'Completed', exit_code: -1 }), null, 6, 5, NOW).health).toBe('stopped');
+  });
+
+  it('keeps a crashed supervisor failed however many machines run', () => {
+    expect(deriveFleetStatus(proc({ status: 'Error', exit_code: 1 }), null, 6, 6, NOW).health).toBe('failed');
+    expect(
+      deriveFleetStatus(proc({ status: 'Completed', exit_code: 0 }), prog({ error: 'init failed' }), 6, 6, NOW).health,
+    ).toBe('failed');
+  });
+
+  it('reads a crashed supervisor as ready once a later apply brought every machine up', () => {
+    const s = deriveFleetStatus(proc({ status: 'Error', exit_code: 1 }), prog({ step: 'ready' }), 6, 6, NOW);
+    expect(s.health).toBe('ready');
+    expect(s.detail).toBe('ready · 6/6 VMs running');
+  });
+
+  it('reads a restarting supervisor as coming-up, never stopped — click Start', () => {
+    for (const status of ['Restarting', 'Launched']) {
+      expect(deriveFleetStatus(proc({ status }), prog({}), 6, 0, NOW).health).toBe('coming-up');
+    }
+  });
+
+  it('reads a Completed supervisor with a tearing-down record as stopping', () => {
+    const s = deriveFleetStatus(
+      proc({ status: 'Completed', exit_code: -1 }),
+      prog({ phase: 'down', step: 'tearing-down' }),
+      6,
+      3,
+      NOW,
+    );
+    expect(s.health).toBe('stopped');
+    expect(s.detail.startsWith('stopping')).toBe(true);
+  });
+
+  it('a crash after a clean teardown does not report the stale tearing-down step or a growing elapsed', () => {
+    const s = deriveFleetStatus(
+      proc({ status: 'Error', exit_code: 1 }),
+      prog({ phase: 'down', step: 'tearing-down', startedAt: 1000 }),
+      6,
+      0,
+      NOW,
+    );
+    expect(s.step).toBeNull();
+    expect(s.phase).toBeNull();
+    expect(s.elapsedSec).toBeNull();
+    expect(s.health).toBe('failed');
+  });
+
+  it('never reads an empty fleet as ready from a stopped supervisor', () => {
+    expect(deriveFleetStatus(proc({ status: 'Completed', exit_code: -1 }), null, 0, 0, NOW).health).toBe('stopped');
+  });
+});
+
+describe('deriveFleetStatus — an enrollment stall during per-node init', () => {
+  const nowSec = NOW / 1000;
+  const perNode = (updatedAgoSec: number) =>
+    prog({
+      phase: 'init',
+      step: 'build-ipxe',
+      label: 'per-node init for cpu-1',
+      node: 'cpu-1',
+      index: 1,
+      total: 6,
+      updatedAt: nowSec - updatedAgoSec,
+      startedAt: nowSec - updatedAgoSec - 60,
+    });
+
+  it('names the enrollment mismatch and the full reset once per-node init stops moving for 5 minutes', () => {
+    const s = deriveFleetStatus(proc({ is_ready: 'Not Ready' }), perNode(301), 6, 0, NOW);
+    expect(s.health).toBe('coming-up');
+    expect(s.detail).toContain('per-node init for cpu-1 (1/6)');
+    expect(s.detail).toContain('no progress for 5m01s');
+    expect(s.detail).toContain('enrollment');
+    expect(s.detail).toContain('task local:reset');
+  });
+
+  it('says nothing about enrollment while per-node init is still moving', () => {
+    const s = deriveFleetStatus(proc({ is_ready: 'Not Ready' }), perNode(120), 6, 0, NOW);
+    expect(s.detail).not.toContain('enrollment');
+  });
+
+  it('applies the stall hint only to per-node init', () => {
+    const s = deriveFleetStatus(
+      proc({ is_ready: 'Not Ready' }),
+      prog({ step: 'build-live-img', updatedAt: nowSec - 900, startedAt: nowSec - 960 }),
+      6,
+      0,
+      NOW,
+    );
+    expect(s.detail).not.toContain('enrollment');
+  });
+});
+
+describe('bringupReady', () => {
+  it('bringupReady accepts only phase up, step ready and no error', () => {
+    expect(bringupReady(null)).toBe(false);
+    expect(bringupReady(prog({ step: 'power-on' }))).toBe(false);
+    expect(bringupReady(prog({ step: 'ready', error: 'virsh define failed' }))).toBe(false);
+    expect(bringupReady(prog({ phase: 'up', step: 'ready' }))).toBe(true);
   });
 });

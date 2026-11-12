@@ -67,7 +67,7 @@ export const ipamRolesRoutes = c.router({
     method: 'DELETE',
     path: '/ipam/roles/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedRoleGatedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Delete IPAM role',
     description: 'Deletes an IPAM prefix/VLAN role by its UUID.',

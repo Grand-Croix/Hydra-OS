@@ -74,6 +74,12 @@ describe('JobIdService — AsyncLocalStorage run/current/set lifecycle', () => {
     expect(service.current()).toBe('');
   });
 
+  it('set() outside any run() frame is a no-op, so the id cannot leak into later work', () => {
+    const service = new JobIdService();
+    service.set('should-not-persist');
+    expect(service.current()).toBe('');
+  });
+
   it('set() inside a run() frame mutates the active store', () => {
     const service = new JobIdService();
     let observed = '';

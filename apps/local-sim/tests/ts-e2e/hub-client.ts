@@ -91,7 +91,7 @@ export class HubAdminClient {
   private async request(
     method: string,
     path: string,
-    body?: object,
+    body?: unknown,
     timeoutMs = HubAdminClient.DEFAULT_TIMEOUT_MS,
   ): Promise<HubResponse> {
     const url = `${this.baseUrl}${path}`;
@@ -134,6 +134,12 @@ export class HubAdminClient {
     }
 
     return { status: response.status, body: parsed };
+  }
+
+  /** One call through the signed-in session; used by the scenario `hub.request` step. */
+  async send(method: string, path: string, body?: unknown): Promise<HubResponse> {
+    const timeout = method === 'GET' ? HubAdminClient.DEFAULT_TIMEOUT_MS : HubAdminClient.MUTATION_TIMEOUT_MS;
+    return this.request(method, path, body, timeout);
   }
 
   /** Sign in as the sim admin user and set the active organization. */

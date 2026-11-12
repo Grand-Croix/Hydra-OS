@@ -28,13 +28,20 @@ export const SshKeyWithUserSchema = SshKeySchema.extend({
 
 export type SshKeyWithUser = z.infer<typeof SshKeyWithUserSchema>;
 
+/** An OpenSSH public key is a few hundred bytes; 16 KiB leaves room for options and a comment. */
+export const SSH_KEY_MAX_LENGTH = 16384;
+
 export const CreateSshKeyRequestSchema = z.object({
   name: z
     .string()
     .trim()
     .min(1, 'Name is required')
-    .describe('Display name for the new SSH key, trimmed and not blank'),
-  key: z.string().describe('Public key content in OpenSSH format'),
+    .max(100, 'Name must be at most 100 characters')
+    .describe('Display name for the new SSH key, trimmed and 1–100 characters'),
+  key: z
+    .string()
+    .max(SSH_KEY_MAX_LENGTH, `SSH key must be at most ${SSH_KEY_MAX_LENGTH} characters`)
+    .describe(`Public key content in OpenSSH format, at most ${SSH_KEY_MAX_LENGTH} characters`),
 });
 
 export type CreateSshKeyRequest = z.infer<typeof CreateSshKeyRequestSchema>;

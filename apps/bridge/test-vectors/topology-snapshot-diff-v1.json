@@ -1,0 +1,1283 @@
+{
+  "version": "topology-snapshot-diff-v1",
+  "comment": "Pattern A test-vector corpus locking the byte-identical output of bridge.servicers.topology_broadcaster.diff_topology_snapshot — the fleet-change predicate the broadcaster uses to decide whether to push a TopologyUpdate envelope to every live agent session.\n\nThree arms:\n  1. prev=None              -> (True, curr, frozenset(), 'initial')\n  2. prev == curr (non-None)-> (False, frozenset(), frozenset(), 'unchanged')\n  3. otherwise              -> (True, curr-prev, prev-curr, 'change')\n\nCoverage:\n  * initial         - prev=None across registry sizes (incl. empty curr)\n  * unchanged       - prev == curr across sizes, including empty\n  * change_all_added- empty (non-None) prev -> non-empty curr\n  * change_all_removed- non-empty prev -> empty curr\n  * change_single_*  - exactly one add or one remove\n  * change_mixed     - overlap with both added and removed sets\n  * change_disjoint  - prev and curr share zero elements\n  * hostname_shapes  - set membership is byte-exact (case, dots,\n                       unicode, empty-string present)\n  * large            - 25-50-host registries with structured rotation\n\nOutput ordering: ``added`` and ``removed`` are stored as sorted lists\nin the corpus JSON. The function returns frozensets (unordered), but\nthe downstream caller _poll_once formats them via sorted(...) for the\nlog line — locking the sorted view makes cross-runtime parity\ndeterministic and matches the user-visible behavior.\n\nDeterminism: pure set algebra on strings. No clocks, no UUIDs, no\nstate. Generator output is byte-stable across runs. The TS port must\nproduce the same 4-tuple (should_broadcast, sorted(added),\nsorted(removed), log_kind) byte-for-byte.",
+  "stats": {
+    "initial": 5,
+    "unchanged": 6,
+    "change_all_added": 3,
+    "change_all_removed": 3,
+    "change_mixed": 3,
+    "change_single_add": 3,
+    "change_single_remove": 2,
+    "change_disjoint": 3,
+    "hostname_shapes": 8,
+    "large": 4,
+    "vectors_generated": 40
+  },
+  "vectors": [
+    {
+      "name": "initial_empty_curr",
+      "input": {
+        "prev": null,
+        "curr": []
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [],
+        "removed": [],
+        "log_kind": "initial"
+      }
+    },
+    {
+      "name": "initial_single_host",
+      "input": {
+        "prev": null,
+        "curr": [
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-a"
+        ],
+        "removed": [],
+        "log_kind": "initial"
+      }
+    },
+    {
+      "name": "initial_two_hosts",
+      "input": {
+        "prev": null,
+        "curr": [
+          "bridge-a",
+          "bridge-b"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "removed": [],
+        "log_kind": "initial"
+      }
+    },
+    {
+      "name": "initial_three_hosts",
+      "input": {
+        "prev": null,
+        "curr": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "removed": [],
+        "log_kind": "initial"
+      }
+    },
+    {
+      "name": "initial_ten_hosts",
+      "input": {
+        "prev": null,
+        "curr": [
+          "bridge-00.zone.brokkr.internal",
+          "bridge-01.zone.brokkr.internal",
+          "bridge-02.zone.brokkr.internal",
+          "bridge-03.zone.brokkr.internal",
+          "bridge-04.zone.brokkr.internal",
+          "bridge-05.zone.brokkr.internal",
+          "bridge-06.zone.brokkr.internal",
+          "bridge-07.zone.brokkr.internal",
+          "bridge-08.zone.brokkr.internal",
+          "bridge-09.zone.brokkr.internal"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-00.zone.brokkr.internal",
+          "bridge-01.zone.brokkr.internal",
+          "bridge-02.zone.brokkr.internal",
+          "bridge-03.zone.brokkr.internal",
+          "bridge-04.zone.brokkr.internal",
+          "bridge-05.zone.brokkr.internal",
+          "bridge-06.zone.brokkr.internal",
+          "bridge-07.zone.brokkr.internal",
+          "bridge-08.zone.brokkr.internal",
+          "bridge-09.zone.brokkr.internal"
+        ],
+        "removed": [],
+        "log_kind": "initial"
+      }
+    },
+    {
+      "name": "unchanged_both_empty",
+      "input": {
+        "prev": [],
+        "curr": []
+      },
+      "expected": {
+        "should_broadcast": false,
+        "added": [],
+        "removed": [],
+        "log_kind": "unchanged"
+      }
+    },
+    {
+      "name": "unchanged_single_host",
+      "input": {
+        "prev": [
+          "bridge-a"
+        ],
+        "curr": [
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": false,
+        "added": [],
+        "removed": [],
+        "log_kind": "unchanged"
+      }
+    },
+    {
+      "name": "unchanged_two_hosts",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "curr": [
+          "bridge-a",
+          "bridge-b"
+        ]
+      },
+      "expected": {
+        "should_broadcast": false,
+        "added": [],
+        "removed": [],
+        "log_kind": "unchanged"
+      }
+    },
+    {
+      "name": "unchanged_order_irrelevant_to_set",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "curr": [
+          "bridge-c",
+          "bridge-b",
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": false,
+        "added": [],
+        "removed": [],
+        "log_kind": "unchanged"
+      }
+    },
+    {
+      "name": "unchanged_with_duplicates_in_input_lists",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-a",
+          "bridge-b"
+        ],
+        "curr": [
+          "bridge-b",
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": false,
+        "added": [],
+        "removed": [],
+        "log_kind": "unchanged"
+      }
+    },
+    {
+      "name": "unchanged_ten_hosts",
+      "input": {
+        "prev": [
+          "bridge-00.zone.brokkr.internal",
+          "bridge-01.zone.brokkr.internal",
+          "bridge-02.zone.brokkr.internal",
+          "bridge-03.zone.brokkr.internal",
+          "bridge-04.zone.brokkr.internal",
+          "bridge-05.zone.brokkr.internal",
+          "bridge-06.zone.brokkr.internal",
+          "bridge-07.zone.brokkr.internal",
+          "bridge-08.zone.brokkr.internal",
+          "bridge-09.zone.brokkr.internal"
+        ],
+        "curr": [
+          "bridge-00.zone.brokkr.internal",
+          "bridge-01.zone.brokkr.internal",
+          "bridge-02.zone.brokkr.internal",
+          "bridge-03.zone.brokkr.internal",
+          "bridge-04.zone.brokkr.internal",
+          "bridge-05.zone.brokkr.internal",
+          "bridge-06.zone.brokkr.internal",
+          "bridge-07.zone.brokkr.internal",
+          "bridge-08.zone.brokkr.internal",
+          "bridge-09.zone.brokkr.internal"
+        ]
+      },
+      "expected": {
+        "should_broadcast": false,
+        "added": [],
+        "removed": [],
+        "log_kind": "unchanged"
+      }
+    },
+    {
+      "name": "change_all_added_one",
+      "input": {
+        "prev": [],
+        "curr": [
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-a"
+        ],
+        "removed": [],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_all_added_two",
+      "input": {
+        "prev": [],
+        "curr": [
+          "bridge-a",
+          "bridge-b"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "removed": [],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_all_added_five",
+      "input": {
+        "prev": [],
+        "curr": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c",
+          "bridge-d",
+          "bridge-e"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c",
+          "bridge-d",
+          "bridge-e"
+        ],
+        "removed": [],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_all_removed_one",
+      "input": {
+        "prev": [
+          "bridge-a"
+        ],
+        "curr": []
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [],
+        "removed": [
+          "bridge-a"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_all_removed_two",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "curr": []
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [],
+        "removed": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_all_removed_five",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c",
+          "bridge-d",
+          "bridge-e"
+        ],
+        "curr": []
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [],
+        "removed": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c",
+          "bridge-d",
+          "bridge-e"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_single_add_one",
+      "input": {
+        "prev": [
+          "bridge-a"
+        ],
+        "curr": [
+          "bridge-a",
+          "bridge-b"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-b"
+        ],
+        "removed": [],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_single_add_into_three",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "curr": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c",
+          "bridge-d"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-d"
+        ],
+        "removed": [],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_single_add_lexicographic_front",
+      "input": {
+        "prev": [
+          "bridge-b",
+          "bridge-c"
+        ],
+        "curr": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-a"
+        ],
+        "removed": [],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_single_remove_one",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "curr": [
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [],
+        "removed": [
+          "bridge-b"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_single_remove_from_three",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "curr": [
+          "bridge-a",
+          "bridge-c"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [],
+        "removed": [
+          "bridge-b"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_mixed_one_add_one_remove",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b"
+        ],
+        "curr": [
+          "bridge-a",
+          "bridge-c"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-c"
+        ],
+        "removed": [
+          "bridge-b"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_mixed_two_add_two_remove",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "curr": [
+          "bridge-a",
+          "bridge-d",
+          "bridge-e"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-d",
+          "bridge-e"
+        ],
+        "removed": [
+          "bridge-b",
+          "bridge-c"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_mixed_keep_one_swap_two",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c",
+          "bridge-d"
+        ],
+        "curr": [
+          "bridge-a",
+          "bridge-e",
+          "bridge-f"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-e",
+          "bridge-f"
+        ],
+        "removed": [
+          "bridge-b",
+          "bridge-c",
+          "bridge-d"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_disjoint_one_each",
+      "input": {
+        "prev": [
+          "bridge-a"
+        ],
+        "curr": [
+          "bridge-z"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-z"
+        ],
+        "removed": [
+          "bridge-a"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_disjoint_three_each",
+      "input": {
+        "prev": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "curr": [
+          "bridge-x",
+          "bridge-y",
+          "bridge-z"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-x",
+          "bridge-y",
+          "bridge-z"
+        ],
+        "removed": [
+          "bridge-a",
+          "bridge-b",
+          "bridge-c"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "change_disjoint_zone_rotation",
+      "input": {
+        "prev": [
+          "bridge-00.zone-9-57-16.brokkr.internal",
+          "bridge-01.zone-9-57-16.brokkr.internal",
+          "bridge-02.zone-9-57-16.brokkr.internal"
+        ],
+        "curr": [
+          "bridge-00.zone-1-76-14.brokkr.internal",
+          "bridge-01.zone-1-76-14.brokkr.internal",
+          "bridge-02.zone-1-76-14.brokkr.internal"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-00.zone-1-76-14.brokkr.internal",
+          "bridge-01.zone-1-76-14.brokkr.internal",
+          "bridge-02.zone-1-76-14.brokkr.internal"
+        ],
+        "removed": [
+          "bridge-00.zone-9-57-16.brokkr.internal",
+          "bridge-01.zone-9-57-16.brokkr.internal",
+          "bridge-02.zone-9-57-16.brokkr.internal"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "hostname_shapes_case_sensitive",
+      "input": {
+        "prev": [
+          "bridge-a"
+        ],
+        "curr": [
+          "Bridge-A"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "Bridge-A"
+        ],
+        "removed": [
+          "bridge-a"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "hostname_shapes_trailing_dot_distinct",
+      "input": {
+        "prev": [
+          "bridge.example.com"
+        ],
+        "curr": [
+          "bridge.example.com."
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge.example.com."
+        ],
+        "removed": [
+          "bridge.example.com"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "hostname_shapes_ipv4_vs_fqdn",
+      "input": {
+        "prev": [
+          "10.0.0.1"
+        ],
+        "curr": [
+          "bridge.example.com"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge.example.com"
+        ],
+        "removed": [
+          "10.0.0.1"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "hostname_shapes_ipv6_literal",
+      "input": {
+        "prev": [
+          "2001:db8::1"
+        ],
+        "curr": [
+          "2001:db8::2"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "2001:db8::2"
+        ],
+        "removed": [
+          "2001:db8::1"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "hostname_shapes_empty_string_present",
+      "input": {
+        "prev": [
+          "",
+          "bridge-a"
+        ],
+        "curr": [
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [],
+        "removed": [
+          ""
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "hostname_shapes_empty_string_added",
+      "input": {
+        "prev": [
+          "bridge-a"
+        ],
+        "curr": [
+          "",
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          ""
+        ],
+        "removed": [],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "hostname_shapes_underscore_vs_hyphen",
+      "input": {
+        "prev": [
+          "bridge_a"
+        ],
+        "curr": [
+          "bridge-a"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-a"
+        ],
+        "removed": [
+          "bridge_a"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "hostname_shapes_unicode_naive",
+      "input": {
+        "prev": [
+          "naïve.example.com"
+        ],
+        "curr": [
+          "naive.example.com"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "naive.example.com"
+        ],
+        "removed": [
+          "naïve.example.com"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "large_50_to_50_30keep_20swap",
+      "input": {
+        "prev": [
+          "bridge-000.zone-a.brokkr.internal",
+          "bridge-001.zone-a.brokkr.internal",
+          "bridge-002.zone-a.brokkr.internal",
+          "bridge-003.zone-a.brokkr.internal",
+          "bridge-004.zone-a.brokkr.internal",
+          "bridge-005.zone-a.brokkr.internal",
+          "bridge-006.zone-a.brokkr.internal",
+          "bridge-007.zone-a.brokkr.internal",
+          "bridge-008.zone-a.brokkr.internal",
+          "bridge-009.zone-a.brokkr.internal",
+          "bridge-010.zone-a.brokkr.internal",
+          "bridge-011.zone-a.brokkr.internal",
+          "bridge-012.zone-a.brokkr.internal",
+          "bridge-013.zone-a.brokkr.internal",
+          "bridge-014.zone-a.brokkr.internal",
+          "bridge-015.zone-a.brokkr.internal",
+          "bridge-016.zone-a.brokkr.internal",
+          "bridge-017.zone-a.brokkr.internal",
+          "bridge-018.zone-a.brokkr.internal",
+          "bridge-019.zone-a.brokkr.internal",
+          "bridge-020.zone-a.brokkr.internal",
+          "bridge-021.zone-a.brokkr.internal",
+          "bridge-022.zone-a.brokkr.internal",
+          "bridge-023.zone-a.brokkr.internal",
+          "bridge-024.zone-a.brokkr.internal",
+          "bridge-025.zone-a.brokkr.internal",
+          "bridge-026.zone-a.brokkr.internal",
+          "bridge-027.zone-a.brokkr.internal",
+          "bridge-028.zone-a.brokkr.internal",
+          "bridge-029.zone-a.brokkr.internal",
+          "bridge-030.zone-a.brokkr.internal",
+          "bridge-031.zone-a.brokkr.internal",
+          "bridge-032.zone-a.brokkr.internal",
+          "bridge-033.zone-a.brokkr.internal",
+          "bridge-034.zone-a.brokkr.internal",
+          "bridge-035.zone-a.brokkr.internal",
+          "bridge-036.zone-a.brokkr.internal",
+          "bridge-037.zone-a.brokkr.internal",
+          "bridge-038.zone-a.brokkr.internal",
+          "bridge-039.zone-a.brokkr.internal",
+          "bridge-040.zone-a.brokkr.internal",
+          "bridge-041.zone-a.brokkr.internal",
+          "bridge-042.zone-a.brokkr.internal",
+          "bridge-043.zone-a.brokkr.internal",
+          "bridge-044.zone-a.brokkr.internal",
+          "bridge-045.zone-a.brokkr.internal",
+          "bridge-046.zone-a.brokkr.internal",
+          "bridge-047.zone-a.brokkr.internal",
+          "bridge-048.zone-a.brokkr.internal",
+          "bridge-049.zone-a.brokkr.internal"
+        ],
+        "curr": [
+          "bridge-000.zone-a.brokkr.internal",
+          "bridge-001.zone-a.brokkr.internal",
+          "bridge-002.zone-a.brokkr.internal",
+          "bridge-003.zone-a.brokkr.internal",
+          "bridge-004.zone-a.brokkr.internal",
+          "bridge-005.zone-a.brokkr.internal",
+          "bridge-006.zone-a.brokkr.internal",
+          "bridge-007.zone-a.brokkr.internal",
+          "bridge-008.zone-a.brokkr.internal",
+          "bridge-009.zone-a.brokkr.internal",
+          "bridge-010.zone-a.brokkr.internal",
+          "bridge-011.zone-a.brokkr.internal",
+          "bridge-012.zone-a.brokkr.internal",
+          "bridge-013.zone-a.brokkr.internal",
+          "bridge-014.zone-a.brokkr.internal",
+          "bridge-015.zone-a.brokkr.internal",
+          "bridge-016.zone-a.brokkr.internal",
+          "bridge-017.zone-a.brokkr.internal",
+          "bridge-018.zone-a.brokkr.internal",
+          "bridge-019.zone-a.brokkr.internal",
+          "bridge-020.zone-a.brokkr.internal",
+          "bridge-021.zone-a.brokkr.internal",
+          "bridge-022.zone-a.brokkr.internal",
+          "bridge-023.zone-a.brokkr.internal",
+          "bridge-024.zone-a.brokkr.internal",
+          "bridge-025.zone-a.brokkr.internal",
+          "bridge-026.zone-a.brokkr.internal",
+          "bridge-027.zone-a.brokkr.internal",
+          "bridge-028.zone-a.brokkr.internal",
+          "bridge-029.zone-a.brokkr.internal",
+          "bridge-000.zone-b.brokkr.internal",
+          "bridge-001.zone-b.brokkr.internal",
+          "bridge-002.zone-b.brokkr.internal",
+          "bridge-003.zone-b.brokkr.internal",
+          "bridge-004.zone-b.brokkr.internal",
+          "bridge-005.zone-b.brokkr.internal",
+          "bridge-006.zone-b.brokkr.internal",
+          "bridge-007.zone-b.brokkr.internal",
+          "bridge-008.zone-b.brokkr.internal",
+          "bridge-009.zone-b.brokkr.internal",
+          "bridge-010.zone-b.brokkr.internal",
+          "bridge-011.zone-b.brokkr.internal",
+          "bridge-012.zone-b.brokkr.internal",
+          "bridge-013.zone-b.brokkr.internal",
+          "bridge-014.zone-b.brokkr.internal",
+          "bridge-015.zone-b.brokkr.internal",
+          "bridge-016.zone-b.brokkr.internal",
+          "bridge-017.zone-b.brokkr.internal",
+          "bridge-018.zone-b.brokkr.internal",
+          "bridge-019.zone-b.brokkr.internal"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-000.zone-b.brokkr.internal",
+          "bridge-001.zone-b.brokkr.internal",
+          "bridge-002.zone-b.brokkr.internal",
+          "bridge-003.zone-b.brokkr.internal",
+          "bridge-004.zone-b.brokkr.internal",
+          "bridge-005.zone-b.brokkr.internal",
+          "bridge-006.zone-b.brokkr.internal",
+          "bridge-007.zone-b.brokkr.internal",
+          "bridge-008.zone-b.brokkr.internal",
+          "bridge-009.zone-b.brokkr.internal",
+          "bridge-010.zone-b.brokkr.internal",
+          "bridge-011.zone-b.brokkr.internal",
+          "bridge-012.zone-b.brokkr.internal",
+          "bridge-013.zone-b.brokkr.internal",
+          "bridge-014.zone-b.brokkr.internal",
+          "bridge-015.zone-b.brokkr.internal",
+          "bridge-016.zone-b.brokkr.internal",
+          "bridge-017.zone-b.brokkr.internal",
+          "bridge-018.zone-b.brokkr.internal",
+          "bridge-019.zone-b.brokkr.internal"
+        ],
+        "removed": [
+          "bridge-030.zone-a.brokkr.internal",
+          "bridge-031.zone-a.brokkr.internal",
+          "bridge-032.zone-a.brokkr.internal",
+          "bridge-033.zone-a.brokkr.internal",
+          "bridge-034.zone-a.brokkr.internal",
+          "bridge-035.zone-a.brokkr.internal",
+          "bridge-036.zone-a.brokkr.internal",
+          "bridge-037.zone-a.brokkr.internal",
+          "bridge-038.zone-a.brokkr.internal",
+          "bridge-039.zone-a.brokkr.internal",
+          "bridge-040.zone-a.brokkr.internal",
+          "bridge-041.zone-a.brokkr.internal",
+          "bridge-042.zone-a.brokkr.internal",
+          "bridge-043.zone-a.brokkr.internal",
+          "bridge-044.zone-a.brokkr.internal",
+          "bridge-045.zone-a.brokkr.internal",
+          "bridge-046.zone-a.brokkr.internal",
+          "bridge-047.zone-a.brokkr.internal",
+          "bridge-048.zone-a.brokkr.internal",
+          "bridge-049.zone-a.brokkr.internal"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "large_scale_up_10_to_50",
+      "input": {
+        "prev": [
+          "bridge-000.zone-a.brokkr.internal",
+          "bridge-001.zone-a.brokkr.internal",
+          "bridge-002.zone-a.brokkr.internal",
+          "bridge-003.zone-a.brokkr.internal",
+          "bridge-004.zone-a.brokkr.internal",
+          "bridge-005.zone-a.brokkr.internal",
+          "bridge-006.zone-a.brokkr.internal",
+          "bridge-007.zone-a.brokkr.internal",
+          "bridge-008.zone-a.brokkr.internal",
+          "bridge-009.zone-a.brokkr.internal"
+        ],
+        "curr": [
+          "bridge-000.zone-a.brokkr.internal",
+          "bridge-001.zone-a.brokkr.internal",
+          "bridge-002.zone-a.brokkr.internal",
+          "bridge-003.zone-a.brokkr.internal",
+          "bridge-004.zone-a.brokkr.internal",
+          "bridge-005.zone-a.brokkr.internal",
+          "bridge-006.zone-a.brokkr.internal",
+          "bridge-007.zone-a.brokkr.internal",
+          "bridge-008.zone-a.brokkr.internal",
+          "bridge-009.zone-a.brokkr.internal",
+          "bridge-010.zone-a.brokkr.internal",
+          "bridge-011.zone-a.brokkr.internal",
+          "bridge-012.zone-a.brokkr.internal",
+          "bridge-013.zone-a.brokkr.internal",
+          "bridge-014.zone-a.brokkr.internal",
+          "bridge-015.zone-a.brokkr.internal",
+          "bridge-016.zone-a.brokkr.internal",
+          "bridge-017.zone-a.brokkr.internal",
+          "bridge-018.zone-a.brokkr.internal",
+          "bridge-019.zone-a.brokkr.internal",
+          "bridge-020.zone-a.brokkr.internal",
+          "bridge-021.zone-a.brokkr.internal",
+          "bridge-022.zone-a.brokkr.internal",
+          "bridge-023.zone-a.brokkr.internal",
+          "bridge-024.zone-a.brokkr.internal",
+          "bridge-025.zone-a.brokkr.internal",
+          "bridge-026.zone-a.brokkr.internal",
+          "bridge-027.zone-a.brokkr.internal",
+          "bridge-028.zone-a.brokkr.internal",
+          "bridge-029.zone-a.brokkr.internal",
+          "bridge-030.zone-a.brokkr.internal",
+          "bridge-031.zone-a.brokkr.internal",
+          "bridge-032.zone-a.brokkr.internal",
+          "bridge-033.zone-a.brokkr.internal",
+          "bridge-034.zone-a.brokkr.internal",
+          "bridge-035.zone-a.brokkr.internal",
+          "bridge-036.zone-a.brokkr.internal",
+          "bridge-037.zone-a.brokkr.internal",
+          "bridge-038.zone-a.brokkr.internal",
+          "bridge-039.zone-a.brokkr.internal",
+          "bridge-040.zone-a.brokkr.internal",
+          "bridge-041.zone-a.brokkr.internal",
+          "bridge-042.zone-a.brokkr.internal",
+          "bridge-043.zone-a.brokkr.internal",
+          "bridge-044.zone-a.brokkr.internal",
+          "bridge-045.zone-a.brokkr.internal",
+          "bridge-046.zone-a.brokkr.internal",
+          "bridge-047.zone-a.brokkr.internal",
+          "bridge-048.zone-a.brokkr.internal",
+          "bridge-049.zone-a.brokkr.internal"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-010.zone-a.brokkr.internal",
+          "bridge-011.zone-a.brokkr.internal",
+          "bridge-012.zone-a.brokkr.internal",
+          "bridge-013.zone-a.brokkr.internal",
+          "bridge-014.zone-a.brokkr.internal",
+          "bridge-015.zone-a.brokkr.internal",
+          "bridge-016.zone-a.brokkr.internal",
+          "bridge-017.zone-a.brokkr.internal",
+          "bridge-018.zone-a.brokkr.internal",
+          "bridge-019.zone-a.brokkr.internal",
+          "bridge-020.zone-a.brokkr.internal",
+          "bridge-021.zone-a.brokkr.internal",
+          "bridge-022.zone-a.brokkr.internal",
+          "bridge-023.zone-a.brokkr.internal",
+          "bridge-024.zone-a.brokkr.internal",
+          "bridge-025.zone-a.brokkr.internal",
+          "bridge-026.zone-a.brokkr.internal",
+          "bridge-027.zone-a.brokkr.internal",
+          "bridge-028.zone-a.brokkr.internal",
+          "bridge-029.zone-a.brokkr.internal",
+          "bridge-030.zone-a.brokkr.internal",
+          "bridge-031.zone-a.brokkr.internal",
+          "bridge-032.zone-a.brokkr.internal",
+          "bridge-033.zone-a.brokkr.internal",
+          "bridge-034.zone-a.brokkr.internal",
+          "bridge-035.zone-a.brokkr.internal",
+          "bridge-036.zone-a.brokkr.internal",
+          "bridge-037.zone-a.brokkr.internal",
+          "bridge-038.zone-a.brokkr.internal",
+          "bridge-039.zone-a.brokkr.internal",
+          "bridge-040.zone-a.brokkr.internal",
+          "bridge-041.zone-a.brokkr.internal",
+          "bridge-042.zone-a.brokkr.internal",
+          "bridge-043.zone-a.brokkr.internal",
+          "bridge-044.zone-a.brokkr.internal",
+          "bridge-045.zone-a.brokkr.internal",
+          "bridge-046.zone-a.brokkr.internal",
+          "bridge-047.zone-a.brokkr.internal",
+          "bridge-048.zone-a.brokkr.internal",
+          "bridge-049.zone-a.brokkr.internal"
+        ],
+        "removed": [],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "large_scale_down_50_to_10",
+      "input": {
+        "prev": [
+          "bridge-000.zone-a.brokkr.internal",
+          "bridge-001.zone-a.brokkr.internal",
+          "bridge-002.zone-a.brokkr.internal",
+          "bridge-003.zone-a.brokkr.internal",
+          "bridge-004.zone-a.brokkr.internal",
+          "bridge-005.zone-a.brokkr.internal",
+          "bridge-006.zone-a.brokkr.internal",
+          "bridge-007.zone-a.brokkr.internal",
+          "bridge-008.zone-a.brokkr.internal",
+          "bridge-009.zone-a.brokkr.internal",
+          "bridge-010.zone-a.brokkr.internal",
+          "bridge-011.zone-a.brokkr.internal",
+          "bridge-012.zone-a.brokkr.internal",
+          "bridge-013.zone-a.brokkr.internal",
+          "bridge-014.zone-a.brokkr.internal",
+          "bridge-015.zone-a.brokkr.internal",
+          "bridge-016.zone-a.brokkr.internal",
+          "bridge-017.zone-a.brokkr.internal",
+          "bridge-018.zone-a.brokkr.internal",
+          "bridge-019.zone-a.brokkr.internal",
+          "bridge-020.zone-a.brokkr.internal",
+          "bridge-021.zone-a.brokkr.internal",
+          "bridge-022.zone-a.brokkr.internal",
+          "bridge-023.zone-a.brokkr.internal",
+          "bridge-024.zone-a.brokkr.internal",
+          "bridge-025.zone-a.brokkr.internal",
+          "bridge-026.zone-a.brokkr.internal",
+          "bridge-027.zone-a.brokkr.internal",
+          "bridge-028.zone-a.brokkr.internal",
+          "bridge-029.zone-a.brokkr.internal",
+          "bridge-030.zone-a.brokkr.internal",
+          "bridge-031.zone-a.brokkr.internal",
+          "bridge-032.zone-a.brokkr.internal",
+          "bridge-033.zone-a.brokkr.internal",
+          "bridge-034.zone-a.brokkr.internal",
+          "bridge-035.zone-a.brokkr.internal",
+          "bridge-036.zone-a.brokkr.internal",
+          "bridge-037.zone-a.brokkr.internal",
+          "bridge-038.zone-a.brokkr.internal",
+          "bridge-039.zone-a.brokkr.internal",
+          "bridge-040.zone-a.brokkr.internal",
+          "bridge-041.zone-a.brokkr.internal",
+          "bridge-042.zone-a.brokkr.internal",
+          "bridge-043.zone-a.brokkr.internal",
+          "bridge-044.zone-a.brokkr.internal",
+          "bridge-045.zone-a.brokkr.internal",
+          "bridge-046.zone-a.brokkr.internal",
+          "bridge-047.zone-a.brokkr.internal",
+          "bridge-048.zone-a.brokkr.internal",
+          "bridge-049.zone-a.brokkr.internal"
+        ],
+        "curr": [
+          "bridge-000.zone-a.brokkr.internal",
+          "bridge-001.zone-a.brokkr.internal",
+          "bridge-002.zone-a.brokkr.internal",
+          "bridge-003.zone-a.brokkr.internal",
+          "bridge-004.zone-a.brokkr.internal",
+          "bridge-005.zone-a.brokkr.internal",
+          "bridge-006.zone-a.brokkr.internal",
+          "bridge-007.zone-a.brokkr.internal",
+          "bridge-008.zone-a.brokkr.internal",
+          "bridge-009.zone-a.brokkr.internal"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [],
+        "removed": [
+          "bridge-010.zone-a.brokkr.internal",
+          "bridge-011.zone-a.brokkr.internal",
+          "bridge-012.zone-a.brokkr.internal",
+          "bridge-013.zone-a.brokkr.internal",
+          "bridge-014.zone-a.brokkr.internal",
+          "bridge-015.zone-a.brokkr.internal",
+          "bridge-016.zone-a.brokkr.internal",
+          "bridge-017.zone-a.brokkr.internal",
+          "bridge-018.zone-a.brokkr.internal",
+          "bridge-019.zone-a.brokkr.internal",
+          "bridge-020.zone-a.brokkr.internal",
+          "bridge-021.zone-a.brokkr.internal",
+          "bridge-022.zone-a.brokkr.internal",
+          "bridge-023.zone-a.brokkr.internal",
+          "bridge-024.zone-a.brokkr.internal",
+          "bridge-025.zone-a.brokkr.internal",
+          "bridge-026.zone-a.brokkr.internal",
+          "bridge-027.zone-a.brokkr.internal",
+          "bridge-028.zone-a.brokkr.internal",
+          "bridge-029.zone-a.brokkr.internal",
+          "bridge-030.zone-a.brokkr.internal",
+          "bridge-031.zone-a.brokkr.internal",
+          "bridge-032.zone-a.brokkr.internal",
+          "bridge-033.zone-a.brokkr.internal",
+          "bridge-034.zone-a.brokkr.internal",
+          "bridge-035.zone-a.brokkr.internal",
+          "bridge-036.zone-a.brokkr.internal",
+          "bridge-037.zone-a.brokkr.internal",
+          "bridge-038.zone-a.brokkr.internal",
+          "bridge-039.zone-a.brokkr.internal",
+          "bridge-040.zone-a.brokkr.internal",
+          "bridge-041.zone-a.brokkr.internal",
+          "bridge-042.zone-a.brokkr.internal",
+          "bridge-043.zone-a.brokkr.internal",
+          "bridge-044.zone-a.brokkr.internal",
+          "bridge-045.zone-a.brokkr.internal",
+          "bridge-046.zone-a.brokkr.internal",
+          "bridge-047.zone-a.brokkr.internal",
+          "bridge-048.zone-a.brokkr.internal",
+          "bridge-049.zone-a.brokkr.internal"
+        ],
+        "log_kind": "change"
+      }
+    },
+    {
+      "name": "large_25_alternating_rotation",
+      "input": {
+        "prev": [
+          "bridge-00",
+          "bridge-01",
+          "bridge-02",
+          "bridge-03",
+          "bridge-04",
+          "bridge-05",
+          "bridge-06",
+          "bridge-07",
+          "bridge-08",
+          "bridge-09",
+          "bridge-10",
+          "bridge-11",
+          "bridge-12",
+          "bridge-13",
+          "bridge-14",
+          "bridge-15",
+          "bridge-16",
+          "bridge-17",
+          "bridge-18",
+          "bridge-19",
+          "bridge-20",
+          "bridge-21",
+          "bridge-22",
+          "bridge-23",
+          "bridge-24"
+        ],
+        "curr": [
+          "bridge-00",
+          "bridge-02",
+          "bridge-04",
+          "bridge-06",
+          "bridge-08",
+          "bridge-10",
+          "bridge-12",
+          "bridge-14",
+          "bridge-16",
+          "bridge-18",
+          "bridge-20",
+          "bridge-22",
+          "bridge-24",
+          "bridge-x01",
+          "bridge-x03",
+          "bridge-x05",
+          "bridge-x07",
+          "bridge-x09",
+          "bridge-x11",
+          "bridge-x13",
+          "bridge-x15",
+          "bridge-x17",
+          "bridge-x19",
+          "bridge-x21",
+          "bridge-x23"
+        ]
+      },
+      "expected": {
+        "should_broadcast": true,
+        "added": [
+          "bridge-x01",
+          "bridge-x03",
+          "bridge-x05",
+          "bridge-x07",
+          "bridge-x09",
+          "bridge-x11",
+          "bridge-x13",
+          "bridge-x15",
+          "bridge-x17",
+          "bridge-x19",
+          "bridge-x21",
+          "bridge-x23"
+        ],
+        "removed": [
+          "bridge-01",
+          "bridge-03",
+          "bridge-05",
+          "bridge-07",
+          "bridge-09",
+          "bridge-11",
+          "bridge-13",
+          "bridge-15",
+          "bridge-17",
+          "bridge-19",
+          "bridge-21",
+          "bridge-23"
+        ],
+        "log_kind": "change"
+      }
+    }
+  ]
+}

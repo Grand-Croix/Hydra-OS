@@ -189,6 +189,7 @@ function setupFixtures(): Fixtures {
     zonePriv: zone.priv,
     zonePub: zone.pub,
     hubPub: hub.pub,
+    bridgeLocalRoot: Buffer.alloc(KEY_SIZE, 7),
     enrolledAt: 1_730_000_000_000,
   };
   const zoneCrypto = new ZoneCryptoService();

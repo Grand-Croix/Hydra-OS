@@ -1,11 +1,13 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 
 import type { NodeKind } from '@repo/local-lab-contract';
-import { getErrorMessage } from '@repo/utils';
+import { BOOT_CODE_LIST, BOOT_CODES, getErrorMessage } from '@repo/utils';
 import { hubApiFetch, hubApiSignIn } from '../common/hub-client';
 import { sleep } from '../common/sleep';
+import type { LifecycleJobPhase, LifecycleJobRow, Machine, VerifyFinding } from '../contract';
 import { RedisConnectionsService } from '../datastore/redis-connections.service';
+import { LifecycleJobsReaderService } from '../hub/lifecycle-jobs.reader';
 import { URLS } from '../ports';
 import { QueueReaderService } from '../queues/queue-reader.service';
 import {
@@ -18,6 +20,7 @@ import {
 } from '../queues/saga-topology';
 import type { RunState } from '../runner/runner.service';
 import { RunnerService } from '../runner/runner.service';
+import { BootReadinessService } from './boot-readiness.service';
 import { type FleetOpLease, FleetOpRegistry } from './fleet-op-registry';
 import { FleetPowerService } from './fleet-power.service';
 import { type RosterNode, seededDeviceId } from './fleet-roster';
@@ -37,12 +40,61 @@ const HubServerStorageSchema = z
   })
   .passthrough();
 
-const CollectInventorySchema = z.object({ jobId: z.union([z.string(), z.number()]).optional() }).passthrough();
+type DiskSignature = { total: number; groups: string[] };
+
+const INVENTORY_JOB_TYPE = 'InventoryCollection';
+// the job row's createdAt comes from the hub database clock, not the lab's
+const JOB_CLOCK_SLACK_MS = 5_000;
+// newest first, and the job a discover waits on is minutes old at most
+const JOB_SCAN_LIMIT = 25;
+// the collection saga's step that waits for the node to network-boot into brokkr-live
+const BROKKR_LIVE_STEP = 'wait_for_brokkr_live';
+
+type InventoryWait =
+  | { kind: 'settled'; job: LifecycleJobRow | null }
+  | { kind: 'blocked'; job: LifecycleJobRow; finding: VerifyFinding };
+
+// a finding carries no severity of its own; the shared code registry decides
+function isErrorBootFinding(f: VerifyFinding): boolean {
+  const code = BOOT_CODE_LIST.find((c) => c === f.code);
+  return code !== undefined && BOOT_CODES[code].severity === 'error';
+}
+
+// @repo/lifecycle owns TERMINAL_PHASES but needs @repo/database; keyed by the contract phase so a new phase fails to compile
+const TERMINAL: Record<LifecycleJobPhase, boolean> = {
+  REQUESTED: false,
+  AUTHORIZING: false,
+  SCHEDULED: false,
+  DEFERRED: false,
+  DISPATCHED: false,
+  RUNNING: false,
+  AWAITING_PHONE_HOME: false,
+  COMPLETED: true,
+  FAILED: true,
+  ABORTED: true,
+};
+
+function pickInventoryJob(rows: LifecycleJobRow[], sinceMs: number, trackedId: string | null): LifecycleJobRow | null {
+  const inventory = rows.filter((j) => j.jobType === INVENTORY_JOB_TYPE);
+  return (
+    inventory.find((j) => j.createdAtMs >= sinceMs - JOB_CLOCK_SLACK_MS) ??
+    // a coalesced request joins an older job, which stops matching "not terminal" the tick it ends
+    inventory.find((j) => j.id === trackedId) ??
+    inventory.find((j) => !TERMINAL[j.phase]) ??
+    null
+  );
+}
+
+function describeSignature(sig: DiskSignature): string {
+  return `${sig.total} disk(s) in [${sig.groups.join(', ')}]`;
+}
 
 @Injectable()
 export class FleetResetService {
   private readonly log = new Logger(FleetResetService.name);
   private discoverDeadlineMs = 420_000;
+  // long enough that a slow TCG boot still reaches brokkr-live before readiness is consulted
+  private brokkrLiveStallMs = 120_000;
 
   constructor(
     private readonly runner: RunnerService,
@@ -50,6 +102,8 @@ export class FleetResetService {
     private readonly power: FleetPowerService,
     private readonly opRegistry: FleetOpRegistry,
     private readonly connections: RedisConnectionsService,
+    @Inject(LifecycleJobsReaderService) private readonly lifecycleJobs: Pick<LifecycleJobsReaderService, 'list'>,
+    @Inject(BootReadinessService) private readonly readiness: Pick<BootReadinessService, 'getBootReadiness'>,
   ) {}
 
   discoverNative(node: RosterNode, lease?: FleetOpLease): string {
@@ -63,6 +117,11 @@ export class FleetResetService {
 
     void (async () => {
       try {
+        if ((await this.readPower(nodeName)) === 'off') {
+          this.runner.emit(run, `[discover] FAILED: ${nodeName} is powered off — power it on, then rediscover\r\n`);
+          this.runner.finalize(run, 1);
+          return;
+        }
         const jar = await hubApiSignIn(hubBase);
 
         let payloadWarned = false;
@@ -72,9 +131,13 @@ export class FleetResetService {
           payloadWarned = true;
         };
 
-        const { code: getCode, body: server } = await hubApiFetch(hubBase, jar, 'GET', `/api/v1/servers/${deviceId}`);
-        warnIfUnparsable(getCode, server);
-        const before = this.diskSignature(getCode === 200 ? server : null);
+        const readSignature = async (): Promise<DiskSignature> => {
+          const { code, body } = await hubApiFetch(hubBase, jar, 'GET', `/api/v1/servers/${deviceId}`);
+          warnIfUnparsable(code, body);
+          return this.diskSignature(code === 200 ? body : null);
+        };
+
+        const before = await readSignature();
         this.runner.emit(
           run,
           `[discover] forcing discovery on ${nodeName} (${deviceId.slice(-4)}) -- storageLayouts has ${before.total} disk(s)\r\n`,
@@ -84,6 +147,7 @@ export class FleetResetService {
           `[discover] the node must be powered on + in brokkr-live so the agent can answer collection\r\n`,
         );
 
+        const sinceMs = Date.now();
         const { code: discCode, body: discBody } = await hubApiFetch(
           hubBase,
           jar,
@@ -96,40 +160,51 @@ export class FleetResetService {
           this.runner.finalize(run, 1);
           return;
         }
-        const parsedDisc = CollectInventorySchema.safeParse(discBody);
-        const jobId = (parsedDisc.success ? parsedDisc.data.jobId : undefined) ?? 'unknown';
-        this.runner.emit(run, `[discover] inventory_collection enqueued (job ${jobId}) -- collecting hardware...\r\n`);
+        this.runner.emit(run, `[discover] inventory collection requested -- waiting for its lifecycle job\r\n`);
 
-        const deadline = Date.now() + this.discoverDeadlineMs;
-        while (Date.now() < deadline) {
-          await sleep(10_000);
-          const { code: pollCode, body: pollServer } = await hubApiFetch(
-            hubBase,
-            jar,
-            'GET',
-            `/api/v1/servers/${deviceId}`,
+        const wait = await this.awaitInventoryJob(run, nodeName, deviceId, sinceMs);
+        if (wait.kind === 'blocked') {
+          this.runner.emit(
+            run,
+            `[discover] FAILED: InventoryCollection job ${wait.job.id} waits for brokkr-live behind ${wait.finding.code}: ${wait.finding.detail}\r\n`,
           );
-          warnIfUnparsable(pollCode, pollServer);
-          const now = this.diskSignature(pollCode === 200 ? pollServer : null);
-          this.runner.emit(run, `[discover] storageLayouts: ${now.total} disk(s) in [${now.groups.join(', ')}]\r\n`);
-          if (now.total !== before.total || now.groups.join(',') !== before.groups.join(',')) {
-            this.runner.emit(
-              run,
-              `[discover] discovery landed -- storageLayouts now has ${now.total} disk(s); open the disk-layout picker\r\n`,
-            );
-            this.runner.finalize(run, 0);
-            return;
-          }
+          this.runner.finalize(run, 1);
+          return;
         }
+        const job = wait.job;
+        const seconds = Math.round(this.discoverDeadlineMs / 1000);
+        if (!job) {
+          this.runner.emit(
+            run,
+            `[discover] FAILED: no InventoryCollection lifecycle job seen for ${nodeName} within ${seconds}s -- check the spoke logs (the node must be powered on in brokkr-live)\r\n`,
+          );
+          this.runner.finalize(run, 1);
+          return;
+        }
+        if (!TERMINAL[job.phase]) {
+          this.runner.emit(
+            run,
+            `[discover] FAILED: InventoryCollection job ${job.id} still ${job.phase} after ${seconds}s\r\n`,
+          );
+          this.runner.finalize(run, 1);
+          return;
+        }
+        if (job.phase !== 'COMPLETED') {
+          const reason = job.error ? `: ${job.error}` : '';
+          this.runner.emit(run, `[discover] FAILED: InventoryCollection job ${job.id} ended ${job.phase}${reason}\r\n`);
+          this.runner.finalize(run, 1);
+          return;
+        }
+
+        const after = await readSignature();
+        const unchanged = after.total === before.total && after.groups.join(',') === before.groups.join(',');
         this.runner.emit(
           run,
-          `[discover] FAILED: no storageLayouts change within ${Math.round(this.discoverDeadlineMs / 1000)}s.\r\n`,
+          unchanged
+            ? `[discover] job ${job.id} COMPLETED -- layout unchanged — no-op (${describeSignature(after)})\r\n`
+            : `[discover] job ${job.id} COMPLETED -- storageLayouts changed from ${describeSignature(before)} to ${describeSignature(after)}; open the disk-layout picker\r\n`,
         );
-        this.runner.emit(
-          run,
-          `[discover] If this node's disks already match the seeded layout, re-discovery is a no-op — otherwise check the spoke logs (the node must be powered on in brokkr-live).\r\n`,
-        );
-        this.runner.finalize(run, 1);
+        this.runner.finalize(run, 0);
       } catch (e) {
         const msg = e instanceof TypeError ? `Hub API not reachable at ${hubBase}` : getErrorMessage(e);
         this.runner.emit(run, `[discover] error: ${msg}\r\n`);
@@ -141,7 +216,64 @@ export class FleetResetService {
     return run.runId;
   }
 
-  private diskSignature(body: unknown): { total: number; groups: string[] } {
+  /** An unreadable power state reads 'unknown' and never blocks a discover. */
+  private async readPower(nodeName: string): Promise<Machine['power']> {
+    try {
+      const machines = await this.power.machines();
+      return machines.find((m) => m.configured && m.name === nodeName)?.power ?? 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  private async blockingBootFinding(nodeName: string): Promise<VerifyFinding | null> {
+    try {
+      const report = await this.readiness.getBootReadiness(nodeName);
+      return report.findings.find((f) => (f.node === nodeName || f.node === null) && isErrorBootFinding(f)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Settles on a terminal job or the last seen (null when none) at the deadline; blocks early on a brokkr-live stall readiness explains. */
+  private async awaitInventoryJob(
+    run: RunState,
+    nodeName: string,
+    deviceId: string,
+    sinceMs: number,
+  ): Promise<InventoryWait> {
+    let tracked: LifecycleJobRow | null = null;
+    let readWarned = false;
+    // the lab clock, not the step's recordedAtMs: the hub clock can differ by JOB_CLOCK_SLACK_MS
+    let stalledSince: number | null = null;
+    const deadline = Date.now() + this.discoverDeadlineMs;
+    while (Date.now() < deadline) {
+      await sleep(10_000);
+      const page = await this.lifecycleJobs.list({ phases: [], deviceId, limit: JOB_SCAN_LIMIT, offset: 0 });
+      if (page.readError && !readWarned) {
+        this.runner.emit(run, `[discover] lifecycle job read failed: ${page.readError}\r\n`);
+        readWarned = true;
+      }
+      const job = pickInventoryJob(page.rows, sinceMs, tracked?.id ?? null);
+      if (!job) continue;
+      if (tracked?.id !== job.id || tracked?.phase !== job.phase) {
+        this.runner.emit(run, `[discover] InventoryCollection job ${job.id}: ${job.phase}\r\n`);
+      }
+      tracked = job;
+      if (TERMINAL[job.phase]) return { kind: 'settled', job };
+      if (job.latestStep?.stepName !== BROKKR_LIVE_STEP) {
+        stalledSince = null;
+        continue;
+      }
+      stalledSince ??= Date.now();
+      if (Date.now() - stalledSince < this.brokkrLiveStallMs) continue;
+      const finding = await this.blockingBootFinding(nodeName);
+      if (finding) return { kind: 'blocked', job, finding };
+    }
+    return { kind: 'settled', job: tracked };
+  }
+
+  private diskSignature(body: unknown): DiskSignature {
     const parsed = HubServerStorageSchema.safeParse(body);
     const configs = parsed.success ? (parsed.data.storageLayouts?.configs ?? []) : [];
     const total = configs.reduce((sum, c) => sum + (c.disks?.length ?? 0), 0);

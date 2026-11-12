@@ -10,6 +10,7 @@ export class RackRolePresenter {
       slug: data.slug,
       color: data.color,
       description: data.description,
+      rackCount: data._count?.racks ?? 0,
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
     };

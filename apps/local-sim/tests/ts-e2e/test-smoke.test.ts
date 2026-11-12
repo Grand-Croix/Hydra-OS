@@ -9,6 +9,7 @@ import { z } from 'zod';
 import {
   effectiveBmcIp,
   effectiveNodeIp,
+  hubSeededNodes,
   loadFleet,
   simDeviceUuid,
   type BareMetal,
@@ -121,19 +122,14 @@ describe('smoke', () => {
       expect(fleet.nodes.length).toBeGreaterThanOrEqual(1);
     });
 
-    it('device rows exist in hub postgres', async () => {
-      const n = fleet.nodes.length;
-      const bmcIps = fleet.nodes.map((node, i) => effectiveBmcIp(node, fleet.network.bmc_cidr, i));
+    it('device rows exist in hub postgres', async (ctx) => {
+      const seeded = hubSeededNodes(fleet);
+      if (seeded.length === 0) ctx.skip();
+      const bmcIps = seeded.map(({ node, index }) => effectiveBmcIp(node, fleet.network.bmc_cidr, index));
 
       const devices = await hubDb.getDeviceIdsByBmcIps(bmcIps);
 
-      expect(devices).toHaveLength(n);
-
-      const foundIds = new Set(devices.map((d: { id: string }) => d.id));
-      for (let i = 0; i < n; i++) {
-        const expected = simDeviceUuid(i);
-        expect(foundIds.has(expected)).toBe(true);
-      }
+      expect(new Set(devices.map((d) => d.id))).toEqual(new Set(seeded.map(({ index }) => simDeviceUuid(index))));
     });
 
     describe('agent active on each VM', () => {

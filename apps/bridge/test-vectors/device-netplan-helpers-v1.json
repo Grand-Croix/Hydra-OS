@@ -1,0 +1,414 @@
+{
+  "version": "device-netplan-helpers-v1",
+  "comment": "Cross-runtime test-vector corpus for three DeviceService helpers: _generate_dhcp_fallback_netplan, _normalize_netplan_yaml, _is_valid_mac. Python-generated (canonical) because _normalize_netplan_yaml depends on ruamel.yaml's round-trip behaviour (preserves flow style, quote style, key order) which JS YAML libs do not reproduce by default, and _generate_dhcp_fallback_netplan uses PyYAML's yaml.dump which sorts dict keys alphabetically. The TS port must either pick a YAML lib that matches these outputs or emit strings directly.",
+  "rules": {
+    "dhcp_fallback_filter": "Interfaces with mgmt_only=True or missing/empty name are skipped.",
+    "dhcp_fallback_generic": "When no usable interfaces remain, ethernets defaults to {eth0, ens2}.",
+    "dhcp_fallback_keys_sorted": "yaml.dump(default_flow_style=False) sorts dict keys alphabetically.",
+    "dhcp_fallback_bools_lowercase": "yaml.dump emits booleans as 'true'/'false' (not True/False).",
+    "normalize_short_circuit": "Empty / whitespace-only input returns None *before* parsing.",
+    "normalize_null_returns_none": "Documents parsing to YAML null (incl. comment-only) return None.",
+    "normalize_invalid_returns_none": "YAMLError or ValueError during parse returns None.",
+    "normalize_preserves_style": "ruamel.yaml round-trip preserves key order, quote style, and flow style.",
+    "mac_two_formats": "Only colon (xx:xx:...) and dash (xx-xx-...) separators accepted; cannot mix.",
+    "mac_octet_strict": "Each octet must be exactly 2 hex digits (case-insensitive).",
+    "mac_no_trim": "Function does not strip whitespace from input."
+  },
+  "vector_counts": {
+    "dhcp_fallback": 11,
+    "normalize_netplan_yaml": 18,
+    "is_valid_mac": 19
+  },
+  "dhcp_fallback_vectors": [
+    {
+      "name": "empty_device_data",
+      "notes": "No interfaces key at all — falls back to the eth0+ens2 generic pair.",
+      "device_data": {},
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "interfaces_empty_list",
+      "notes": "Empty interfaces list — falls back to the eth0+ens2 generic pair.",
+      "device_data": {
+        "interfaces": []
+      },
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "all_mgmt_only_interfaces",
+      "notes": "Every interface is mgmt_only=True (IPMI) — falls back to generic pair.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "bmc0",
+            "mgmt_only": true
+          },
+          {
+            "name": "ipmi0",
+            "mgmt_only": true
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "single_non_mgmt_interface",
+      "notes": "Single usable interface — emits exactly one ethernets entry.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multiple_non_mgmt_interfaces_sorted",
+      "notes": "PyYAML sorts ethernets keys alphabetically regardless of input order.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth1",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "enp2s0",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    enp2s0:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n    eth1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "mixed_mgmt_and_non_mgmt",
+      "notes": "mgmt_only=True interfaces are filtered out; rest is emitted.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "bmc",
+            "mgmt_only": true
+          },
+          {
+            "name": "eth1",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n    eth1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "missing_mgmt_only_key_defaults_false",
+      "notes": "Interface dict without mgmt_only key — treated as False (kept).",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0"
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "missing_name_skipped",
+      "notes": "Interface dict without a name is skipped; eth1 still emitted alone.",
+      "device_data": {
+        "interfaces": [
+          {
+            "mgmt_only": false
+          },
+          {
+            "name": "eth1",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "empty_name_skipped",
+      "notes": "Empty-string name is falsy — skipped; eth1 emitted alone.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth1",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "duplicate_interface_names_collapse",
+      "notes": "Duplicate names overwrite in the dict; single entry emitted.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "all_skipped_via_missing_name_falls_back",
+      "notes": "All interfaces lack name → no ethernets built → generic pair emitted.",
+      "device_data": {
+        "interfaces": [
+          {
+            "mgmt_only": false
+          },
+          {
+            "name": "",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    }
+  ],
+  "normalize_vectors": [
+    {
+      "name": "empty_string",
+      "notes": "Empty input short-circuits to None before YAML parse.",
+      "input": "",
+      "expected": null
+    },
+    {
+      "name": "whitespace_only_spaces",
+      "notes": "Whitespace-only input short-circuits to None.",
+      "input": "   ",
+      "expected": null
+    },
+    {
+      "name": "whitespace_only_newlines",
+      "notes": "Newline-only input short-circuits to None.",
+      "input": "\n\n",
+      "expected": null
+    },
+    {
+      "name": "whitespace_only_tab",
+      "notes": "Tab-only input short-circuits to None (str.strip() removes tabs).",
+      "input": "\t",
+      "expected": null
+    },
+    {
+      "name": "explicit_null",
+      "notes": "YAML scalar 'null' parses to Python None → function returns None.",
+      "input": "null",
+      "expected": null
+    },
+    {
+      "name": "comment_only",
+      "notes": "Comment-only document parses to None → function returns None.",
+      "input": "# just a comment",
+      "expected": null
+    },
+    {
+      "name": "scalar_string",
+      "notes": "Bare scalar string at root re-emits with YAML doc-end marker.",
+      "input": "just a scalar",
+      "expected": "just a scalar\n...\n"
+    },
+    {
+      "name": "simple_kv",
+      "notes": "Trivial mapping — no indentation change but still round-tripped.",
+      "input": "a: 1",
+      "expected": "a: 1\n"
+    },
+    {
+      "name": "indent_3_to_2_normalization",
+      "notes": "3-space indented input is rewritten to 2-space block style.",
+      "input": "network:\n   version: 2\n   renderer: networkd\n",
+      "expected": "network:\n  version: 2\n  renderer: networkd\n"
+    },
+    {
+      "name": "double_quoted_string_preserved",
+      "notes": "ruamel.yaml's round-trip preserves double-quoted scalar style.",
+      "input": "a: \"hello\"\nb: world\n",
+      "expected": "a: \"hello\"\nb: world\n"
+    },
+    {
+      "name": "single_quoted_string_preserved",
+      "notes": "Single-quoted scalar style is preserved by ruamel.yaml.",
+      "input": "a: 'hello'\nb: world\n",
+      "expected": "a: 'hello'\nb: world\n"
+    },
+    {
+      "name": "flow_style_mapping_preserved",
+      "notes": "Flow-style mapping is preserved (not converted to block).",
+      "input": "eth0: {dhcp4: true, dhcp6: false}\n",
+      "expected": "eth0: {dhcp4: true, dhcp6: false}\n"
+    },
+    {
+      "name": "flow_style_sequence_preserved",
+      "notes": "Flow-style sequence is preserved.",
+      "input": "foo: [a, b, c]\n",
+      "expected": "foo: [a, b, c]\n"
+    },
+    {
+      "name": "key_order_preserved",
+      "notes": "ruamel.yaml is round-trip; key order is preserved (unlike yaml.dump).",
+      "input": "network:\n  version: 2\n  renderer: networkd\n  ethernets:\n    eth0:\n      dhcp4: true\n",
+      "expected": "network:\n  version: 2\n  renderer: networkd\n  ethernets:\n    eth0:\n      dhcp4: true\n"
+    },
+    {
+      "name": "literal_block_string_preserved",
+      "notes": "Literal-block string style (|) is preserved across round-trip.",
+      "input": "a: |\n  line1\n  line2\n",
+      "expected": "a: |\n  line1\n  line2\n"
+    },
+    {
+      "name": "complex_realistic_netplan",
+      "notes": "End-to-end realistic netplan with bonds, addresses, routes, flow seqs.",
+      "input": "network:\n  version: 2\n  renderer: networkd\n  ethernets:\n    eno1:\n      dhcp4: true\n      dhcp6: false\n      addresses:\n        - 192.168.1.10/24\n      nameservers:\n        addresses: [1.1.1.1, 8.8.8.8]\n      routes:\n        - to: default\n          via: 192.168.1.1\n  bonds:\n    bond0:\n      interfaces: [eno2, eno3]\n      parameters:\n        mode: active-backup\n",
+      "expected": "network:\n  version: 2\n  renderer: networkd\n  ethernets:\n    eno1:\n      dhcp4: true\n      dhcp6: false\n      addresses:\n      - 192.168.1.10/24\n      nameservers:\n        addresses: [1.1.1.1, 8.8.8.8]\n      routes:\n      - to: default\n        via: 192.168.1.1\n  bonds:\n    bond0:\n      interfaces: [eno2, eno3]\n      parameters:\n        mode: active-backup\n"
+    },
+    {
+      "name": "invalid_unclosed_bracket",
+      "notes": "Malformed YAML (unclosed flow sequence) raises YAMLError → None.",
+      "input": "[unclosed",
+      "expected": null
+    },
+    {
+      "name": "invalid_tab_in_indent",
+      "notes": "Tab character in indentation is a YAML scanner error → None.",
+      "input": "a:\tb",
+      "expected": null
+    }
+  ],
+  "mac_vectors": [
+    {
+      "name": "colon_lowercase",
+      "notes": "Standard lowercase colon-separated MAC.",
+      "mac": "aa:bb:cc:dd:ee:ff",
+      "expected_valid": true
+    },
+    {
+      "name": "colon_uppercase",
+      "notes": "Uppercase hex digits accepted.",
+      "mac": "AA:BB:CC:DD:EE:FF",
+      "expected_valid": true
+    },
+    {
+      "name": "colon_mixed_case",
+      "notes": "Mixed-case hex digits accepted.",
+      "mac": "Aa:Bb:Cc:Dd:Ee:Ff",
+      "expected_valid": true
+    },
+    {
+      "name": "colon_with_digits",
+      "notes": "Digits 0-9 mixed with letters.",
+      "mac": "00:11:22:33:44:55",
+      "expected_valid": true
+    },
+    {
+      "name": "dash_lowercase",
+      "notes": "Hyphen-separated MAC accepted.",
+      "mac": "aa-bb-cc-dd-ee-ff",
+      "expected_valid": true
+    },
+    {
+      "name": "dash_uppercase",
+      "notes": "Uppercase hyphen-separated MAC accepted.",
+      "mac": "AA-BB-CC-DD-EE-FF",
+      "expected_valid": true
+    },
+    {
+      "name": "too_short_5_octets",
+      "notes": "Five-octet input rejected.",
+      "mac": "aa:bb:cc:dd:ee",
+      "expected_valid": false
+    },
+    {
+      "name": "too_long_7_octets",
+      "notes": "Seven-octet input rejected.",
+      "mac": "aa:bb:cc:dd:ee:ff:00",
+      "expected_valid": false
+    },
+    {
+      "name": "no_separator_bare_hex",
+      "notes": "Bare 12-hex string (no separators) rejected.",
+      "mac": "aabbccddeeff",
+      "expected_valid": false
+    },
+    {
+      "name": "mixed_colon_and_dash",
+      "notes": "Mixing colon and dash separators rejected.",
+      "mac": "aa-bb:cc-dd:ee-ff",
+      "expected_valid": false
+    },
+    {
+      "name": "empty_string",
+      "notes": "Empty input rejected.",
+      "mac": "",
+      "expected_valid": false
+    },
+    {
+      "name": "non_hex_digits",
+      "notes": "Non-hex letters (g-z) rejected.",
+      "mac": "gg:hh:ii:jj:kk:ll",
+      "expected_valid": false
+    },
+    {
+      "name": "single_hex_digit_octet",
+      "notes": "Octet of a single hex digit rejected (must be 2).",
+      "mac": "a:bb:cc:dd:ee:ff",
+      "expected_valid": false
+    },
+    {
+      "name": "three_hex_digit_octet",
+      "notes": "Octet of three hex digits rejected (must be 2).",
+      "mac": "aaa:bb:cc:dd:ee:ff",
+      "expected_valid": false
+    },
+    {
+      "name": "trailing_separator",
+      "notes": "Trailing colon rejected.",
+      "mac": "aa:bb:cc:dd:ee:ff:",
+      "expected_valid": false
+    },
+    {
+      "name": "leading_separator",
+      "notes": "Leading colon rejected.",
+      "mac": ":aa:bb:cc:dd:ee:ff",
+      "expected_valid": false
+    },
+    {
+      "name": "internal_whitespace",
+      "notes": "Embedded space rejected.",
+      "mac": "aa:bb:cc:dd:ee: ff",
+      "expected_valid": false
+    },
+    {
+      "name": "leading_whitespace",
+      "notes": "Leading whitespace rejected (function does not trim).",
+      "mac": " aa:bb:cc:dd:ee:ff",
+      "expected_valid": false
+    },
+    {
+      "name": "dot_separator",
+      "notes": "Cisco-style dot separator rejected.",
+      "mac": "aabb.ccdd.eeff",
+      "expected_valid": false
+    }
+  ]
+}

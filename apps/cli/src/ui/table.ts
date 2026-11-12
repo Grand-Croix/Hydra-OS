@@ -1,8 +1,8 @@
 import type { PaginationMeta } from '@repo/api-client';
 import chalk from 'chalk';
 import type { Command } from 'commander';
-import ora from 'ora';
-import { getErrorMessage } from './format.js';
+import { fail, getErrorMessage } from './format.js';
+import { startSpinner } from './spinner.js';
 
 export type { PaginationMeta };
 
@@ -25,10 +25,10 @@ export interface PaginationFlags {
   filters?: string;
 }
 
-export function paginationOptions(cmd: Command): Command {
+export function paginationOptions(cmd: Command, defaultPageSize = 20): Command {
   return cmd
     .option('--page <number>', 'Page number', '1')
-    .option('--page-size <number>', 'Items per page (max 100)', '20')
+    .option('--page-size <number>', 'Items per page (max 100)', String(defaultPageSize))
     .option('--json', 'Output as JSON', false);
 }
 
@@ -66,13 +66,32 @@ export function renderJson(data: unknown): void {
   console.log(JSON.stringify(data, null, 2));
 }
 
+const SORT_TERM = /^[A-Za-z0-9_.]+(:(asc|desc))?$/;
+
+function parsePositiveInt(value: string, option: string, max?: number): number {
+  const n = /^\d+$/.test(value.trim()) ? parseInt(value, 10) : 0;
+  if (n < 1 || (max !== undefined && n > max)) {
+    fail(
+      `${option} must be a whole number ${max === undefined ? 'of at least 1' : `from 1 to ${max}`}, got "${value}"`,
+    );
+  }
+  return n;
+}
+
+function validateSort(sort: string): string {
+  for (const term of sort.split(',')) {
+    if (!SORT_TERM.test(term.trim())) {
+      fail(`--sort term "${term.trim()}" must be "field" or "field:asc|desc"`);
+    }
+  }
+  return sort;
+}
+
 export function buildQuery(flags: PaginationFlags): PaginationQuery {
-  const page = parseInt(flags.page, 10);
-  const pageSize = parseInt(flags.pageSize, 10);
   return {
-    page: Number.isNaN(page) || page < 1 ? 1 : page,
-    pageSize: Number.isNaN(pageSize) || pageSize < 1 ? 20 : Math.min(pageSize, MAX_PAGE_SIZE),
-    ...(flags.sort ? { sort: flags.sort } : {}),
+    page: parsePositiveInt(flags.page, '--page'),
+    pageSize: parsePositiveInt(flags.pageSize, '--page-size', MAX_PAGE_SIZE),
+    ...(flags.sort ? { sort: validateSort(flags.sort) } : {}),
     ...(flags.search ? { search: flags.search.slice(0, 200) } : {}),
     ...(flags.filters ? { filters: flags.filters } : {}),
   };
@@ -99,7 +118,7 @@ export async function withSpinner<T>(
   fn: () => Promise<T>,
   opts?: { onError?: (err: unknown) => never | void; quietFail?: boolean },
 ): Promise<T> {
-  const spinner = ora(message).start();
+  const spinner = startSpinner(message);
   try {
     const result = await fn();
     spinner.stop();

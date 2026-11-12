@@ -10,7 +10,8 @@
 #   SIM_KEEP_UP=1          leave the stack up on exit (debug)
 #   SIM_SKIP_BUILD=1       reuse existing local images
 #   SIM_PULL_IMAGES=1      pull this commit's release images (post-merge CI)
-#   SIM_DISCOVERY_CACHE=<dir>  pre-staged discovery set; unset = sync from asset host
+#   SIM_DISCOVERY_CACHE=<dir>  pre-staged full-flavor discovery set (<arch>/vmlinuz, initrd.img,
+#                          brokkr-discovery.iso); unset = sync from asset host
 set -uo pipefail
 
 REPO="${CI_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
@@ -32,12 +33,14 @@ SIM_SSH_KEY="${SIM_SSH_KEY:-${HOME}/.ssh/id_ed25519}"
 LIVE_VERSION="${SIM_BROKKR_LIVE_VERSION:-1.1.8}"
 DISCOVERY_BASE_URL="${SIM_DISCOVERY_BASE_URL:-https://brokkr.assets.hydra.host/brokkr-live}"
 OS_LAYER_URL="${SIM_OS_LAYER_URL:-https://brokkr.assets.hydra.host/os-layers/blobs}"
-HUB_DIR="${REPO}/deploy/docker-compose/hub"
-BRIDGE_DIR="${REPO}/deploy/docker-compose/bridge"
+HUB_DIR="${REPO}/fixtures/docker-compose/hub"
+BRIDGE_DIR="${REPO}/fixtures/docker-compose/bridge"
 # docker-container buildx driver (not the `docker` driver) so the sim can push a registry mode=max
 # cache that survives the shared runner's BuildKit GC — otherwise the api/web layer cold-rebuilds
 # (~3min) whenever GC evicted the local cache. Cost: a --load tarball export (~50s) per run.
 SIM_BUILDX_BUILDER="${SIM_BUILDX_BUILDER:-sim-builder}"
+# The sim VMs follow the host arch; the pre-staged discovery set is read under that arch dir.
+case "$(uname -m)" in aarch64 | arm64) SIM_ARCH=arm64 ;; *) SIM_ARCH=amd64 ;; esac
 
 # Gate color on CI too, not just a TTY: GitLab job logs are a pipe but render ANSI.
 if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ] && { [ -t 1 ] || [ -n "${CI:-}" ]; }; then
@@ -74,6 +77,7 @@ PG_HOST_PORT=$((5432 + SLOT))
 REDIS_HOST_PORT=$((6379 + SLOT))
 BRIDGE_PORT=$((8000 + SLOT))
 GRPC_PORT=$((9082 + SLOT))
+TELEGRAF_MANAGER_PORT=$((8090 + SLOT))
 DATA_CIDR="192.168.$((200 + SLOT)).0/24"
 # Matches the fleet-topology derivation's LOCAL_DATA_BRIDGE (br-brokkr / br-brokkr-s<SLOT>).
 DATA_BRIDGE="br-brokkr"
@@ -162,7 +166,7 @@ stop_stack() {
 teardown() {
   log "teardown"
   stop_stack
-  docker image rm -f "brokkr-app:${TAG}" "brokkr-bridge:${TAG}" >/dev/null 2>&1 || true
+  docker image rm -f "brokkr-hub:${TAG}" "brokkr-bridge:${TAG}" "brokkr-telegraf-manager:${TAG}" >/dev/null 2>&1 || true
   # Cap the persistent sim-builder's internal store (MRU layers up to the cap survive, so the
   # just-pushed cache stays warm); without this it grows unbounded on the shared KVM host.
   # flock: slots share the builder — pruning while another slot builds would evict
@@ -282,10 +286,14 @@ main() {
   # Fail fast if a pre-staged discovery cache is set but missing/empty: a short-form bind-mount of an
   # absent path makes Docker create an empty dir, so the bridge goes healthy with no discovery set and
   # provision fails late with an opaque SSH timeout. Provision-only: smoke never mounts the cache, so
-  # a stray SIM_DISCOVERY_CACHE in the environment must not fail a smoke run (see PLA-745).
-  if [ "${MODE}" = "provision" ] && [ -n "${SIM_DISCOVERY_CACHE:-}" ] && { [ ! -d "${SIM_DISCOVERY_CACHE}" ] || [ -z "$(ls -A "${SIM_DISCOVERY_CACHE}" 2>/dev/null)" ]; }; then
-    err "SIM_DISCOVERY_CACHE='${SIM_DISCOVERY_CACHE}' is missing or empty — expected the pre-staged discovery set"
-    exit 1
+  # a stray SIM_DISCOVERY_CACHE in the environment must not fail a smoke run.
+  if [ "${MODE}" = "provision" ] && [ -n "${SIM_DISCOVERY_CACHE:-}" ]; then
+    for f in vmlinuz initrd.img brokkr-discovery.iso; do
+      if [ ! -s "${SIM_DISCOVERY_CACHE}/${SIM_ARCH}/${f}" ]; then
+        err "SIM_DISCOVERY_CACHE='${SIM_DISCOVERY_CACHE}' lacks ${SIM_ARCH}/${f} — expected the pre-staged full-flavor discovery set"
+        exit 1
+      fi
+    done
   fi
   log "repo=${REPO} images=${IMG_NS}/*:${TAG} mode=${MODE} slot=${SLOT} (ports ${HUB_HOST_PORT}/${BRIDGE_PORT}/${GRPC_PORT}, net ${DATA_CIDR})"
   if [ -n "${CI_JOB_TOKEN:-}" ]; then
@@ -326,34 +334,41 @@ main() {
     # Post-merge mode: this pipeline's release builds already pushed the per-commit
     # images, so validate those exact bytes instead of rebuilding lookalikes.
     step "pull release images for ${CI_COMMIT_SHORT_SHA:-local} (pushed by this pipeline's release builds)"
-    docker pull -q "${IMG_NS}/brokkr-app:${CI_COMMIT_SHORT_SHA:?SIM_PULL_IMAGES requires CI_COMMIT_SHORT_SHA}" || return 1
+    docker pull -q "${IMG_NS}/brokkr-hub:${CI_COMMIT_SHORT_SHA:?SIM_PULL_IMAGES requires CI_COMMIT_SHORT_SHA}" || return 1
     docker pull -q "${IMG_NS}/brokkr-bridge:${CI_COMMIT_SHORT_SHA}" || return 1
-    docker tag "${IMG_NS}/brokkr-app:${CI_COMMIT_SHORT_SHA}" "brokkr-app:${TAG}"
+    docker pull -q "${IMG_NS}/brokkr-telegraf-manager:${CI_COMMIT_SHORT_SHA}" || return 1
+    docker tag "${IMG_NS}/brokkr-hub:${CI_COMMIT_SHORT_SHA}" "brokkr-hub:${TAG}"
     docker tag "${IMG_NS}/brokkr-bridge:${CI_COMMIT_SHORT_SHA}" "brokkr-bridge:${TAG}"
+    docker tag "${IMG_NS}/brokkr-telegraf-manager:${CI_COMMIT_SHORT_SHA}" "brokkr-telegraf-manager:${TAG}"
   elif [ -n "${SIM_SKIP_BUILD:-}" ]; then
-    warn "SIM_SKIP_BUILD set — reusing existing brokkr-app:${TAG} / brokkr-bridge:${TAG}"
+    warn "SIM_SKIP_BUILD set — reusing existing brokkr-hub:${TAG} / brokkr-bridge:${TAG} / brokkr-telegraf-manager:${TAG}"
   else
-    step "build brokkr-app + brokkr-bridge from this checkout (the branch's live code)"
+    step "build brokkr-hub + brokkr-bridge + brokkr-telegraf-manager from this checkout (the branch's live code)"
     docker buildx inspect "${SIM_BUILDX_BUILDER}" >/dev/null 2>&1 ||
       docker buildx create --name "${SIM_BUILDX_BUILDER}" --driver docker-container >/dev/null
     # Read our own :sim-buildcache first (kept fresh by cache-to below), fall back to the release
     # :buildcache; write :sim-buildcache mode=max so the next run's layers hit. ignore-error keeps a
     # cache-push hiccup (or a first run with no cache yet) from failing the build.
     docker buildx build --builder "${SIM_BUILDX_BUILDER}" --load -f apps/api/Dockerfile \
-      --cache-from "type=registry,ref=${IMG_NS}/brokkr-app:sim-buildcache" \
-      --cache-from "type=registry,ref=${IMG_NS}/brokkr-app:buildcache" \
-      --cache-to "type=registry,ref=${IMG_NS}/brokkr-app:sim-buildcache,mode=max,ignore-error=true" \
+      --cache-from "type=registry,ref=${IMG_NS}/brokkr-hub:sim-buildcache" \
+      --cache-from "type=registry,ref=${IMG_NS}/brokkr-hub:buildcache" \
+      --cache-to "type=registry,ref=${IMG_NS}/brokkr-hub:sim-buildcache,mode=max,ignore-error=true" \
       --build-arg "VERSION=${CI_COMMIT_SHORT_SHA:-sim-local}" \
-      -t "brokkr-app:${TAG}" "${REPO}" || return 1
+      -t "brokkr-hub:${TAG}" "${REPO}" || return 1
     docker buildx build --builder "${SIM_BUILDX_BUILDER}" --load -f apps/bridge/Dockerfile \
       --cache-from "type=registry,ref=${IMG_NS}/brokkr-bridge:sim-buildcache" \
       --cache-from "type=registry,ref=${IMG_NS}/brokkr-bridge:buildcache" \
       --cache-to "type=registry,ref=${IMG_NS}/brokkr-bridge:sim-buildcache,mode=max,ignore-error=true" \
       -t "brokkr-bridge:${TAG}" "${REPO}" || return 1
+    docker buildx build --builder "${SIM_BUILDX_BUILDER}" --load -f apps/telegraf-manager/Dockerfile \
+      --cache-from "type=registry,ref=${IMG_NS}/brokkr-telegraf-manager:sim-buildcache" \
+      --cache-from "type=registry,ref=${IMG_NS}/brokkr-telegraf-manager:buildcache" \
+      --cache-to "type=registry,ref=${IMG_NS}/brokkr-telegraf-manager:sim-buildcache,mode=max,ignore-error=true" \
+      -t "brokkr-telegraf-manager:${TAG}" "${REPO}" || return 1
   fi
 
   step "hub up"
-  sed "s|^BROKKR_APP_IMAGE=.*|BROKKR_APP_IMAGE=brokkr-app:${TAG}|" \
+  sed "s|^BROKKR_APP_IMAGE=.*|BROKKR_APP_IMAGE=brokkr-hub:${TAG}|" \
     "${HUB_DIR}/.env.example" >"${HUB_DIR}/.env"
   # Later duplicate keys win in an env_file, so this override wins over the
   # localhost BASE_URL in .env.example (see DATA_GW note above).
@@ -461,7 +476,9 @@ main() {
   cat >"${BRIDGE_DIR}/.env" <<EOF
 COMPOSE_PROJECT_NAME=sim${SLOT}-bridge
 BROKKR_BRIDGE_IMAGE=brokkr-bridge:${TAG}
+BROKKR_TELEGRAF_MANAGER_IMAGE=brokkr-telegraf-manager:${TAG}
 BRIDGE_PORT=${BRIDGE_PORT}
+TELEGRAF_MANAGER_PORT=${TELEGRAF_MANAGER_PORT}
 REDIS_URL=redis://127.0.0.1:${REDIS_HOST_PORT}
 BROKKR_ZONE_ID=${ZONE}
 BRIDGE_SYNC_ENABLED=false
@@ -480,6 +497,8 @@ EOF
     # The sim boots via iPXE direct-load + HTTP chain, never TFTP — and the TFTP server
     # binds a fixed 0.0.0.0:69, which collides across slots (the bridge exits on it).
     echo "      TFTP_ENABLED: 'false'"
+    # The shipped stack pins the manager to host port 8090; under host networking a second
+    # slot's manager cannot bind it and both bridges would publish to the first slot's.
     if [ "${MODE}" = "provision" ]; then
       echo "      OS_LAYER_URL: '${OS_LAYER_URL}'"
       # Bridge DNS stays off by default (hub-atom controlled; no zone enables it here): the VM
@@ -500,7 +519,8 @@ EOF
       echo "      BROKKR_HUB_URL: 'http://${DATA_GW}:${HUB_HOST_PORT}'"
       echo "      BROKKR_REGISTRATION_TOKEN: '${REG_TOKEN}'"
       if [ -n "${SIM_DISCOVERY_CACHE:-}" ]; then
-        # Pre-staged discovery set on the runner: bind-mount it and skip the multi-GB
+        # Pre-staged discovery set on the runner: bind-mount it as the full flavor the shipped
+        # compose serves (the bridge reads brokkr-live/<flavor>/<arch>) and skip the multi-GB
         # blocking sync (which otherwise leaves the bridge unavailable while fleet-init
         # builds the per-VM initrd). See SIM_DISCOVERY_CACHE.
         echo "      BRIDGE_SYNC_ENABLED: 'false'"
@@ -513,7 +533,7 @@ EOF
       echo "    volumes:"
       echo "      - '${SIM_SSH_KEY}:/brokkr-ssh/id_ed25519:ro'"
       echo "      - '${SIM_SSH_KEY}.pub:/brokkr-ssh/id_ed25519.pub:ro'"
-      [ -n "${SIM_DISCOVERY_CACHE:-}" ] && echo "      - '${SIM_DISCOVERY_CACHE}:/brokkr/brokkr-live'"
+      [ -n "${SIM_DISCOVERY_CACHE:-}" ] && echo "      - '${SIM_DISCOVERY_CACHE}:/brokkr/brokkr-live/full'"
     fi
   } >"${BRIDGE_DIR}/docker-compose.override.yml"
   # Provision mode syncs the multi-GB discovery image set on first boot, which
@@ -528,6 +548,7 @@ EOF
     return 1
   }
   wait_healthy "${BRIDGE_DIR}" brokkr-bridge "${bridge_tries}" || return 1
+  wait_healthy "${BRIDGE_DIR}" telegraf-manager || return 1
 
   step "fleet init"
   denv "set -o pipefail; export HUB_DATABASE_URL='${HUB_DSN}'; python -m local.fleet init" || return 1
@@ -540,8 +561,25 @@ EOF
   log "wait for fleet readiness"
   # SC2016: single-quoted on purpose — this runs inside the devenv bash, not here.
   # shellcheck disable=SC2016
-  denv 'for _ in $(seq 1 36); do python -m local.status --ready >/dev/null 2>&1 && exit 0; sleep 5; done; exit 1' ||
+  denv 'for _ in $(seq 1 36); do python -m local.status --ready >/dev/null 2>&1 && exit 0; sleep 5; done; exit 1' || {
     warn "fleet readiness flag not set; smoke will confirm"
+    # A failed bring-up step is stamped on fleet-progress.json with the failing command's stderr
+    # (for example qemu refused /dev/kvm), which the fleet log's traceback omits. Provision needs
+    # the VMs, so a stamped failure fails here instead of as a readiness timeout minutes later.
+    if ! denv "python - <<'EOF'
+import sys
+from local import progress
+rec = progress.read() or {}
+print('fleet-progress: phase=%s step=%s error=%s' % (rec.get('phase'), rec.get('step'), rec.get('error') or 'none'))
+sys.exit(1 if rec.get('error') else 0)
+EOF"; then
+      tail -n 20 "${FLEET_LOG}" || true
+      if [ "${MODE}" = "provision" ]; then
+        err "fleet bring-up failed (see fleet-progress above and ${FLEET_LOG})"
+        return 1
+      fi
+    fi
+  }
 
   step "ts-e2e smoke"
   # Smoke does not bake a device key into the VM (BRIDGE_SSH_PRIVKEY_PATH is provision-only), so

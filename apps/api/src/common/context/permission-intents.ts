@@ -5,7 +5,7 @@ import type { PermissionIntent } from './context.service';
 
 /** The intent bookkeeping every capture path shares; ContextService satisfies it structurally. */
 export interface IntentSource {
-  readonly hasRecordedIntents: boolean;
+  readonly hasSupersededIntents: boolean;
   drainIntents(): PermissionIntent[];
 }
 
@@ -15,9 +15,9 @@ export function selectIntents(
   source: IntentSource,
   options: { resource: string; action: string } | undefined,
 ): PermissionIntent[] {
-  // A tier 1 emit supersedes its gate's intent, so an empty drain here means the row is
-  // already written — minting a synthetic one would duplicate it.
-  const gated = source.hasRecordedIntents;
+  // A tier 1 emit supersedes its gate's intent, so its row is already written and a synthetic
+  // one would duplicate it. An allowed read gate is no such row: it must not suppress the fallback.
+  const superseded = source.hasSupersededIntents;
   // Denied intents survive classification: a refused read is the security signal, and the
   // caller never reaches the success-path logger that would otherwise record it.
   const drained = source
@@ -26,7 +26,7 @@ export function selectIntents(
       (intent) =>
         intent.denied || isMutatingPermission(MAIN_APP_PERMISSIONS, permissionKey(intent.resource, intent.action)),
     );
-  if (drained.length > 0 || gated || !options) return drained;
+  if (drained.length > 0 || superseded || !options) return drained;
 
   return [{ id: 'synthetic', resource: options.resource, action: options.action, denied: false, finalized: false }];
 }

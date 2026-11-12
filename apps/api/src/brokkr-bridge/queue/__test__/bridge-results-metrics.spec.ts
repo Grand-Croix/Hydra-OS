@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ServerLifecycleStatus } from '@repo/database';
-import { LifecycleJobRecord } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { SealOpenError } from 'src/crypto/sealed-envelope.types';
@@ -61,12 +62,16 @@ describe('BridgeResultsConsumer — brokkr.bridge_results.processed outcomes', (
     healthCreate = vi.fn().mockResolvedValue({});
     serverFindUnique = vi.fn().mockResolvedValue(null);
     serverUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
-    serverCount = vi.fn().mockResolvedValue(1);
+    serverCount = vi.fn().mockResolvedValue(0);
     serverCreateMany = vi.fn().mockResolvedValue({ count: 0 });
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(null);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         { provide: BridgeResultsConsumer, useClass: TestableConsumer },
         { provide: JobLogWriterService, useValue: { write: vi.fn() } },
         {
@@ -299,6 +304,36 @@ describe('BridgeResultsConsumer — brokkr.bridge_results.processed outcomes', (
         outcome: 'error',
       });
     });
+
+    it('counts a job_failed refusal on a plan with no hub row as outcome=ok, not a plan_device_mismatch', async () => {
+      deviceFindUnique.mockResolvedValue({ id: 'dev-1', lastJobId: null });
+      openBridgeToHub.mockResolvedValue({
+        plaintext: Buffer.from(
+          JSON.stringify({
+            plan_id: 'p1',
+            step_name: 'agent_wait',
+            status: 'failed',
+            device_id: 'dev-1',
+            zone_prefix: ZONE,
+            event_type: 'job_failed',
+            action_type: 'provision',
+            error: { message: 'Agent wait exceeded hard cap (3600s): no local gRPC session' },
+            timestamp: 1,
+          }),
+        ),
+        zoneId: ZONE,
+      });
+      const job: ProcessableJob = { id: 'm1', name: 'job.result', data: { envelope_v: 1 } };
+      await expect(consumer.invoke(job)).resolves.toBeUndefined();
+      expect(serverUpdateMany).not.toHaveBeenCalled();
+      expect(counterAdd).not.toHaveBeenCalledWith('brokkr.bridge_results.rejected', 1, {
+        reason: 'plan_device_mismatch',
+      });
+      expect(counterAdd).toHaveBeenCalledWith('brokkr.bridge_results.processed', 1, {
+        kind: 'job.result',
+        outcome: 'ok',
+      });
+    });
   });
 
   describe('brokkr.saga.duration_seconds', () => {
@@ -338,13 +373,14 @@ describe('BridgeResultsConsumer — brokkr.bridge_results.processed outcomes', (
 
   describe('brokkr.device_lifecycle.transitions', () => {
     it('counts a saga-step failure lifecycle write with source=saga_result', async () => {
+      jobFindUnique.mockResolvedValue({ deviceId: 'dev-1' });
       deviceFindUnique.mockResolvedValue({ id: 'dev-1', lastJobId: null });
       serverUpdateMany.mockResolvedValue({ count: 1 });
       openBridgeToHub.mockResolvedValue({
         plaintext: Buffer.from(
           JSON.stringify({
             plan_id: 'p1',
-            step_name: 'deploy_os',
+            step_name: '__plan__',
             status: 'failed',
             device_id: 'dev-1',
             zone_prefix: ZONE,
@@ -413,13 +449,14 @@ describe('BridgeResultsConsumer — brokkr.bridge_results.processed outcomes', (
     });
 
     it('dedups a raced duplicate lifecycle write — only the row-changing write counts', async () => {
+      jobFindUnique.mockResolvedValue({ deviceId: 'dev-1' });
       deviceFindUnique.mockResolvedValue({ id: 'dev-1', lastJobId: null });
       serverUpdateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
       openBridgeToHub.mockResolvedValue({
         plaintext: Buffer.from(
           JSON.stringify({
             plan_id: 'p1',
-            step_name: 'deploy_os',
+            step_name: '__plan__',
             status: 'failed',
             device_id: 'dev-1',
             zone_prefix: ZONE,

@@ -1,6 +1,8 @@
+import { BROKKR_LIVE_CHECK_OPERATION, BROKKR_LIVE_CHECK_STEP } from '../brokkr-live/steps/brokkr-live-check.step';
 import type { SagaContext, SagaDef, SagaStepExecutor } from '../saga-framework/saga.types';
 
 export interface DeprovisionSagaStepServices {
+  brokkrLiveCheck: SagaStepExecutor;
   disableOsBoot: SagaStepExecutor;
   ensureSolEnabled: SagaStepExecutor;
   solActivation: SagaStepExecutor;
@@ -20,6 +22,11 @@ export function buildDeprovisionSaga(steps: DeprovisionSagaStepServices): SagaDe
   return {
     name: 'deprovision',
     steps: [
+      {
+        name: BROKKR_LIVE_CHECK_STEP,
+        operation: BROKKR_LIVE_CHECK_OPERATION,
+        execute: (ctx: SagaContext) => steps.brokkrLiveCheck.execute(ctx),
+      },
       {
         name: 'disable_os_boot',
         operation: 'Disable OS boot options',

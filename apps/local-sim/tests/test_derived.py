@@ -83,7 +83,7 @@ from local.derived import node_serial, node_wwn  # noqa: E402
 
 
 def test_node_serial_is_deterministic_from_mac():
-    """Bridge correlates lsblk output with NetBox storage_layouts via SCSI
+    """Bridge correlates lsblk output with the hub's storage_layouts via SCSI
     serial; the value must be stable so the seeded value matches reality."""
     assert node_serial("52:54:00:da:00:01") == node_serial("52:54:00:da:00:01")
 

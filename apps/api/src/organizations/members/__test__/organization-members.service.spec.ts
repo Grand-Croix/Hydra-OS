@@ -12,7 +12,10 @@ const assignedRole = {
   rolePermissions: [{ permission: { resource: 'member', action: 'read' } }],
 };
 
-function build(membership: object | null = { id: 'member-1', userId: 'target', assignedRole }) {
+function build(
+  membership: object | null = { id: 'member-1', userId: 'target', assignedRole, user: { email: 'target@example.com' } },
+  ssoLockGate: { domain: string; enabled: boolean; rolesClaimName: string | null; roleMappingCount: number } | null = null,
+) {
   const deleted = {
     id: 'member-1',
     userId: 'target',
@@ -27,10 +30,15 @@ function build(membership: object | null = { id: 'member-1', userId: 'target', a
     requireSystemRoleId: vi.fn().mockResolvedValue('role-admin'),
     delete: vi.fn().mockResolvedValue(deleted),
     setDefaultOrganization: vi.fn(),
+    findByOrganizationIdPaginated: vi.fn(),
+  };
+  const ssoRepository = {
+    findLockGateInfo: vi.fn().mockResolvedValue(ssoLockGate),
   };
   const context = {
     organizationId: 'org-1',
     userId: 'actor',
+    email: 'actor@example.com',
     requestId: 'req-1',
     permissions: new Set(['member:read', 'member:delete', 'member:change-role']),
     requirePermission: vi.fn(),
@@ -66,9 +74,10 @@ function build(membership: object | null = { id: 'member-1', userId: 'target', a
     eventBus as never,
     eventLog as never,
     prisma as never,
+    ssoRepository as never,
     logger as never,
   );
-  return { service, repo, context, rbac, eventBus, eventLog, prisma, tx, logger };
+  return { service, repo, context, rbac, eventBus, eventLog, prisma, tx, logger, ssoRepository };
 }
 
 describe('OrganizationMembershipsService', () => {
@@ -119,8 +128,9 @@ describe('OrganizationMembershipsService', () => {
   });
 
   it('delegates the legacy enum endpoint to the ordinary RBAC assignment path', async () => {
-    const { service, repo, context, rbac } = build();
+    const { service, repo, context, rbac, ssoRepository } = build();
     await service.updateOrganizationMembershipRole('member-1', { role: OrganizationMembershipRole.Admin });
+    expect(ssoRepository.findLockGateInfo).toHaveBeenCalledWith('org-1');
     expect(repo.requireSystemRoleId).toHaveBeenCalledWith(OrganizationMembershipRole.Admin);
     expect(rbac.assignRoleToMember).toHaveBeenCalledWith(
       'org-1',
@@ -129,6 +139,77 @@ describe('OrganizationMembershipsService', () => {
       { userId: 'actor', permissions: context.permissions },
       expect.any(Function),
     );
+  });
+
+  it('returns 404 when changing the role of a member outside the active organization', async () => {
+    const { service, rbac } = build(null);
+    await expect(
+      service.updateOrganizationMembershipRole('missing', { role: OrganizationMembershipRole.Admin }),
+    ).rejects.toMatchObject({ status: HttpStatus.NOT_FOUND });
+    expect(rbac.assignRoleToMember).not.toHaveBeenCalled();
+  });
+
+  it("rejects a manual role edit when the member's role is managed by the organization's IdP role mapping", async () => {
+    const { service, rbac, repo } = build(undefined, {
+      domain: 'example.com',
+      enabled: true,
+      rolesClaimName: 'roles',
+      roleMappingCount: 1,
+    });
+
+    await expect(
+      service.updateOrganizationMembershipRole('member-1', { role: OrganizationMembershipRole.Admin }),
+    ).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST });
+
+    expect(rbac.assignRoleToMember).not.toHaveBeenCalled();
+    expect(repo.requireSystemRoleId).not.toHaveBeenCalled();
+  });
+
+  it('allows a manual role edit when SSO is enabled but role-mapping is not configured', async () => {
+    const { service, rbac } = build(undefined, {
+      domain: 'example.com',
+      enabled: true,
+      rolesClaimName: null,
+      roleMappingCount: 0,
+    });
+
+    await service.updateOrganizationMembershipRole('member-1', { role: OrganizationMembershipRole.Admin });
+
+    expect(rbac.assignRoleToMember).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows a manual role edit when the member's email domain does not match the SSO provider's domain", async () => {
+    const { service, rbac } = build(undefined, {
+      domain: 'someoneelse.example',
+      enabled: true,
+      rolesClaimName: 'roles',
+      roleMappingCount: 1,
+    });
+
+    await service.updateOrganizationMembershipRole('member-1', { role: OrganizationMembershipRole.Admin });
+
+    expect(rbac.assignRoleToMember).toHaveBeenCalledTimes(1);
+  });
+
+  it("flags a member's roleLockedByIdp when their role is IdP-managed, per-member for a mixed page", async () => {
+    const { service, repo, context } = build(undefined, {
+      domain: 'example.com',
+      enabled: true,
+      rolesClaimName: 'roles',
+      roleMappingCount: 1,
+    });
+    repo.findByOrganizationIdPaginated.mockResolvedValue({
+      data: [
+        { id: 'm-locked', userId: 'u1', assignedRoleId: assignedRole.id, assignedRole, user: { email: 'locked@example.com' } },
+        { id: 'm-free', userId: 'u2', assignedRoleId: assignedRole.id, assignedRole, user: { email: 'free@someoneelse.example' } },
+      ],
+      meta: { page: 1, pageSize: 20, totalItems: 2, totalPages: 1 },
+    });
+
+    const result = await service.getOrganizationMemberships({ page: 1, pageSize: 20 });
+
+    expect(context.requirePermission).toHaveBeenCalledWith('member', 'read');
+    expect(result.data.map((m: { roleLockedByIdp: boolean }) => m.roleLockedByIdp)).toEqual([true, false]);
   });
 
   it('redacts private-catalog assigned-role metadata from member projections', async () => {
@@ -145,10 +226,100 @@ describe('OrganizationMembershipsService', () => {
       role: OrganizationMembershipRole.Member,
       assignedRoleId: hiddenRole.id,
       assignedRole: hiddenRole,
+      user: { email: 'target@example.com' },
     });
 
     await expect(
       service.updateOrganizationMembershipRole('member-1', { role: OrganizationMembershipRole.Admin }),
     ).resolves.toMatchObject({ role: 'Managed role', assignedRoleId: null });
+  });
+
+  describe('setDefaultOrganization', () => {
+    it('switches the org, writes an audit event tagged with the from/to orgs, and returns the projection', async () => {
+      const { service, repo, eventLog, tx } = build();
+      repo.setDefaultOrganization.mockResolvedValue({
+        member: {
+          id: 'member-2',
+          userId: 'actor',
+          organizationId: 'org-2',
+          isDefaultOrg: true,
+          assignedRole,
+        },
+        previousOrganizationId: 'org-1',
+      });
+
+      const result = await service.setDefaultOrganization('actor', 'org-2');
+
+      expect(repo.setDefaultOrganization).toHaveBeenCalledWith('actor', 'org-2', tx);
+      expect(eventLog.recordInTransaction).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          organizationId: 'org-1',
+          actionKey: 'member.default-organization-changed',
+          resource: 'member',
+          action: 'default-organization-changed',
+          targetId: 'member-2',
+          targetLabel: 'actor@example.com',
+          metadata: { userId: 'actor', fromOrganizationId: 'org-1', toOrganizationId: 'org-2' },
+        }),
+      );
+      expect(result).toMatchObject({ userId: 'actor', organizationId: 'org-2', isDefaultOrg: true });
+    });
+
+    it('reads the previous-default org from the repository result, not the session active org', async () => {
+      const { service, repo, eventLog, tx } = build();
+      repo.setDefaultOrganization.mockResolvedValue({
+        member: {
+          id: 'member-2',
+          userId: 'actor',
+          organizationId: 'org-2',
+          isDefaultOrg: true,
+          assignedRole,
+        },
+        previousOrganizationId: 'org-9',
+      });
+
+      await service.setDefaultOrganization('actor', 'org-2');
+
+      expect(eventLog.recordInTransaction).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          metadata: { userId: 'actor', fromOrganizationId: 'org-9', toOrganizationId: 'org-2' },
+        }),
+      );
+    });
+
+    it('records a null fromOrganizationId when the repository reports no previous default', async () => {
+      const { service, repo, eventLog, tx } = build();
+      repo.setDefaultOrganization.mockResolvedValue({
+        member: {
+          id: 'member-2',
+          userId: 'actor',
+          organizationId: 'org-2',
+          isDefaultOrg: true,
+          assignedRole,
+        },
+        previousOrganizationId: null,
+      });
+
+      await service.setDefaultOrganization('actor', 'org-2');
+
+      expect(eventLog.recordInTransaction).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          metadata: { userId: 'actor', fromOrganizationId: null, toOrganizationId: 'org-2' },
+        }),
+      );
+    });
+
+    it('throws 404 and writes no event when the target membership does not exist', async () => {
+      const { service, repo, eventLog } = build();
+      repo.setDefaultOrganization.mockResolvedValue(null);
+
+      await expect(service.setDefaultOrganization('actor', 'org-404')).rejects.toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+      });
+      expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+    });
   });
 });

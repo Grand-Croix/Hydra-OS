@@ -4,7 +4,8 @@ import type { PaginationMeta } from '../ui/table.js';
 
 export function useBackQuitKeys(onBack?: () => void): void {
   useInput((input, key) => {
-    if ((key.escape || key.backspace) && onBack) onBack();
+    // Ink reports the Backspace key's 0x7f byte as key.delete; key.backspace is only Ctrl+H (0x08).
+    if ((key.escape || key.backspace || key.delete) && onBack) onBack();
     else if (input === 'q') process.exit(0);
   });
 }

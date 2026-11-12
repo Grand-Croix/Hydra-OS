@@ -14,18 +14,23 @@ import {
   CANONICAL_MAC_REGEX,
   CHANGELOG_ACTIONS,
   IPAM_CHANGELOG_TABLES,
+  isIpv4,
 } from '@repo/utils';
 import { z } from 'zod';
-import { BooleanQueryParamSchema } from './common';
+import { ASN_MAX } from './asn';
+import { BooleanQueryParamSchema, INT4_MAX } from './common';
 import { EventActorTypeSchema } from './event-log';
 import { createPaginatedResponseSchema, PaginationQuerySchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
 import {
+  DeviceRoleSummarySchema,
   DeviceSummarySchema,
+  InterfaceSummarySchema,
   IpAddressSummarySchema,
   IpamRoleSummarySchema,
   OrganizationSummarySchema,
   PrefixSummarySchema,
+  RackNameSummarySchema,
   TagSummarySchema,
   UserSummarySchema,
   VlanGroupSummarySchema,
@@ -53,6 +58,45 @@ export type { VlanStatus };
 export const VLAN_VID_MIN = 2;
 export const VLAN_VID_MAX = 4094;
 export const VLAN_VID_RANGE_MESSAGE = `VID must be between ${VLAN_VID_MIN} and ${VLAN_VID_MAX}`;
+
+const RD_UINT16_MAX = 65535;
+// No leading zeros: '065000:1' would dodge the verbatim rd uniqueness check as a duplicate of '65000:1'.
+const RD_NUMBER = /^(0|[1-9]\d{0,9})$/;
+export const ROUTE_DISTINGUISHER_MESSAGE =
+  'Route distinguisher must be <ASN>:<number> or <IPv4>:<number> (e.g. 65000:1 or 192.0.2.1:1)';
+
+// RFC 4364 section 4.2: type 0 is 2-byte ASN:4-byte number, type 1 is IPv4:2-byte number, type 2 is 4-byte ASN:2-byte number.
+function isRouteDistinguisher(value: string): boolean {
+  const separator = value.lastIndexOf(':');
+  const admin = value.slice(0, separator);
+  const assigned = value.slice(separator + 1);
+  if (separator < 0 || !RD_NUMBER.test(assigned)) return false;
+  const assignedNumber = Number(assigned);
+  if (isIpv4(admin)) return assignedNumber <= RD_UINT16_MAX;
+  if (!RD_NUMBER.test(admin)) return false;
+  const adminNumber = Number(admin);
+  if (adminNumber <= RD_UINT16_MAX) return assignedNumber <= ASN_MAX;
+  return adminNumber <= ASN_MAX && assignedNumber <= RD_UINT16_MAX;
+}
+
+export const RouteDistinguisherSchema = z
+  .string()
+  .trim()
+  .refine(isRouteDistinguisher, ROUTE_DISTINGUISHER_MESSAGE)
+  .describe('RFC 4364 route distinguisher: <0-65535>:<0-4294967295>, <0-4294967295>:<0-65535> or <IPv4>:<0-65535>.');
+
+/** `storedRd` lets an edit form resubmit a stored value that predates this validation unchanged. */
+export function routeDistinguisherInputSchema(storedRd: string | null = null) {
+  return z
+    .string()
+    .trim()
+    .refine((value) => value === '' || value === storedRd || isRouteDistinguisher(value), ROUTE_DISTINGUISHER_MESSAGE)
+    .describe(
+      'Route distinguisher form input: empty, the unchanged stored value, or a valid RFC 4364 route distinguisher.',
+    );
+}
+
+export const OptionalRouteDistinguisherInputSchema = routeDistinguisherInputSchema();
 
 export const IpRangeStatusSchema = zodEnumFromPrisma(IpRangeStatus);
 export type { IpRangeStatus };
@@ -142,9 +186,6 @@ export const PrefixSchema = z.object({
     .describe(
       'Identifier of the linked prefix/VLAN role (slug catalog) netplan uses for VLAN route metrics, or null if unset.',
     ),
-  enableVlanTag: z
-    .boolean()
-    .describe('When true, rendered netplan VLAN-tags IPs in this prefix regardless of device role.'),
   bondParameters: BondParametersSchema.nullable().describe(
     'Netplan bond parameters emitted for bonded interfaces on this prefix, or null when not bonding.',
   ),
@@ -250,6 +291,11 @@ export const IpAddressSchema = z.object({
     .uuid()
     .nullable()
     .describe('UUID of the interface this address is assigned to, or null if unassigned.'),
+  natInsideId: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe('UUID of the inside IP address this one is the NAT outside address for, or null.'),
   createdAt: z.coerce.date().describe('Timestamp when the IP address record was created.'),
   updatedAt: z.coerce.date().describe('Timestamp when the IP address record was last updated.'),
   deletedAt: z.coerce
@@ -259,6 +305,65 @@ export const IpAddressSchema = z.object({
 });
 export type IpAddress = z.infer<typeof IpAddressSchema>;
 
+export const IpAddressReadSchema = IpAddressSchema.extend({
+  vrf: VrfSummarySchema.nullable().describe('VRF the address belongs to, or null for the global table.'),
+  organization: OrganizationSummarySchema.describe('Organization that owns the address.'),
+  interface: InterfaceSummarySchema.extend({
+    device: DeviceRoleSummarySchema.extend({
+      zone: ZoneSummarySchema.nullable().describe('Zone the device belongs to, or null if unset.'),
+      rack: RackNameSummarySchema.nullable().describe('Rack the device is mounted in, or null if unracked.'),
+    }).describe('Device that owns the interface.'),
+  })
+    .nullable()
+    .describe('Interface the address is assigned to, with its device, or null if unassigned.'),
+  natInside: IpAddressSummarySchema.nullable().describe('Inside IP address this one translates to, or null.'),
+  natOutside: z
+    .array(IpAddressSummarySchema)
+    .describe('Outside IP addresses that translate to this one, ordered by address.'),
+  parentPrefix: PrefixSummarySchema.nullable().describe(
+    'Smallest prefix in the same VRF that contains the address, or null when none does.',
+  ),
+  tags: z.array(TagSummarySchema).describe('Tags assigned to this address, ordered by name.'),
+});
+export type IpAddressRead = z.infer<typeof IpAddressReadSchema>;
+
+const PrimaryIpSlotSchema = z
+  .enum(['primaryIp4', 'primaryIp6', 'oobIp'])
+  .describe('Device slot the address fills: primary IPv4, primary IPv6, or out-of-band.');
+
+export const IpAddressDetailSchema = IpAddressReadSchema.extend({
+  parentPrefixes: z
+    .array(
+      PrefixSummarySchema.extend({
+        status: PrefixStatusSchema.describe('Lifecycle status of the prefix.'),
+        zone: ZoneSummarySchema.nullable().describe('Zone the prefix belongs to, or null if not zone-scoped.'),
+      }),
+    )
+    .describe('Every prefix in the same VRF that contains the address, most specific first.'),
+  primaryForDevices: z
+    .array(
+      z.object({
+        device: DeviceRoleSummarySchema.describe('Device that uses this address as a primary or OOB IP.'),
+        slots: z.array(PrimaryIpSlotSchema).describe('Slots on the device this address fills.'),
+      }),
+    )
+    .describe('Devices that use this address as their primary IPv4, primary IPv6 or OOB IP.'),
+  deployments: z
+    .array(
+      z.object({
+        id: z.string().uuid().describe('Deployment UUID'),
+        nickname: z.string().describe('Customer-chosen deployment nickname; empty when unset.'),
+        side: z.enum(['public', 'private']).describe('Whether the address is the public or private deployment IP.'),
+        customer: OrganizationSummarySchema.describe('Customer organization that owns the deployment.'),
+        server: DeviceRoleSummarySchema.describe('Server device the deployment runs on.'),
+        startDate: z.coerce.date().describe('When the deployment started.'),
+        endDate: z.coerce.date().nullable().describe('When the deployment ended, or null while it is running.'),
+      }),
+    )
+    .describe('Deployments that use this address as their public or private IP, newest first.'),
+});
+export type IpAddressDetail = z.infer<typeof IpAddressDetailSchema>;
+
 export const VlanSchema = z.object({
   id: z.string().uuid().describe('Unique identifier of the VLAN.'),
   name: z.string().describe('Human-readable name of the VLAN (layer-2 segment).'),
@@ -266,6 +371,12 @@ export const VlanSchema = z.object({
   description: z.string().nullable().describe('Optional free-text description of the VLAN.'),
   status: VlanStatusSchema.describe('Lifecycle status: ACTIVE, RESERVED, or DEPRECATED.'),
   role: IpamRoleSchema.nullable().describe('Functional role of the VLAN, or null if unset.'),
+  tagServers: z
+    .boolean()
+    .describe('Whether netplan tags this VLAN on servers; false renders it untagged on the parent.'),
+  tagBridges: z
+    .boolean()
+    .describe('Whether netplan tags this VLAN on bridges; false renders it untagged on the parent.'),
   organizationId: z.string().uuid().describe('Identifier of the organization that owns this VLAN.'),
   vrfId: z
     .string()
@@ -322,21 +433,27 @@ export const IpRangeSchema = z.object({
 });
 export type IpRange = z.infer<typeof IpRangeSchema>;
 
+export const VrfNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'VRF name is required')
+  .max(100, 'VRF name must be at most 100 characters');
+
 export const CreateVrfRequestSchema = z.object({
-  name: z.string().min(1).describe('Human-readable name for the new VRF.'),
-  rd: z.string().trim().min(1).optional().describe('Optional route distinguisher uniquely identifying the VRF.'),
+  name: VrfNameSchema.describe(
+    'Human-readable name for the new VRF, 1–100 characters once surrounding whitespace is trimmed.',
+  ),
+  rd: RouteDistinguisherSchema.optional().describe('Optional route distinguisher uniquely identifying the VRF.'),
   description: z.string().trim().optional().describe('Optional free-text description of the VRF.'),
   zoneId: z.string().uuid().nullable().optional().describe('Zone to scope the VRF to, or null for none.'),
 });
 export type CreateVrfRequest = z.infer<typeof CreateVrfRequestSchema>;
 
 export const UpdateVrfRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('New name for the VRF; omit to leave unchanged.'),
-  rd: z
-    .string()
-    .trim()
-    .min(1)
-    .nullable()
+  name: VrfNameSchema.optional().describe(
+    'New name for the VRF, 1–100 characters once surrounding whitespace is trimmed; omit to leave unchanged.',
+  ),
+  rd: RouteDistinguisherSchema.nullable()
     .optional()
     .describe('New route distinguisher, or null to clear it; omit to leave unchanged.'),
   description: z
@@ -363,7 +480,11 @@ export type VrfListQuery = z.infer<typeof VrfListQuerySchema>;
 export const VrfListResponseSchema = createPaginatedResponseSchema(VrfSchema);
 
 export const CreatePrefixRequestSchema = z.object({
-  prefix: z.string().trim().min(1).describe('CIDR network block to create (e.g. "10.0.0.0/24").'),
+  prefix: z
+    .string()
+    .trim()
+    .min(1)
+    .describe('CIDR notation (e.g. 10.0.0.0/24); host bits are cleared, so 10.0.0.1/24 is stored as 10.0.0.0/24'),
   status: PrefixStatusSchema.optional().describe('Lifecycle status; defaults to ACTIVE if omitted.'),
   role: IpamRoleSchema.nullable()
     .optional()
@@ -388,10 +509,6 @@ export const CreatePrefixRequestSchema = z.object({
     .nullable()
     .optional()
     .describe('Prefix/VLAN role (slug catalog) to link — netplan reads its slug for VLAN route metrics; or null.'),
-  enableVlanTag: z
-    .boolean()
-    .optional()
-    .describe('When true, rendered netplan VLAN-tags this prefix regardless of device role; defaults to false.'),
   bondParameters: BondParametersSchema.nullable()
     .optional()
     .describe('Netplan bond parameters to emit for bonded interfaces on this prefix, or null for no bonding.'),
@@ -445,7 +562,6 @@ export const UpdatePrefixRequestSchema = z.object({
     .nullable()
     .optional()
     .describe('New prefix/VLAN role link, or null to clear it; omit to leave unchanged.'),
-  enableVlanTag: z.boolean().optional().describe('New forced-VLAN-tagging flag; omit to leave unchanged.'),
   bondParameters: BondParametersSchema.nullable()
     .optional()
     .describe('New netplan bond parameters, or null to clear bonding; omit to leave unchanged.'),
@@ -543,6 +659,11 @@ export const CreateIpAddressRequestSchema = z.object({
     .uuid()
     .optional()
     .describe('Interface to assign this address to on creation; omit to leave the address unassigned.'),
+  natInsideId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('Inside IP address this one is the NAT outside address for; omit for none.'),
 });
 export type CreateIpAddressRequest = z.infer<typeof CreateIpAddressRequestSchema>;
 
@@ -566,6 +687,12 @@ export const UpdateIpAddressRequestSchema = z.object({
     .nullable()
     .optional()
     .describe('Interface to assign this address to, or null to unassign it; omit to leave unchanged.'),
+  natInsideId: z
+    .string()
+    .uuid()
+    .nullable()
+    .optional()
+    .describe('Inside IP address for NAT, or null to clear it; omit to leave unchanged.'),
 });
 export type UpdateIpAddressRequest = z.infer<typeof UpdateIpAddressRequestSchema>;
 
@@ -593,12 +720,21 @@ export const IpAddressListQuerySchema = PaginationQuerySchema.extend({
     .string()
     .optional()
     .describe('Only return addresses assigned to the object with this identifier.'),
+  zoneId: z.string().uuid().optional().describe('Only return addresses on interfaces of devices in this zone.'),
+  deviceId: z.string().uuid().optional().describe('Only return addresses on interfaces of this device.'),
+  interfaceId: z.string().uuid().optional().describe('Only return addresses assigned to this interface.'),
+  natInsideId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('Only return NAT outside addresses that translate to this inside address.'),
+  tagId: TagIdFilterSchema,
   includeArchived: BooleanQueryParamSchema.optional().describe(
     'Include soft-deleted (archived) records when true. Defaults to excluding them.',
   ),
 });
 export type IpAddressListQuery = z.infer<typeof IpAddressListQuerySchema>;
-export const IpAddressListResponseSchema = createPaginatedResponseSchema(IpAddressSchema);
+export const IpAddressListResponseSchema = createPaginatedResponseSchema(IpAddressReadSchema);
 
 export const DetectPrefixOverlapRequestSchema = z.object({
   prefix: z.string().trim().min(1).describe('Candidate CIDR network block to test for overlap.'),
@@ -675,8 +811,16 @@ export const VlanListQuerySchema = PaginationQuerySchema.extend({
 export type VlanListQuery = z.infer<typeof VlanListQuerySchema>;
 export const VlanListResponseSchema = createPaginatedResponseSchema(VlanSchema);
 
+export const VlanNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'VLAN name is required')
+  .max(100, 'VLAN name must be at most 100 characters');
+
 export const CreateVlanRequestSchema = z.object({
-  name: z.string().trim().min(1).describe('Human-readable name for the new VLAN.'),
+  name: VlanNameSchema.describe(
+    'Human-readable name for the new VLAN, 1–100 characters once surrounding whitespace is trimmed.',
+  ),
   vid: z
     .number()
     .int()
@@ -689,11 +833,15 @@ export const CreateVlanRequestSchema = z.object({
   zoneId: z.string().uuid().nullable().optional().describe('Zone to scope the VLAN to, or null for none.'),
   vlanGroupId: z.string().uuid().nullable().optional().describe('VLAN group to place the VLAN in, or null for none.'),
   role: IpamRoleSchema.nullable().optional().describe('Functional role of the VLAN, or null for none.'),
+  tagServers: z.boolean().optional().describe('Whether netplan tags this VLAN on servers; defaults to true.'),
+  tagBridges: z.boolean().optional().describe('Whether netplan tags this VLAN on bridges; defaults to true.'),
 });
 export type CreateVlanRequest = z.infer<typeof CreateVlanRequestSchema>;
 
 export const UpdateVlanRequestSchema = z.object({
-  name: z.string().trim().min(1).optional().describe('New name for the VLAN; omit to leave unchanged.'),
+  name: VlanNameSchema.optional().describe(
+    'New name for the VLAN, 1–100 characters once surrounding whitespace is trimmed; omit to leave unchanged.',
+  ),
   vid: z
     .number()
     .int()
@@ -722,6 +870,8 @@ export const UpdateVlanRequestSchema = z.object({
     .optional()
     .describe('New VLAN group, or null to clear it; omit to leave unchanged.'),
   role: IpamRoleSchema.nullable().optional().describe('New role, or null to clear it; omit to leave unchanged.'),
+  tagServers: z.boolean().optional().describe('New server tagging flag; omit to leave unchanged.'),
+  tagBridges: z.boolean().optional().describe('New bridge tagging flag; omit to leave unchanged.'),
 });
 export type UpdateVlanRequest = z.infer<typeof UpdateVlanRequestSchema>;
 
@@ -947,9 +1097,8 @@ export const PrefixDhcpConfigSchema = z.object({
     .number()
     .int()
     .min(120)
-    // Capped at INT32 max: the DB column is Prisma Int (PostgreSQL INTEGER); a larger
-    // value passes Zod but overflows on write. ~68 years is ample for a DHCP lease.
-    .max(0x7fffffff)
+    // ~68 years is ample for a DHCP lease, so the column width is the only bound worth stating.
+    .max(INT4_MAX)
     .nullable()
     .describe(
       'Lease duration in seconds (120 to 2147483647). Null uses the code default (600). ' +

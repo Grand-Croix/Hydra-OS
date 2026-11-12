@@ -15,7 +15,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from local.config import get_settings
+from local.config import StateSettings, get_settings
 from local.derived import effective_bmc_ip, effective_node_ip
 from local.host_os import HostOS
 from local.logger import log
@@ -155,8 +155,8 @@ class AppliedManifest(_Envelope):
         return wire
 
 
-def applied_path() -> Path:
-    return get_settings().state.run_dir / "fleet-applied.json"
+def applied_path(state: StateSettings | None = None) -> Path:
+    return (state or get_settings().state).run_dir / "fleet-applied.json"
 
 
 def _resolved_nodes(fleet: Fleet) -> list[AppliedNode]:
@@ -173,9 +173,36 @@ def planes_of(nodes: list[Any], bm_nodes: list[Any]) -> tuple[bool, bool]:
     return (len(nodes) > 0, len(bm_nodes) > 0)
 
 
+def _network_payload(fleet: Fleet) -> dict[str, Any]:
+    net = fleet.network
+    return {
+        "cidr": net.cidr,
+        "bmc_cidr": net.bmc_cidr,
+        "dhcp": net.dhcp,
+        "name": net.name,
+        "domain": net.domain,
+        "rendered_netplan": net.rendered_netplan,
+    }
+
+
+# a manifest written before a network key existed lacks it: a missing flag was off, while a missing
+# name or domain was never recorded and so cannot be drift
+_PRE_KEY_DEFAULTS: dict[str, bool] = {"dhcp": False, "rendered_netplan": False}
+_UNRECORDED_NETWORK_KEYS = ("name", "domain")
+
+
+def _network_drift(desired: Fleet, applied: AppliedManifest) -> list[str]:
+    have = applied.network
+    return [
+        k
+        for k, want in _network_payload(desired).items()
+        if not (k in _UNRECORDED_NETWORK_KEYS and k not in have) and want != have.get(k, _PRE_KEY_DEFAULTS.get(k))
+    ]
+
+
 def _canonical_payload(fleet: Fleet) -> dict[str, Any]:
     payload: dict[str, Any] = {
-        "network": {"cidr": fleet.network.cidr, "bmc_cidr": fleet.network.bmc_cidr, "dhcp": fleet.network.dhcp},
+        "network": _network_payload(fleet),
         "nodes": [n.fields for n in _resolved_nodes(fleet)],
     }
     bm_nodes = [n.fields for n in _resolved_bm_nodes(fleet)]
@@ -194,7 +221,7 @@ def manifest(fleet: Fleet) -> AppliedManifest:
         digest=fleet_digest(fleet),
         applied_at=time.time(),
         source=str(get_settings().paths.fleet_path),
-        network={"cidr": fleet.network.cidr, "bmc_cidr": fleet.network.bmc_cidr, "dhcp": fleet.network.dhcp},
+        network=_network_payload(fleet),
         nodes=_resolved_nodes(fleet),
         bm_nodes=_resolved_bm_nodes(fleet),
     )
@@ -229,9 +256,9 @@ def write(fleet: Fleet) -> bool:
         return False
 
 
-def read() -> AppliedManifest | None:
+def read(path: Path | None = None) -> AppliedManifest | None:
     try:
-        raw = json.loads(applied_path().read_text())
+        raw = json.loads((path or applied_path()).read_text())
     except (FileNotFoundError, ValueError):
         return None
     try:
@@ -343,14 +370,9 @@ def _diff_bm(desired: Fleet, applied: AppliedManifest, desired_digest: str) -> F
         if name not in desired_by_name:
             removed.append(NodeRef(name=name, zone=an.zone))
 
-    # dhcp is part of the network identity for every mode (see _canonical_payload), so a bare-metal
-    # fleet toggling dhcp must not read as in-sync. Default matches a pre-dhcp applied manifest.
-    desired_net = {"cidr": desired.network.cidr, "bmc_cidr": desired.network.bmc_cidr, "dhcp": desired.network.dhcp}
-    net_fields = [
-        k
-        for k in ("cidr", "bmc_cidr", "dhcp")
-        if desired_net.get(k) != applied.network.get(k, False if k == "dhcp" else None)
-    ]
+    # the network is part of the identity for every mode (see _canonical_payload), so a bare-metal
+    # fleet changing it must not read as in-sync.
+    net_fields = _network_drift(desired, applied)
 
     in_sync = not (added or removed or changed or net_fields)
     return FleetDiff(
@@ -455,7 +477,6 @@ def _merge_diffs(vm: FleetDiff, bm: FleetDiff) -> FleetDiff:
 
 def _diff_vm(desired: Fleet, applied: AppliedManifest, desired_digest: str, host_os: HostOS | None) -> FleetDiff:
     desired_by_name = {n.name: n for n in _resolved_nodes(desired)}
-    desired_net = {"cidr": desired.network.cidr, "bmc_cidr": desired.network.bmc_cidr, "dhcp": desired.network.dhcp}
     applied_by_name = applied.node_map()
     added: list[NodeRef] = []
     removed: list[NodeRef] = []
@@ -489,13 +510,7 @@ def _diff_vm(desired: Fleet, applied: AppliedManifest, desired_digest: str, host
         if name not in desired_by_name:
             removed.append(NodeRef(name=name, zone=an.zone))
 
-    # Backward-compat: a manifest written before a network key existed lacks it, so a bare .get()
-    # returns None and would report false drift — default dhcp to False to match a pre-dhcp manifest.
-    net_fields = [
-        k
-        for k in ("cidr", "bmc_cidr", "dhcp")
-        if desired_net.get(k) != applied.network.get(k, False if k == "dhcp" else None)
-    ]
+    net_fields = _network_drift(desired, applied)
     network_changed = bool(net_fields)
     in_sync = not (added or removed or changed or network_changed)
 

@@ -38,12 +38,12 @@ export function RescuePicker({
       onConfirm={() => onRun({ nodeIndex: node, rescueOs })}
     >
       <div className="space-y-1">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Node</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Node</span>
         <NodeChips nodes={nodes} isSelected={(i) => node === i} onToggle={setNode} />
       </div>
 
       <div className="space-y-1.5">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Rescue OS</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Rescue OS</span>
         <div className="space-y-1.5">
           {RESCUE_OPTIONS.map((o) => (
             <label

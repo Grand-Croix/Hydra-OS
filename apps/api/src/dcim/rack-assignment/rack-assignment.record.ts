@@ -1,14 +1,16 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import type { DcimRackAssignmentListQuery } from '@repo/api-client';
-import { RackFace } from '@repo/database';
+import { Prisma, RackFace } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
 import {
   assertRackPlacementFits,
+  lockRack,
   newRackPlacement,
   rackAssignmentPaginationConfig,
   rackCandidateSelect,
+  type RackGeometry,
   type RackPlacement,
 } from '@repo/device-domain';
 import { conflictOnUniqueViolation } from 'src/common/errors/unique-violation';
@@ -100,12 +102,14 @@ export class RackAssignmentRecord extends createActiveRecord(RackAssignmentPersi
     }
 
     const placement = newRackPlacement(device, input);
-    await assertRackPlacementFits(ActiveRecordRegistry.client, rack.geometry, placement, badRequest);
     const created = await conflictOnUniqueViolation(
       () =>
-        this._unscopedDelegate().create({
-          data: { rackId: input.rackId, deviceId: input.deviceId, ...placement },
-          include: assignmentInclude,
+        ActiveRecordRegistry.client.$transaction(async (tx) => {
+          await assertRackPlacementFits(tx, await lockedRack(tx, rack.data.id), placement, badRequest);
+          return this._unscopedDelegate(tx).create({
+            data: { rackId: input.rackId, deviceId: input.deviceId, ...placement },
+            include: assignmentInclude,
+          });
         }),
       POSITION_TAKEN,
     );
@@ -120,16 +124,12 @@ export class RackAssignmentRecord extends createActiveRecord(RackAssignmentPersi
       face: input.face ?? data.face,
       heightU: input.heightU ?? data.heightU,
     };
-    await assertRackPlacementFits(
-      ActiveRecordRegistry.client,
-      { id: data.rackId, heightU: data.rack.heightU, startingUnit: data.rack.startingUnit },
-      placement,
-      badRequest,
-      id,
-    );
-
     const updated = await conflictOnUniqueViolation(
-      () => this._unscopedDelegate().update({ where: { id }, data: placement, include: assignmentInclude }),
+      () =>
+        ActiveRecordRegistry.client.$transaction(async (tx) => {
+          await assertRackPlacementFits(tx, await lockedRack(tx, data.rackId), placement, badRequest, id);
+          return this._unscopedDelegate(tx).update({ where: { id }, data: placement, include: assignmentInclude });
+        }),
       POSITION_TAKEN,
     );
     return new this(updated, 'persisted');
@@ -143,3 +143,11 @@ export class RackAssignmentRecord extends createActiveRecord(RackAssignmentPersi
 }
 
 const badRequest = (message: string) => new BadRequestException(message);
+
+async function lockedRack(tx: Prisma.TransactionClient, rackId: string): Promise<RackGeometry> {
+  const rack = await lockRack(tx, rackId);
+  if (!rack) {
+    throw new NotFoundException('Rack not found');
+  }
+  return rack;
+}

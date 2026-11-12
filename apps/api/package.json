@@ -32,7 +32,6 @@
     "@hydrahost/plugin-hello-world": "workspace:*",
     "@hydrahost/plugin-runtime": "workspace:*",
     "@hydrahost/plugin-sdk": "workspace:*",
-    "@hydrahost/plugin-webvm-terminal": "workspace:*",
     "@hydrahost/plugins-config": "workspace:*",
     "@nestjs/axios": "^4.0.1",
     "@nestjs/bullmq": "^11.0.4",
@@ -52,11 +51,16 @@
     "@repo/active-record": "workspace:*",
     "@repo/api-client": "workspace:*",
     "@repo/auth": "workspace:*",
+    "@repo/bridge-agent-protocol": "workspace:*",
     "@repo/crypto": "workspace:*",
     "@repo/database": "workspace:*",
     "@repo/device-domain": "workspace:*",
+    "@repo/hub-bridge-protocol": "workspace:*",
     "@repo/layers": "workspace:*",
     "@repo/lifecycle": "workspace:*",
+    "@repo/monitoring-common": "workspace:*",
+    "@repo/sso": "workspace:*",
+    "@repo/stack-core": "workspace:*",
     "@repo/tags": "workspace:*",
     "@repo/telemetry": "workspace:*",
     "@repo/utils": "workspace:*",
@@ -74,17 +78,18 @@
     "js-yaml": "^4.3.0",
     "nestjs-zod": "^5.1.1",
     "nodemailer": "^10.0.13",
-    "proxy-addr": "^2.0.7",
     "qs": "^6.14.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "sha512-crypt-ts": "^0.1.27",
+    "tldts": "^7.0.19",
     "tsx": "^4.21.0",
     "zod": "^3.24.0"
   },
   "devDependencies": {
     "@anatine/zod-mock": "^3.14.0",
     "@better-auth/api-key": ">=1.6.13 <1.7.0",
+    "@better-auth/sso": ">=1.6.13 <1.7.0",
     "@nestjs/cli": "^11.0.14",
     "@nestjs/schematics": "^11.0.9",
     "@nestjs/testing": "^11.2.7",
@@ -112,5 +117,10 @@
     "typescript": "5.5.4",
     "unplugin-swc": "^1.5.9",
     "vitest": "^4.0.17"
+  },
+  "dependenciesMeta": {
+    "@repo/sso": {
+      "injected": false
+    }
   }
 }

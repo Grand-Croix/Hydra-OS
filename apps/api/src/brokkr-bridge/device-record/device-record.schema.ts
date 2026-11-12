@@ -64,6 +64,10 @@ export const DeviceRecordSchema = z
       .describe(
         'Console baud for serial_port_recommended; bridge injects into the kernel cmdline (defaults to 115200 when null).',
       ),
+    purge_ttys: z
+      .boolean()
+      .default(false)
+      .describe('Server.purgeTtys: the bridge leaves every serial console off the live boot kernel cmdline when true.'),
     location_network_type: z.string().nullable().describe('East-west fabric type — from Zone.eastWestNetworkType.'),
     is_vpc: z.boolean().default(false).describe('Location is a VPC fabric — sourced from Zone.networkType === VPC.'),
     last_job_id: z.string().nullable().describe('Last lifecycle job id touching this device.'),

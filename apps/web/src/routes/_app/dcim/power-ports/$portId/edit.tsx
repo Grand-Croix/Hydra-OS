@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { DcimPowerPortTypeSchema } from '@repo/api-client';
+import { DcimPowerPortNameSchema, DcimPowerPortTypeSchema } from '@repo/api-client';
 import { POWER_PORT_TYPE_OPTIONS } from '@repo/domain-ui/components/power';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { tsr } from '~/lib/api';
 
 const editSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: DcimPowerPortNameSchema,
   type: DcimPowerPortTypeSchema.or(z.literal('')),
   maximumDraw: z.string(),
   allocatedDraw: z.string(),

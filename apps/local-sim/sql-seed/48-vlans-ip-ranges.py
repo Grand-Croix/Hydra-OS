@@ -18,6 +18,16 @@ from pathlib import Path
 import yaml
 from local.config import get_settings
 from local.derived import LOCAL_NS
+from local.seed.overlay import (
+    on_conflict,
+    prefix_uuid,
+    range_uuid,
+    removed_seed_keys,
+    seed_key,
+    vlan_group_uuid,
+    vlan_uuid,
+    vrf_uuid,
+)
 from local.sqlemit import header, logs_to_stderr, q
 from local.zones import IPAM_OWNER_INDEX, zone_uuid
 
@@ -35,24 +45,33 @@ _RANGES = [
 ]
 
 
-def _vrf_uuid(org_id: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"vrf:{org_id}:default"))
+# an active row that holds (zoneId, vid) keeps the seeded row archived; reviving it would abort the seed
+_VLAN_UPDATE = """    name = EXCLUDED.name,
+    vid = EXCLUDED.vid,
+    description = EXCLUDED.description,
+    status = EXCLUDED.status,
+    role = EXCLUDED.role,
+    "organizationId" = EXCLUDED."organizationId",
+    "vrfId" = EXCLUDED."vrfId",
+    "zoneId" = EXCLUDED."zoneId",
+    "vlanGroupId" = EXCLUDED."vlanGroupId",
+    "deletedAt" = CASE WHEN EXISTS (
+        SELECT 1 FROM "Vlan" taken
+        WHERE taken."zoneId" = EXCLUDED."zoneId" AND taken.vid = EXCLUDED.vid
+          AND taken."deletedAt" IS NULL AND taken.id <> cur.id
+    ) THEN cur."deletedAt" ELSE NULL END,
+    "updatedAt" = NOW()"""
 
-
-def _vlan_group_uuid(zone_id: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"vlan-group:{zone_id}"))
-
-
-def _prefix_uuid(zone_id: str, slug: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"prefix:{zone_id}:{slug}"))
-
-
-def _vlan_uuid(zone_id: str, slug: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"vlan:{zone_id}:{slug}"))
-
-
-def _range_uuid(zone_id: str, slug: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"ip-range:{zone_id}:{slug}"))
+_RANGE_UPDATE = """    start = EXCLUDED.start,
+    "end" = EXCLUDED."end",
+    status = EXCLUDED.status,
+    purpose = EXCLUDED.purpose,
+    "organizationId" = EXCLUDED."organizationId",
+    "prefixId" = EXCLUDED."prefixId",
+    "vrfId" = EXCLUDED."vrfId",
+    "zoneId" = EXCLUDED."zoneId",
+    "deletedAt" = NULL,
+    "updatedAt" = NOW()"""
 
 
 def _vlan_sql(
@@ -65,10 +84,12 @@ def _vlan_sql(
     vrf_id: str,
     zone_id: str,
     vlan_group_id: str,
+    *,
+    removed: bool = False,
 ) -> str:
     role_sql = f'{q(role)}::"IpamRole"' if role else "NULL"
     return f"""-- VLAN {name} vid={vid} zone={zone_id}
-INSERT INTO "Vlan" (
+INSERT INTO "Vlan" AS cur (
     id, name, vid, description, status, role,
     "organizationId", "vrfId", "zoneId", "vlanGroupId",
     "createdAt", "updatedAt"
@@ -79,18 +100,7 @@ INSERT INTO "Vlan" (
     {q(org_id)}, {q(vrf_id)}, {q(zone_id)}, {q(vlan_group_id)},
     NOW(), NOW()
 )
-ON CONFLICT (id) DO UPDATE SET
-    name = EXCLUDED.name,
-    vid = EXCLUDED.vid,
-    description = EXCLUDED.description,
-    status = EXCLUDED.status,
-    role = EXCLUDED.role,
-    "organizationId" = EXCLUDED."organizationId",
-    "vrfId" = EXCLUDED."vrfId",
-    "zoneId" = EXCLUDED."zoneId",
-    "vlanGroupId" = EXCLUDED."vlanGroupId",
-    "deletedAt" = NULL,
-    "updatedAt" = NOW();
+{on_conflict(_VLAN_UPDATE, removed=removed)}
 """
 
 
@@ -111,6 +121,8 @@ def _range_sql(
     prefix_id: str,
     vrf_id: str,
     zone_id: str,
+    *,
+    removed: bool = False,
 ) -> str:
     return f"""-- IP range {purpose} {start}-{end} prefix={prefix_id}
 INSERT INTO "IpRange" (
@@ -122,17 +134,7 @@ INSERT INTO "IpRange" (
     {q(org_id)}, {q(prefix_id)}, {q(vrf_id)}, {q(zone_id)},
     NOW(), NOW()
 )
-ON CONFLICT (id) DO UPDATE SET
-    start = EXCLUDED.start,
-    "end" = EXCLUDED."end",
-    status = EXCLUDED.status,
-    purpose = EXCLUDED.purpose,
-    "organizationId" = EXCLUDED."organizationId",
-    "prefixId" = EXCLUDED."prefixId",
-    "vrfId" = EXCLUDED."vrfId",
-    "zoneId" = EXCLUDED."zoneId",
-    "deletedAt" = NULL,
-    "updatedAt" = NOW();
+{on_conflict(_RANGE_UPDATE, removed=removed)}
 """
 
 
@@ -155,22 +157,36 @@ def generate() -> str:
     network = fleet["network"]
     zones_meta = fleet.get("zones") or [{"index": 0, "name": s.sim.zone_name}]
 
-    vrf_id = _vrf_uuid(org_id)
+    vrf_id = vrf_uuid(org_id)
+    removed = removed_seed_keys()
     out: list[str] = [header("48-vlans-ip-ranges.py"), "BEGIN;\n\n"]
 
     for z in sorted(zones_meta, key=lambda zz: zz["index"]):
         zid = zone_uuid(z["index"])
         zname = z["name"]
-        group_id = _vlan_group_uuid(zid)
+        group_id = vlan_group_uuid(zid)
 
         for slug, display, vid, role, status, prefix_slug in _VLANS:
-            vlan_id = _vlan_uuid(zid, slug)
+            vlan_id = vlan_uuid(zid, slug)
             name = f"{zname}-{display}"
             # Vlan_active_unique_vid is (org, vrfId, vid) and every zone shares the one sim VRF, so
             # the vid steps with the zone index. Base vids are 100 apart and indices stop at 88.
-            out.append(_vlan_sql(vlan_id, name, vid + z["index"], status, role, org_id, vrf_id, zid, group_id))
+            out.append(
+                _vlan_sql(
+                    vlan_id,
+                    name,
+                    vid + z["index"],
+                    status,
+                    role,
+                    org_id,
+                    vrf_id,
+                    zid,
+                    group_id,
+                    removed=seed_key("vlan", z["index"], slug) in removed,
+                )
+            )
             if prefix_slug and z["index"] == IPAM_OWNER_INDEX:
-                out.append(_attach_prefix_vlan_sql(_prefix_uuid(zid, prefix_slug), vlan_id))
+                out.append(_attach_prefix_vlan_sql(prefix_uuid(zid, prefix_slug), vlan_id))
 
         out.append("\n")
         # The admin pools carve up the shared subnet, so they belong to the zone that owns its
@@ -187,14 +203,15 @@ def generate() -> str:
             end = str(net.network_address + end_off)
             out.append(
                 _range_sql(
-                    _range_uuid(zid, slug),
+                    range_uuid(zid, slug),
                     start,
                     end,
                     purpose,
                     org_id,
-                    _prefix_uuid(zid, prefix_slug),
+                    prefix_uuid(zid, prefix_slug),
                     vrf_id,
                     zid,
+                    removed=seed_key("ip-range", z["index"], slug) in removed,
                 )
             )
 

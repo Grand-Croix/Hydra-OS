@@ -80,6 +80,12 @@ let
       lib.unique (map (s: P.urls.browser.${s}) surfaces ++ map (s: P.urls.local.${s}) surfaces)
     );
 
+  managedEdition =
+    let
+      requested = builtins.getEnv "HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED";
+    in
+    if requested == "" then "false" else requested;
+
   # Non-contract literals: posture flags and derived URLs. These are
   # NOT app-config secrets (so not in secretspec.toml) — the generated secretEnv is merged on top.
   baseHubEnv = {
@@ -89,13 +95,14 @@ let
     # Local sim runs the public BOSS edition by DEFAULT (managed-edition is
     # installed in the internal repo but skipped here) so operator-only features
     # like Operator Hub work against the BOSS DesignationOperatorPolicy. Override
-    # per-run to exercise managed behavior locally: `HH_FORCE_BOSS=false task up`
+    # per-run to exercise managed behavior locally:
+    # `HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=true task up`
     # (read impurely at eval, like HOME). Never set in dev/stg/prod.
-    HH_FORCE_BOSS =
-      let
-        forced = builtins.getEnv "HH_FORCE_BOSS";
-      in
-      if forced == "" then "true" else forced;
+    HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED = managedEdition;
+    # the base preset applies whatever the edition switch says, so only a managed run names it
+    HYDRAOS_BASE_PRESET = lib.optionalString (
+      managedEdition == "true"
+    ) "@hydrahost/managed-edition/preset";
     LOG_LEVEL = "debug";
     # bind host for the web vite dev server (5173), following the LAN toggle (P.bindHost): 0.0.0.0
     # for LAN/Tailscale reach, else 127.0.0.1. per-process env, so it does NOT leak to the shell the
@@ -160,6 +167,13 @@ let
     # local-dev admin bootstrap (read by apps/api/src/main.admin.ts when set).
     LOCAL_SIMULATION_ENABLED = "true";
     VITE_LOCAL_SIMULATION_ENABLED = "true";
+
+    # Local Dex OIDC IdP (processes.dex in devenv.nix): consumed by the hub bootstrap SSO seed.
+    # Non-secret sim literals (like EMAIL_LOCAL_DELIVERY); issuer derives from the port map so an
+    # operator-edited ports.dex moves the seed with the listener.
+    LOCAL_SSO_ISSUER = "http://${P.hosts.loopback}:${toString P.ports.dex}/dex";
+    LOCAL_SSO_CLIENT_ID = "brokkr-local";
+    LOCAL_SSO_CLIENT_SECRET = "brokkr-local-secret";
 
     # Match the sink's 15s cadence (grafana datasource timeInterval): at the SDK's
     # 60s default, $__rate_interval windows catch <2 samples and rate panels blank.
@@ -546,7 +560,13 @@ in
 
   processes.hub-web-admin = lib.mkIf adminWebPresent {
     process-compose = {
-      environment = renderEnv ++ [ "LAB_WEB_UI=Admin" ];
+      # ADMIN_API_PROXY_TARGET: as hub-web's API_PROXY_TARGET — admin-web vite.config.ts's /api proxy
+      # otherwise falls back to ADMIN_BASE_URL (the browser origin), which is the public host and need
+      # not resolve on this box. A dial-out from this box, so it stays on loopback.
+      environment = renderEnv ++ [
+        "LAB_WEB_UI=Admin"
+        "ADMIN_API_PROXY_TARGET=${P.urls.dial.hubAdmin}"
+      ];
       depends_on = lib.optionalAttrs adminApiPresent { hub-admin.condition = "process_healthy"; };
       namespace = "hub";
       description = "Brokkr Admin Web";

@@ -49,7 +49,7 @@ function adaptResultsQueueProvider(svc: BullmqQueueService): { get: () => Promis
       if (queue === null) return null;
       return {
         add: (name, payload, opts) => {
-          const removeOnComplete = isCountRecord(opts.removeOnComplete) ? opts.removeOnComplete : { count: 1000 };
+          const removeOnComplete = isCountRecord(opts.removeOnComplete) ? opts.removeOnComplete : { count: 0 };
           const removeOnFail = isCountRecord(opts.removeOnFail) ? opts.removeOnFail : { count: 100 };
           return queue.add(name, payload as Record<string, unknown>, {
             jobId: typeof opts.jobId === 'string' ? opts.jobId : `${name}-${Date.now()}`,

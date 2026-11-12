@@ -22,6 +22,27 @@ describe('buildAgentAuthConfig', () => {
     expect(cfg.discoveryTtlS).toBe(3600);
   });
 
+  it('defaults bootstrap_ttl_s to 900 and applies the env override', () => {
+    expect(buildAgentAuthConfig({}).bootstrapTtlS).toBe(900);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_TTL_S: '120' }).bootstrapTtlS).toBe(120);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_TTL_S: 'soon' }).bootstrapTtlS).toBe(900);
+  });
+
+  it('falls back to the default bootstrap_ttl_s when the value is zero or negative', () => {
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_TTL_S: '0' }).bootstrapTtlS).toBe(900);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_TTL_S: '-1' }).bootstrapTtlS).toBe(900);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_TTL_S: '-900' }).bootstrapTtlS).toBe(900);
+  });
+
+  it('turns bootstrap images on unless AGENT_AUTH_BOOTSTRAP_ENABLED is explicitly false', () => {
+    expect(buildAgentAuthConfig({}).bootstrapEnabled).toBe(true);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_ENABLED: '' }).bootstrapEnabled).toBe(true);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_ENABLED: 'yes' }).bootstrapEnabled).toBe(true);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_ENABLED: ' TRUE ' }).bootstrapEnabled).toBe(true);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_ENABLED: 'false' }).bootstrapEnabled).toBe(false);
+    expect(buildAgentAuthConfig({ AGENT_AUTH_BOOTSTRAP_ENABLED: ' FALSE ' }).bootstrapEnabled).toBe(false);
+  });
+
   it('enforces minimum token_bytes of 16', () => {
     const cfg = buildAgentAuthConfig({ AGENT_AUTH_TOKEN_BYTES: '4' });
     expect(cfg.tokenBytes).toBe(16);

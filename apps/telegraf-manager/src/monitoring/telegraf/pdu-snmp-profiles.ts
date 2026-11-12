@@ -1,7 +1,5 @@
 import { isRecord } from '@repo/utils';
 
-export const SNMP_COMMUNITY_ENV = 'PDU_SNMP_COMMUNITY';
-
 export interface SnmpField {
   name: string;
   oid: string;

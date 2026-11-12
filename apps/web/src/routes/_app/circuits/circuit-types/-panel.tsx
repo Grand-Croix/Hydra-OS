@@ -8,9 +8,10 @@ import { Clock, Info } from 'lucide-react';
 
 import { definePanel } from '@repo/ui/components/entity-panel';
 import { entityIcon } from '~/components/entity-chip';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
-function useCircuitType(id: string) {
+export function useCircuitType(id: string) {
   const { data, isPending } = tsr.getCircuitType.useQuery({
     queryKey: ['circuit-type', id],
     queryData: { params: { id } },
@@ -37,9 +38,11 @@ export const circuitTypePanel = definePanel<CircuitType>(entityIcon('circuitType
     </>
   ),
   actions: (type) => (
-    <ButtonLink variant="outline" to="/circuits/circuit-types/$typeId/edit" params={{ typeId: type.id }}>
-      Edit
-    </ButtonLink>
+    <OperatorOnly>
+      <ButtonLink variant="outline" to="/circuits/circuit-types/$typeId/edit" params={{ typeId: type.id }}>
+        Edit
+      </ButtonLink>
+    </OperatorOnly>
   ),
   fullPage: (type) => linkOptions({ to: '/circuits/circuit-types/$typeId', params: { typeId: type.id } }),
 });

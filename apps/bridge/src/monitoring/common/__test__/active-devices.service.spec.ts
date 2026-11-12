@@ -3,10 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   extractAddress,
   extractBmcIp,
-  getCachedDeviceData,
+  getCachedDeviceTelemetry,
   iterActiveDeviceIds,
   type ActiveDevicesCache,
-  type DeviceDataBlob,
 } from '../active-devices.service';
 
 function makeCache(overrides: Partial<ActiveDevicesCache> = {}): ActiveDevicesCache {
@@ -26,7 +25,7 @@ async function collect<T>(gen: AsyncGenerator<T>): Promise<T[]> {
 describe('iterActiveDeviceIds', () => {
   it('extracts device ids from device-metadata atom keys', async () => {
     const cache = makeCache({
-      scan: vi.fn(async () => ['device:42:data', 'device:1234:data', 'device:abc-uuid-99:data']),
+      scan: vi.fn(async () => ['device:42:telemetry', 'device:1234:telemetry', 'device:abc-uuid-99:telemetry']),
     });
     const ids = await collect(iterActiveDeviceIds(cache));
     expect(ids.sort()).toEqual(['1234', '42', 'abc-uuid-99']);
@@ -35,10 +34,10 @@ describe('iterActiveDeviceIds', () => {
   it('ignores unrelated keys defensively', async () => {
     const cache = makeCache({
       scan: vi.fn(async () => [
-        'device:42:data',
+        'device:42:telemetry',
         'totally:unrelated:key',
-        'device:data',
-        'device:7:data',
+        'device:telemetry',
+        'device:7:telemetry',
         'device:9:device_record',
       ]),
     });
@@ -58,30 +57,30 @@ describe('iterActiveDeviceIds', () => {
 
   it('supports composite device ids with embedded colons after segment slicing', async () => {
     const cache = makeCache({
-      scan: vi.fn(async () => ['device:a:b:data']),
+      scan: vi.fn(async () => ['device:a:b:telemetry']),
     });
     const ids = await collect(iterActiveDeviceIds(cache));
     expect(ids).toEqual(['a:b']);
   });
 });
 
-describe('getCachedDeviceData', () => {
+describe('getCachedDeviceTelemetry', () => {
   it('returns parsed json on hit', async () => {
     const cache = makeCache({
       get: vi.fn(async () => JSON.stringify({ id: 42, interfaces: [] })),
     });
-    const data = await getCachedDeviceData(cache, '42');
+    const data = await getCachedDeviceTelemetry(cache, '42');
     expect(data).toEqual({ id: 42, interfaces: [] });
   });
 
   it('returns null on miss', async () => {
     const cache = makeCache({ get: vi.fn(async () => null) });
-    expect(await getCachedDeviceData(cache, '42')).toBeNull();
+    expect(await getCachedDeviceTelemetry(cache, '42')).toBeNull();
   });
 
   it('returns null on malformed json', async () => {
     const cache = makeCache({ get: vi.fn(async () => 'not-json') });
-    expect(await getCachedDeviceData(cache, '42')).toBeNull();
+    expect(await getCachedDeviceTelemetry(cache, '42')).toBeNull();
   });
 
   it('returns null when cache.get throws', async () => {
@@ -90,96 +89,37 @@ describe('getCachedDeviceData', () => {
         throw new Error('redis down');
       }),
     });
-    expect(await getCachedDeviceData(cache, '42')).toBeNull();
+    expect(await getCachedDeviceTelemetry(cache, '42')).toBeNull();
   });
 });
 
 describe('extractBmcIp', () => {
-  it('finds mgmt-only ipv4', () => {
-    const data: DeviceDataBlob = {
-      interfaces: [
-        { name: 'eth0', mgmt_only: false, ip_addresses: [{ address: '10.0.0.5/24' }] },
-        { name: 'ipmi0', mgmt_only: true, ip_addresses: [{ address: '192.168.100.42/24' }] },
-      ],
-    };
-    expect(extractBmcIp(data)).toBe('192.168.100.42');
+  it('reads the bmc address the hub picked', () => {
+    expect(extractBmcIp({ bmc_ip: '10.4.0.31' })).toBe('10.4.0.31');
   });
 
-  it('returns null without mgmt interface', () => {
-    const data: DeviceDataBlob = {
-      interfaces: [{ name: 'eth0', mgmt_only: false, ip_addresses: [{ address: '10.0.0.5/24' }] }],
-    };
-    expect(extractBmcIp(data)).toBeNull();
-  });
-
-  it('returns null when mgmt interface has no ip', () => {
-    const data: DeviceDataBlob = {
-      interfaces: [{ name: 'ipmi0', mgmt_only: true, ip_addresses: [] }],
-    };
-    expect(extractBmcIp(data)).toBeNull();
-  });
-
-  it('strips cidr suffix', () => {
-    const data: DeviceDataBlob = {
-      interfaces: [{ mgmt_only: true, ip_addresses: [{ address: '1.2.3.4/32' }] }],
-    };
-    expect(extractBmcIp(data)).toBe('1.2.3.4');
-  });
-
-  it('returns null when interfaces key is missing', () => {
+  it('returns null when the hub found no bmc address', () => {
+    expect(extractBmcIp({ bmc_ip: null })).toBeNull();
     expect(extractBmcIp({})).toBeNull();
   });
 });
 
 describe('extractAddress', () => {
-  const blob = (interfaces: unknown[]) => ({ interfaces });
+  const blob = { bmc_ip: '10.4.0.31', private_ip: '10.9.0.5', public_ip: '203.0.113.5' };
 
-  it('reads the ipmi family from the mgmt_only interface', () => {
-    const data = blob([
-      { mgmt_only: false, ip_addresses: [{ address: '10.1.1.5/24' }] },
-      { mgmt_only: true, ip_addresses: [{ address: '10.31.246.36/24' }] },
-    ]);
-    expect(extractAddress(data, 'ipmi')).toBe('10.31.246.36');
+  it('reads each family from its own hub-picked key', () => {
+    expect(extractAddress(blob, 'ipmi')).toBe('10.4.0.31');
+    expect(extractAddress(blob, 'private')).toBe('10.9.0.5');
+    expect(extractAddress(blob, 'public')).toBe('203.0.113.5');
   });
 
-  it('never returns the bmc for private or public', () => {
-    const data = blob([{ mgmt_only: true, ip_addresses: [{ address: '10.31.246.36/24' }] }]);
-    expect(extractAddress(data, 'private')).toBeNull();
-    expect(extractAddress(data, 'public')).toBeNull();
-  });
-
-  it('classifies rfc1918 as private and routable space as public', () => {
-    const data = blob([
-      { mgmt_only: false, ip_addresses: [{ address: '192.168.7.9/24' }] },
-      { mgmt_only: false, ip_addresses: [{ address: '203.0.113.10/24' }] },
-    ]);
-    expect(extractAddress(data, 'private')).toBe('192.168.7.9');
-    expect(extractAddress(data, 'public')).toBe('203.0.113.10');
-  });
-
-  it('treats rfc6598 cgnat as private, not public', () => {
-    const data = blob([{ mgmt_only: false, ip_addresses: [{ address: '100.64.3.1/24' }] }]);
-    expect(extractAddress(data, 'private')).toBe('100.64.3.1');
-    expect(extractAddress(data, 'public')).toBeNull();
-  });
-
-  it('excludes multicast and this-network from public', () => {
-    for (const address of ['224.0.0.5/32', '0.0.0.0/32', '255.255.255.255/32']) {
-      expect(extractAddress(blob([{ mgmt_only: false, ip_addresses: [{ address }] }]), 'public')).toBeNull();
-    }
-  });
-
-  it('classifies ipv6 unique-local as private and documentation space as public', () => {
-    expect(extractAddress(blob([{ mgmt_only: false, ip_addresses: [{ address: 'fd00::1/64' }] }]), 'private')).toBe(
-      'fd00::1',
-    );
-    expect(extractAddress(blob([{ mgmt_only: false, ip_addresses: [{ address: '2001:db8::1/64' }] }]), 'public')).toBe(
-      '2001:db8::1',
-    );
+  it('treats an absent or empty public address as no public ping target', () => {
+    expect(extractAddress({ ...blob, public_ip: null }, 'public')).toBeNull();
+    expect(extractAddress({ ...blob, public_ip: '' }, 'public')).toBeNull();
   });
 
   it('returns null for an unknown family or absent blob', () => {
-    expect(extractAddress(blob([{ mgmt_only: false, ip_addresses: [{ address: '10.0.0.1/8' }] }]), 'wan')).toBeNull();
+    expect(extractAddress(blob, 'bogus')).toBeNull();
     expect(extractAddress(null, 'private')).toBeNull();
   });
 });

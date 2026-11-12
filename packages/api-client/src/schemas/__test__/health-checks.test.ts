@@ -12,6 +12,7 @@ const snapshot = {
   bmc_creds_valid: null,
   powered_on: true,
   brokkr_live_running: null,
+  pxe_link_clean: null,
   checked_at: 1_789_500_000.5,
 };
 
@@ -29,6 +30,11 @@ describe('DeviceHealthSnapshotSchema', () => {
   it('rejects a snapshot missing a probe field', () => {
     const { powered_on: _omitted, ...rest } = snapshot;
     expect(DeviceHealthSnapshotSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it('accepts a snapshot from a bridge that predates pxe_link_clean and reads it as null', () => {
+    const { pxe_link_clean: _omitted, ...legacy } = snapshot;
+    expect(DeviceHealthSnapshotSchema.parse(legacy).pxe_link_clean).toBeNull();
   });
 });
 

@@ -1,0 +1,204 @@
+{
+  "version": "results-inbox-payloads-v1",
+  "comment": "Golden plaintext of the bridge-to-hub jobs on the shared results:inbox queue, captured from master with Date.now frozen at now_ms and zone crypto off, so `bytes` is exactly what sealOutboundPayload JSON-encodes before sealing. `call` and `args` drive ResultsService, DeviceHealthService.checkDeviceHealth (with `probes` scripting its ICMP, live-OS and PXE-marker inputs and `service_job_id` as its job id), or buildRenderRequestPayload, the builder RenderRequestService validates and seals; `job_name` is the BullMQ job name the hub dispatches on. Timestamps are float epoch SECONDS. The secret in secret.revealed is synthetic; on the wire it is always sealed. discovery.complete carries job_id 'discovery' whether the caller passed no job id or null, because enqueueDiscoveryComplete coalesces before the builder runs. Any change to these bytes is a hub/bridge wire change and must update this corpus deliberately.",
+  "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+  "now_ms": 1767225600123,
+  "vectors": [
+    {
+      "name": "job_result_stage_changed",
+      "call": "enqueueResult",
+      "args": {
+        "planId": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+        "stepName": "deploy_os",
+        "operation": "Deploy the operating system",
+        "status": "completed",
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "eventType": "stage_changed",
+        "actionType": "provision",
+        "result": {
+          "ok": true,
+          "duration_s": 42
+        },
+        "attempt": 1,
+        "deadline": {
+          "deadline_at_ms": 1767226200000,
+          "budget_ms": 600000
+        },
+        "warning": {
+          "code": "PXE-105",
+          "message": "bridge did not answer the first DHCPDISCOVER"
+        },
+        "metadata": {
+          "bridge": "bridge-a"
+        }
+      },
+      "job_name": "job.result",
+      "bytes": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\",\"step_name\":\"deploy_os\",\"operation\":\"Deploy the operating system\",\"status\":\"completed\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"event_type\":\"stage_changed\",\"action_type\":\"provision\",\"result\":{\"ok\":true,\"duration_s\":42},\"result_ref\":null,\"error\":null,\"attempt\":1,\"deadline_at_ms\":1767226200000,\"budget_ms\":600000,\"warning\":{\"code\":\"PXE-105\",\"message\":\"bridge did not answer the first DHCPDISCOVER\"},\"metadata\":{\"bridge\":\"bridge-a\"},\"timestamp\":1767225600.123}"
+    },
+    {
+      "name": "job_result_job_failed_minimal",
+      "call": "enqueueResult",
+      "args": {
+        "planId": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+        "stepName": "wipe_disks",
+        "status": "failed",
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "eventType": "job_failed",
+        "actionType": "deprovision",
+        "error": "wipe failed: /dev/nvme0n1 busy"
+      },
+      "job_name": "job.result",
+      "bytes": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\",\"step_name\":\"wipe_disks\",\"operation\":null,\"status\":\"failed\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"event_type\":\"job_failed\",\"action_type\":\"deprovision\",\"result\":null,\"result_ref\":null,\"error\":{\"message\":\"wipe failed: /dev/nvme0n1 busy\"},\"attempt\":0,\"metadata\":null,\"timestamp\":1767225600.123}"
+    },
+    {
+      "name": "job_completed_success",
+      "call": "enqueueJobCompleted",
+      "args": {
+        "planId": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "sagaName": "provision",
+        "status": "completed",
+        "durationSeconds": 812.5,
+        "metadata": {
+          "steps": 14
+        }
+      },
+      "job_name": "job.completed",
+      "bytes": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"saga_name\":\"provision\",\"status\":\"completed\",\"duration_seconds\":812.5,\"error\":null,\"metadata\":{\"steps\":14},\"timestamp\":1767225600.123}"
+    },
+    {
+      "name": "job_completed_failed",
+      "call": "enqueueJobCompleted",
+      "args": {
+        "planId": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "sagaName": "deprovision",
+        "status": "failed",
+        "error": "wipe failed"
+      },
+      "job_name": "job.completed",
+      "bytes": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"saga_name\":\"deprovision\",\"status\":\"failed\",\"duration_seconds\":null,\"error\":{\"message\":\"wipe failed\"},\"metadata\":null,\"timestamp\":1767225600.123}"
+    },
+    {
+      "name": "discovery_complete_with_job_id",
+      "call": "enqueueDiscoveryComplete",
+      "args": {
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "jobId": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12"
+      },
+      "job_name": "discovery.complete",
+      "bytes": "{\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"fields\":[],\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\",\"timestamp\":1767225600.123}"
+    },
+    {
+      "name": "discovery_complete_job_id_absent",
+      "call": "enqueueDiscoveryComplete",
+      "args": {
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10"
+      },
+      "job_name": "discovery.complete",
+      "bytes": "{\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"fields\":[],\"job_id\":\"discovery\",\"timestamp\":1767225600.123}"
+    },
+    {
+      "name": "discovery_complete_job_id_null",
+      "call": "enqueueDiscoveryComplete",
+      "args": {
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "jobId": null
+      },
+      "job_name": "discovery.complete",
+      "bytes": "{\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"fields\":[],\"job_id\":\"discovery\",\"timestamp\":1767225600.123}"
+    },
+    {
+      "name": "phone_home",
+      "call": "enqueuePhoneHome",
+      "args": {
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "bootId": "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e"
+      },
+      "job_name": "device.phone_home",
+      "bytes": "{\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"boot_id\":\"0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e\",\"timestamp\":1767225600.123}"
+    },
+    {
+      "name": "render_request_device_record",
+      "call": "buildRenderRequestPayload",
+      "args": {
+        "request_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "bridge_id": "bridge-a",
+        "domain": "device_record",
+        "entity_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "reason": "missing"
+      },
+      "job_name": "render.request",
+      "bytes": "{\"request_id\":\"a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"bridge_id\":\"bridge-a\",\"domain\":\"device_record\",\"params\":{\"entity_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"},\"reason\":\"missing\"}"
+    },
+    {
+      "name": "render_request_netplan_params",
+      "call": "buildRenderRequestPayload",
+      "args": {
+        "request_id": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "bridge_id": "bridge-a",
+        "domain": "netplan",
+        "entity_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "params": {
+          "phase": "live"
+        },
+        "reason": "stale"
+      },
+      "job_name": "render.request",
+      "bytes": "{\"request_id\":\"b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"bridge_id\":\"bridge-a\",\"domain\":\"netplan\",\"params\":{\"phase\":\"live\",\"entity_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"},\"reason\":\"stale\"}"
+    },
+    {
+      "name": "device_health_reachable_with_clean_pxe_link",
+      "call": "checkDeviceHealth",
+      "service_job_id": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+      "probes": {
+        "icmp_reachable": true,
+        "brokkr_live_connected": true,
+        "pxe_transfer_marker": {
+          "degraded": false,
+          "resentPct": 0,
+          "gaveUp": false,
+          "mac": "aa:bb:cc:dd:ee:01",
+          "at": 1767225500
+        }
+      },
+      "args": {
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "primaryIp": "10.0.1.50"
+      },
+      "job_name": "device_health",
+      "bytes": "{\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\",\"primary_reachable\":true,\"bmc_icmp_reachable\":null,\"bmc_ipmi_reachable\":null,\"bmc_redfish_reachable\":null,\"bmc_creds_valid\":null,\"powered_on\":null,\"brokkr_live_running\":true,\"pxe_link_clean\":true}"
+    },
+    {
+      "name": "device_health_without_primary_ip_or_live_os",
+      "call": "checkDeviceHealth",
+      "service_job_id": "5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12",
+      "probes": {
+        "icmp_reachable": true,
+        "brokkr_live_connected": false,
+        "pxe_transfer_marker": null
+      },
+      "args": {
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10"
+      },
+      "job_name": "device_health",
+      "bytes": "{\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-2e4f6a8b0c12\",\"primary_reachable\":null,\"bmc_icmp_reachable\":null,\"bmc_ipmi_reachable\":null,\"bmc_redfish_reachable\":null,\"bmc_creds_valid\":null,\"powered_on\":null,\"brokkr_live_running\":false,\"pxe_link_clean\":null}"
+    },
+    {
+      "name": "secret_revealed",
+      "call": "enqueueSecretRevealed",
+      "args": {
+        "requestId": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+        "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secret": {
+          "user": "root",
+          "pass": "calvin"
+        }
+      },
+      "job_name": "secret.revealed",
+      "bytes": "{\"request_id\":\"c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"zone_prefix\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"secret\":{\"user\":\"root\",\"pass\":\"calvin\"},\"timestamp\":1767225600.123}"
+    }
+  ]
+}

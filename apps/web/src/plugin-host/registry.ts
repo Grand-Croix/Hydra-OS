@@ -1,26 +1,63 @@
 import {
-  EXTENSION_SLOTS,
-  type ExtensionSlot,
+  CORE_SLOT_REPLACEABLE,
+  CORE_SLOTS,
+  type PluginFrontendManifest,
   type PluginFrontendModule,
   type PluginRoute,
-  type SlotContributionMap,
 } from '@hydrahost/plugin-sdk';
 import frontendPluginsConfig from '@hydrahost/plugins-config/frontend';
-import { createApiClient } from '@repo/api-client';
+import { type contract, createApiClient } from '@repo/api-client';
+import { type ClientInferResponseBody } from '@ts-rest/core';
 
+import { type BindingRow, droppedByBinding } from './contract-groups';
 import { type CorePathMatcher, type PublicRouteRegistryEntry, validatePublicPluginRoutes } from './public-routes';
 
 const api = createApiClient({ baseUrl: '' });
 
-const MANAGED_EDITION_ONLY_SLOTS: ReadonlySet<ExtensionSlot> = new Set(['inventory-device-provision']);
-const MANAGED_EDITION_PLUGIN_ID = 'managed-edition';
+const CORE_SLOT_IDS: ReadonlySet<string> = new Set(CORE_SLOTS.map((slot) => slot.id));
+const REPLACEABLE_SLOT_IDS: ReadonlySet<string> = new Set(
+  Object.entries(CORE_SLOT_REPLACEABLE)
+    .filter(([, replaceable]) => replaceable)
+    .map(([slot]) => slot),
+);
 
-async function fetchEnabledPluginIds(): Promise<Set<string>> {
+type FrontendKind = ClientInferResponseBody<typeof contract.getEnabledPlugins, 200>['frontendKinds'][string];
+
+interface EnabledPlugins {
+  ids: ReadonlySet<string>;
+  frontendKinds: ReadonlyMap<string, FrontendKind>;
+  // undefined when the hub predates the plugins field, so no version is compared
+  hubVersions: ReadonlyMap<string, string> | undefined;
+  bindings: readonly BindingRow[] | undefined;
+}
+
+async function fetchEnabledPlugins(): Promise<EnabledPlugins> {
   const res = await api.getEnabledPlugins();
   if (res.status !== 200) {
     throw new Error(`[plugin-host] unexpected status ${res.status} from /plugins/enabled`);
   }
-  return new Set(res.body.pluginIds);
+  const { pluginIds, frontendKinds, plugins, bindings } = res.body;
+  return {
+    ids: new Set(pluginIds),
+    frontendKinds: new Map(Object.entries(frontendKinds)),
+    hubVersions: plugins === undefined ? undefined : new Map(plugins.map((plugin) => [plugin.id, plugin.version])),
+    bindings,
+  };
+}
+
+async function loadFrontendModule(
+  plugin: Pick<PluginFrontendManifest, 'frontend'>,
+  kind: FrontendKind,
+): Promise<PluginFrontendModule> {
+  switch (kind) {
+    case 'bundled': {
+      const mod = await plugin.frontend();
+      return 'default' in mod ? mod.default : mod;
+    }
+  }
+  // Compile error here means a frontend kind has no branch above.
+  const unhandled: never = kind;
+  throw new Error(`unsupported frontend kind "${String(unhandled)}"`);
 }
 
 async function fetchIsInstanceOperator(): Promise<boolean> {
@@ -32,18 +69,28 @@ async function fetchIsInstanceOperator(): Promise<boolean> {
   }
 }
 
-export interface SlotRegistryEntry<S extends ExtensionSlot = ExtensionSlot> {
+export interface SlotRegistryEntry {
   pluginId: string;
-  contribution: SlotContributionMap[S];
+  // typed by its slot id only at compile time, so each renderer narrows it
+  contribution: unknown;
+}
+
+export interface RegionRegistryEntry {
+  pluginId: string;
+  // the replacing plugin's component for the whole slot; the renderer narrows it
+  region: unknown;
 }
 
 export interface RouteRegistryEntry {
   pluginId: string;
   route: PluginRoute;
+  table: NonNullable<PluginFrontendModule['routes']>;
 }
 
 export interface PluginRegistry {
-  slots: Map<ExtensionSlot, SlotRegistryEntry[]>;
+  slots: Map<string, SlotRegistryEntry[]>;
+  // absent in a registry built with no replacements
+  regions?: Map<string, RegionRegistryEntry>;
   routes: Map<string, RouteRegistryEntry>;
   publicRoutes: PublicRouteRegistryEntry[];
 }
@@ -54,32 +101,101 @@ export const EMPTY_PLUGIN_REGISTRY: PluginRegistry = {
   publicRoutes: [],
 };
 
+interface SlotRule {
+  enabledPluginIds: ReadonlySet<string>;
+  definers: ReadonlyMap<string, string>;
+}
+
+// read from the hydraos key, so a definer counts even when its module does not load for this viewer
+function slotDefiners(): ReadonlyMap<string, string> {
+  const definers = new Map<string, string>();
+  for (const entry of frontendPluginsConfig) {
+    for (const slot of entry.slots?.defines ?? []) definers.set(slot, entry.plugin.id);
+  }
+  return definers;
+}
+
+function slotDropReason(rule: SlotRule, slot: string, pluginId: string): string | undefined {
+  if (CORE_SLOT_IDS.has(slot)) return undefined;
+  const definer = rule.definers.get(slot);
+  if (definer === undefined) return `plugin "${pluginId}" fills slot "${slot}", which no installed plugin defines`;
+  if (!rule.enabledPluginIds.has(definer)) {
+    return `plugin "${pluginId}" fills slot "${slot}", but plugin "${definer}", which defines it, is disabled`;
+  }
+  return undefined;
+}
+
+// the hub refuses two enabled replacers at boot, so a second one here means the hub and the web build disagree
+function registerRegions(
+  regions: Map<string, RegionRegistryEntry>,
+  pluginId: string,
+  declared: readonly string[],
+  exported: Readonly<Record<string, unknown>>,
+): void {
+  for (const slot of Object.keys(exported)) {
+    if (declared.includes(slot)) continue;
+    console.warn(
+      `[plugin-host] plugin "${pluginId}" exports a region for slot "${slot}", but its hydraos key does not declare the replacement; region dropped`,
+    );
+  }
+  for (const slot of declared) {
+    const region = exported[slot];
+    const owner = regions.get(slot);
+    if (!REPLACEABLE_SLOT_IDS.has(slot)) {
+      console.warn(
+        `[plugin-host] plugin "${pluginId}" replaces slot "${slot}", which core does not mark replaceable; replacement dropped`,
+      );
+    } else if (region === undefined) {
+      console.warn(
+        `[plugin-host] plugin "${pluginId}" replaces slot "${slot}" but exports no region for it; replacement dropped`,
+      );
+    } else if (owner !== undefined) {
+      console.warn(
+        `[plugin-host] plugins "${owner.pluginId}" and "${pluginId}" both replace slot "${slot}"; the replacement by "${pluginId}" is dropped`,
+      );
+    } else {
+      regions.set(slot, { pluginId, region });
+    }
+  }
+}
+
 export async function loadPluginRegistry(isCorePath: CorePathMatcher): Promise<PluginRegistry> {
   const slots: PluginRegistry['slots'] = new Map();
   const routes: PluginRegistry['routes'] = new Map();
   const publicRoutes: PublicRouteRegistryEntry[] = [];
+  const regions: Map<string, RegionRegistryEntry> = new Map();
 
-  const [enabledPluginIds, isInstanceOperator] = await Promise.all([
-    fetchEnabledPluginIds(),
+  const [{ ids: enabledPluginIds, frontendKinds, hubVersions, bindings }, isInstanceOperator] = await Promise.all([
+    fetchEnabledPlugins(),
     fetchIsInstanceOperator(),
   ]);
-  const managedEditionActive = enabledPluginIds.has(MANAGED_EDITION_PLUGIN_ID);
+  const rule: SlotRule = { enabledPluginIds, definers: slotDefiners() };
 
   for (const entry of frontendPluginsConfig) {
-    if (!enabledPluginIds.has(entry.plugin.id)) continue;
+    const kind = frontendKinds.get(entry.plugin.id);
+    if (kind === undefined) continue;
     if (entry.plugin.operatorOnly && !isInstanceOperator) continue;
+    const hubVersion = hubVersions?.get(entry.plugin.id);
+    // a cached bundle can meet a newer hub during a rolling deploy, and halves from two builds must not mount together
+    if (hubVersion !== undefined && hubVersion !== entry.plugin.version) {
+      console.warn(
+        `[plugin-host] plugin "${entry.plugin.id}" frontend ${entry.plugin.version} does not match hub ${hubVersion}; not loaded until the page reloads`,
+      );
+      continue;
+    }
     try {
-      const mod = await entry.plugin.frontend();
-      const frontendModule: PluginFrontendModule = 'default' in mod ? mod.default : mod;
+      const frontendModule = await loadFrontendModule(entry.plugin, kind);
 
       if (frontendModule.slots) {
-        // Union managed-only slots with EXTENSION_SLOTS so a stale Vite prebundle of
-        // @hydrahost/plugin-sdk (missing a newly added slot name) cannot drop the gate.
-        const slotsToScan = new Set<ExtensionSlot>([...EXTENSION_SLOTS, ...MANAGED_EDITION_ONLY_SLOTS]);
-        for (const slot of slotsToScan) {
-          if (MANAGED_EDITION_ONLY_SLOTS.has(slot) && !managedEditionActive) continue;
-          const contributions = frontendModule.slots[slot];
+        for (const [slot, contributions] of Object.entries(frontendModule.slots)) {
           if (!contributions) continue;
+          const reason = slotDropReason(rule, slot, entry.plugin.id);
+          if (reason !== undefined) {
+            console.warn(`[plugin-host] ${reason}; contribution dropped`);
+            continue;
+          }
+          // the hub logs this drop once at boot; on the web it is the expected state of every page load
+          if (droppedByBinding(entry.plugin.id, slot, bindings)) continue;
           const list = slots.get(slot) ?? [];
           for (const contribution of contributions) {
             list.push({ pluginId: entry.plugin.id, contribution });
@@ -87,16 +203,23 @@ export async function loadPluginRegistry(isCorePath: CorePathMatcher): Promise<P
           slots.set(slot, list);
         }
       }
+      registerRegions(regions, entry.plugin.id, entry.slots?.replaces ?? [], frontendModule.regions ?? {});
 
       if ('publicRoutes' in frontendModule && frontendModule.publicRoutes) {
         for (const route of frontendModule.publicRoutes) {
           publicRoutes.push({ pluginId: entry.plugin.id, route });
         }
+        if (frontendModule.routes) {
+          console.error(`[plugin-host] plugin "${entry.plugin.id}" declares routes with publicRoutes; routes ignored`);
+        }
       } else if (frontendModule.rootRoute) {
         routes.set(entry.plugin.id, {
           pluginId: entry.plugin.id,
           route: frontendModule.rootRoute,
+          table: frontendModule.routes ?? [],
         });
+      } else if (frontendModule.routes) {
+        console.error(`[plugin-host] plugin "${entry.plugin.id}" declares routes without a rootRoute; routes ignored`);
       }
     } catch (err) {
       console.error(`[plugin-host] failed to load frontend for plugin "${entry.plugin.id}":`, err);
@@ -108,7 +231,7 @@ export async function loadPluginRegistry(isCorePath: CorePathMatcher): Promise<P
     console.error(`[plugin-host] ${error}; affected plugin disabled`);
   }
   if (validation.invalidPluginIds.size === 0) {
-    return { slots, routes, publicRoutes };
+    return { slots, regions, routes, publicRoutes };
   }
 
   for (const [slot, contributions] of slots) {
@@ -122,9 +245,13 @@ export async function loadPluginRegistry(isCorePath: CorePathMatcher): Promise<P
   for (const pluginId of validation.invalidPluginIds) {
     routes.delete(pluginId);
   }
+  for (const [slot, region] of regions) {
+    if (validation.invalidPluginIds.has(region.pluginId)) regions.delete(slot);
+  }
 
   return {
     slots,
+    regions,
     routes,
     publicRoutes: publicRoutes.filter(({ pluginId }) => !validation.invalidPluginIds.has(pluginId)),
   };

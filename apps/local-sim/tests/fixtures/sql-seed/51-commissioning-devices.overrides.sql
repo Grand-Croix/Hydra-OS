@@ -28,6 +28,8 @@ ON CONFLICT (id) DO UPDATE SET
     "supplierId" = EXCLUDED."supplierId",
     architecture = EXCLUDED.architecture, "netplanOverride" = NULL,
     "deletedAt" = NULL, "updatedAt" = NOW();
+DELETE FROM "DeviceDiagnostics" WHERE "deploymentId" IN (SELECT id FROM "Deployment" WHERE "serverId" IN (SELECT id FROM "Server" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003'));
+DELETE FROM "Deployment" WHERE "serverId" IN (SELECT id FROM "Server" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003');
 DELETE FROM "StorageDrive" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003';
 DELETE FROM "Server" WHERE "deviceId" = '00000000-0000-0000-0000-000000000003';
 INSERT INTO "DeviceSolConfig" (

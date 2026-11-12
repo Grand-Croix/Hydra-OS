@@ -220,7 +220,7 @@ const CODES = {
     stage: 'live-os',
     title: 'The live OS booted without a usable network',
     remedy:
-      'The prefix has no gateway, so the netplan the bridge rendered fell back to DHCP on a prefix that serves none. Add a gateway to the prefix on the hub IPAM prefix page, or set a DHCP mode on the prefix DHCP settings.',
+      'The netplan the bridge rendered fell back to DHCP on a prefix that serves none, or the prefix has no gateway. Assign the device an address on the prefix through a cabled NIC, set a DHCP mode on the prefix DHCP settings, or add a gateway to the prefix on the hub IPAM prefix page.',
   },
   [BOOT_CODE.liveOsNeverReachedBridge]: {
     code: BOOT_CODE.liveOsNeverReachedBridge,

@@ -59,7 +59,8 @@ message SystemGetArchitectureOutput {
 // system.getEfiBootMenu
 // ---------------------------------------------------------------------------
 
-// Input for system.getEfiBootMenu — runs `efibootmgr | jc --efibootmgr`.
+// Input for system.getEfiBootMenu — runs efibootmgr and pipes its output
+// through `jc --efibootmgr` (two processes, independent exit-code checks).
 message SystemGetEfiBootMenuInput {}
 
 message SystemGetEfiBootMenuOutput {
@@ -127,8 +128,9 @@ message SystemCleanupOsBootEntriesOutput {
 // Input for system.forceBootDevice — reads the current boot menu and
 // removes every entry except boot_current.
 //
-// Empty/no-op behavior (missing boot_current or boot_order) returns
-// entries_removed = 0 and a warning log.
+// Empty/no-op behavior (missing or empty boot_order) returns
+// entries_removed = 0 and a warning log. A missing boot_current alone does
+// not no-op: every listed entry is then non-current and is removed.
 message SystemForceBootDeviceInput {}
 
 message SystemForceBootDeviceOutput {
@@ -143,8 +145,7 @@ message SystemForceBootDeviceOutput {
   // Pre-cleanup boot_order snapshot.
   repeated string boot_order = 3;
 
-  // Number of non-current entries removed. Zero when boot_current or
-  // boot_order is missing (no-op fast path). Nonnegative constraint
-  // enforced by handler.
+  // Number of non-current entries removed. Zero when boot_order is empty or
+  // missing (no-op fast path). Nonnegative constraint enforced by handler.
   int32 entries_removed = 4;
 }

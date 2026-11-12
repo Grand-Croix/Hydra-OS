@@ -59,6 +59,7 @@ describe('canFetchDeviceTokenAtom', () => {
       zonePriv,
       zonePub: derivePublicKey(zonePriv),
       hubPub: derivePublicKey(hubPriv),
+      bridgeLocalRoot: Buffer.alloc(32, 7),
       enrolledAt: 1_730_000_000_000,
     });
 
@@ -80,6 +81,7 @@ describe('resolveDeviceTokenAtom', () => {
       zonePriv,
       zonePub: derivePublicKey(zonePriv),
       hubPub: derivePublicKey(hubPriv),
+      bridgeLocalRoot: Buffer.alloc(32, 7),
       enrolledAt: 1_730_000_000_000,
     });
   });

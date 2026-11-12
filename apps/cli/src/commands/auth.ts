@@ -1,25 +1,19 @@
 import * as p from '@clack/prompts';
 import chalk from 'chalk';
 import { Command } from 'commander';
-import {
-  clearEnvApiKey,
-  getActiveEnv,
-  getApiUrl,
-  getConnectionMode,
-  getEnvApiKey,
-  getProcessApiKey,
-  initConfigIfNeeded,
-} from '../config/env.js';
+import { clearEnvApiKey, getActiveEnv, getApiUrl, getConnectionMode, initConfigIfNeeded } from '../config/env.js';
 import { clearSession, getActiveOrg, getSession, saveActiveOrg, saveSession } from '../config/store.js';
 import type { LoginResult } from '../core/auth.js';
 import {
   getSession as fetchSession,
+  formatApiKeyWhoami,
   isTwoFactorRequired,
   login,
   logout,
   verifyApiKey,
   verifyTotp,
 } from '../core/auth.js';
+import { findCredential } from '../core/fetch.js';
 import { listOrganizations, setActiveOrganization } from '../core/organizations.js';
 import { dim, fail, formatTenantType, getErrorMessage, info, ok, warn } from '../ui/format.js';
 import { prompt } from '../ui/prompt.js';
@@ -112,7 +106,13 @@ async function pickOrganization(): Promise<void> {
     return;
   }
 
-  saveActiveOrg({ id: selected.id, name: selected.name, tenantType: selected.tenantType, role: selected.role });
+  saveActiveOrg({
+    id: selected.id,
+    name: selected.name,
+    tenantType: selected.tenantType,
+    role: selected.role,
+    permissions: selected.permissions,
+  });
   ok(`Organization: ${chalk.bold(selected.name)}`);
 }
 
@@ -239,7 +239,8 @@ export function registerAuthCommands(program: Command, opts?: { isBridge?: boole
       const baseUrl = getApiUrl();
       const session = getSession();
 
-      const apiKey = getProcessApiKey() ?? session?.apiKey ?? getEnvApiKey();
+      const credential = findCredential();
+      const apiKey = credential && 'apiKey' in credential ? credential.apiKey : undefined;
 
       if (!session && !apiKey) fail(`Not logged in. Run: ${chalk.bold('brokkr login')}`);
 
@@ -252,16 +253,7 @@ export function registerAuthCommands(program: Command, opts?: { isBridge?: boole
         });
 
         if (flags.json) {
-          renderJson({
-            authMethod: 'api-key',
-            organization: {
-              id: org.organizationId,
-              name: org.organizationName,
-              tenantType: org.tenantType,
-            },
-            environment: env,
-            apiUrl: baseUrl,
-          });
+          renderJson(formatApiKeyWhoami(org, env, baseUrl));
           return;
         }
 

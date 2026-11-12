@@ -151,6 +151,43 @@ describe('NetbirdApiClient.listGroups', () => {
   });
 });
 
+describe('NetbirdApiClient.listNetworkResources', () => {
+  let request: ReturnType<typeof vi.fn>;
+  let client: NetbirdApiClient;
+
+  beforeEach(() => {
+    request = vi.fn();
+    client = new NetbirdApiClient({ request } as never, CONFIG);
+  });
+
+  it('accepts a resource whose groups are objects, as the management API returns them', async () => {
+    request.mockReturnValue(
+      of({
+        data: [
+          {
+            id: 'res-1',
+            name: '(a1b2c3) Management',
+            address: '10.0.0.0/24',
+            groups: [{ id: 'g-1', name: 'G', peers_count: 1 }],
+          },
+        ],
+      }),
+    );
+
+    await expect(client.listNetworkResources('net-1')).resolves.toEqual([
+      expect.objectContaining({ id: 'res-1', address: '10.0.0.0/24', groups: [{ id: 'g-1' }] }),
+    ]);
+  });
+
+  it('accepts a resource with null groups and no name', async () => {
+    request.mockReturnValue(of({ data: [{ id: 'res-2', address: '10.0.1.0/24', groups: null }] }));
+
+    await expect(client.listNetworkResources('net-1')).resolves.toEqual([
+      expect.objectContaining({ id: 'res-2', groups: null }),
+    ]);
+  });
+});
+
 describe('NetbirdApiClient retry policy', () => {
   let request: ReturnType<typeof vi.fn>;
   let client: NetbirdApiClient;

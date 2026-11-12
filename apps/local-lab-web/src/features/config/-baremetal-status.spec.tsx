@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppLink, BootTrail, Machine, VerifyFinding } from '@/contract';
 
 import {
+  appLinkUrl,
   BareMetalStatus,
   deriveNextSteps,
   groupFindingsByNode,
@@ -183,6 +184,13 @@ describe('hubWebUrl', () => {
   it('returns null without a hub-web link', () => {
     expect(hubWebUrl([link({ id: 'grafana' })])).toBeNull();
     expect(hubWebUrl([])).toBeNull();
+  });
+
+  it('appLinkUrl applies the same loopback host rule to any app link id, such as the docs site', () => {
+    const links = [link(), link({ id: 'docs', port: 4321, loopback: true }), link({ id: 'grafana', port: 3001 })];
+    expect(appLinkUrl(links, 'docs')).toBe('http://localhost:4321');
+    expect(appLinkUrl(links, 'grafana')).toBe(`http://${window.location.hostname}:3001`);
+    expect(appLinkUrl(links, 'missing')).toBeNull();
   });
 });
 

@@ -210,8 +210,14 @@ export const provisionDiskLayoutSchema = z.object({
 
 export type DiskLayout = z.infer<typeof provisionDiskLayoutSchema>;
 
+export const DeploymentNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Deployment name is required')
+  .max(100, 'Deployment name must be at most 100 characters');
+
 export const provisionCommonFields = {
-  deploymentName: z.string().min(1).describe('Name for the deployment'),
+  deploymentName: DeploymentNameSchema.describe('Name for the deployment, 1–100 characters once trimmed'),
   operatingSystem: OperatingSystemSlugSchema,
   sshKeyIds: z
     .array(z.string().uuid())

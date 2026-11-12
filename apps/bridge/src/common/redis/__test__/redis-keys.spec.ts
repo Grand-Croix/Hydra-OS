@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  deviceDataPattern,
   deviceSecret,
+  deviceTelemetryPattern,
   dhcpClientLease,
   discoveryFetch,
   discoveryIso,
@@ -81,6 +81,6 @@ describe('redis-keys: sealed device-secret atom', () => {
   });
 
   it('the metrics-eligibility scan globs the device-metadata atom, not the secret', () => {
-    expect(deviceDataPattern()).toBe('device:*:data');
+    expect(deviceTelemetryPattern()).toBe('device:*:telemetry');
   });
 });

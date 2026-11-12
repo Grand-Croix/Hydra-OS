@@ -45,10 +45,6 @@ export const StorageLayoutsSchema = z.union([StorageLayoutSchema, z.object({}).s
 
 export type StorageLayouts = z.infer<typeof StorageLayoutsSchema>;
 
-export const IpamConfigSchema = z.object({}).passthrough().nullable();
-
-export type IpamConfig = z.infer<typeof IpamConfigSchema>;
-
 export const DeviceMetadataSchema = z.object({
   id: z.number(),
   name: z.string(),
@@ -64,7 +60,6 @@ export const DeviceMetadataSchema = z.object({
   cpuThreadCount: z.number(),
   cpuCoreCount: z.number(),
   cpuPhysicalCount: z.number(),
-  ipamConfig: IpamConfigSchema,
   macAddress: z.string(),
   memory: z.number(),
   nvmeSize: z.number().nullable().optional(),

@@ -17,6 +17,16 @@ export const AsnPersistenceSchema = z.object({
   updatedAt: z.date(),
 });
 
+// The app shows ASNs as `AS65000` and 4-byte ones also in asdot (`64086.60910`); either must hit the numeric match.
+function asnSearchTerm(search: string | undefined): string | undefined {
+  const match = search === undefined ? null : /^(?:as\s*)?(\d+)(?:\.(\d+))?$/i.exec(search.trim());
+  if (!match) return search;
+  const [, high = '', low] = match;
+  if (low === undefined) return high;
+  const [highPart, lowPart] = [Number(high), Number(low)];
+  return highPart <= 0xffff && lowPart <= 0xffff ? String(highPart * 0x10000 + lowPart) : search;
+}
+
 export interface CreateAsnInput {
   asn?: number;
   description?: string | null;
@@ -35,7 +45,7 @@ export class AsnRecord extends createActiveRecord(AsnPersistenceSchema, 'asn', {
     this.requireAction('read');
     const result = await paginateQuery<z.infer<typeof AsnPersistenceSchema>>(
       this._delegate(),
-      query,
+      { ...query, search: asnSearchTerm(query.search) },
       asnPaginationConfig,
       { include: asnInclude },
     );

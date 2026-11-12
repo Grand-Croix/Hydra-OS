@@ -1,33 +1,49 @@
-import frontendPluginsConfig, { orderFrontendManifests, sidebarOrder } from '@hydrahost/plugins-config/frontend';
+import { readHydraosPackageMeta } from '@hydrahost/plugin-sdk';
+import frontendPluginsConfig from '@hydrahost/plugins-config/frontend';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
-const stub = (id: string) => ({ id, version: '0.0.0', frontend: async () => ({}) });
+const pluginsConfigRequire = createRequire(
+  join(import.meta.dirname, '../../../../../packages/plugins-config/package.json'),
+);
 
-describe('orderFrontendManifests', () => {
-  it('renders the declared sidebar order regardless of input order', () => {
-    const shuffled = [...sidebarOrder].reverse().map(stub);
-    expect(orderFrontendManifests(shuffled).map((p) => p.id)).toEqual([...sidebarOrder]);
-  });
-
-  it('keeps webvm-terminal alone when it is the only plugin present (public mirror)', () => {
-    expect(orderFrontendManifests([stub('webvm-terminal')]).map((p) => p.id)).toEqual(['webvm-terminal']);
-  });
-
-  it('renders an unranked id last rather than dropping it', () => {
-    const withUnknown = [stub('brand-new-plugin'), stub('webvm-terminal')];
-    expect(orderFrontendManifests(withUnknown).map((p) => p.id)).toEqual(['webvm-terminal', 'brand-new-plugin']);
-  });
+const dependencyLists = z.object({
+  dependencies: z.record(z.string()).default({}),
+  optionalDependencies: z.record(z.string()).default({}),
 });
 
+const notInstalled = z.object({ code: z.literal('MODULE_NOT_FOUND') });
+
+function installedPackageJson(name: string): unknown {
+  try {
+    return pluginsConfigRequire(`${name}/package.json`);
+  } catch (error) {
+    if (notInstalled.safeParse(error).success) return undefined;
+    throw error;
+  }
+}
+
+function frontendRanks(): Array<{ id: string; rank: number }> {
+  const lists = dependencyLists.parse(pluginsConfigRequire('./package.json'));
+  return [...Object.keys(lists.dependencies), ...Object.keys(lists.optionalDependencies)].flatMap((name) => {
+    const packageJson = installedPackageJson(name);
+    const meta = packageJson === undefined ? undefined : readHydraosPackageMeta(packageJson, name);
+    return meta?.frontend === undefined ? [] : [{ id: meta.id, rank: meta.rank ?? Number.MAX_SAFE_INTEGER }];
+  });
+}
+
 describe('frontendPluginsConfig', () => {
-  it('composes this tree in the declared sidebar order', () => {
-    const ids = frontendPluginsConfig.map((entry) => entry.plugin.id);
-    expect(ids).toEqual(sidebarOrder.filter((id) => ids.includes(id)));
+  it('orders the frontends by rank, then id', () => {
+    const expected = frontendRanks()
+      .sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1))
+      .map((entry) => entry.id);
+
+    expect(frontendPluginsConfig.map((entry) => entry.plugin.id)).toEqual(expected);
   });
 
-  it('ranks every plugin this tree installs', () => {
-    const ids = frontendPluginsConfig.map((entry) => entry.plugin.id);
-    expect(ids).toContain('webvm-terminal');
-    expect(ids.filter((id) => !sidebarOrder.includes(id))).toEqual([]);
+  it('includes webvm-terminal in every tree', () => {
+    expect(frontendPluginsConfig.map((entry) => entry.plugin.id)).toContain('webvm-terminal');
   });
 });

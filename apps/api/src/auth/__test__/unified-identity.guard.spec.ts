@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { IS_SESSION_ONLY_KEY } from '../decorators/session-only.decorator';
 import { AuthType } from '../identity-context';
 import { UnifiedIdentityGuard } from '../unified-identity.guard';
+import { makeContextWithRequest } from './guard-test-helpers';
 
 const ORG_ID = randomUUID();
 const USER_ID = randomUUID();
@@ -73,13 +74,7 @@ function makeSession(overrides: { activeOrganizationId?: string | null; userId?:
 }
 
 function makeExecutionContext(headers: Record<string, string> = { 'x-api-key': 'test_key_value' }): ExecutionContext {
-  return {
-    getHandler: vi.fn(),
-    getClass: vi.fn(),
-    switchToHttp: vi.fn().mockReturnValue({
-      getRequest: vi.fn().mockReturnValue({ headers }),
-    }),
-  } as unknown as ExecutionContext;
+  return makeContextWithRequest(headers).context;
 }
 
 function makeGuard(
@@ -411,7 +406,7 @@ describe('UnifiedIdentityGuard — session-only path', () => {
   });
 
   function makeSessionOnlyGuard(
-    session: { user: { id: string; email: string; firstName: string; lastName: string } } | null,
+    session: { user: { id: string; email: string; firstName: string | null; lastName: string | null } } | null,
   ) {
     const authClient = { api: { getSession: vi.fn().mockResolvedValue(session), verifyApiKey: vi.fn() } };
     const prisma = { user: { findUnique: vi.fn().mockResolvedValue({ banned: false, banExpires: null }) } };
@@ -451,9 +446,61 @@ describe('UnifiedIdentityGuard — session-only path', () => {
     });
   });
 
+  it('coalesces null name columns on legacy users to empty strings', async () => {
+    const { guard, sessionUserSetter } = makeSessionOnlyGuard({
+      user: { id: USER_ID, email: 'me@example.com', firstName: null, lastName: null },
+    });
+
+    const result = await guard.canActivate(makeExecutionContext({}));
+
+    expect(result).toBe(true);
+    expect(sessionUserSetter).toHaveBeenCalledWith({
+      id: USER_ID,
+      email: 'me@example.com',
+      firstName: '',
+      lastName: '',
+    });
+  });
+
   it('rejects when no valid session exists', async () => {
     const { guard } = makeSessionOnlyGuard(null);
 
     await expect(guard.canActivate(makeExecutionContext({}))).rejects.toThrow(UnauthorizedException);
+  });
+});
+
+// Regression (BROKKR-API-J9): `@CurrentSessionUser()` reads `req.user`, so every
+// auth branch must populate it or downstream handlers throw a TypeError.
+describe('UnifiedIdentityGuard — req.user population', () => {
+  it('populates req.user with the coalesced session user on the session-only branch', async () => {
+    const { guard } = makeGuard(null, makeMember(), { session: makeSession(), sessionOnly: true });
+    const { context, request } = makeContextWithRequest(SESSION_HEADERS);
+
+    await guard.canActivate(context);
+
+    expect(request.user).toEqual({
+      id: USER_ID,
+      email: 'test@example.com',
+      firstName: '',
+      lastName: '',
+    });
+  });
+
+  it('populates req.user on the default session branch', async () => {
+    const { guard } = makeGuard(null, makeMember(), { session: makeSession() });
+    const { context, request } = makeContextWithRequest(SESSION_HEADERS);
+
+    await guard.canActivate(context);
+
+    expect(request.user).toEqual(makeSession().user);
+  });
+
+  it('populates req.user on the API-key branch', async () => {
+    const { guard } = makeGuard(makeVerifyApiKeyResult(makeApiKey()));
+    const { context, request } = makeContextWithRequest({ 'x-api-key': 'test_key_value' });
+
+    await guard.canActivate(context);
+
+    expect(request.user?.id).toBe(USER_ID);
   });
 });

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotImplementedException } from '@nestjs/common';
 import { PersistedDeviceSecretPurposeSchema } from '@repo/api-client';
-import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
+import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose, isUniqueViolation } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import {
@@ -124,6 +124,13 @@ export class RenderRequestDispatcher {
 
       await opts.render(ctx);
     } catch (error) {
+      if (isUniqueViolation(error)) {
+        this.logger.log(
+          `Skipped ${req.domain} render for device ${device.id}: a concurrent mint won (request=${req.request_id})`,
+          req.request_id,
+        );
+        return;
+      }
       const reason = getErrorMessage(error);
       this.logger.warn(
         `Failed to render ${req.domain} for device ${device.id} (request=${req.request_id}): ${reason} — writing negative-cache envelope`,

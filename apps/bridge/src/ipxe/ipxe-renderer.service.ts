@@ -30,6 +30,7 @@ export interface RenderDiscoveryArgs {
   device_id: string;
   serial_port: string | null;
   serial_baud?: number | null;
+  purge_ttys?: boolean;
   job_id: string;
   kernel_network: ReadonlyArray<string>;
   pci_realloc_off: boolean;
@@ -90,7 +91,8 @@ export class IpxeTemplateRenderer {
       environment: this.config.environment,
       device_id: args.device_id,
       discovery_initrd_id: discoveryInitrdId,
-      serial_port: args.serial_port ?? defaultSerialConsole(args.arch),
+      // some boards never deliver the uart tx interrupt, so userspace console writes block and the live boot hangs
+      serial_port: args.purge_ttys ? null : (args.serial_port ?? defaultSerialConsole(args.arch)),
       serial_baud: args.serial_baud ?? 115200,
       job_id: args.job_id,
       kernel_network: args.kernel_network ?? [],

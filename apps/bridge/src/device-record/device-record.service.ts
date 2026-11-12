@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional } from '@nestjs/common';
 
-import { deviceLookup, deviceRecord } from '../common/redis/redis-keys';
+import { deviceLookup, deviceRecord, normalizeMacForLookup } from '../common/redis/redis-keys';
 import { getLeaderConfig } from '../leader-election/leader-election.config';
 import { getLogger } from '../logger/logger.service';
 
@@ -57,10 +57,6 @@ function nowMs(): number {
 
 function remainingBudgetS(deadlineMs: number): number {
   return Math.max(0, Math.floor((deadlineMs - nowMs()) / 1000));
-}
-
-function normalizeMacForLookup(value: string): string {
-  return value.replaceAll(':', '-').toLowerCase();
 }
 
 export function lookupKey(kind: IdentifierKind, value: string): string {

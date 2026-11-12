@@ -1,0 +1,36 @@
+// Proves: the sign-up code callback derives the emailed expiry from expiresIn and surfaces send failures.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSendSignUpCode } from 'src/auth/auth-client.module';
+
+const signUpCode = vi.fn(async (_data: { email: string; code: string; expirationDate: string }) => {});
+const send = buildSendSignUpCode({ send: { signUpCode } });
+
+beforeEach(() => {
+  signUpCode.mockReset().mockResolvedValue(undefined);
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-09-23T12:00:00.000Z'));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('buildSendSignUpCode', () => {
+  it('emails the code with an expiry derived from expiresIn', async () => {
+    await send({ email: 'ada@example.com', code: '123456', expiresIn: 300 });
+
+    expect(signUpCode).toHaveBeenCalledWith({
+      email: 'ada@example.com',
+      code: '123456',
+      expirationDate: new Date('2026-09-23T12:05:00.000Z').toUTCString(),
+    });
+  });
+
+  it('rejects when the email send fails', async () => {
+    signUpCode.mockRejectedValue(new Error('smtp unavailable'));
+
+    await expect(send({ email: 'ada@example.com', code: '123456', expiresIn: 300 })).rejects.toThrow(
+      'smtp unavailable',
+    );
+  });
+});

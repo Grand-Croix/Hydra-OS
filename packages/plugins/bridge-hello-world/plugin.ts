@@ -1,10 +1,10 @@
 import { definePlugin } from '@hydrahost/plugin-sdk';
 
+import { pluginManifest } from './manifest';
 import { BridgeHelloWorldConfigSchema } from './schemas';
 
 export const bridgeHelloWorldManifest = definePlugin({
-  id: 'bridge-hello-world',
-  version: '0.1.0',
+  ...pluginManifest,
   bridgeModule: () => import('./backend'),
   configSchema: BridgeHelloWorldConfigSchema,
 });

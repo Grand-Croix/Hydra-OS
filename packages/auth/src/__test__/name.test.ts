@@ -1,6 +1,6 @@
 import { APIError } from 'better-auth/api';
 
-import { deriveUserName } from '../name';
+import { assertSignUpNamesPresent, deriveUserName } from '../name';
 
 describe('deriveUserName', () => {
   it('preserves explicitly provided firstName/lastName over name-splitting', () => {
@@ -45,8 +45,27 @@ describe('deriveUserName', () => {
     });
   });
 
+  it('treats empty firstName/lastName like missing ones', () => {
+    expect(deriveUserName({ name: 'Grace Hopper', firstName: '', lastName: '' })).toEqual({
+      firstName: 'Grace',
+      lastName: 'Hopper',
+    });
+  });
+
   it('throws a BAD_REQUEST APIError when no name can be determined', () => {
     expect(() => deriveUserName({ name: '   ' })).toThrow(APIError);
     expect(() => deriveUserName({})).toThrow(APIError);
+  });
+});
+
+describe('assertSignUpNamesPresent', () => {
+  it('accepts a body that carries both names, even empty ones', () => {
+    expect(() => assertSignUpNamesPresent({ firstName: 'Ada', lastName: '' })).not.toThrow();
+  });
+
+  it('names the first missing field', () => {
+    expect(() => assertSignUpNamesPresent({ lastName: 'Lovelace' })).toThrow('firstName is required');
+    expect(() => assertSignUpNamesPresent({ firstName: 'Ada' })).toThrow('lastName is required');
+    expect(() => assertSignUpNamesPresent(undefined)).toThrow('firstName is required');
   });
 });

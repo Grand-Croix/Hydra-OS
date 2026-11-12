@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { IpAddressesCard } from '~/components/ipam/related-cards';
+import { IpAddressTable } from '~/components/ip-addresses/ip-address-table';
 
 export const Route = createFileRoute('/_app/ipam/ip-ranges/$ipRangeId/ip-addresses')({
   staticData: { breadcrumb: 'IP addresses' },
@@ -9,10 +9,11 @@ export const Route = createFileRoute('/_app/ipam/ip-ranges/$ipRangeId/ip-address
 function IpRangeAddresses() {
   const { ipRangeId } = Route.useParams();
   return (
-    <IpAddressesCard
+    <IpAddressTable
+      name="ip-range-ip-addresses"
       filter={{ ipRangeId }}
-      description="Address records between the range bounds, in the same VRF."
       emptyMessage="No IP addresses in this range"
+      description="Address records between the range bounds, in the same VRF."
     />
   );
 }

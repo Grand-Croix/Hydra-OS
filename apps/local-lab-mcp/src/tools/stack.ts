@@ -5,10 +5,13 @@ import { runAndCollect, waitShape } from '../runs.js';
 import { call, failOnError } from '../shared.js';
 import type { ToolOptions } from './index.js';
 
+const destructiveRefusal = (opId: string): Error =>
+  new Error(`stack op '${opId}' is destructive — restart the MCP server with LAB_MCP_ALLOW_DESTRUCTIVE=1 to run it`);
+
 export function registerStackTools(server: McpServer, ctx: LabContext, options: ToolOptions): void {
   server.tool(
     'lab_run_stack_op',
-    'Launch a stack lifecycle op by id (from lab_list_stack_ops: up, down, restart, reconcile, seed, db-migrate-deploy, fleet-up, fleet-apply, …) as a background run. Returns 409 when a lifecycle op is already running in the domain. Destructive op ids (nuke/reset/purge) require this server to run with LAB_MCP_ALLOW_DESTRUCTIVE=1 — check lab_list_stack_ops destructive flags before choosing an opId.',
+    'Launch a stack lifecycle op by id (from lab_list_stack_ops: up, down, restart, reconcile, seed, db-migrate-deploy, fleet-up, fleet-apply, …) as a background run. Returns 409 when a lifecycle op is already running in the domain. Destructive op ids (nuke/reset/purge) require this server to run with LAB_MCP_ALLOW_DESTRUCTIVE=1, which also confirms them to the lab (it answers 412 otherwise) — check lab_list_stack_ops destructive flags before choosing an opId.',
     {
       opId: z.string().min(1).describe('Id of the stack/fleet op to launch (from lab_list_stack_ops)'),
       allowDataLoss: z
@@ -30,14 +33,17 @@ export function registerStackTools(server: McpServer, ctx: LabContext, options: 
             const ops = await client.listStackOps({});
             failOnError(ops, 'listStackOps');
             const op = ops.body.find((candidate) => candidate.id === args.opId);
-            if (op?.destructive && !options.allowDestructive) {
-              throw new Error(
-                `stack op '${args.opId}' is destructive — restart the MCP server with LAB_MCP_ALLOW_DESTRUCTIVE=1 to run it`,
-              );
-            }
+            if (op?.destructive && !options.allowDestructive) throw destructiveRefusal(args.opId);
             const res = await client.startStackRun({
-              body: { opId: args.opId, allowDataLoss: args.allowDataLoss, force: args.force },
+              body: {
+                opId: args.opId,
+                allowDataLoss: args.allowDataLoss,
+                force: args.force,
+                confirmDestructive: options.allowDestructive ? true : undefined,
+              },
             });
+            // the lab's own 412 catches an op this catalog read did not list as destructive
+            if (res.status === 412 && !options.allowDestructive) throw destructiveRefusal(args.opId);
             failOnError(res, 'startStackRun');
             return res.body.runId;
           },

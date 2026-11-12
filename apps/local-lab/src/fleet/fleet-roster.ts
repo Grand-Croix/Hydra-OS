@@ -21,6 +21,7 @@ export interface RosterNode {
 export interface RosterVmNode {
   name: string;
   seed: FleetNodeSeed;
+  data_mac: string;
 }
 
 export interface RosterSources {
@@ -35,7 +36,8 @@ const vmRoster = (sources: RosterSources): RosterNode[] =>
       name: n.name,
       kind: 'vm',
       deviceId: dormant ? null : simDeviceUuid(index),
-      pxeMac: null,
+      // a vm network-boots from its data NIC
+      pxeMac: dormant ? null : n.data_mac,
       bmcIp: null,
       zone: null,
       systemId: null,

@@ -1,7 +1,7 @@
 # Hermetic multi-zone test fixture for the sql-seed generator tests. Represents a RENDERED
 # fleet.yml (the flatten output of modules/fleet-topology.nix): a top-level `zones:` block plus
 # a flat `nodes:` list where each node carries its `zone`. Two zones, the second with 2 HA
-# bridges, exercises N-zone × K-bridge seeding (per-node zoneId + unique bridge netboxIds).
+# bridges, exercises N-zone × K-bridge seeding (per-node zoneId + unique bridge device UUIDs).
 network:
   name: brokkr-net
   cidr: 192.168.200.0/24

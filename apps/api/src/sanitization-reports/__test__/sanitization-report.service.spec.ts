@@ -1,5 +1,7 @@
 import { Test, type TestingModule } from '@nestjs/testing';
 import type { SanitizationReport } from 'src/brokkr-bridge/types/queue.types';
+import { REDIS_CLIENT } from 'src/common/redis';
+import { pendingSanitizationReports } from 'src/common/redis/redis-keys';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { SanitizationReportService } from '../sanitization-report.service';
@@ -7,6 +9,35 @@ import { SanitizationReportService } from '../sanitization-report.service';
 const DEVICE_ID = '550e8400-e29b-41d4-a716-446655440000';
 const SERVER_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 const DEVICE_WITH_SERVER = { id: DEVICE_ID, server: { id: SERVER_ID } };
+const DEVICE_WITHOUT_SERVER = { id: DEVICE_ID, server: null };
+const PENDING_KEY = pendingSanitizationReports(DEVICE_ID);
+
+// in-memory stand-in for the hash commands the service uses
+function makeRedis() {
+  const hashes = new Map<string, Map<string, string>>();
+  const hash = (key: string) => {
+    const existing = hashes.get(key);
+    if (existing) return existing;
+    const created = new Map<string, string>();
+    hashes.set(key, created);
+    return created;
+  };
+  return {
+    hashes,
+    hset: vi.fn(async (key: string, field: string, value: string) => {
+      hash(key).set(field, value);
+      return 1;
+    }),
+    hsetnx: vi.fn(async (key: string, field: string, value: string) => {
+      if (hash(key).has(field)) return 0;
+      hash(key).set(field, value);
+      return 1;
+    }),
+    hgetall: vi.fn(async (key: string) => Object.fromEntries(hash(key))),
+    hdel: vi.fn(async (key: string, field: string) => (hash(key).delete(field) ? 1 : 0)),
+    expire: vi.fn(async () => 1),
+  };
+}
 
 function makeReport(overrides: Partial<SanitizationReport> = {}): SanitizationReport {
   return {
@@ -30,10 +61,12 @@ function makeReport(overrides: Partial<SanitizationReport> = {}): SanitizationRe
 describe('SanitizationReportService', () => {
   let service: SanitizationReportService;
   let prisma: { device: { findUnique: Mock }; sanitizationReport: { upsert: Mock } };
+  let redis: ReturnType<typeof makeRedis>;
   let mockLogger: { log: Mock; warn: Mock; error: Mock; debug: Mock; verbose: Mock; setContext: Mock };
 
   beforeEach(async () => {
     prisma = { device: { findUnique: vi.fn() }, sanitizationReport: { upsert: vi.fn() } };
+    redis = makeRedis();
     mockLogger = {
       log: vi.fn(),
       warn: vi.fn(),
@@ -46,6 +79,7 @@ describe('SanitizationReportService', () => {
       providers: [
         SanitizationReportService,
         { provide: PrismaClient, useValue: prisma },
+        { provide: REDIS_CLIENT, useValue: redis },
         { provide: 'LoggerService', useValue: mockLogger },
       ],
     }).compile();
@@ -71,17 +105,86 @@ describe('SanitizationReportService', () => {
     expect(create).not.toHaveProperty('deviceId');
   });
 
-  it('logs with context and skips (no throw) when the device has no Server row', async () => {
-    prisma.device.findUnique.mockResolvedValue({ id: DEVICE_ID, server: null });
+  it('holds the report (no upsert, no throw) when the device has no Server row yet', async () => {
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITHOUT_SERVER);
     await expect(
       service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'job-9' }), 'plan-9'),
     ).resolves.toBeUndefined();
     expect(prisma.sanitizationReport.upsert).not.toHaveBeenCalled();
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.stringMatching(/device 550e8400-e29b-41d4-a716-446655440000 has no Server row.*commission.*job-9/),
-      undefined,
+    expect(redis.hashes.get(PENDING_KEY)?.has('job-9')).toBe(true);
+    expect(redis.expire).toHaveBeenCalledWith(PENDING_KEY, expect.any(Number));
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/device 550e8400-e29b-41d4-a716-446655440000 has a Server row.*commission.*job-9/),
       'plan-9',
     );
+  });
+
+  it('persists a first-commission report held before qualify created the Server row', async () => {
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITHOUT_SERVER);
+    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'job-c' }), 'plan-c');
+
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.persistPending(DEVICE_ID);
+
+    expect(prisma.sanitizationReport.upsert).toHaveBeenCalledTimes(1);
+    const arg = prisma.sanitizationReport.upsert.mock.calls[0][0];
+    expect(arg.where).toEqual({ serverId_jobId: { serverId: SERVER_ID, jobId: 'job-c' } });
+    expect(arg.create).toMatchObject({ serverId: SERVER_ID, actionType: 'commission', mode: 'full', result: 'pass' });
+    expect(redis.hashes.get(PENDING_KEY)?.size).toBe(0);
+  });
+
+  it('flushes a held report when a later report arrives for a device whose row a non-qualify path created', async () => {
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITHOUT_SERVER);
+    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'job-held' }), 'plan-held');
+    expect(prisma.sanitizationReport.upsert).not.toHaveBeenCalled();
+
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'job-later' }), 'plan-later');
+
+    const jobIds = prisma.sanitizationReport.upsert.mock.calls.map(([arg]) => arg.where.serverId_jobId.jobId);
+    expect(jobIds).toEqual(['job-later', 'job-held']);
+    expect(redis.hashes.get(PENDING_KEY)?.size).toBe(0);
+  });
+
+  it('keeps a held pass when a later fail arrives for the same job', async () => {
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITHOUT_SERVER);
+    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'j', overall_result: 'pass' }));
+    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'j', overall_result: 'fail' }));
+
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.persistPending(DEVICE_ID);
+
+    expect(prisma.sanitizationReport.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.sanitizationReport.upsert.mock.calls[0][0].create.result).toBe('pass');
+  });
+
+  it('persists at once when the Server row appears between the lookup and the hold', async () => {
+    prisma.device.findUnique.mockResolvedValueOnce(DEVICE_WITHOUT_SERVER).mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'race' }));
+    expect(prisma.sanitizationReport.upsert).toHaveBeenCalledTimes(1);
+    expect(redis.hashes.get(PENDING_KEY)?.size).toBe(0);
+  });
+
+  it('leaves held reports in place while the device still has no Server row', async () => {
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITHOUT_SERVER);
+    await service.createFromStepResult(DEVICE_ID, 'commission', makeReport({ job_id: 'wait' }));
+    await service.persistPending(DEVICE_ID);
+    expect(prisma.sanitizationReport.upsert).not.toHaveBeenCalled();
+    expect(redis.hashes.get(PENDING_KEY)?.has('wait')).toBe(true);
+  });
+
+  it('discards an unreadable held entry without persisting it', async () => {
+    redis.hashes.set(PENDING_KEY, new Map([['bad', '{not json']]));
+    prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
+    await service.persistPending(DEVICE_ID);
+    expect(prisma.sanitizationReport.upsert).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('job=bad'));
+    expect(redis.hashes.get(PENDING_KEY)?.size).toBe(0);
+  });
+
+  it('skips the device lookup when nothing is held', async () => {
+    await service.persistPending(DEVICE_ID);
+    expect(prisma.device.findUnique).not.toHaveBeenCalled();
   });
 
   it('a duplicate (server, job) upserts the same key; a later fail cannot overwrite the stored row', async () => {

@@ -13,6 +13,7 @@ export const sessionFormSchema = z.object({
   peerGroupId: z.string(),
   prefixListInId: z.string(),
   prefixListOutId: z.string(),
+  circuitId: z.string(),
 });
 
 export type SessionFormData = z.infer<typeof sessionFormSchema>;
@@ -30,6 +31,7 @@ export function sessionFormValues(session?: BgpSession): SessionFormData {
     peerGroupId: session?.peerGroupId ?? '',
     prefixListInId: session?.prefixListInId ?? '',
     prefixListOutId: session?.prefixListOutId ?? '',
+    circuitId: session?.circuitId ?? '',
   };
 }
 
@@ -46,5 +48,6 @@ export function toSessionBody(data: SessionFormData) {
     peerGroupId: data.peerGroupId || null,
     prefixListInId: data.prefixListInId || null,
     prefixListOutId: data.prefixListOutId || null,
+    circuitId: data.circuitId || null,
   };
 }

@@ -58,6 +58,6 @@ Examples:
         return;
       }
 
-      ok(`Delivery ${chalk.bold(result.id)} retried`);
+      ok(`Delivery ${chalk.bold(deliveryId)} retried as new delivery ${chalk.bold(result.id)}`);
     });
 }

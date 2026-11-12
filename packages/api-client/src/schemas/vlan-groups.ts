@@ -17,8 +17,14 @@ export const VlanGroupSchema = z.object({
 });
 export type VlanGroup = z.infer<typeof VlanGroupSchema>;
 
+export const VlanGroupNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'VLAN group name is required')
+  .max(100, 'VLAN group name must be at most 100 characters');
+
 export const CreateVlanGroupRequestSchema = z.object({
-  name: z.string().min(1).describe('VLAN group name'),
+  name: VlanGroupNameSchema.describe('VLAN group name, 1–100 characters once surrounding whitespace is trimmed'),
   description: z.string().trim().nullable().optional().describe('VLAN group description'),
   minVid: z.number().int().min(VLAN_VID_MIN).max(VLAN_VID_MAX).optional().describe('Minimum VLAN ID in this group'),
   maxVid: z.number().int().min(VLAN_VID_MIN).max(VLAN_VID_MAX).optional().describe('Maximum VLAN ID in this group'),
@@ -27,7 +33,9 @@ export const CreateVlanGroupRequestSchema = z.object({
 export type CreateVlanGroupRequest = z.infer<typeof CreateVlanGroupRequestSchema>;
 
 export const UpdateVlanGroupRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('VLAN group name'),
+  name: VlanGroupNameSchema.optional().describe(
+    'VLAN group name, 1–100 characters once surrounding whitespace is trimmed',
+  ),
   description: z.string().trim().nullable().optional().describe('VLAN group description'),
   minVid: z.number().int().min(VLAN_VID_MIN).max(VLAN_VID_MAX).optional().describe('Minimum VLAN ID in this group'),
   maxVid: z.number().int().min(VLAN_VID_MIN).max(VLAN_VID_MAX).optional().describe('Maximum VLAN ID in this group'),

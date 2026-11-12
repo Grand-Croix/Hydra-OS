@@ -1,5 +1,6 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { createActiveRecord } from '@repo/active-record';
+import { SLUG_MESSAGE, isSlugUpdateAllowed } from '@repo/api-client';
 import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
 import { z } from 'zod';
@@ -78,6 +79,10 @@ export class ProviderRecord extends createActiveRecord(ProviderPersistenceSchema
     const existing = await delegate.findUnique({ where: { id } });
     if (!existing) {
       throw new NotFoundException('Provider not found');
+    }
+
+    if (!isSlugUpdateAllowed(input.slug, existing.slug)) {
+      throw new BadRequestException(SLUG_MESSAGE);
     }
 
     if (input.slug !== undefined) {

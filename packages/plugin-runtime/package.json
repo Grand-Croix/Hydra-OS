@@ -1,7 +1,7 @@
 {
   "name": "@hydrahost/plugin-runtime",
   "version": "0.1.0",
-  "description": "Host-side runtime for Brokkr plugins: SQL migration runner and NestJS bootstrap module. Installed by the host application; plugin authors should depend on @hydrahost/plugin-sdk instead.",
+  "description": "Host-side runtime for Brokkr plugins: SQL migration runner, contract validation and config providers. Installed by the host application; plugin authors should depend on @hydrahost/plugin-sdk instead.",
   "license": "Apache-2.0",
   "main": "./dist/index.js",
   "types": "./src/index.ts",

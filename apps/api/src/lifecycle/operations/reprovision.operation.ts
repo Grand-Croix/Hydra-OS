@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { OperatingSystemSlug, ReprovisionDiskLayout } from '@repo/api-client';
 import { LayerKind, RequestSource } from '@repo/database';
+import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { ProvisionValidatorService } from 'src/provision/processors';
 import { LifecycleRepository } from '../lifecycle.repository';
@@ -35,6 +36,7 @@ export class ReprovisionOperation {
     private readonly repo: LifecycleRepository,
     private readonly provisionDispatcher: ProvisionDispatcher,
     private readonly provisionValidator: ProvisionValidatorService,
+    private readonly deviceContext: DeviceContextService,
   ) {}
 
   async assembleContext(input: ReprovisionRequest): Promise<ReprovisionContext> {
@@ -55,6 +57,7 @@ export class ReprovisionOperation {
     }
     this.provisionValidator.validateDiskGroupHomogeneity(input.diskLayouts, device.storageDrives);
     this.provisionValidator.validateDiskGroupSizeLimits(input.diskLayouts, device.storageDrives);
+    await this.deviceContext.resolve(input.deviceId);
 
     const activeDeployments = device.server?.deployments ?? [];
     return {

@@ -1,14 +1,24 @@
 import { z } from 'zod';
 import { DeploymentSchema } from './deployments';
 
+/** Longest project name the API accepts; forms mirror it as the input's `maxLength`. */
+export const DEPLOYMENT_PROJECT_NAME_MAX = 100;
+
+export const DeploymentProjectNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Project name is required')
+  .max(DEPLOYMENT_PROJECT_NAME_MAX, `Project name must be at most ${DEPLOYMENT_PROJECT_NAME_MAX} characters`)
+  .describe('Project name, 1–100 characters once surrounding whitespace is trimmed');
+
 export const CreateDeploymentProjectRequestSchema = z.object({
-  name: z.string().min(1).describe('Name for the new project'),
+  name: DeploymentProjectNameSchema.describe('Name for the new project (1–100 characters, trimmed)'),
 });
 
 export type CreateDeploymentProjectRequest = z.infer<typeof CreateDeploymentProjectRequestSchema>;
 
 export const UpdateDeploymentProjectRequestSchema = z.object({
-  name: z.string().min(1).describe('Updated project name'),
+  name: DeploymentProjectNameSchema.describe('Updated project name (1–100 characters, trimmed)'),
   isDefault: z.boolean().describe('Whether to set this as the default project'),
 });
 

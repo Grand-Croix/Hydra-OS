@@ -46,7 +46,13 @@ function sealForward(overrides: Partial<DeviceSecretAadFields> = {}): ForwardedS
 
 describe('openForwardedSecret (bridge open)', () => {
   beforeEach(() => {
-    setActiveZoneCryptoSnapshot({ zonePriv, zonePub, hubPub, enrolledAt: 1_730_000_000_000 });
+    setActiveZoneCryptoSnapshot({
+      zonePriv,
+      zonePub,
+      hubPub,
+      bridgeLocalRoot: Buffer.alloc(32, 6),
+      enrolledAt: 1_730_000_000_000,
+    });
   });
   afterEach(() => {
     clearActiveZoneCryptoSnapshot();
@@ -95,7 +101,13 @@ describe('openForwardedSecret (bridge open)', () => {
 
 describe('openBmcSecret (inner cred-saga decrypt)', () => {
   beforeEach(() => {
-    setActiveZoneCryptoSnapshot({ zonePriv, zonePub, hubPub, enrolledAt: 1_730_000_000_000 });
+    setActiveZoneCryptoSnapshot({
+      zonePriv,
+      zonePub,
+      hubPub,
+      bridgeLocalRoot: Buffer.alloc(32, 6),
+      enrolledAt: 1_730_000_000_000,
+    });
   });
   afterEach(() => {
     clearActiveZoneCryptoSnapshot();

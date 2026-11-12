@@ -50,7 +50,7 @@ export const patchPanelRoutes = c.router({
     method: 'DELETE',
     path: '/patch-panels/:deviceId',
     pathParams: DeviceIdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema, 422: ErrorResponseSchema },
     summary: 'Decommission patch panel',
     description:

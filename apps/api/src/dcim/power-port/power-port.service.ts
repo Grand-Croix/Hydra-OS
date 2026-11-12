@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import type { DcimPowerPort } from '@repo/api-client';
 import type { PaginationQuery } from '@repo/database/pagination';
+import { POWER_PORT_TABLE } from '@repo/device-domain';
 import { TagAssignmentRepository } from '@repo/tags';
+import { PortCascadeService } from '../cable/port-cascade.service';
 import { ConnectedEndpointService } from '../connected-endpoint/connected-endpoint.service';
-import { POWER_PORT_TABLE } from '../connected-endpoint/port-page.query';
 import { PortService } from '../connected-endpoint/port.service';
 import { PowerPortPresenter } from './power-port.presenter';
 import { CreatePowerPortInput, PowerPortRecord, UpdatePowerPortInput } from './power-port.record';
@@ -15,11 +16,22 @@ export class PowerPortService extends PortService<
   CreatePowerPortInput,
   UpdatePowerPortInput
 > {
-  constructor(connectedEndpoints: ConnectedEndpointService, tagAssignments: TagAssignmentRepository) {
-    super(connectedEndpoints, POWER_PORT_TABLE.terminationType, PowerPortRecord, PowerPortPresenter.toResponse, {
-      repository: tagAssignments,
-      objectType: POWER_PORT_TABLE.tagObjectType,
-    });
+  constructor(
+    connectedEndpoints: ConnectedEndpointService,
+    cascade: PortCascadeService,
+    tagAssignments: TagAssignmentRepository,
+  ) {
+    super(
+      connectedEndpoints,
+      cascade,
+      POWER_PORT_TABLE.terminationType,
+      PowerPortRecord,
+      PowerPortPresenter.toResponse,
+      {
+        repository: tagAssignments,
+        objectType: POWER_PORT_TABLE.tagObjectType,
+      },
+    );
   }
 
   override async list(query: PaginationQuery) {

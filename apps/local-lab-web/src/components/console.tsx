@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 
 import type { Run, StackOp } from '@/contract';
 import { copyText } from '@/lib/clipboard';
 import { usePaintedHtml, type LogRef } from '@/lib/use-log-stream';
 
 import { HEALTH_UI, RUNNING_HEALTH, healthUi } from './status/health-ui';
+import { Modal, ModalCancel } from './ui/modal';
 
 export { HEALTH_UI, RUNNING_HEALTH, healthUi };
 
@@ -301,65 +302,41 @@ export interface GateView {
   confirmLabel?: string;
 }
 
-// only the topmost mounted gate owns the document-level keys — stacked gates would otherwise
-// all cancel on one Escape (and non-destructive ones all confirm on one Enter).
-const gateKeyOwners: symbol[] = [];
-
-/** Confirm/password gate. `fixed` pins the scrim to the viewport (root-level modals); the default
- *  `absolute` scopes it to the nearest positioned ancestor (the stack/fleet op panels). */
-export function GateModal({ gate, fixed }: { gate: GateView; fixed?: boolean }) {
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const keyOwner = useRef(Symbol('gate'));
-
-  useEffect(() => {
-    const token = keyOwner.current;
-    gateKeyOwners.push(token);
-    return () => {
-      const i = gateKeyOwners.indexOf(token);
-      if (i !== -1) gateKeyOwners.splice(i, 1);
-    };
-  }, []);
-
-  // escape always cancels; enter confirms only a non-destructive passwordless gate — destructive
-  // gates require a deliberate click.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (gateKeyOwners[gateKeyOwners.length - 1] !== keyOwner.current) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        gate.cancel();
-      } else if (e.key === 'Enter' && !gate.destructive && !gate.needsPassword && !gate.busy) {
-        e.preventDefault();
-        gate.confirm();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [gate]);
-
-  // a destructive passwordless gate autofocuses cancel so a stray enter/space can't confirm data loss.
-  useEffect(() => {
-    if (gate.destructive && !gate.needsPassword) cancelRef.current?.focus();
-  }, [gate.destructive, gate.needsPassword]);
-
+/** Confirm/password gate. Enter submits the form: a passwordless non-destructive gate opens on Run,
+ *  a password gate on its field, and a destructive passwordless gate on Cancel. */
+export function GateModal({ gate }: { gate: GateView }) {
+  const title = gate.destructive ? `Confirm: ${gate.label}` : gate.label;
+  const passwordId = useId();
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const submitRef = useRef<HTMLButtonElement>(null);
   return (
-    <div className={`${fixed ? 'fixed' : 'absolute'} inset-0 z-50 flex items-center justify-center bg-black/60`}>
-      <div className="border-border-dim bg-bg-secondary w-[420px] space-y-3 rounded-lg border p-5">
-        <div className="text-text-primary text-sm font-semibold">
-          {gate.destructive ? `Confirm: ${gate.label}` : gate.label}
-        </div>
+    <Modal
+      open
+      onClose={gate.cancel}
+      label={title}
+      destructive={gate.destructive}
+      initialFocus={gate.needsPassword ? passwordRef : gate.destructive ? undefined : submitRef}
+    >
+      <form
+        className="w-[420px] max-w-full space-y-3 p-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          gate.confirm();
+        }}
+      >
+        <div className="text-text-primary text-sm font-semibold">{title}</div>
         {gate.destructive && gate.description && <p className="text-status-offline/90 text-xs">{gate.description}</p>}
         {gate.needsPassword && (
           <div className="space-y-1">
-            <label className="text-text-muted text-xs">
+            <label htmlFor={passwordId} className="text-text-muted text-xs">
               sudo password (root needed; cached for this session, never stored)
             </label>
             <input
+              ref={passwordRef}
+              id={passwordId}
               type="password"
-              autoFocus
               value={gate.password}
               onChange={(e) => gate.setPassword(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && gate.confirm()}
               className="border-border-dim bg-bg-primary text-text-primary focus:border-accent/50 w-full rounded-md border px-2 py-1.5 text-sm outline-none"
             />
             <p className="text-text-dim text-[11px]">
@@ -370,15 +347,10 @@ export function GateModal({ gate, fixed }: { gate: GateView; fixed?: boolean }) 
         )}
         {gate.error && <div className="text-status-offline text-xs">{gate.error}</div>}
         <div className="flex justify-end gap-2 pt-1">
+          <ModalCancel onClick={gate.cancel} />
           <button
-            ref={cancelRef}
-            onClick={gate.cancel}
-            className="text-text-muted hover:bg-hover-bg rounded-md px-3 py-1.5 text-sm"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={gate.confirm}
+            ref={submitRef}
+            type="submit"
             disabled={gate.busy}
             className={[
               'rounded-md px-3 py-1.5 text-sm disabled:opacity-50',
@@ -390,8 +362,8 @@ export function GateModal({ gate, fixed }: { gate: GateView; fixed?: boolean }) 
             {gate.busy ? 'validating…' : (gate.confirmLabel ?? (gate.destructive ? 'Run anyway' : 'Run'))}
           </button>
         </div>
-      </div>
-    </div>
+      </form>
+    </Modal>
   );
 }
 

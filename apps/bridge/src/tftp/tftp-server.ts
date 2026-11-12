@@ -18,9 +18,8 @@ import { TftpValueError } from './tftp-states.js';
 
 const log = new Logger('tftpy.TftpServer');
 
-// A malformed datagram must end only its own session, never the receive loop: an unhandled parse
-// throw escapes runLoop, the wrapper marks the listener dead and tftp.module exits the process,
-// so one bad packet would take PXE down for the whole zone. Unknown errors stay fatal (crash parity).
+// A malformed datagram ends only its own session: a parse throw escaping runLoop exits the process.
+// Unknown errors stay fatal (crash parity).
 function isMalformedPacketError(err: unknown): boolean {
   return err instanceof StructUnpackError || err instanceof UnicodeDecodeError || err instanceof TftpValueError;
 }
@@ -31,6 +30,12 @@ export interface TftpSessionMetrics {
   readonly dupcount: number;
   readonly duration: number;
   readonly kbps: number;
+}
+
+export interface TftpSessionOutcome {
+  readonly bytes: number;
+  readonly resentBytes: number;
+  readonly gaveUp: boolean;
 }
 
 export interface TftpSessionState {
@@ -71,6 +76,7 @@ export interface TftpServerOptions {
   dynFileFunc?: DynFileFunc | null;
   flock?: boolean;
   sessionFactory: TftpSessionFactory;
+  onSessionEnd?: (host: string, outcome: TftpSessionOutcome) => void;
 }
 
 export interface TftpListenOptions {
@@ -104,15 +110,18 @@ export class TftpServer {
   shutdownImmediately = false;
 
   private readonly sessionFactory: TftpSessionFactory;
+  private readonly onSessionEnd: ((host: string, outcome: TftpSessionOutcome) => void) | null;
   private readonly queued: QueuedPackets = { main: [], sessions: new Map() };
   private wakeWaiter: (() => void) | null = null;
   private fatalSocketError: Error | null = null;
+  private readonly erroredSessionSockets: Set<DgramSocket> = new Set();
 
   constructor(options: TftpServerOptions) {
     const tftproot = options.tftproot ?? '/tftpboot';
     this.root = path.resolve(tftproot);
     this.dynFileFunc = options.dynFileFunc ?? null;
     this.sessionFactory = options.sessionFactory;
+    this.onSessionEnd = options.onSessionEnd ?? null;
 
     if (this.dynFileFunc && typeof this.dynFileFunc !== 'function') {
       throw new TftpException('dyn_file_func supplied, but it is not callable.');
@@ -213,10 +222,36 @@ export class TftpServer {
       queue.push({ socket: sock, buffer, rinfo });
       this.wake();
     });
+    sock.on('error', (err) => {
+      if (!this.queued.sessions.has(sock)) return;
+      log.warn(`Session socket error: ${getErrorMessage(err)}`);
+      this.erroredSessionSockets.add(sock);
+      this.wake();
+    });
   }
 
   private detachSessionSocket(sock: DgramSocket): void {
     this.queued.sessions.delete(sock);
+    this.erroredSessionSockets.delete(sock);
+  }
+
+  private collectErroredSessions(deletionList: string[]): void {
+    if (this.erroredSessionSockets.size === 0) return;
+    for (const [key, session] of this.sessions) {
+      if (this.erroredSessionSockets.has(session.sock) && !deletionList.includes(key)) {
+        log.warn(`Ending session ${key} after a socket error`);
+        deletionList.push(key);
+      }
+    }
+    this.erroredSessionSockets.clear();
+  }
+
+  private endSession(key: string, session: TftpSession): void {
+    try {
+      session.end();
+    } catch (err) {
+      log.warn(`Session ${key} did not end cleanly: ${getErrorMessage(err)}`);
+    }
   }
 
   private wake(): void {
@@ -244,6 +279,7 @@ export class TftpServer {
 
   private hasReadyInput(): boolean {
     if (this.queued.main.length > 0) return true;
+    if (this.erroredSessionSockets.size > 0) return true;
     for (const list of this.queued.sessions.values()) {
       if (list.length > 0) return true;
     }
@@ -273,9 +309,11 @@ export class TftpServer {
         this.closeMainSocket();
         for (const session of this.sessions.values()) {
           log.warn(`Forcefully closed session with ${session.host}`);
-          session.end();
+          this.endSession(session.host, session);
         }
         this.sessions.clear();
+        this.queued.sessions.clear();
+        this.erroredSessionSockets.clear();
         break;
       }
 
@@ -296,6 +334,8 @@ export class TftpServer {
       }
 
       const deletionList: string[] = [];
+      this.collectErroredSessions(deletionList);
+      const gaveUp = new Set<string>();
       const ready = this.drainReady();
 
       for (const packet of ready) {
@@ -349,6 +389,8 @@ export class TftpServer {
           let matched = false;
           for (const [key, session] of this.sessions) {
             if (packet.socket === session.sock) {
+              matched = true;
+              if (deletionList.includes(key)) break;
               session.timeoutExpectACK = false;
               try {
                 session.deliverFromRemote(packet.buffer, packet.rinfo);
@@ -370,7 +412,6 @@ export class TftpServer {
                   throw err;
                 }
               }
-              matched = true;
               break;
             }
           }
@@ -394,6 +435,7 @@ export class TftpServer {
               log.error(err.message);
               log.debug(`hit max retries on ${String(session)}, giving up`);
               deletionList.push(key);
+              gaveUp.add(key);
             } else {
               log.warn(err.message);
               log.debug(`resending on session ${String(session)}`);
@@ -411,7 +453,7 @@ export class TftpServer {
         const session = this.sessions.get(key);
         if (session !== undefined) {
           log.debug('Gathering up metrics from session before deleting');
-          session.end();
+          this.endSession(key, session);
           const metrics = session.metrics;
           if (metrics.duration === 0) {
             log.log('Duration too short, rate undetermined');
@@ -421,6 +463,11 @@ export class TftpServer {
           }
           log.log(`${metrics.resentBytes.toFixed(2)} bytes in resent data`);
           log.log(`${metrics.dupcount} duplicate packets`);
+          this.onSessionEnd?.(session.host, {
+            bytes: metrics.bytes,
+            resentBytes: metrics.resentBytes,
+            gaveUp: gaveUp.has(key),
+          });
           log.debug(`Deleting session ${key}`);
           this.detachSessionSocket(session.sock);
           this.sessions.delete(key);

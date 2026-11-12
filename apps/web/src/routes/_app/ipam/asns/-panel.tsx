@@ -6,6 +6,7 @@ import { asnLabel, formatShortDateTime } from '@repo/utils';
 import { linkOptions } from '@tanstack/react-router';
 import { Clock, Info } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
+import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 
@@ -27,7 +28,7 @@ export const asnPanel = definePanel<Asn>(entityIcon('asn'), {
         <SummaryRow label="Asdot">{asn.asdot}</SummaryRow>
         <SummaryRow label="Description">{asn.description}</SummaryRow>
         <SummaryRow label="Organization">
-          <SummaryChip kind="organization" summary={asn.organization} empty={null} />
+          <SummaryChip kind="organization" summary={asn.organization} />
         </SummaryRow>
       </DetailSection>
       <DetailSection icon={Clock} title="Timestamps">
@@ -37,9 +38,13 @@ export const asnPanel = definePanel<Asn>(entityIcon('asn'), {
     </>
   ),
   actions: (asn) => (
-    <ButtonLink variant="outline" to="/ipam/asns/$asnId/edit" params={{ asnId: asn.id }}>
-      Edit
-    </ButtonLink>
+    <PermittedAction resource="network" action="update">
+      {(pending) => (
+        <ButtonLink disabled={pending} variant="outline" to="/ipam/asns/$asnId/edit" params={{ asnId: asn.id }}>
+          Edit
+        </ButtonLink>
+      )}
+    </PermittedAction>
   ),
   fullPage: (asn) => linkOptions({ to: '/ipam/asns/$asnId', params: { asnId: asn.id } }),
 });

@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react';
 
-// shared overlay shell for the test-runner picker modals: a full-bleed scrim, a centered card with a
-// titled header + ✕ close, the caller's body, and a footer with a note plus Cancel/confirm buttons.
+import { IconButton } from './icon-button';
+import { Modal, ModalCancel } from './modal';
+
+// shared dialog for the test-runner pickers: a titled header + ✕ close, the caller's body, and a footer
+// with a note plus Cancel/confirm buttons.
 export function PickerModal({
   title,
   onClose,
@@ -25,15 +28,13 @@ export function PickerModal({
   children: ReactNode;
 }) {
   return (
-    <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/70 p-4">
-      <div
-        className={`border-border-dim bg-bg-secondary max-h-full ${width} space-y-4 overflow-auto rounded-lg border p-5`}
-      >
+    <Modal open onClose={onClose} label={title}>
+      <div className={`${width} max-w-full space-y-4 p-5`}>
         <div className="flex items-center justify-between">
           <div className="text-text-primary text-sm font-semibold">{title}</div>
-          <button onClick={onClose} className="text-text-dim hover:text-text-primary text-sm">
+          <IconButton label="Close" onClick={onClose} className="text-text-dim hover:text-text-primary text-sm">
             ✕
-          </button>
+          </IconButton>
         </div>
 
         {children}
@@ -41,9 +42,7 @@ export function PickerModal({
         <div className="flex items-center justify-between">
           {footerNote}
           <div className="flex gap-2">
-            <button onClick={onClose} className="text-text-muted hover:bg-hover-bg rounded-md px-3 py-1.5 text-sm">
-              Cancel
-            </button>
+            <ModalCancel onClick={onClose} />
             <button
               onClick={onConfirm}
               onMouseDown={onConfirmMouseDown}
@@ -55,6 +54,6 @@ export function PickerModal({
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

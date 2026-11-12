@@ -22,7 +22,6 @@ interface PrefixRow {
   gatewayIpId: string | null;
   vrrpVipId: string | null;
   prefixRoleId: string | null;
-  enableVlanTag: boolean;
   bondParameters: Record<string, unknown> | null;
   description: string | null;
   associatedPrefixId: string | null;
@@ -41,6 +40,7 @@ interface IpAddressRow {
   assignedObjectType: AssignedObjectType | null;
   assignedObjectId: string | null;
   interfaceId: string | null;
+  natInsideId: string | null;
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;
@@ -58,6 +58,8 @@ interface VlanRow {
   description: string | null;
   status: VlanStatus;
   role: IpamRole | null;
+  tagServers: boolean;
+  tagBridges: boolean;
   organizationId: string;
   vrfId: string | null;
   zoneId: string | null;

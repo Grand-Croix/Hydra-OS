@@ -57,6 +57,28 @@ beforeEach(() => {
   registerGhwCollector();
 });
 
+describe('collection.ghw without ghwc', () => {
+  it('returns null for every ghw_* field instead of throwing', async () => {
+    accessMock.mockRejectedValue(new Error('ENOENT'));
+
+    const result = await getHandler('collection.ghw')!.handler({}, ctx);
+
+    expect(result).toEqual({
+      ghw_baseboard: null,
+      ghw_bios: null,
+      ghw_block: null,
+      ghw_chassis: null,
+      ghw_cpu: null,
+      ghw_gpu: null,
+      ghw_memory: null,
+      ghw_net: null,
+      ghw_pci: null,
+      ghw_product: null,
+    });
+    expect(runMock).not.toHaveBeenCalled();
+  });
+});
+
 describe('collection.ghw block fact', () => {
   it('drops hidden multipath siblings and recomputes the capacity total, which double-counted them', async () => {
     scriptGhwc([

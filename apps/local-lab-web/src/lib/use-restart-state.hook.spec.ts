@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RestartState } from '@/contract';
@@ -13,6 +15,8 @@ import {
   RECREATE_FLAG_KEY,
   RESTART_POLL_INTERVAL_MS,
   useApiHealth,
+  useRefetchErroredOnReconnect,
+  type ConnectionState,
 } from './use-restart-state';
 
 const answer = (body: RestartState | null, isError = false) =>
@@ -116,5 +120,89 @@ describe('useApiHealth', () => {
 
     expect(result.current.banner?.variant).toBe('unreachable');
     expect(result.current.link).toBe('offline');
+  });
+
+  it('useApiHealth reports the api up while it answers with a stale restart marker', () => {
+    answer({ status: 'stale' });
+
+    const { result } = renderHook(() => useApiHealth());
+
+    expect(result.current.banner?.variant).toBe('stale');
+    expect(result.current.apiDown).toBe(false);
+  });
+
+  it('reports the api down while a pending recreate marker is held', () => {
+    answer({ status: 'pending' });
+
+    const { result } = renderHook(() => useApiHealth());
+
+    expect(result.current.apiDown).toBe(true);
+  });
+
+  it('reports the api down while the restart-state poll fails', () => {
+    answer(null, true);
+
+    const { result } = renderHook(() => useApiHealth());
+
+    expect(result.current.apiDown).toBe(true);
+  });
+});
+
+describe('useRefetchErroredOnReconnect', () => {
+  afterEach(cleanup);
+
+  const failOnce = () => {
+    let calls = 0;
+    return vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('offline');
+      return 'ok';
+    });
+  };
+
+  const renderWithLink = (queryFn: () => Promise<string>, link: ConnectionState) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+    return renderHook(
+      ({ link }: { link: ConnectionState }) => {
+        useRefetchErroredOnReconnect(link);
+        return useQuery({ queryKey: ['probe'], queryFn });
+      },
+      { wrapper, initialProps: { link } },
+    );
+  };
+
+  it('refetches errored queries when the restart-state poll recovers', async () => {
+    const queryFn = failOnce();
+    const { result, rerender } = renderWithLink(queryFn, 'offline');
+    await waitFor(() => expect(result.current.status).toBe('error'));
+
+    rerender({ link: 'online' });
+
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a healthy query alone on reconnect', async () => {
+    const queryFn = vi.fn(async () => 'ok');
+    const { result, rerender } = renderWithLink(queryFn, 'offline');
+    await waitFor(() => expect(result.current.status).toBe('success'));
+
+    rerender({ link: 'online' });
+    await act(async () => {});
+
+    expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refetch on the first answer after connecting', async () => {
+    const queryFn = failOnce();
+    const { result, rerender } = renderWithLink(queryFn, 'connecting');
+    await waitFor(() => expect(result.current.status).toBe('error'));
+
+    rerender({ link: 'online' });
+    await act(async () => {});
+
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe('error');
   });
 });

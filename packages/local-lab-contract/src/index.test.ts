@@ -394,6 +394,12 @@ describe('local-lab contract', () => {
     expect(() => LayersManifestSchema.parse({ groups: [], layers: 'nope' })).toThrow();
   });
 
+  it('LayersManifestSchema accepts a pipeline_id that the producer strips or nulls', () => {
+    const base = { groups: [], layers: [] };
+    expect(LayersManifestSchema.parse(base).pipeline_id).toBeUndefined();
+    expect(LayersManifestSchema.parse({ ...base, pipeline_id: null }).pipeline_id).toBeNull();
+  });
+
   it('getLayersManifest 200 requires resolvedUrl and doc', () => {
     const route = contract.getLayersManifest;
     if (!isAppRoute(route)) throw new Error('getLayersManifest not a route');

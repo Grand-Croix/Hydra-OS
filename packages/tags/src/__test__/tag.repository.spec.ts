@@ -236,7 +236,7 @@ describe('TagRepository', () => {
 
     expect(mockPrisma.tag.findMany.mock.calls[0][0]).toEqual({
       where: { OR: [{ organizationId: 'org-1' }, { organizationId: null }] },
-      select: { id: true, name: true, color: true, organizationId: true },
+      select: { id: true, name: true, slug: true, color: true, organizationId: true },
       orderBy: { name: 'asc' },
     });
     expect(mockPrisma.tag.findMany.mock.calls[1][0].where).toEqual({ organizationId: null });
@@ -250,7 +250,7 @@ describe('TagRepository', () => {
 
     expect(mockPrisma.tag.findMany.mock.calls[0][0]).toEqual({
       where: { id: { in: ['tag-1', 'tag-2'] }, OR: [{ organizationId: 'org-1' }, { organizationId: null }] },
-      select: { id: true, name: true, color: true, organizationId: true },
+      select: { id: true, name: true, slug: true, color: true, organizationId: true },
       orderBy: { name: 'asc' },
     });
     expect(mockPrisma.tag.findMany.mock.calls[1][0].where).toEqual({ id: { in: ['tag-1'] } });

@@ -49,7 +49,8 @@ export class VrfEntity {
   }
 
   static restore(vrf: VrfState): VrfEntity {
-    return new VrfEntity(vrf, false);
+    // Clone: applyUpdate mutates in place; aliasing would corrupt the caller's changelog "before" snapshot.
+    return new VrfEntity({ ...vrf }, false);
   }
 
   get state(): VrfState {

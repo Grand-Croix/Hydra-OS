@@ -20,7 +20,7 @@ import {
 import { Input } from '@repo/ui/components/input';
 import { Label } from '@repo/ui/components/label';
 import { Chip, LinkChip } from '@repo/ui/components/link-chip';
-import { MetadataCard } from '@repo/ui/components/metadata-card';
+import { MetadataFacts } from '@repo/ui/components/metadata-facts';
 import { Progress } from '@repo/ui/components/progress';
 import { RadioGroup, RadioGroupItem } from '@repo/ui/components/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
@@ -53,7 +53,7 @@ const SECTIONS = [
   'Avatar',
   'Alert',
   'Card',
-  'Metadata Card',
+  'Metadata Facts',
   'Tabs',
   'Accordion',
   'Dialog',
@@ -316,9 +316,9 @@ export function ComponentsAtAGlance() {
             </Card>
           </Section>
 
-          <Section name="Metadata Card">
+          <Section name="Metadata Facts">
             <div className="max-w-md">
-              <MetadataCard
+              <MetadataFacts
                 id="0b7c4d2e-1f3a-4c5b-9d8e-7a6f5e4d3c2b"
                 createdAt="2026-03-18T14:05:00.000Z"
                 updatedAt="2026-09-01T09:30:00.000Z"

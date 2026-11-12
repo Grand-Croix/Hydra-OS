@@ -5,7 +5,7 @@ import * as pty from 'node-pty';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { labOriginMiddleware, type OriginRequest } from '../../common/lab-context';
-import { closeDb, getDb, getRunRow } from '../../db/db';
+import { closeDb, getDb, getRunRow, listRunningExpectingRestart } from '../../db/db';
 import { RunnerService } from '../../runner/runner.service';
 import { RunLedgerService } from '../run-ledger.service';
 import { RunLogStore, runLogPath } from '../run-log-store';
@@ -127,6 +127,18 @@ describe('RunLedgerService.onCreate', () => {
     expect(row?.origin_ip).toBe('10.0.0.5');
     expect(row?.origin_loopback).toBe(0);
     expect(row?.origin_token).toBe(0);
+  });
+});
+
+describe('RunLedgerService.onExpectRestart', () => {
+  it('stamps only the running row the runner marks as expecting a restart', () => {
+    const stamped = runner.create({ section: 'stack', opId: 'redeploy', label: 'redeploy' });
+    const other = runner.create({ section: 'stack', opId: 'reload-hub', label: 'reload-hub' });
+
+    runner.expectRestart(stamped);
+
+    expect(listRunningExpectingRestart()).toEqual([stamped.runId]);
+    expect(listRunningExpectingRestart()).not.toContain(other.runId);
   });
 });
 

@@ -2,6 +2,7 @@ import { getErrorMessage } from '../../errors';
 
 import { registerOperation } from '../../dispatch/registry';
 import { run } from '../../exec';
+import { nvidiaSmiListsGpus } from './nvidia';
 
 const DETAILED_QUERY = [
   'index',
@@ -121,14 +122,8 @@ async function getLspciStatus(busIds: string[]): Promise<LspciRow[]> {
 
 export function registerNvidiaDetailedCollector(): void {
   registerOperation('collection.nvidia_detailed', async () => {
-    let list;
-    try {
-      list = await run('nvidia-smi', ['-L'], { timeout_ms: 10_000 });
-    } catch (error) {
-      throw new Error(`nvidia-smi unavailable: ${getErrorMessage(error)}`);
-    }
-    if (list.exit_code !== 0 || !list.stdout.includes('GPU')) {
-      throw new Error('no GPU detected by nvidia-smi -L');
+    if (!(await nvidiaSmiListsGpus())) {
+      return { nvidia_detailed: {} };
     }
 
     const gpus = await getDetailedGpuInfo();

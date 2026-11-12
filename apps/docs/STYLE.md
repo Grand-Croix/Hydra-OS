@@ -70,7 +70,7 @@ interchangeable.
   architecture: "Brokkr (the hub)", "the Bridge (the spoke)".
 - Product names are capitalized. Architectural names are lowercase.
 - Code identifiers, image names, and env vars stay as written in code
-  (`hydrahost/brokkr-hub`, `BRIDGE_HOSTNAME`).
+  (`hydrahost/hydra-os-hub`, `BRIDGE_HOSTNAME`).
 
 ### General rules
 

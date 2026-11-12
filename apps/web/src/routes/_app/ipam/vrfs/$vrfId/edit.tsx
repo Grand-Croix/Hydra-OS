@@ -10,7 +10,7 @@ import { invalidateVrf, useVrf } from '~/components/vrfs/use-vrf';
 import {
   VrfFormFields,
   emptyVrfForm,
-  vrfFormSchema,
+  vrfEditFormSchema,
   vrfFormValues,
   type VrfFormData,
 } from '~/components/vrfs/vrf-form';
@@ -32,7 +32,7 @@ function EditVrfPage() {
   });
 
   const { control, handleSubmit, reset } = useForm<VrfFormData>({
-    resolver: zodResolver(vrfFormSchema),
+    resolver: zodResolver(vrfEditFormSchema(vrf?.rd ?? null)),
     defaultValues: emptyVrfForm,
   });
 
@@ -48,7 +48,7 @@ function EditVrfPage() {
       params: { id: vrfId },
       body: {
         name: formData.name,
-        rd: formData.rd || null,
+        ...(formData.rd === (vrf.rd ?? '') ? {} : { rd: formData.rd || null }),
         description: formData.description || null,
         zoneId: formData.zoneId || null,
       },

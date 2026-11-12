@@ -2,9 +2,12 @@ import { isIP } from 'node:net';
 
 import { Inject, Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { DEVICE_NAME_PREFIXES } from '@repo/api-client';
 import { DeviceRole, DeviceStatus, InterfaceType, Prisma } from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
-import { describeReleasedSlots, releasePrimaryIpSlots } from '@repo/device-domain';
+import { assignInternalName, describeReleasedSlots, releasePrimaryIpSlots } from '@repo/device-domain';
+import { BridgePresenceHashSchema } from '@repo/hub-bridge-protocol';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { ipInCidr } from '@repo/utils';
 import Redis from 'ioredis';
 import { uuidv5 } from 'src/brokkr-bridge/device-record/placeholder-id';
@@ -17,12 +20,16 @@ import { isValidInterfaceName } from 'src/dcim/interface/interface.record';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { z } from 'zod';
-import { BridgePresenceHashSchema, BridgePresenceInterfaceSchema } from './bridge-presence.schema';
+import { BridgePresenceInterfaceSchema } from './bridge-presence.schema';
 
 const BRIDGE_DEVICE_NAMESPACE = 'b1d6e0c2-7a3f-5e64-9c18-2f4a6b8d0e11';
 
 const bridgeDeviceId = (zoneId: string, instanceId: string): string =>
   uuidv5(`${zoneId}:${instanceId}`, BRIDGE_DEVICE_NAMESPACE);
+
+// NULL marks an operator row (netplan reads it as 0) and survives a fold; otherwise the numerically lower wins.
+const foldRoutingPriority = (a: number | null, b: number | null): number | null =>
+  a === null || b === null ? null : Math.min(a, b);
 
 // A single assigned IP: the host address to persist (ip/prefixlen) plus the connected network CIDR it sits in (for Prefix find/create), or null when the presence entry carried no mask.
 interface LiveIp {
@@ -35,6 +42,8 @@ interface LiveNic {
   name: string;
   /** Lowercased MAC, or null for NICs without a usable one (overlay/tunnel, e.g. wt0). */
   mac: string | null;
+  /** Seen only through a vlan/bond: keeps the row holding its MAC alive, never names, renames or creates one. */
+  anchor: boolean;
   ips: LiveIp[];
 }
 
@@ -118,16 +127,27 @@ function parseInterfacesJson(interfacesJson: string): ParsedPresenceEntry[] | nu
 }
 
 function coalesceNics(entries: ParsedPresenceEntry[]): LiveNic[] {
-  const byKey = new Map<string, { name: string; mac: string | null; ips: Map<string, LiveIp> }>();
+  const byKey = new Map<string, { name: string; mac: string | null; anchor: boolean; ips: Map<string, LiveIp> }>();
+  for (const entry of entries) {
+    if (isIP(entry.ip) === 0) continue;
+    const mac = usableMac(entry.mac);
+    const key = mac ?? `name:${entry.iface}`;
+    // vlan subinterfaces and bonds never become rows, so they can't name or rename one
+    if (entry.iface.includes('.') || entry.iface.startsWith('bond') || byKey.has(key)) continue;
+    byKey.set(key, { name: entry.iface, mac, anchor: false, ips: new Map() });
+  }
+  // a vlan or bond ip lands on the physical nic sharing its mac, where IPAM stores it; skipping it would retire that row
   for (const entry of entries) {
     if (isIP(entry.ip) === 0) continue;
     const mac = usableMac(entry.mac);
     const key = mac ?? `name:${entry.iface}`;
     let nic = byKey.get(key);
-    if (!nic) {
-      nic = { name: entry.iface, mac, ips: new Map() };
+    // the enumerator omits nics without an ipv4, so a parent carrying only vlans/bonds is anchored by mac
+    if (!nic && mac) {
+      nic = { name: entry.iface, mac, anchor: true, ips: new Map() };
       byKey.set(key, nic);
     }
+    if (!nic) continue;
     // First occurrence wins: connected entries precede the enumerator's L3-routed pseudo-entries that reuse this (iface, ip), so the dupes drop and the connected subnet's real mask is kept.
     if (!nic.ips.has(entry.ip)) {
       // Host IP rendered as ip/prefixlen (borrowing the connected subnet's mask), matching how netplan/UFW read IPs.
@@ -138,7 +158,7 @@ function coalesceNics(entries: ParsedPresenceEntry[]): LiveNic[] {
       });
     }
   }
-  return [...byKey.values()].map((nic) => ({ name: nic.name, mac: nic.mac, ips: [...nic.ips.values()] }));
+  return [...byKey.values()].map((nic) => ({ ...nic, ips: [...nic.ips.values()] }));
 }
 
 function extractLiveGateways(entries: ParsedPresenceEntry[]): LiveGateway[] {
@@ -174,6 +194,7 @@ export class BridgePresenceReconcilerService {
     private readonly prisma: PrismaClient,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     @Logger(BridgePresenceReconcilerService.name) private readonly logger: LoggerService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
   @Cron(CronExpression.EVERY_30_SECONDS, { name: 'bridge-presence-reconciler' })
@@ -280,6 +301,7 @@ export class BridgePresenceReconcilerService {
         },
       },
     });
+    await assignInternalName(this.prisma, deviceId, DEVICE_NAME_PREFIXES.Bridge[0]);
 
     // Absent/malformed interfaces_json means "no data this tick", not "no NICs" — skip NIC
     // sync rather than disabling the bridge's whole interface set.
@@ -305,6 +327,7 @@ export class BridgePresenceReconcilerService {
       }
     }
 
+    this.deviceTelemetrySync.markDirty([deviceId]);
     // Cache stays stale on a skipped sync (retry rather than trust bad input) and on a deferred
     // teardown (the next tick must re-read the same snapshot to confirm the miss).
     if (cacheable) {
@@ -356,7 +379,7 @@ export class BridgePresenceReconcilerService {
     for (const nic of safeNics) {
       const dbIface = this.matchInterface(dbIfaces, nic, matched);
       if (!dbIface) {
-        toCreate.push(nic);
+        if (!nic.anchor) toCreate.push(nic);
         continue;
       }
       matched.add(dbIface.id);
@@ -369,13 +392,14 @@ export class BridgePresenceReconcilerService {
       if (!dbIface.enabled) data.enabled = true; // re-enable a NIC that came back
       if (!dbIface.markConnected) data.markConnected = true;
       if (Object.keys(data).length > 0) await tx.interface.update({ where: { id: dbIface.id }, data });
-      if (dbIface.name !== nic.name) renames.push({ id: dbIface.id, name: nic.name }); // live name wins
+      if (!nic.anchor && dbIface.name !== nic.name) renames.push({ id: dbIface.id, name: nic.name }); // live name wins
       // IPs key off interfaceId, not name, so reconcile matched NICs inline (before teardown): a card
       // swap that moves an IP onto a matched NIC then guards the absent NIC's IP retirement below.
       await this.reconcileIps(tx, {
         interfaceId: dbIface.id,
         deviceId,
         organizationId,
+        zoneId,
         existingIps: dbIface.ipAddresses,
         ips: nic.ips,
       });
@@ -384,7 +408,7 @@ export class BridgePresenceReconcilerService {
     // A partially-forged hash must not tear down or rename real inventory; a rename onto a
     // name a not-yet-torn-down NIC still holds would also wedge reconcile in a retry loop.
     if (safeNics.length === liveNics.length) {
-      const liveNames = new Set(safeNics.map((nic) => nic.name));
+      const liveNames = new Set(safeNics.filter((nic) => !nic.anchor).map((nic) => nic.name));
       const missedBefore = this.missing.get(deviceId) ?? new Set<string>();
       const missedNow = new Set<string>();
       // Teardown first: soft-delete evicts each departing name from the partial-unique index,
@@ -404,7 +428,14 @@ export class BridgePresenceReconcilerService {
       for (const r of renames) await tx.interface.update({ where: { id: r.id }, data: { name: `__tmp__${r.id}` } });
       // Creates are now safe: every conflicting name (departing + vacated-by-rename) has been freed.
       for (const nic of toCreate) {
-        await this.createLiveNic(tx, deviceId, organizationId, nic, this.claimMac(macHolders, deviceId, nic, null));
+        await this.createLiveNic(
+          tx,
+          deviceId,
+          organizationId,
+          zoneId,
+          nic,
+          this.claimMac(macHolders, deviceId, nic, null),
+        );
       }
       // Phase 2: survivors take their final live names.
       for (const r of renames) await tx.interface.update({ where: { id: r.id }, data: { name: r.name } });
@@ -415,7 +446,14 @@ export class BridgePresenceReconcilerService {
       const held = new Set(dbIfaces.map((i) => i.name));
       for (const nic of toCreate) {
         if (held.has(nic.name)) continue;
-        await this.createLiveNic(tx, deviceId, organizationId, nic, this.claimMac(macHolders, deviceId, nic, null));
+        await this.createLiveNic(
+          tx,
+          deviceId,
+          organizationId,
+          zoneId,
+          nic,
+          this.claimMac(macHolders, deviceId, nic, null),
+        );
       }
     }
 
@@ -426,6 +464,7 @@ export class BridgePresenceReconcilerService {
     tx: Prisma.TransactionClient,
     deviceId: string,
     organizationId: string,
+    zoneId: string,
     nic: LiveNic,
     macAddress: string | null,
   ): Promise<void> {
@@ -440,7 +479,14 @@ export class BridgePresenceReconcilerService {
       },
       select: { id: true },
     });
-    await this.reconcileIps(tx, { interfaceId: created.id, deviceId, organizationId, existingIps: [], ips: nic.ips });
+    await this.reconcileIps(tx, {
+      interfaceId: created.id,
+      deviceId,
+      organizationId,
+      zoneId,
+      existingIps: [],
+      ips: nic.ips,
+    });
   }
 
   // The partial unique index (deviceId, lower(macAddress)) aborts the whole tick if a second live row takes a held MAC,
@@ -471,6 +517,7 @@ export class BridgePresenceReconcilerService {
       const byMac = dbIfaces.find((i) => !matched.has(i.id) && normalizeDbMac(i.macAddress) === nic.mac);
       if (byMac) return byMac;
     }
+    if (nic.anchor) return null;
     return dbIfaces.find((i) => !matched.has(i.id) && i.name === nic.name) ?? null;
   }
 
@@ -480,16 +527,17 @@ export class BridgePresenceReconcilerService {
       interfaceId: string;
       deviceId: string;
       organizationId: string;
+      zoneId: string;
       existingIps: DbIp[];
       ips: LiveIp[];
     },
   ): Promise<void> {
-    const { interfaceId, deviceId, organizationId, existingIps, ips } = params;
+    const { interfaceId, deviceId, organizationId, zoneId, existingIps, ips } = params;
     // Host portion of each CIDR ("10.0.0.1/24" -> "10.0.0.1"); the mask isn't part of the identity.
     const liveHosts = new Set(ips.map((ip) => ip.address.split('/')[0]));
 
     for (const ip of ips) {
-      const outcome = await ensureIpAddress(tx, { address: ip.address, interfaceId, deviceId, organizationId });
+      const outcome = await ensureIpAddress(tx, { address: ip.address, interfaceId, deviceId, organizationId, zoneId });
       // `invalid`/`assigned-elsewhere` mean the live IP couldn't be reflected —
       // log it rather than let Redis and the DB silently diverge.
       if (outcome === 'invalid' || outcome === 'assigned-elsewhere') {
@@ -540,8 +588,8 @@ export class BridgePresenceReconcilerService {
 
     for (const subnet of subnets) {
       await tx.$executeRaw(Prisma.sql`
-        INSERT INTO "Prefix" (id, prefix, status, "enableVlanTag", "organizationId", "zoneId", "createdAt", "updatedAt")
-        SELECT gen_random_uuid(), ${subnet}::cidr, 'ACTIVE'::"PrefixStatus", false, ${organizationId}, ${zoneId}, now(), now()
+        INSERT INTO "Prefix" (id, prefix, status, "organizationId", "zoneId", "createdAt", "updatedAt")
+        SELECT gen_random_uuid(), ${subnet}::cidr, 'ACTIVE'::"PrefixStatus", ${organizationId}, ${zoneId}, now(), now()
         WHERE NOT EXISTS (
           SELECT 1 FROM "Prefix"
           WHERE "zoneId" = ${zoneId}
@@ -595,11 +643,11 @@ export class BridgePresenceReconcilerService {
         await tx.$executeRaw(
           Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`ipam:prefix:${organizationId}:default`}))`,
         );
-        // Inherit the supernet's vlan/tagging/role/parent so the child never shadows operator config.
+        // Inherit the supernet's vlan/role/parent so the child never shadows operator config.
         // The NOT-EXISTS mirrors Prefix_active_unique so a same-CIDR row elsewhere cannot abort the sync.
         await tx.$executeRaw(Prisma.sql`
-          INSERT INTO "Prefix" (id, prefix, status, "enableVlanTag", "organizationId", "zoneId", "vrfId", "vlanId", "prefixRoleId", "parentId", "createdAt", "updatedAt")
-          SELECT gen_random_uuid(), ${gw.subnet}::cidr, 'ACTIVE'::"PrefixStatus", s."enableVlanTag", ${organizationId}, ${zoneId}, s."vrfId", s."vlanId", s."prefixRoleId", s.id, now(), now()
+          INSERT INTO "Prefix" (id, prefix, status, "organizationId", "zoneId", "vrfId", "vlanId", "prefixRoleId", "parentId", "createdAt", "updatedAt")
+          SELECT gen_random_uuid(), ${gw.subnet}::cidr, 'ACTIVE'::"PrefixStatus", ${organizationId}, ${zoneId}, s."vrfId", s."vlanId", s."prefixRoleId", s.id, now(), now()
           FROM "Prefix" s
           WHERE s.id = ${supernet.id}
             AND NOT EXISTS (
@@ -751,6 +799,22 @@ export class BridgePresenceReconcilerService {
             where: { id: prefix.id, vrrpVipId: dead.id },
             data: { vrrpVipId: live[0].id },
           });
+        }
+        const twins = await tx.gateway.findMany({
+          where: { prefixId: prefix.id, gatewayIpId: live[0].id },
+          select: { id: true, vrfId: true, routingPriority: true },
+        });
+        for (const twin of twins) {
+          const shadow = await tx.gateway.findFirst({
+            where: { prefixId: prefix.id, gatewayIpId: dead.id, vrfId: twin.vrfId },
+            select: { id: true, routingPriority: true },
+          });
+          if (!shadow) continue;
+          const routingPriority = foldRoutingPriority(shadow.routingPriority, twin.routingPriority);
+          await tx.gateway.delete({ where: { id: twin.id } });
+          if (routingPriority !== shadow.routingPriority) {
+            await tx.gateway.update({ where: { id: shadow.id }, data: { routingPriority } });
+          }
         }
         await tx.gateway.updateMany({
           where: { prefixId: prefix.id, gatewayIpId: dead.id },

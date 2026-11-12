@@ -1,4 +1,6 @@
 import type { CircuitType } from '@repo/api-client';
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
+import { CIRCUIT_GROUP_TABS } from '~/lib/listing-tabs';
 
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
@@ -15,6 +17,7 @@ import { Plus } from 'lucide-react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
+import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
 
 const CircuitTypeIcon = entityIcon('circuitType');
@@ -57,6 +60,7 @@ export const Route = createFileRoute('/_app/circuits/circuit-types/')({
 function CircuitTypesPage() {
   useDocumentTitle('Circuit Types');
   const table = useServerTable<CircuitType>({ name: 'circuit-types', columns });
+  const { isInstanceOperator } = useIsInstanceOperator();
 
   const { data, isPending, isLoading, isFetching } = tsr.listCircuitTypes.useQuery({
     queryKey: ['circuit-types', table.query],
@@ -66,9 +70,9 @@ function CircuitTypesPage() {
 
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
-  const isBlankSlate = !isLoading && !isFetching && rows.length === 0 && !table.search;
+  const isBlankSlate = !isLoading && !isFetching && meta?.totalItems === 0 && !table.search;
 
-  const createButton = (
+  const createButton = isInstanceOperator && (
     <ButtonLink to="/circuits/circuit-types/create">
       <Plus className="mr-2 h-4 w-4" />
       Create Circuit Type
@@ -81,7 +85,9 @@ function CircuitTypesPage() {
         title="Circuit Types"
         description="Classifications for circuits, such as transit or OOB."
         actions={createButton}
-      />
+      >
+        <ListingTabs tabs={CIRCUIT_GROUP_TABS} />
+      </PageHeader>
       {isBlankSlate ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">

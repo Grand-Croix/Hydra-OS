@@ -3,6 +3,7 @@ import { callHandler } from '../dispatch/call-handler';
 import { registerOperation } from '../dispatch/registry';
 import { getErrorMessage } from '../errors';
 import { run } from '../exec';
+import { runEfibootmgrViaJc } from './efibootmgr-exec';
 
 const EfiBootMenuSchema = z.object({
   boot_current: z.string().optional(),
@@ -34,12 +35,7 @@ export function registerSystemOperations(): void {
   });
 
   registerOperation('system.getEfiBootMenu', async () => {
-    const { stdout, exit_code, stderr } = await run('sh', ['-c', 'efibootmgr | jc --efibootmgr'], {
-      timeout_ms: 15_000,
-    });
-    if (exit_code !== 0) {
-      throw new Error(`efibootmgr failed (exit=${exit_code}): ${stderr.trim()}`);
-    }
+    const stdout = await runEfibootmgrViaJc([]);
     let parsed: z.infer<typeof EfiBootMenuSchema>;
     try {
       parsed = EfiBootMenuSchema.parse(JSON.parse(stdout));
@@ -82,7 +78,9 @@ export function registerSystemOperations(): void {
     const menu = await callHandler('system.getEfiBootMenu', {}, ctx);
     const { boot_current, boot_order } = menu;
 
-    if (!boot_current || !boot_order || boot_order.length === 0) {
+    // boot_current is only the exclusion filter: firmware that reports none (common on a netbooted
+    // live OS) leaves every listed entry non-current, and the wipe just erased what they point at.
+    if (!boot_order || boot_order.length === 0) {
       return { boot_current, boot_order, entries_removed: 0 };
     }
 

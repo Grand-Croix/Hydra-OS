@@ -30,10 +30,6 @@ export function deviceNetplan(deviceId: DeviceId): string {
   return `device:${deviceId}:netplan`;
 }
 
-export function deviceMonitoringPlan(deviceId: DeviceId): string {
-  return `device:${deviceId}:monitoring:plan`;
-}
-
 export function netplanConfig(deviceId: DeviceId, phase: string): string {
   if (phase !== 'live' && phase !== 'deploy') {
     throw new Error(`invalid netplan phase: ${phase}`);
@@ -61,6 +57,10 @@ export function deviceLookup(kind: string, value: string): string {
   return `device:lookup:${kind}:${value}`;
 }
 
+export function normalizeMacForLookup(value: string): string {
+  return value.replaceAll(':', '-').toLowerCase();
+}
+
 export function deviceDeployToken(deviceId: DeviceId): string {
   return `device:${deviceId}:deploy_token`;
 }
@@ -69,8 +69,8 @@ export function deviceSecret(deviceId: DeviceId, purpose: string, kind: string):
   return `device:${deviceId}:secrets:${purpose.toLowerCase()}:${kind.toLowerCase()}`;
 }
 
-export function deviceDataPattern(): string {
-  return 'device:*:data';
+export function deviceTelemetryPattern(): string {
+  return 'device:*:telemetry';
 }
 
 export function rescueSshPubKeys(deviceId: DeviceId): string {
@@ -145,6 +145,10 @@ export function dhcpClientLease(normalizedMac: string): string {
   return `dhcp:client:${normalizedMac}`;
 }
 
+export function pxeTransfer(deviceId: DeviceId): string {
+  return `pxe:xfer:${deviceId}`;
+}
+
 export function dhcpPxeDecision(normalizedMac: string): string {
   return `dhcp:pxe:${normalizedMac}`;
 }
@@ -155,6 +159,12 @@ export function dhcpPxeDecisionPattern(): string {
 
 export function deviceDiscoveryCollector(deviceId: DeviceId, field: string): string {
   return `device:${deviceId}:discovery:${field}`;
+}
+
+// Zone-relative: RedisService prepends the zone prefix, so the hub reads
+// `{zone}:results:work:data:{ref}` using the payload's zone_prefix.
+export function resultsWorkData(refId: string): string {
+  return `results:work:data:${refId}`;
 }
 
 export function deviceDiscoveryPattern(deviceId: DeviceId): string {

@@ -21,6 +21,20 @@ export class GateUnavailableError extends Error {
   }
 }
 
+// the bus names the plugin from its scoped registration, so a handler cannot claim another plugin's deferral
+export class AttributedGateDeferral extends LifecycleGateDeferral {
+  constructor(
+    reason: string,
+    public readonly pluginId: string,
+  ) {
+    super(reason);
+  }
+}
+
+export function deferringPlugin(error: LifecycleGateDeferral): string | null {
+  return error instanceof AttributedGateDeferral ? error.pluginId : null;
+}
+
 interface RegisteredGate {
   run: (payload: unknown) => void | Promise<void>;
   priority: number;
@@ -38,6 +52,11 @@ const FAULT_WINDOW_MS = 60_000;
 interface BreakerState {
   consecutive: number;
   firstAt: number;
+}
+
+// the first veto or deferral decides a gate, so a tie must not depend on registration order or host locale
+function comparePluginIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 @Injectable()
@@ -83,7 +102,7 @@ export class HostPluginGateBus {
 
     const handlers = this.gates.get(gate) ?? [];
     handlers.push(entry);
-    handlers.sort((a, b) => a.priority - b.priority);
+    handlers.sort((a, b) => a.priority - b.priority || comparePluginIds(a.pluginId, b.pluginId));
     this.gates.set(gate, handlers);
     this.logger.log(`Registered gate "${gate}" for plugin "${pluginId}" (priority ${entry.priority})`);
 
@@ -128,6 +147,7 @@ export class HostPluginGateBus {
           this.logger.log(
             `Gate "${gate}" deferred by plugin "${pluginId}" (requestId=${this.requestId}): ${error.reason}`,
           );
+          throw new AttributedGateDeferral(error.reason, pluginId);
         } else {
           this.recordFault(pluginId, gate, error);
         }

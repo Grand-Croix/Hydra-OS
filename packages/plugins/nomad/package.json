@@ -21,11 +21,22 @@
       "types": "./contract.ts",
       "require": "./dist/cjs/contract.js",
       "import": "./dist/cjs/contract.js"
-    }
+    },
+    "./config": {
+      "types": "./config.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "hydraos": {
+    "id": "nomad",
+    "backend": ".",
+    "enable": false
   },
   "files": [
     "dist",
+    "manifest.ts",
     "plugin.ts",
+    "config.d.ts",
     "contract.ts",
     "schemas.ts",
     "backend",

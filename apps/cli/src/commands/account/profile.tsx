@@ -45,8 +45,6 @@ Examples:
     .option('--last-name <name>', 'Last name')
     .option('--json', 'Output as JSON', false)
     .action(async (flags: { firstName?: string; lastName?: string; json: boolean }) => {
-      const client = getAuthenticatedClient();
-
       let firstName = flags.firstName;
       let lastName = flags.lastName;
 
@@ -93,7 +91,9 @@ Examples:
         fail('No fields to update');
       }
 
-      const updated = await withSpinner('Updating profile...', () => updateProfile(client, updateData));
+      const updated = await withSpinner('Updating profile...', () =>
+        updateProfile(getAuthenticatedClient(), updateData),
+      );
 
       if (flags.json) {
         renderJson(updated);

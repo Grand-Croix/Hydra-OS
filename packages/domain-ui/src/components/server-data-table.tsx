@@ -8,6 +8,7 @@ import { FilterBuilder } from '@repo/ui/components/filter-builder';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TableToolbar } from '@repo/ui/components/table-toolbar';
 import { cn } from '@repo/ui/utils';
+import { usePageClamp } from '../hooks/use-pagination';
 import type { useServerTable } from '../hooks/use-server-table';
 import { ServerPagination } from './server-pagination';
 
@@ -47,6 +48,8 @@ export function ServerDataTable<TData>({
   className,
 }: ServerDataTableProps<TData>) {
   const hasFilters = table.filterFields && table.filterFields.length > 0;
+
+  usePageClamp({ meta, isPending, setPage: table.setPage });
 
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-col gap-4', className)}>

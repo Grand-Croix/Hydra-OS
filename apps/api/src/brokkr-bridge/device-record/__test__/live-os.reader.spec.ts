@@ -1,6 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
+import {
+  buildCommissionJobPayload,
+  commissionBootOptions,
+  commissionLiveLayerId,
+} from 'src/utils/commission-job-payload';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildCommissionJobPayload, commissionLiveLayerId } from 'src/utils/commission-job-payload';
 import { LiveOsReader, requireLiveLayerId } from '../live-os.reader';
 
 const prisma = {
@@ -32,7 +36,9 @@ describe('LiveOsReader', () => {
 
   it('reads the open Commission job for a device without a server row', async () => {
     prisma.device.findUnique.mockResolvedValue({ server: null, zone: { liveLayer: { slug: 'brokkr-live-light' } } });
-    prisma.job.findUnique.mockResolvedValue({ job: { zoneId: 'z', bmcMacAddress: 'm', bmcIp: null, liveLayerId: 'layer-full' } });
+    prisma.job.findUnique.mockResolvedValue({
+      job: { zoneId: 'z', bmcMacAddress: 'm', bmcIp: null, liveLayerId: 'layer-full' },
+    });
     prisma.layer.findUnique.mockResolvedValue({ slug: 'brokkr-live' });
 
     expect(await reader.forDevice('device-1')).toEqual({ slug: 'brokkr-live', source: 'commission' });
@@ -71,11 +77,20 @@ describe('LiveOsReader', () => {
 });
 
 describe('commission job payload', () => {
-  it('round-trips the live layer id and tolerates a legacy string payload', () => {
-    const payload = buildCommissionJobPayload({ zoneId: 'z', bmcMac: 'm', bmcIp: null, liveLayerId: 'layer-1' });
+  it('round-trips the boot options and tolerates a legacy string payload', () => {
+    const payload = buildCommissionJobPayload({
+      zoneId: 'z',
+      bmcMac: 'm',
+      bmcIp: null,
+      liveLayerId: 'layer-1',
+      ipxeBuildTarget: 'SNP',
+      purgeTtys: true,
+    });
 
     expect(commissionLiveLayerId(payload)).toBe('layer-1');
     expect(commissionLiveLayerId(JSON.stringify({ commission: {} }))).toBeNull();
     expect(commissionLiveLayerId(undefined)).toBeNull();
+    expect(commissionBootOptions(payload)).toEqual({ liveLayerId: 'layer-1', ipxeBuildTarget: 'SNP', purgeTtys: true });
+    expect(commissionBootOptions('legacy')).toEqual({ liveLayerId: null, ipxeBuildTarget: null, purgeTtys: null });
   });
 });

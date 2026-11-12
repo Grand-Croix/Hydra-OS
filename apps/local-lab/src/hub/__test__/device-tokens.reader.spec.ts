@@ -185,6 +185,15 @@ describe('DeviceTokensReaderService.list', () => {
     expect(page.recencyReadError).toBeNull();
   });
 
+  it('lists a pending token instead of skipping it as unreadable', async () => {
+    pgRows = [sqlRow({ id: 'tok-pending', status: 'PENDING' })];
+
+    const page = await makeReader().list(query);
+
+    expect(page.skipped).toBe(0);
+    expect(page.rows.map((row) => [row.id, row.status])).toEqual([['tok-pending', 'PENDING']]);
+  });
+
   it('counts a row it cannot parse rather than shortening the list silently', async () => {
     pgRows = [sqlRow(), sqlRow({ id: '' })];
 

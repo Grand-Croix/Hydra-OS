@@ -1,5 +1,6 @@
 import { DeviceRoleValues, type BaseLayer, type CustomizationLayer } from '@repo/api-client';
 import type { PaginationMeta } from '../../ui/table.js';
+import { toWholeCents } from '../cents.js';
 import type { CliApiClient } from '../client.js';
 import type { DiskLayout } from '../deployments/deployments.js';
 import { coerceDefaultDiskLayouts } from '../deployments/schemas.js';
@@ -114,7 +115,7 @@ export async function listServers(
     cpuModel: server.specs?.cpu?.model ?? null,
     isListed: server.listing?.isActive ?? null,
     isInterruptibleOnly: server.listing?.isInterruptibleOnly ?? null,
-    pricePerHourCents: server.listing?.onDemandPrice?.perHour?.total ?? null,
+    pricePerHourCents: toWholeCents(server.listing?.onDemandPrice?.perHour?.total ?? null),
     isHealthy: server.isHealthy ?? null,
     status: server.status?.label ?? 'Unknown',
     datacenter: server.zoneName ?? '',
@@ -177,14 +178,14 @@ export async function getServer(client: CliApiClient, deviceId: string): Promise
       isActive: d.listing?.isActive ?? null,
       isInterruptibleOnly: d.listing?.isInterruptibleOnly ?? null,
       isPrivate: d.listing?.isPrivate ?? null,
-      onDemandPricePerHourCents: d.listing?.onDemandPrice?.perHour?.total ?? null,
-      interruptiblePricePerHourCents: d.listing?.interruptiblePrice?.perHour?.total ?? null,
+      onDemandPricePerHourCents: toWholeCents(d.listing?.onDemandPrice?.perHour?.total ?? null),
+      interruptiblePricePerHourCents: toWholeCents(d.listing?.interruptiblePrice?.perHour?.total ?? null),
     },
     deployment: d.deployment
       ? {
           deployerEmail: d.deployment.deployerEmail ?? null,
           billingFrequency: d.deployment.reservation?.billingFrequency ?? null,
-          pricePerHourCents: d.deployment.reservation?.pricePerDeviceHour ?? null,
+          pricePerHourCents: toWholeCents(d.deployment.reservation?.pricePerDeviceHour ?? null),
         }
       : null,
     availableBaseLayers: d.availableBaseLayers ?? [],

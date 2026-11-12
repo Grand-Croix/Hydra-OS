@@ -26,7 +26,7 @@ export const apiKeysRoutes = c.router({
     },
     summary: 'List API keys for the active organization',
     description:
-      'Returns a paginated list of all active API keys belonging to the current organization. Requires the API feature flag to be enabled. Supports filtering by creator email and sorting by creation date.',
+      'Returns a paginated list of all active API keys belonging to the current organization. Requires the API feature flag to be enabled. Supports filtering by creator email and sorting by creation date, plus the shared `filters` expression over `name` and `createdByEmail`.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

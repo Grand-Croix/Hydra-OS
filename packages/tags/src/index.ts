@@ -1,4 +1,12 @@
+export {
+  applyObjectTagDelta,
+  assertTagsAssignable,
+  hasObjectTagDelta,
+  objectTagDeltaIds,
+  type ObjectTagDelta,
+} from './object-tag-delta';
 export { objectTags, type ObjectTags } from './object-tags';
+export { tagIdsForObjectTypes } from './object-type-pills';
 export {
   TagAssignmentRepository,
   deleteObjectTagAssignments,

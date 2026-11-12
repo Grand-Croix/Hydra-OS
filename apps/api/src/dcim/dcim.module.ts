@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { NetplanModule } from 'src/brokkr-bridge/netplan/netplan.module';
+import { CascadeDeleteModule } from 'src/common/cascade-delete/cascade-delete.module';
 import { PrismaModule } from 'src/prisma';
 import { TagModule } from 'src/tags/tag.module';
 import { CableController } from './cable/cable.controller';
 import { CableService } from './cable/cable.service';
+import { PortCascadeService } from './cable/port-cascade.service';
 import { ConnectedEndpointService } from './connected-endpoint/connected-endpoint.service';
 import { ConnectionController } from './connection/connection.controller';
 import { ConnectionService } from './connection/connection.service';
@@ -31,7 +33,7 @@ import { RearPortController } from './rear-port/rear-port.controller';
 import { RearPortService } from './rear-port/rear-port.service';
 
 @Module({
-  imports: [PrismaModule, NetplanModule, TagModule],
+  imports: [PrismaModule, NetplanModule, TagModule, CascadeDeleteModule],
   controllers: [
     InterfaceController,
     RackController,
@@ -53,6 +55,7 @@ import { RearPortService } from './rear-port/rear-port.service';
     RackAssignmentService,
     RackRoleService,
     CableService,
+    PortCascadeService,
     ConsolePortService,
     ConsoleServerPortService,
     FrontPortService,

@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { EventLogQuery } from '@repo/api-client';
 import { createPrismaClientOptions } from '@repo/database';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { randomUUID } from 'crypto';
 import { from } from 'rxjs';
 import { AuthType, type IdentityContext } from 'src/auth/identity-context';
@@ -108,6 +109,7 @@ describe.skipIf(!connectionString)('system event capture for plugin IPAM writes 
       {} as never,
       new IpamRoleRepository(prisma),
       eventLog,
+      createDeviceTelemetrySyncMock(),
     );
 
     const org = await prisma.organization.create({

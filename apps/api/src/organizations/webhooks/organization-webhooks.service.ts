@@ -1,12 +1,19 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma, WebhookDelivery } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
+import { isSandbox } from '@repo/utils';
 import { ContextService, type PermissionIntentHandle } from 'src/common/context/context.service';
 import { EventLogService } from 'src/event-log/event-log.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { WebhookDeliveryService } from 'src/webhook/webhook-delivery.service';
 import { WebhookService } from 'src/webhook/webhook.service';
-import { CreateWebhookDTO, UpdateWebhookDTO, isPublicHttpsUrl } from 'src/webhook/webhook.types';
+import {
+  CreateWebhookDTO,
+  SsrfBlockedError,
+  UpdateWebhookDTO,
+  assertSafeDeliveryUrl,
+  isPublicHttpsUrl,
+} from 'src/webhook/webhook.types';
 
 interface WebhookEvent {
   action: string;
@@ -34,6 +41,7 @@ export class OrganizationWebhooksService {
         HttpStatus.UNPROCESSABLE_ENTITY,
       );
     }
+    await this.assertEndpointResolvesPublic(createWebhookDto.endpoint);
 
     const organizationId = this.contextService.organizationId;
     const webhook = await this.prisma.$transaction(async (tx) => {
@@ -71,7 +79,17 @@ export class OrganizationWebhooksService {
       createdAt: webhook.createdAt,
       updatedAt: webhook.updatedAt,
     }));
-    return paginateArray(responses, query, { searchableFields: [] });
+    return paginateArray(responses, query, {
+      searchableFields: ['endpoint', 'description'],
+      sortableFields: {
+        endpoint: 'endpoint',
+        description: { field: 'description', nullsLast: true },
+        isActive: 'isActive',
+        createdAt: 'createdAt',
+        updatedAt: 'updatedAt',
+      },
+      defaultSort: [{ field: 'createdAt', direction: 'desc' }],
+    });
   }
 
   private toDeliveryResponse(delivery: WebhookDelivery, webhookEndpoint: string) {
@@ -99,7 +117,19 @@ export class OrganizationWebhooksService {
     const responses = deliveries.map((delivery) =>
       this.toDeliveryResponse(delivery, delivery.webhook?.endpoint || 'Unknown'),
     );
-    return paginateArray(responses, query, { searchableFields: [] });
+    return paginateArray(responses, query, {
+      searchableFields: [],
+      sortableFields: {
+        eventType: 'eventType',
+        webhookEndpoint: 'webhookEndpoint',
+        status: 'status',
+        statusCode: { field: 'statusCode', nullsLast: true },
+        attemptNumber: 'attemptNumber',
+        createdAt: 'createdAt',
+        deliveredAt: { field: 'deliveredAt', nullsLast: true },
+      },
+      defaultSort: [{ field: 'createdAt', direction: 'desc' }],
+    });
   }
 
   async getWebhook(webhookId: string) {
@@ -128,6 +158,9 @@ export class OrganizationWebhooksService {
     }
 
     const existingWebhook = await this.webhookService.findOne(webhookId, this.contextService.organizationId);
+    if (updateWebhookDto.endpoint !== existingWebhook.endpoint) {
+      await this.assertEndpointResolvesPublic(updateWebhookDto.endpoint);
+    }
 
     const isBeingReactivated = !existingWebhook.isActive && updateWebhookDto.isActive;
     const webhook = await this.prisma.$transaction(async (tx) => {
@@ -181,6 +214,25 @@ export class OrganizationWebhooksService {
     this.contextService.requirePermission('webhook', 'read');
     const organizationId = this.contextService.organizationId;
     return this.webhookService.getWebhookStats(organizationId);
+  }
+
+  private async assertEndpointResolvesPublic(endpoint: string): Promise<void> {
+    if (isSandbox(process.env)) return;
+    try {
+      await assertSafeDeliveryUrl(endpoint);
+    } catch (error) {
+      if (!(error instanceof SsrfBlockedError)) return; // transient DNS: delivery re-validates and pins the address
+      if (error.reason === 'unresolvable') {
+        throw new HttpException(
+          `Endpoint hostname "${new URL(endpoint).hostname}" could not be resolved`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      throw new HttpException(
+        'Endpoint must be a public HTTPS URL — private IPs, localhost, and non-HTTPS schemes are not allowed',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
   }
 
   /** Shares the mutation's transaction: a webhook is a data-egress path, so a failed insert must roll it back. */

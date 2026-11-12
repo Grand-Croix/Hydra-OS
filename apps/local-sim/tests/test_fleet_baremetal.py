@@ -194,6 +194,7 @@ def test_cmd_nuke_bm_clears_manifest_and_sweeps_vm_leftovers(monkeypatch, tmp_pa
     monkeypatch.setenv("LOCAL_STATE", str(tmp_path))
     monkeypatch.setattr(fleetmod, "load_fleet", _bm)
     monkeypatch.setattr(fleetmod, "_vm_down", lambda f: pytest.fail("bm nuke must not run VM down"))
+    monkeypatch.setattr(fleetmod, "_libvirt_probe", lambda: (True, ""))
     swept: list[bool] = []
     monkeypatch.setattr(fleetmod, "_vm_nuke_extras", lambda f: swept.append(True))
     cleared: list[bool] = []

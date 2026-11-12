@@ -1,4 +1,6 @@
 import { Test } from '@nestjs/testing';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
@@ -12,23 +14,14 @@ import { ContextService } from 'src/common/context/context.service';
 import { describe, expect, it, vi } from 'vitest';
 import { IpamChangelogRepository } from '../changelog/changelog.repository';
 import { IpamChangelogService } from '../changelog/changelog.service';
-import { IpAddressRepository } from '../ip-address/ip-address.repository';
 import { IpAddressService } from '../ip-address/ip-address.service';
 import { IpRangeRepository } from '../ip-range/ip-range.repository';
 import { IpRangeService } from '../ip-range/ip-range.service';
 import { PrefixRepository } from '../prefix/prefix.repository';
 import { PrefixService } from '../prefix/prefix.service';
+import { ORG_ID, TestContextService } from './test-context-service';
 
 describe('IPAM module service delegation coverage', () => {
-  class TestContextService extends ContextService {
-    override requirePermission(): undefined {
-      return undefined;
-    }
-    override get organizationId(): string {
-      return '11111111-1111-1111-1111-111111111111';
-    }
-  }
-
   async function assertDelegation(
     serviceToken: new (...args: any[]) => any,
     repositoryToken: new (...args: any[]) => any,
@@ -43,6 +36,10 @@ describe('IPAM module service delegation coverage', () => {
 
     const moduleRef = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         serviceToken,
         {
           provide: repositoryToken,
@@ -120,10 +117,6 @@ describe('IPAM module service delegation coverage', () => {
     { methodName: 'validatePrefixGatewayRequest', args: [{ prefixId: 'prefix-1', gatewayIpId: 'ip-1' }] },
   ];
 
-  const ipAddressCases: Array<{ methodName: string; args: unknown[] }> = [
-    { methodName: 'listIpAddresses', args: [{ includeArchived: false }] },
-  ];
-
   const ipRangeCases: Array<{ methodName: string; args: unknown[] }> = [
     { methodName: 'detectIpRangeOverlap', args: [{ prefixId: 'prefix-1', start: '10.0.0.12', end: '10.0.0.18' }] },
   ];
@@ -138,12 +131,6 @@ describe('IPAM module service delegation coverage', () => {
     });
   }
 
-  for (const testCase of ipAddressCases) {
-    it(`IpAddressService delegates ${testCase.methodName}`, async () => {
-      await assertDelegation(IpAddressService, IpAddressRepository, testCase.methodName, testCase.args);
-    });
-  }
-
   for (const testCase of ipRangeCases) {
     it(`IpRangeService delegates ${testCase.methodName}`, async () => {
       await assertDelegation(IpRangeService, IpRangeRepository, testCase.methodName, testCase.args);
@@ -153,7 +140,7 @@ describe('IPAM module service delegation coverage', () => {
   for (const testCase of changelogCases) {
     it(`IpamChangelogService delegates ${testCase.methodName}`, async () => {
       await assertDelegation(IpamChangelogService, IpamChangelogRepository, testCase.methodName, testCase.args, [
-        '11111111-1111-1111-1111-111111111111',
+        ORG_ID,
       ]);
     });
   }

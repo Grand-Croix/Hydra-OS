@@ -18,7 +18,7 @@ function tracker() {
 
 describe('HostConcurrencyGovernor', () => {
   it('bounds redfish probes per host to the configured permit count', async () => {
-    const governor = new HostConcurrencyGovernor({ redfish: 2, ipmi: 1 });
+    const governor = new HostConcurrencyGovernor(() => ({ redfish: 2, ipmi: 1 }));
     const { state, task } = tracker();
 
     await Promise.all(Array.from({ length: 8 }, () => governor.run('device-a', 'redfish', task)));
@@ -27,7 +27,7 @@ describe('HostConcurrencyGovernor', () => {
   });
 
   it('runs a single host redfish and ipmi on independent permits', async () => {
-    const governor = new HostConcurrencyGovernor({ redfish: 1, ipmi: 1 });
+    const governor = new HostConcurrencyGovernor(() => ({ redfish: 1, ipmi: 1 }));
     const order: string[] = [];
     const ipmiGate = deferred();
 
@@ -48,7 +48,7 @@ describe('HostConcurrencyGovernor', () => {
   });
 
   it('does not let one host block another', async () => {
-    const governor = new HostConcurrencyGovernor({ redfish: 1, ipmi: 1 });
+    const governor = new HostConcurrencyGovernor(() => ({ redfish: 1, ipmi: 1 }));
     const order: string[] = [];
     const gate = deferred();
 
@@ -68,8 +68,21 @@ describe('HostConcurrencyGovernor', () => {
   });
 
   it('clamps a permit of zero up to one so a host never deadlocks', async () => {
-    const governor = new HostConcurrencyGovernor({ redfish: 0, ipmi: 0 });
+    const governor = new HostConcurrencyGovernor(() => ({ redfish: 0, ipmi: 0 }));
     await expect(governor.run('device-a', 'redfish', async () => 'ok')).resolves.toBe('ok');
     await expect(governor.run('device-a', 'ipmi', async () => 'ok')).resolves.toBe('ok');
+  });
+
+  it('applies a changed limit to the next call on a host, so a zone can raise it without a restart', async () => {
+    let limits = { redfish: 1, ipmi: 1 };
+    const governor = new HostConcurrencyGovernor(() => limits);
+    const { state, task } = tracker();
+
+    await Promise.all(Array.from({ length: 4 }, () => governor.run('device-a', 'redfish', task)));
+    expect(state.max).toBe(1);
+
+    limits = { redfish: 3, ipmi: 1 };
+    await Promise.all(Array.from({ length: 6 }, () => governor.run('device-a', 'redfish', task)));
+    expect(state.max).toBe(3);
   });
 });

@@ -8,6 +8,7 @@ export const lsblkEntrySchema = z
     serial: z.string().nullable().optional(),
     wwn: z.string().nullable().optional(),
     model: z.string().nullable().optional(),
+    type: z.string().optional(),
   })
   .passthrough();
 

@@ -28,24 +28,22 @@ const FIELDS: DeviceSecretAadFields = {
   keyGen: 1,
 };
 
-function sealedAtomEnvelope(): string {
-  const sealed = seal(
-    hubPriv,
-    zonePub,
-    Buffer.from(JSON.stringify({ user: 'admin', pass: 's3cr3t' }), 'utf8'),
-    deviceSecretAad(FIELDS),
-  );
+function sealedAtomEnvelope(
+  fields: DeviceSecretAadFields = FIELDS,
+  plaintext: Record<string, string> = { user: 'admin', pass: 's3cr3t' },
+): string {
+  const sealed = seal(hubPriv, zonePub, Buffer.from(JSON.stringify(plaintext), 'utf8'), deviceSecretAad(fields));
   return JSON.stringify({
     status: 'ok',
     written_at: 1_730_000_000_000,
     request_id: null,
     value: {
-      zoneId: FIELDS.zoneId,
-      zoneKeyId: FIELDS.zoneKeyId,
-      deviceId: FIELDS.deviceId,
-      purpose: FIELDS.purpose,
-      kind: FIELDS.kind,
-      keyGen: FIELDS.keyGen,
+      zoneId: fields.zoneId,
+      zoneKeyId: fields.zoneKeyId,
+      deviceId: fields.deviceId,
+      purpose: fields.purpose,
+      kind: fields.kind,
+      keyGen: fields.keyGen,
       ephPub: sealed.ephPub.toString('base64'),
       ciphertext: sealed.ciphertext.toString('base64'),
       tag: sealed.tag.toString('base64'),
@@ -62,7 +60,13 @@ function cacheReturning(raw: string | null): AtomCache {
 
 describe('DeviceSecretAtomFetcher.getBmcSecret', () => {
   beforeEach(() => {
-    setActiveZoneCryptoSnapshot({ zonePriv, zonePub, hubPub, enrolledAt: 1_730_000_000_000 });
+    setActiveZoneCryptoSnapshot({
+      zonePriv,
+      zonePub,
+      hubPub,
+      bridgeLocalRoot: Buffer.alloc(32, 6),
+      enrolledAt: 1_730_000_000_000,
+    });
   });
   afterEach(() => {
     clearActiveZoneCryptoSnapshot();
@@ -174,5 +178,70 @@ describe('DeviceSecretAtomFetcher.getBmcSecret', () => {
 
   it('uses randomUUID requestIds (sanity: distinct across instances)', () => {
     expect(randomUUID()).not.toBe(randomUUID());
+  });
+});
+
+describe('DeviceSecretAtomFetcher snmp secrets', () => {
+  const V3 = { ...FIELDS, purpose: 'SNMP', kind: 'SNMP_V3' };
+  const V2C = { ...FIELDS, purpose: 'SNMP', kind: 'SNMP_V2C' };
+
+  beforeEach(() => {
+    setActiveZoneCryptoSnapshot({
+      zonePriv,
+      zonePub,
+      hubPub,
+      bridgeLocalRoot: Buffer.alloc(32, 6),
+      enrolledAt: 1_730_000_000_000,
+    });
+  });
+  afterEach(() => {
+    clearActiveZoneCryptoSnapshot();
+  });
+
+  it.each([
+    [
+      'authPriv',
+      { user: 'brokkr', authProtocol: 'SHA256', authPass: 'auth-pass', privProtocol: 'AES256', privPass: 'priv-pass' },
+    ],
+    ['authNoPriv', { user: 'brokkr', authProtocol: 'SHA', authPass: 'auth-pass' }],
+  ])('opens an %s v3 secret exactly as the hub seals it', async (_level, secret) => {
+    const fetcher = new DeviceSecretAtomFetcher(cacheReturning(sealedAtomEnvelope(V3, secret)), vi.fn(), BRIDGE_ID);
+
+    await expect(fetcher.getSnmpV3Secret(DEVICE_ID)).resolves.toEqual(secret);
+  });
+
+  it('opens a v2c secret to its community', async () => {
+    const cache = cacheReturning(sealedAtomEnvelope(V2C, { community: 'pdu-comm' }));
+    const fetcher = new DeviceSecretAtomFetcher(cache, vi.fn(), BRIDGE_ID);
+
+    await expect(fetcher.getSnmpV2cCommunity(DEVICE_ID)).resolves.toBe('pdu-comm');
+  });
+
+  it('asks for the snmp atoms under the keys and render params the hub publishes them with', async () => {
+    const cache = cacheReturning(null);
+    const enqueue: EnqueueRenderRequest = vi.fn(async () => false);
+    const fetcher = new DeviceSecretAtomFetcher(cache, enqueue, BRIDGE_ID);
+
+    await fetcher.getSnmpV3Secret(DEVICE_ID);
+    await fetcher.getSnmpV2cCommunity(DEVICE_ID);
+
+    expect(vi.mocked(cache.get).mock.calls.map(([key]) => key)).toEqual([
+      `device:${DEVICE_ID}:secrets:snmp:snmp_v3`,
+      `device:${DEVICE_ID}:secrets:snmp:snmp_v2c`,
+    ]);
+    expect(vi.mocked(enqueue).mock.calls.map(([request]) => request.params)).toEqual([
+      { purpose: 'SNMP', kind: 'SNMP_V3' },
+      { purpose: 'SNMP', kind: 'SNMP_V2C' },
+    ]);
+  });
+
+  it('drops an snmp atom whose secret carries a field the bridge does not know', async () => {
+    const cache = cacheReturning(
+      sealedAtomEnvelope(V3, { user: 'brokkr', authProtocol: 'SHA', authPass: 'auth-pass', engineId: 'x' }),
+    );
+    const fetcher = new DeviceSecretAtomFetcher(cache, vi.fn(), BRIDGE_ID, { debug: vi.fn(), warn: vi.fn() });
+
+    await expect(fetcher.getSnmpV3Secret(DEVICE_ID)).resolves.toBeNull();
+    expect(cache.delete).toHaveBeenCalledWith(deviceSecretKey(DEVICE_ID, 'SNMP', 'SNMP_V3'), '');
   });
 });

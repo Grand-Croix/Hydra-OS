@@ -1,8 +1,9 @@
 import { create } from '@bufbuild/protobuf';
 
 import { getErrorMessage } from '@repo/utils';
-import { RenewTokenRequestSchema } from '../gen/brokkr/agent/v1/agent_pb';
+import { RenewTokenRequestSchema, type DeviceCredential } from '../gen/brokkr/agent/v1/agent_pb';
 import { makeLogger } from '../logger';
+import type { CredentialHolder } from './credential';
 import { hashDeviceId } from './hash';
 import type { TransportPool } from './pool';
 
@@ -12,6 +13,7 @@ export interface TokenRenewerOptions {
   deviceId: string;
   pool: TransportPool;
   intervalMs: number;
+  credentials: CredentialHolder;
 }
 
 export class TokenRenewer {
@@ -58,22 +60,38 @@ export class TokenRenewer {
 
     for (let i = 0; i < addresses.length; i++) {
       const address = addresses[(startIdx + i) % addresses.length]!;
+      let credential: DeviceCredential | undefined;
       try {
         const ack = await this.opts.pool.getClient(address).renewToken(request);
         logger.debug('token renewed', {
           address,
           new_expires_in_s: ack.newExpiresInS,
         });
-        return;
+        credential = ack.credential;
       } catch (err) {
         logger.warn('token renew failed on bridge, trying next', {
           address,
           err: getErrorMessage(err),
         });
+        continue;
       }
+      if (credential !== undefined && credential.token !== '') await this.applyCredential(address, credential);
+      return;
     }
     logger.warn('token renew failed on every bridge', {
       attempted: addresses.length,
     });
+  }
+
+  private async applyCredential(address: string, credential: DeviceCredential): Promise<void> {
+    try {
+      await this.opts.credentials.apply({ token: credential.token, expiresInS: credential.expiresInS });
+      logger.info('bridge issued a new agent credential', { address, expires_in_s: credential.expiresInS });
+    } catch (err) {
+      logger.error('failed to persist the new agent credential; it is in use until restart', {
+        address,
+        err: getErrorMessage(err),
+      });
+    }
   }
 }

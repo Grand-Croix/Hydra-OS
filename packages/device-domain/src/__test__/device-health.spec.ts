@@ -9,6 +9,7 @@ const checks = (over: Partial<HealthChecks> = {}): HealthChecks => ({
   bmcCredsValid: true,
   poweredOn: true,
   brokkrLiveRunning: null,
+  pxeLinkClean: null,
   ...over,
 });
 
@@ -56,6 +57,10 @@ describe('isIcmpFiltered', () => {
 });
 
 describe('healthReason', () => {
+  it('never fails the verdict on a lossy pxe link, so provisioning is not blocked by it', () => {
+    expect(healthReason(checks({ pxeLinkClean: false }), false)).toBeNull();
+  });
+
   it('names the first failing probe and honors eco mode', () => {
     expect(healthReason(checks(), false)).toBeNull();
     expect(healthReason(checks({ bmcIpmiReachable: null }), false)).toBe('BMC not accessible via IPMI');

@@ -25,7 +25,6 @@ const baseInterface = {
   speed: null,
   mgmtOnly: false,
   markConnected: false,
-  untagged: false,
   mode: null,
   description: null,
   linkType: null,

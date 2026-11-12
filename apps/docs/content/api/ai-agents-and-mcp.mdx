@@ -1,6 +1,6 @@
 ---
 title: 'AI agents and MCP'
-description: An MCP server that gives Claude or any MCP client 58 tools to rent, provision, power-cycle, and rescue real servers, and an in-browser Debian terminal with a pre-authenticated CLI.
+description: An MCP server that gives Claude or any MCP client 57 tools to rent, provision, power-cycle, and rescue real servers, and an in-browser Debian terminal with a pre-authenticated CLI.
 section: api
 order: 10
 slug: api/ai-agents-and-mcp
@@ -8,7 +8,7 @@ slug: api/ai-agents-and-mcp
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} ships an [MCP](https://modelcontextprotocol.io) server that exposes 58 infrastructure tools to Claude or any Model Context Protocol client, and a browser terminal that boots a full Debian VM with a `brokkr` CLI already authenticated as you. An AI agent can rent a real server, install an operating system on it, reboot it, and put it into rescue mode. Every call goes through the same authenticated, permission-checked API a human uses.
+{BRAND_NAME} ships an [MCP](https://modelcontextprotocol.io) server that exposes 57 infrastructure tools to Claude or any Model Context Protocol client, and a browser terminal that boots a full Debian VM with a `brokkr` CLI already authenticated as you. An AI agent can rent a real server, install an operating system on it, reboot it, and put it into rescue mode. Every call goes through the same authenticated, permission-checked API a human uses.
 
 ## The MCP server
 
@@ -43,13 +43,13 @@ For MCP use, set `BROKKR_API_KEY`. It requires no login flow and survives server
 
 ### Tool coverage
 
-The 58 tools cover these categories:
+The 57 tools cover these categories:
 
 | Category     | Tools | Examples                                                                                                         |
 | ------------ | ----- | ---------------------------------------------------------------------------------------------------------------- |
 | Deployments  | 14    | List and inspect deployments; power on/off/cycle; rescue mode; lock toggle; deprovision; reprovision; projects   |
 | Marketplace  | 3     | `list_inventory`, `get_inventory_item`, `provision_inventory_device` (rent a server)                             |
-| DCIM         | 11    | Zones, bridges, baremetal servers, marketplace listings and pricing, provisioning for a customer (supplier-only) |
+| DCIM         | 10    | Zones, bridges, baremetal servers, marketplace listings and pricing, provisioning for a customer (supplier-only) |
 | Organization | 24    | Members, invitations, API keys, webhooks, org settings, `whoami`                                                 |
 | Account      | 6     | User profile and SSH keys                                                                                        |
 
@@ -84,4 +84,4 @@ The popup is required for cross-origin isolation. CheerpX needs `SharedArrayBuff
 
 At boot, the page loads the CheerpX runtime from Leaning Technologies' CDN and streams the Debian disk image from `disks.webvm.io`. Nothing else leaves the browser. `brokkr` API calls go to the host's own API with your session.
 
-The terminal ships as a frontend-only [plugin](/extend/plugins-overview) and is enabled by default. Set `WEBVM_TERMINAL_ENABLED=false` on the hub to disable it and hide the sidebar entry.
+The terminal ships as a frontend-only [plugin](/extend/plugins-overview) and is enabled by default. Set `HYDRAOS_PLUGIN_WEBVM_TERMINAL_ENABLED=false` on the hub to disable it and hide the sidebar entry.

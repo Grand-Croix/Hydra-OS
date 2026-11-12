@@ -1,0 +1,786 @@
+{
+  "version": "device-dhcp-fallback-netplan-v1",
+  "comment": "Pattern A test-vector corpus locking the byte-identical YAML output of _generate_dhcp_fallback_netplan across runtimes. Vectors cover: (1) zero-interface shapes that trigger the eth0+ens2 fallback, (2) single-interface shapes, (3) multi-interface shapes with mgmt_only filtering and alphabetical key sort, and (4) platform-tag variations that must NOT influence output (locking the invariant that the function only consumes device_data['interfaces']). Emitter is PyYAML's yaml.dump(default_flow_style=False) which sorts dict keys alphabetically and emits booleans as 'true'/'false'.",
+  "rules": {
+    "filter_mgmt_only": "Interfaces with truthy mgmt_only are skipped (Python truthiness, not strict ==True).",
+    "filter_falsy_name": "Interfaces with missing, None, or empty-string name are skipped.",
+    "fallback_pair": "When no interface survives filtering, ethernets defaults to {eth0, ens2} (both DHCP4 + DHCP6).",
+    "keys_sorted": "yaml.dump(default_flow_style=False) sorts dict keys alphabetically.",
+    "bools_lowercase": "yaml.dump emits booleans as 'true'/'false' (not True/False).",
+    "duplicate_names_collapse": "Duplicate names overwrite in the dict; last-write-wins, one entry survives.",
+    "platform_ignored": "platform / role / tags fields on the device dict are ignored by this generator.",
+    "extra_interface_fields_ignored": "mac_address, ip_addresses, tags, mark_connected on interface dicts are ignored."
+  },
+  "vector_counts": {
+    "zero_interfaces": 3,
+    "single_interface": 4,
+    "multi_interface": 13,
+    "platform_variation": 5,
+    "total": 25
+  },
+  "vectors": [
+    {
+      "name": "no_interfaces_key",
+      "category": "zero_interfaces",
+      "platform_stamp": "no_platform",
+      "notes": "device_data has no 'interfaces' key at all. Falls back to eth0+ens2.",
+      "device_data": {},
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "empty_interfaces_list",
+      "category": "zero_interfaces",
+      "platform_stamp": "discovery",
+      "notes": "Empty interfaces list. Falls back to eth0+ens2.",
+      "device_data": {
+        "interfaces": [],
+        "platform": {
+          "slug": "brokkr-discovery",
+          "tags": [
+            {
+              "slug": "discovery"
+            }
+          ]
+        },
+        "role": {
+          "slug": "discovered-hosts"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "interfaces_is_none_would_raise",
+      "category": "zero_interfaces",
+      "platform_stamp": "ubuntu_jammy",
+      "notes": "Source contract: 'interfaces' is always a list when present; empty case.",
+      "device_data": {
+        "interfaces": [],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "single_eth0",
+      "category": "single_interface",
+      "platform_stamp": "no_platform",
+      "notes": "One usable interface named eth0. Emits exactly one entry.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "single_eno1_default_mgmt_only_missing",
+      "category": "single_interface",
+      "platform_stamp": "discovery",
+      "notes": "Single interface without mgmt_only key. Defaults to False -> kept.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eno1"
+          }
+        ],
+        "platform": {
+          "slug": "brokkr-discovery",
+          "tags": [
+            {
+              "slug": "discovery"
+            }
+          ]
+        },
+        "role": {
+          "slug": "discovered-hosts"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eno1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "single_enp4s0f0_discovery_tagged",
+      "category": "single_interface",
+      "platform_stamp": "discovery",
+      "notes": "Single modern predictable-name interface on a discovery-tagged device.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "enp4s0f0",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "brokkr-discovery",
+          "tags": [
+            {
+              "slug": "discovery"
+            }
+          ]
+        },
+        "role": {
+          "slug": "discovered-hosts"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    enp4s0f0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "single_with_extra_interface_fields",
+      "category": "single_interface",
+      "platform_stamp": "ubuntu_jammy",
+      "notes": "Interface dict carries extra fields (mac, tags, ip) - all ignored by the generator.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false,
+            "mac_address": "aa:bb:cc:dd:ee:ff",
+            "mark_connected": true,
+            "tags": [
+              {
+                "slug": "primary"
+              }
+            ],
+            "ip_addresses": [
+              {
+                "address": "10.0.0.5/24"
+              }
+            ]
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_all_non_mgmt_sorted",
+      "category": "multi_interface",
+      "platform_stamp": "ubuntu_jammy",
+      "notes": "Three usable interfaces in non-alphabetical input order. yaml.dump sorts keys alphabetically.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth1",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "enp2s0",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    enp2s0:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n    eth1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_mixed_mgmt_only_filtered",
+      "category": "multi_interface",
+      "platform_stamp": "many_tags",
+      "notes": "BMC/IPMI mgmt_only=True interfaces filtered; only data-plane NICs survive.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "ipmi0",
+            "mgmt_only": true
+          },
+          {
+            "name": "bmc0",
+            "mgmt_only": true
+          },
+          {
+            "name": "eth1",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            },
+            {
+              "slug": "gpu-host"
+            },
+            {
+              "slug": "tenant-onboarded"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n    eth1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_all_mgmt_only_falls_back",
+      "category": "multi_interface",
+      "platform_stamp": "unknown_platform_no_tags",
+      "notes": "Every interface is mgmt_only=True. No data-plane NIC -> fallback eth0+ens2.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "bmc0",
+            "mgmt_only": true
+          },
+          {
+            "name": "ipmi0",
+            "mgmt_only": true
+          },
+          {
+            "name": "drac0",
+            "mgmt_only": true
+          }
+        ],
+        "platform": {
+          "slug": "unknown"
+        },
+        "role": {
+          "slug": "unknown"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_predictable_names_sorted",
+      "category": "multi_interface",
+      "platform_stamp": "discovery",
+      "notes": "Mix of legacy (eth*) and predictable (enp*, eno*, ens*) names. Alphabetical sort.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "ens2",
+            "mgmt_only": false
+          },
+          {
+            "name": "eno1",
+            "mgmt_only": false
+          },
+          {
+            "name": "enp0s31f6",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "brokkr-discovery",
+          "tags": [
+            {
+              "slug": "discovery"
+            }
+          ]
+        },
+        "role": {
+          "slug": "discovered-hosts"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eno1:\n      dhcp4: true\n      dhcp6: true\n    enp0s31f6:\n      dhcp4: true\n      dhcp6: true\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_missing_name_skipped",
+      "category": "multi_interface",
+      "platform_stamp": "ubuntu_jammy",
+      "notes": "Interface dict without a name is skipped; the rest emit normally.",
+      "device_data": {
+        "interfaces": [
+          {
+            "mgmt_only": false
+          },
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth1",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n    eth1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_empty_name_skipped",
+      "category": "multi_interface",
+      "platform_stamp": "no_platform",
+      "notes": "Empty-string name is falsy -> skipped (same code path as missing).",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_all_missing_names_falls_back",
+      "category": "multi_interface",
+      "platform_stamp": "discovery",
+      "notes": "All interfaces have falsy names -> ethernets empty -> fallback eth0+ens2.",
+      "device_data": {
+        "interfaces": [
+          {
+            "mgmt_only": false
+          },
+          {
+            "name": "",
+            "mgmt_only": false
+          },
+          {
+            "name": null,
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "brokkr-discovery",
+          "tags": [
+            {
+              "slug": "discovery"
+            }
+          ]
+        },
+        "role": {
+          "slug": "discovered-hosts"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    ens2:\n      dhcp4: true\n      dhcp6: true\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_duplicate_names_collapse",
+      "category": "multi_interface",
+      "platform_stamp": "no_platform",
+      "notes": "Duplicate names overwrite in the dict; one entry survives (last-write-wins).",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_mgmt_default_false_when_missing",
+      "category": "multi_interface",
+      "platform_stamp": "ubuntu_jammy",
+      "notes": "Interfaces without mgmt_only key default to False -> all kept.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0"
+          },
+          {
+            "name": "eth1"
+          },
+          {
+            "name": "eth2"
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n    eth1:\n      dhcp4: true\n      dhcp6: true\n    eth2:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_mgmt_only_truthy_non_bool",
+      "category": "multi_interface",
+      "platform_stamp": "many_tags",
+      "notes": "mgmt_only=truthy-non-bool (e.g. 1) still triggers the filter via Python truthiness.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          },
+          {
+            "name": "ipmi0",
+            "mgmt_only": 1
+          },
+          {
+            "name": "drac0",
+            "mgmt_only": "yes"
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            },
+            {
+              "slug": "gpu-host"
+            },
+            {
+              "slug": "tenant-onboarded"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_mgmt_only_falsy_non_bool",
+      "category": "multi_interface",
+      "platform_stamp": "many_tags",
+      "notes": "mgmt_only=falsy-non-bool (e.g. 0, '') treated as False -> interface kept.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": 0
+          },
+          {
+            "name": "eth1",
+            "mgmt_only": ""
+          },
+          {
+            "name": "eth2",
+            "mgmt_only": null
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            },
+            {
+              "slug": "gpu-host"
+            },
+            {
+              "slug": "tenant-onboarded"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n    eth1:\n      dhcp4: true\n      dhcp6: true\n    eth2:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_realistic_2x10g_server",
+      "category": "multi_interface",
+      "platform_stamp": "ubuntu_jammy",
+      "notes": "Realistic 2x10G compute host with dual data NICs and BMC.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eno1",
+            "mgmt_only": false,
+            "mac_address": "00:11:22:33:44:55"
+          },
+          {
+            "name": "eno2",
+            "mgmt_only": false,
+            "mac_address": "00:11:22:33:44:56"
+          },
+          {
+            "name": "ipmi0",
+            "mgmt_only": true,
+            "mac_address": "00:11:22:33:44:57"
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eno1:\n      dhcp4: true\n      dhcp6: true\n    eno2:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "multi_realistic_4x25g_server",
+      "category": "multi_interface",
+      "platform_stamp": "many_tags",
+      "notes": "Realistic 4x25G compute host with quad data NICs and BMC + dell DRAC.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "ens1f0",
+            "mgmt_only": false
+          },
+          {
+            "name": "ens1f1",
+            "mgmt_only": false
+          },
+          {
+            "name": "ens2f0",
+            "mgmt_only": false
+          },
+          {
+            "name": "ens2f1",
+            "mgmt_only": false
+          },
+          {
+            "name": "drac0",
+            "mgmt_only": true
+          },
+          {
+            "name": "ipmi0",
+            "mgmt_only": true
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            },
+            {
+              "slug": "gpu-host"
+            },
+            {
+              "slug": "tenant-onboarded"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    ens1f0:\n      dhcp4: true\n      dhcp6: true\n    ens1f1:\n      dhcp4: true\n      dhcp6: true\n    ens2f0:\n      dhcp4: true\n      dhcp6: true\n    ens2f1:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "platform_invariant_no_platform",
+      "category": "platform_variation",
+      "platform_stamp": "no_platform",
+      "notes": "Identical interface set under platform stamp 'no_platform' - YAML must be byte-identical across stamps.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ]
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "platform_invariant_discovery",
+      "category": "platform_variation",
+      "platform_stamp": "discovery",
+      "notes": "Identical interface set under platform stamp 'discovery' - YAML must be byte-identical across stamps.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "brokkr-discovery",
+          "tags": [
+            {
+              "slug": "discovery"
+            }
+          ]
+        },
+        "role": {
+          "slug": "discovered-hosts"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "platform_invariant_ubuntu_jammy",
+      "category": "platform_variation",
+      "platform_stamp": "ubuntu_jammy",
+      "notes": "Identical interface set under platform stamp 'ubuntu_jammy' - YAML must be byte-identical across stamps.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "platform_invariant_unknown_platform_no_tags",
+      "category": "platform_variation",
+      "platform_stamp": "unknown_platform_no_tags",
+      "notes": "Identical interface set under platform stamp 'unknown_platform_no_tags' - YAML must be byte-identical across stamps.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "unknown"
+        },
+        "role": {
+          "slug": "unknown"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    },
+    {
+      "name": "platform_invariant_many_tags",
+      "category": "platform_variation",
+      "platform_stamp": "many_tags",
+      "notes": "Identical interface set under platform stamp 'many_tags' - YAML must be byte-identical across stamps.",
+      "device_data": {
+        "interfaces": [
+          {
+            "name": "eth0",
+            "mgmt_only": false
+          }
+        ],
+        "platform": {
+          "slug": "ubuntu-jammy",
+          "tags": [
+            {
+              "slug": "os-deployed"
+            },
+            {
+              "slug": "live"
+            },
+            {
+              "slug": "gpu-host"
+            },
+            {
+              "slug": "tenant-onboarded"
+            }
+          ]
+        },
+        "role": {
+          "slug": "compute-host"
+        }
+      },
+      "expected_yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: true\n      dhcp6: true\n  renderer: networkd\n  version: 2\n"
+    }
+  ]
+}

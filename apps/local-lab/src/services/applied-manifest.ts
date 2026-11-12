@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import type { FleetPlanes } from '@repo/local-lab-contract';
+import type { ApplyClass, ApplyPlan, FleetPlanes } from '@repo/local-lab-contract';
 import { z } from 'zod';
 
 const AppliedRostersSchema = z.object({
@@ -26,3 +26,8 @@ export function readAppliedPlanes(): FleetPlanes {
 }
 
 export const planesEqual = (a: FleetPlanes, b: FleetPlanes): boolean => a.vm === b.vm && a.baremetal === b.baremetal;
+
+/** The spoke reads the fleet cidrs only when it starts, so an apply restarts it when its plan moves the
+ *  applied network, or while a network save no spoke restart has read is still pending. */
+export const spokeNetworkStale = (plan: ApplyPlan | null, pending: readonly ApplyClass[]): boolean =>
+  pending.includes('fleet-net') || (plan?.items.some((item) => item.name === 'network') ?? false);

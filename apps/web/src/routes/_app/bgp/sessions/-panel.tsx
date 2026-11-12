@@ -7,7 +7,7 @@ import { formatShortDateTime } from '@repo/utils';
 import { linkOptions } from '@tanstack/react-router';
 import { ArrowDownToLine, ArrowUpFromLine, Clock, Info, ShieldCheck } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
-import { AddressChip, AsnChip, DeviceChip, SummaryChip } from '~/components/summary-chips';
+import { AddressChip, AsnChip, CircuitChip, DeviceChip, SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 
 function useBgpSession(id: string) {
@@ -58,6 +58,9 @@ export const bgpSessionPanel = definePanel<BgpSession>(entityIcon('bgpSession'),
         </SummaryRow>
         <SummaryRow label="Prefix list out">
           <SummaryChip kind="prefixList" summary={session.prefixListOut} />
+        </SummaryRow>
+        <SummaryRow label="Circuit">
+          <CircuitChip summary={session.circuit} />
         </SummaryRow>
       </DetailSection>
       <DetailSection icon={Clock} title="Timestamps">

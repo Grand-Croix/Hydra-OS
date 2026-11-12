@@ -50,7 +50,7 @@ export const cloudInitTemplatesRoutes = c.router({
     pathParams: z.object({
       id: z.string().uuid().describe('Cloud-init template ID'),
     }),
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: {
       ...authedRoleGatedErrorResponses,
       204: z.void(),

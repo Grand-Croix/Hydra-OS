@@ -1,8 +1,9 @@
 import type { FleetPending } from '@repo/local-lab-contract';
 
+import { severityVerdict } from '@/features/config/apply-model';
 import { pendingChangeCount } from '@/lib/pending';
 
-/** Apply is gated while the form has unsaved edits (mirrors Rebuild's dirty-gate) or an apply is
+/** Apply is gated while the form has unsaved edits (mirrors the save-first gate) or an apply is
  *  already running. Exported so the rule is unit-tested without a DOM. */
 export const applyDisabled = (busy: boolean, blocked: boolean): boolean => busy || blocked;
 
@@ -37,7 +38,7 @@ export function PendingBanner({
             title={blocked ? blockedReason : undefined}
             className="bg-status-warning/35 text-status-warning hover:bg-status-warning/45 border-status-warning/70 ml-auto rounded-md border px-3 py-1 text-sm font-medium disabled:opacity-40"
           >
-            {busy ? 'Applying…' : 'Apply planes'}
+            {busy ? 'Applying…' : severityVerdict(pending).label}
           </button>
         )}
       </div>
@@ -50,7 +51,6 @@ export function PendingBanner({
       </div>
     );
   }
-  const danger = pending.severity === 'needs-full-rebuild';
   const parts = [
     s.added && `${s.added} added`,
     s.removed && `${s.removed} removed`,
@@ -71,32 +71,42 @@ export function PendingBanner({
             title={blocked ? blockedReason : undefined}
             className="bg-status-warning/35 text-status-warning hover:bg-status-warning/45 border-status-warning/70 ml-auto rounded-md border px-3 py-1 text-sm font-medium disabled:opacity-40"
           >
-            {busy ? 'Applying…' : danger ? 'Apply (full rebuild)' : 'Apply'}
+            {busy ? 'Applying…' : severityVerdict(pending).label}
           </button>
         )}
       </div>
-      {(pending.nodes.changed.length > 0 ||
-        pending.nodes.added.length > 0 ||
-        pending.nodes.removed.length > 0 ||
-        netChanged) && (
-        <details className="text-status-warning text-[11px]">
-          <summary className="cursor-pointer">what changed?</summary>
-          <ul className="mt-1 space-y-0.5">
-            {pending.nodes.changed.map((n) => (
-              <li key={n.name}>
-                {n.name}: {n.fields.map((f) => `${f.field} ${f.from}→${f.to}`).join(', ')}
-              </li>
-            ))}
-            {pending.nodes.added.map((n) => (
-              <li key={n.name}>+ {n.name} (new)</li>
-            ))}
-            {pending.nodes.removed.map((n) => (
-              <li key={n.name}>− {n.name} (removed)</li>
-            ))}
-            {netChanged && <li>network: {pending.network.fields.join(', ') || 'CIDR'} changed — full rebuild</li>}
-          </ul>
-        </details>
-      )}
+      <PendingChanges pending={pending} className="text-status-warning" />
     </div>
+  );
+}
+
+/** The per-node and network drift behind a pending fleet apply, as a disclosure. */
+export function PendingChanges({ pending, className }: { pending: FleetPending; className?: string }) {
+  const netChanged = pending.network.changed;
+  if (
+    pending.nodes.changed.length === 0 &&
+    pending.nodes.added.length === 0 &&
+    pending.nodes.removed.length === 0 &&
+    !netChanged
+  )
+    return null;
+  return (
+    <details className={`text-[11px] ${className ?? ''}`}>
+      <summary className="cursor-pointer">what changed?</summary>
+      <ul className="mt-1 space-y-0.5">
+        {pending.nodes.changed.map((n) => (
+          <li key={n.name}>
+            {n.name}: {n.fields.map((f) => `${f.field} ${f.from}→${f.to}`).join(', ')}
+          </li>
+        ))}
+        {pending.nodes.added.map((n) => (
+          <li key={n.name}>+ {n.name} (new)</li>
+        ))}
+        {pending.nodes.removed.map((n) => (
+          <li key={n.name}>− {n.name} (removed)</li>
+        ))}
+        {netChanged && <li>network: {pending.network.fields.join(', ') || 'CIDR'} changed — full rebuild</li>}
+      </ul>
+    </details>
   );
 }

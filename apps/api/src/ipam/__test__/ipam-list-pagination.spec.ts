@@ -40,7 +40,6 @@ const PREFIX_READ_ROW = {
   vrrpVipId: null,
   associatedPrefixId: null,
   prefixRoleId: 'role-1',
-  enableVlanTag: false,
   bondParameters: null,
   createdAt: new Date('2026-01-01T00:00:00Z'),
   updatedAt: new Date('2026-01-01T00:00:00Z'),
@@ -57,6 +56,36 @@ const PREFIX_READ_ROW = {
   usedCount: 127,
   childCount: 4,
   ipRangeCount: 1,
+};
+
+const IP_ADDRESS_READ_ROW = {
+  id: 'ip-1',
+  address: '10.100.0.10/16',
+  status: 'ACTIVE',
+  dnsName: 'gpu-01.lab',
+  organizationId: 'org-1',
+  vrfId: 'vrf-1',
+  assignedObjectType: 'Interface',
+  assignedObjectId: 'iface-1',
+  interfaceId: 'iface-1',
+  natInsideId: 'ip-0',
+  createdAt: new Date('2026-01-01T00:00:00Z'),
+  updatedAt: new Date('2026-01-01T00:00:00Z'),
+  deletedAt: null,
+  vrfName: 'phx-1-vrf',
+  vrfDeletedAt: null,
+  organizationName: 'Hydra',
+  interfaceName: 'eth0',
+  deviceId: 'dev-1',
+  deviceName: 'gpu-01',
+  deviceRole: 'Server',
+  zoneId: 'zone-1',
+  zoneName: 'phx-1',
+  rackId: null,
+  rackName: null,
+  natInsideAddress: '192.168.0.10/24',
+  parentPrefix: { id: 'prefix-1', prefix: '10.100.0.0/16' },
+  natOutside: [{ id: 'ip-2', address: '203.0.113.10/32' }],
 };
 
 describe('IPAM raw-SQL list pagination', () => {
@@ -355,6 +384,86 @@ describe('IPAM raw-SQL list pagination', () => {
     const result = await new IpRangeRepository(prisma, contextService).listIpRanges({ page: 1 });
 
     expect(result.data[0].size).toBe('18446744073709551616');
+  });
+
+  it('maps an ip address row to nested vrf, interface, device, nat and parent prefix summaries', async () => {
+    pageRows = [IP_ADDRESS_READ_ROW];
+    totalItems = 1;
+
+    const result = await new IpAddressRepository(prisma, contextService).listIpAddresses({ page: 1 });
+
+    expect(result.data[0]).toMatchObject({
+      vrf: { id: 'vrf-1', name: 'phx-1-vrf' },
+      organization: { id: 'org-1', name: 'Hydra' },
+      interface: {
+        id: 'iface-1',
+        name: 'eth0',
+        device: { id: 'dev-1', name: 'gpu-01', role: 'Server', zone: { id: 'zone-1', name: 'phx-1' }, rack: null },
+      },
+      natInside: { id: 'ip-0', address: '192.168.0.10/24' },
+      natOutside: [{ id: 'ip-2', address: '203.0.113.10/32' }],
+      parentPrefix: { id: 'prefix-1', prefix: '10.100.0.0/16' },
+    });
+  });
+
+  it('leaves the interface null when the address is unassigned', async () => {
+    pageRows = [{ ...IP_ADDRESS_READ_ROW, interfaceId: null, deviceId: null, natInsideId: null }];
+    totalItems = 1;
+
+    const result = await new IpAddressRepository(prisma, contextService).listIpAddresses({ page: 1 });
+
+    expect(result.data[0]).toMatchObject({ interface: null, natInside: null });
+  });
+
+  it('picks the most specific containing prefix in the same vrf as the parent prefix', async () => {
+    await new IpAddressRepository(prisma, contextService).listIpAddresses({ page: 1 });
+
+    expect(pageQuery()?.sql).toContain('c."vrfId" IS NOT DISTINCT FROM ip."vrfId"');
+    expect(pageQuery()?.sql).toContain('c.prefix >>= ip.address');
+    expect(pageQuery()?.sql).toContain('ORDER BY masklen(c.prefix) DESC');
+  });
+
+  it('filters ip addresses by zone, device, interface, nat inside and tags', async () => {
+    await new IpAddressRepository(prisma, contextService).listIpAddresses({
+      page: 1,
+      zoneId: 'zone-1',
+      deviceId: 'dev-1',
+      interfaceId: 'iface-1',
+      natInsideId: 'ip-0',
+      tagId: ['tag-1'],
+    });
+
+    const sql = pageQuery()?.sql;
+    expect(sql).toContain('d."zoneId" = ?');
+    expect(sql).toContain('d.id = ?');
+    expect(sql).toContain('ip."interfaceId" = ?');
+    expect(sql).toContain('ip."natInsideId" = ?');
+    expect(sql).toContain('ip.id IN (');
+    expect(pageQuery()?.values).toEqual(expect.arrayContaining(['zone-1', 'dev-1', 'iface-1', 'ip-0', 'tag-1']));
+  });
+
+  it('joins the parent prefix only when its filter pill is set', async () => {
+    const repository = new IpAddressRepository(prisma, contextService);
+    await repository.listIpAddresses({ page: 1 });
+    const withoutPill = pageQuery()?.sql;
+    captured = [];
+    await repository.listIpAddresses({ page: 1, filters: 'prefix:eq:10.100.0.0/16' });
+
+    expect(withoutPill).not.toContain('LEFT JOIN "Prefix" pp');
+    expect(pageQuery()?.sql).toContain('LEFT JOIN "Prefix" pp');
+    expect(pageQuery()?.sql).toContain('lower(pp."prefix"::text) = ?');
+  });
+
+  it('filters ip addresses by vrf, zone and device names from the filter pills', async () => {
+    await new IpAddressRepository(prisma, contextService).listIpAddresses({
+      page: 1,
+      filters: 'vrf:eq:phx-1-vrf|zone:eq:phx-1|device:contains:gpu',
+    });
+
+    const sql = pageQuery()?.sql;
+    expect(sql).toContain('lower(v."name"::text) = ?');
+    expect(sql).toContain('lower(z."name"::text) = ?');
+    expect(sql).toContain('d."name"::text ILIKE ?');
   });
 
   it('narrows ip addresses to the network and vrf of one prefix', async () => {

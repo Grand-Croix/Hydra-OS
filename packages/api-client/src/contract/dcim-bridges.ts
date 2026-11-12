@@ -1,7 +1,7 @@
 import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
-import { BridgeResponseSchema } from '../schemas/dcim-bridges';
-import { PaginationQuerySchema, createPaginatedResponseSchema } from '../schemas/pagination';
+import { BridgeResponseSchema, BridgesQuerySchema } from '../schemas/dcim-bridges';
+import { createPaginatedResponseSchema } from '../schemas/pagination';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
 import { authedErrorResponses } from './responses';
@@ -12,20 +12,14 @@ export const dcimBridgesRoutes = c.router({
   getBridges: {
     method: 'GET',
     path: '/bridges',
-    query: PaginationQuerySchema.extend({
-      zoneId: z
-        .string()
-        .uuid()
-        .optional()
-        .describe('Restrict the result to bridges in this zone (data center). Omit for all org bridges.'),
-    }),
+    query: BridgesQuerySchema,
     responses: {
       ...authedErrorResponses,
       200: createPaginatedResponseSchema(BridgeResponseSchema),
     },
     summary: 'Get all bridges for the current organization',
     description:
-      'Returns a paginated list of bridge devices registered to the current organization, optionally filtered to a single zone. Bridges facilitate connectivity between infrastructure and the platform.',
+      'Returns a paginated list of bridge devices registered to the current organization, filtered by zone, rack, device model, manufacturer, status, tags or rack placement. Bridges facilitate connectivity between infrastructure and the platform.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

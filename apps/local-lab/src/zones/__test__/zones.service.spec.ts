@@ -11,6 +11,7 @@ const overlayStub = (over: Record<string, unknown> = {}) => ({
   zoneCapacity: () => 25,
   isSeeded: () => true,
   setZonesConfig: vi.fn(),
+  pendingClasses: (): string[] => [],
   ...over,
 });
 
@@ -133,13 +134,22 @@ describe('ZonesService.getConfig', () => {
 });
 
 describe('ZonesService.putConfig', () => {
-  it('persists an accepted set and asks for the bridge restart', async () => {
+  it('persists an accepted set and names no steps when the zone seed has nothing to do', async () => {
     const overlay = overlayStub();
     const res = await make(overlay).putConfig({ zones: [{ name: 'sim-zone', index: 0, bridges: 1 }] });
 
     expect(res.ok).toBe(true);
-    expect(res.plan.steps.map((s) => s.id)).toEqual(['restart the bridges']);
+    expect(res.plan.steps).toEqual([]);
     expect(overlay.setZonesConfig).toHaveBeenCalledOnce();
+  });
+
+  it('hands the overlay write the scenario run that saves the zones, so its stack lease admits it', async () => {
+    const overlay = overlayStub();
+    const zones = [{ name: 'sim-zone', index: 0, bridges: 1 }];
+
+    await make(overlay).putConfig({ zones }, 'sr1');
+
+    expect(overlay.setZonesConfig).toHaveBeenCalledWith(expect.objectContaining({ zones }), 'sr1');
   });
 
   it('saves a second zone while a bare-metal machine occupies the first', async () => {
@@ -189,30 +199,18 @@ describe('ZonesService.putConfig', () => {
     expect(overlay.setZonesConfig).not.toHaveBeenCalled();
   });
 
-  it('hands the ordered steps to the overlay, so the plan outlives the response', async () => {
+  it('saves only the zone set, since the pending row derives its steps from the overlay', async () => {
     const overlay = overlayStub();
 
-    const res = await make(overlay).putConfig({ zones: [{ name: 'sim-zone', index: 0, bridges: 1 }] });
+    await make(overlay).putConfig({ zones: [{ name: 'sim-zone', index: 0, bridges: 1 }] });
 
-    expect(overlay.setZonesConfig.mock.calls[0][0].steps).toEqual(res.plan.steps);
+    expect(overlay.setZonesConfig.mock.calls[0][0]).not.toHaveProperty('steps');
   });
 
-  it('orders a rename so the acl seed precedes the bridge restart', async () => {
-    const res = await make().putConfig({
-      zones: [{ name: 'edge', index: 0, bridges: 1 }],
-      rename: { from: 'sim-zone', to: 'edge' },
-    });
+  it('names the zone-seed steps when the save leaves zone-seed work pending', async () => {
+    const overlay = overlayStub({ pendingClasses: () => ['zone-seed'] });
 
-    expect(res.plan.steps.map((s) => s.id)).toEqual([
-      'sim:seed',
-      'redis-acl:seed',
-      'zone-crypto:mint-tokens',
-      'restart the bridges',
-    ]);
-  });
-
-  it('prescribes seed, acl and mint before the restart when an index change mints a new uuid', async () => {
-    const res = await make().putConfig({ zones: [{ name: 'sim-zone', index: 1, bridges: 1 }] });
+    const res = await make(overlay).putConfig({ zones: [{ name: 'sim-zone', index: 1, bridges: 1 }] });
 
     expect(res.plan.steps.map((s) => s.id)).toEqual([
       'sim:seed',
@@ -223,36 +221,15 @@ describe('ZonesService.putConfig', () => {
     expect(res.plan.steps[0].why).toMatch(/no Zone row yet/);
   });
 
-  it('prescribes the same order when a zone is added, which also mints a uuid', async () => {
-    const res = await make().putConfig({
-      zones: [
-        { name: 'sim-zone', index: 0, bridges: 1 },
-        { name: 'edge', index: 1, bridges: 1 },
-      ],
-      nodeZones: { 'cpu-1': 'sim-zone' },
-    });
+  it('names no steps for a roster change, which only a recreate applies', async () => {
+    const overlay = overlayStub({ pendingClasses: () => ['zone-roster'] });
 
-    expect(res.plan.steps.map((s) => s.id)).toEqual([
-      'sim:seed',
-      'redis-acl:seed',
-      'zone-crypto:mint-tokens',
-      'restart the bridges',
-    ]);
-  });
-
-  it('stays a bare restart when only the bridge count moves, since no uuid changes', async () => {
-    const res = await make().putConfig({ zones: [{ name: 'sim-zone', index: 0, bridges: 2 }] });
-
-    expect(res.plan.steps.map((s) => s.id)).toEqual(['restart the bridges']);
-  });
-
-  it('says on the restart step what running it first would cost', async () => {
-    const res = await make().putConfig({
+    const res = await make(overlay).putConfig({
       zones: [{ name: 'edge', index: 0, bridges: 1 }],
       rename: { from: 'sim-zone', to: 'edge' },
     });
 
-    expect(res.plan.steps.find((s) => s.id === 'restart the bridges')?.why).toMatch(/WRONGPASS/);
+    expect(res.plan.steps).toEqual([]);
   });
 
   it('keeps every node where it was when the write omits node zones', async () => {

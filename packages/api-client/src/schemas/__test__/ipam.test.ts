@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   CreateIpAddressRequestSchema,
   CreatePrefixRequestSchema,
+  CreateVlanRequestSchema,
   DhcpReservationSchema,
+  IpAddressDetailSchema,
   IpAddressListQuerySchema,
+  IpAddressReadSchema,
   IpAddressSchema,
   MAX_DHCP_DNS_SERVERS,
   PrefixBootReadinessFindingSchema,
@@ -19,6 +22,8 @@ import {
   PrefixVrrpBindingSchema,
   UpdateIpAddressRequestSchema,
   UpdatePrefixRequestSchema,
+  UpdateVlanRequestSchema,
+  VlanSchema,
   VrrpBindingSchema,
   VrrpBindingsSchema,
 } from '../ipam';
@@ -96,6 +101,7 @@ describe('IpAddress schemas — interfaceId semantics', () => {
     vrfId: null,
     assignedObjectType: null,
     assignedObjectId: null,
+    natInsideId: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,
@@ -118,6 +124,81 @@ describe('IpAddress schemas — interfaceId semantics', () => {
     expect(UpdateIpAddressRequestSchema.safeParse({}).success).toBe(true);
     expect(UpdateIpAddressRequestSchema.safeParse({ interfaceId: null }).success).toBe(true);
     expect(UpdateIpAddressRequestSchema.safeParse({ interfaceId: UUID }).success).toBe(true);
+  });
+});
+
+describe('IpAddress read shapes', () => {
+  const UUID = '11111111-1111-4111-8111-111111111111';
+  const read = {
+    id: UUID,
+    address: '10.100.0.10/16',
+    status: 'ACTIVE',
+    dnsName: null,
+    organizationId: UUID,
+    vrfId: UUID,
+    assignedObjectType: 'Interface',
+    assignedObjectId: UUID,
+    interfaceId: UUID,
+    natInsideId: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    deletedAt: null,
+    vrf: { id: UUID, name: 'phx-1' },
+    organization: { id: UUID, name: 'Hydra' },
+    interface: {
+      id: UUID,
+      name: 'eth0',
+      device: { id: UUID, name: 'gpu-01', role: 'Server', zone: { id: UUID, name: 'phx-1' }, rack: null },
+    },
+    natInside: null,
+    natOutside: [],
+    parentPrefix: { id: UUID, prefix: '10.100.0.0/16' },
+    tags: [],
+  };
+
+  it('accepts an assigned address with its device placement', () => {
+    expect(IpAddressReadSchema.safeParse(read).success).toBe(true);
+  });
+
+  it('rejects an interface without its device', () => {
+    expect(IpAddressReadSchema.safeParse({ ...read, interface: { id: UUID, name: 'eth0' } }).success).toBe(false);
+  });
+
+  it('accepts the detail references', () => {
+    const detail = {
+      ...read,
+      parentPrefixes: [{ id: UUID, prefix: '10.100.0.0/16', status: 'CONTAINER', zone: null }],
+      primaryForDevices: [{ device: { id: UUID, name: 'gpu-01', role: 'Server' }, slots: ['primaryIp4'] }],
+      deployments: [
+        {
+          id: UUID,
+          nickname: '',
+          side: 'public',
+          customer: { id: UUID, name: 'Acme' },
+          server: { id: UUID, name: 'gpu-01', role: 'Server' },
+          startDate: new Date(),
+          endDate: null,
+        },
+      ],
+    };
+    expect(IpAddressDetailSchema.safeParse(detail).success).toBe(true);
+    expect(
+      IpAddressDetailSchema.safeParse({
+        ...detail,
+        primaryForDevices: [{ ...detail.primaryForDevices[0], slots: ['ipmi'] }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts the device, zone, interface, nat and tag filters', () => {
+    const query = IpAddressListQuerySchema.parse({
+      zoneId: UUID,
+      deviceId: UUID,
+      interfaceId: UUID,
+      natInsideId: UUID,
+      tagId: UUID,
+    });
+    expect(query.tagId).toEqual([UUID]);
   });
 });
 
@@ -344,7 +425,7 @@ describe('PrefixBootReadinessSchema', () => {
   });
 });
 
-describe('Prefix schemas — netplan fields (prefixRoleId, enableVlanTag, bondParameters)', () => {
+describe('Prefix schemas — netplan fields (prefixRoleId, bondParameters)', () => {
   const basePrefix = {
     id: '11111111-1111-1111-1111-111111111111',
     prefix: '10.0.0.0/24',
@@ -360,7 +441,6 @@ describe('Prefix schemas — netplan fields (prefixRoleId, enableVlanTag, bondPa
     vrrpVipId: null,
     associatedPrefixId: null,
     prefixRoleId: null,
-    enableVlanTag: false,
     bondParameters: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
@@ -373,11 +453,6 @@ describe('Prefix schemas — netplan fields (prefixRoleId, enableVlanTag, bondPa
       PrefixSchema.safeParse({ ...basePrefix, prefixRoleId: '33333333-3333-3333-3333-333333333333' }).success,
     ).toBe(true);
     expect(PrefixSchema.safeParse({ ...basePrefix, prefixRoleId: 'not-a-uuid' }).success).toBe(false);
-  });
-
-  it('PrefixSchema.enableVlanTag is required on the response (absent → parse failure)', () => {
-    const { enableVlanTag: _omit, ...withoutFlag } = basePrefix;
-    expect(PrefixSchema.safeParse(withoutFlag).success).toBe(false);
   });
 
   it('PrefixSchema.bondParameters accepts null and a scalar record, rejects a string and nested-object values', () => {
@@ -474,7 +549,6 @@ describe('PrefixDetailSchema', () => {
     vrrpVipId: null,
     associatedPrefixId: null,
     prefixRoleId: null,
-    enableVlanTag: false,
     bondParameters: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
@@ -500,6 +574,48 @@ describe('PrefixDetailSchema', () => {
   it('rejects a read without utilization', () => {
     const { utilization: _omit, ...withoutUtilization } = detail;
     expect(PrefixDetailSchema.safeParse(withoutUtilization).success).toBe(false);
+  });
+});
+
+describe('Vlan schemas — netplan tag flags', () => {
+  const VLAN_ID = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+  const vlan = {
+    id: VLAN_ID,
+    name: 'servers',
+    vid: 300,
+    description: null,
+    status: 'ACTIVE',
+    role: null,
+    tagServers: false,
+    tagBridges: true,
+    organizationId: VLAN_ID,
+    vrfId: null,
+    vrf: null,
+    zoneId: null,
+    zone: null,
+    vlanGroupId: null,
+    vlanGroup: null,
+    prefixCount: 0,
+    tags: [],
+    createdAt: '2026-11-04T00:00:00.000Z',
+    updatedAt: '2026-11-04T00:00:00.000Z',
+    deletedAt: null,
+  };
+
+  it('parses a read carrying both flags', () => {
+    expect(VlanSchema.parse(vlan)).toMatchObject({ tagServers: false, tagBridges: true });
+  });
+
+  it.each(['tagServers', 'tagBridges'] as const)('rejects a read without %s', (flag) => {
+    const { [flag]: _omit, ...withoutFlag } = vlan;
+    expect(VlanSchema.safeParse(withoutFlag).success).toBe(false);
+  });
+
+  it('forwards the flags on create and update', () => {
+    expect(CreateVlanRequestSchema.parse({ name: 'servers', vid: 300, tagServers: false })).toMatchObject({
+      tagServers: false,
+    });
+    expect(UpdateVlanRequestSchema.parse({ tagBridges: false })).toEqual({ tagBridges: false });
   });
 });
 

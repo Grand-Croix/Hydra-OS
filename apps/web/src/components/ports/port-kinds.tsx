@@ -1,13 +1,13 @@
 import {
-  DcimConsolePortListQuerySchema,
   DcimConsolePortTypeSchema,
-  DcimConsoleServerPortListQuerySchema,
-  DcimFrontPortListQuerySchema,
-  DcimPowerOutletListQuerySchema,
-  DcimPowerPortListQuerySchema,
-  DcimRearPortListQuerySchema,
+  DcimFeedLegPhaseSchema,
+  DcimFeedSideSchema,
+  DcimPortTypeSchema,
+  DcimPowerOutletTypeSchema,
+  DcimPowerPortTypeSchema,
   type DcimCableTerminationType,
   type DcimConsolePort,
+  type DcimConsolePortListQuerySchema,
   type DcimConsoleServerPort,
   type DcimFrontPort,
   type DcimPowerOutlet,
@@ -15,18 +15,24 @@ import {
   type DcimRearPort,
   type TagObjectTypeValue,
 } from '@repo/api-client';
-import { PORT_TYPE_OPTIONS } from '@repo/domain-ui/components/port-types';
+import {
+  CONSOLE_PORT_TYPE_OPTIONS,
+  consolePortTypeLabel,
+  PORT_TYPE_OPTIONS,
+  portSpeedLabel,
+} from '@repo/domain-ui/components/port-types';
 import {
   FEED_LEG_PHASE_OPTIONS,
-  FEED_SIDE_OPTIONS,
   FeedSideBadge,
   optionLabel,
   POWER_OUTLET_TYPE_OPTIONS,
   POWER_PORT_TYPE_OPTIONS,
   wattsLabel,
 } from '@repo/domain-ui/components/power';
+import { enumFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
 import { keepPreviousData, type QueryClient } from '@tanstack/react-query';
 import { linkOptions, type LinkOptions } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
@@ -34,7 +40,6 @@ import type { z } from 'zod';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, type EntityKind } from '~/components/entity-chip';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 import { RearPortFrontPorts } from './rear-port-front-ports';
 
 export type PortKind = 'console' | 'consoleServer' | 'powerPort' | 'powerOutlet' | 'frontPort' | 'rearPort';
@@ -67,45 +72,9 @@ export type BasePortRow = Pick<
   | 'updatedAt'
 >;
 
-/** List query as the client sends it; enum filters stay strings until the kind narrows them to its own schema. */
-export type PortListQuery = Omit<z.input<typeof DcimConsolePortListQuerySchema>, 'type'> & {
-  type?: string;
-  feedSide?: string;
-  feedLegPhase?: string;
-  rearPortId?: string;
-};
-
-function sharedQuery({
-  type: _type,
-  feedSide: _feedSide,
-  feedLegPhase: _feedLegPhase,
-  rearPortId: _rearPortId,
-  ...query
-}: PortListQuery) {
-  return query;
-}
+export type PortListQuery = Omit<z.input<typeof DcimConsolePortListQuerySchema>, 'type'>;
 
 type Option = { value: string; label: string };
-
-export const CONSOLE_PORT_TYPE_OPTIONS = enumOptions(DcimConsolePortTypeSchema, {
-  DE9: 'DE-9',
-  RJ45: 'RJ-45',
-  USB_MINI: 'USB Mini',
-});
-
-export function consolePortTypeLabel(type: DcimConsolePort['type']): string | null {
-  return optionLabel(CONSOLE_PORT_TYPE_OPTIONS, type);
-}
-
-export function portSpeedLabel(speed: number | null): string | null {
-  return speed === null ? null : `${speed.toLocaleString()} bps`;
-}
-
-export interface ExtraPortFilter {
-  name: 'feedSide' | 'feedLegPhase';
-  allLabel: string;
-  options: Option[];
-}
 
 export interface PortPage<Row> {
   rows: Row[];
@@ -126,8 +95,7 @@ export interface PortKindConfig<Row extends BasePortRow> {
   entityKind: EntityKind;
   terminationType: DcimCableTerminationType;
   tagObjectType: TagObjectTypeValue;
-  typeOptions: Option[];
-  extraFilters?: ExtraPortFilter[];
+  filterFields: FilterFieldConfig[];
   /** Kind-specific columns, shown between the device and the cable. */
   columns: ServerColumnDef<Row>[];
   /** Kind-specific summary rows of the port card and the side panel. */
@@ -138,8 +106,9 @@ export interface PortKindConfig<Row extends BasePortRow> {
   itemKey: string;
   useList(query: PortListQuery): PortPage<Row>;
   useItem(id: string): PortItem<Row>;
-  /** Route loader: fills the same cache entry `useItem` reads, so the page renders without a second fetch. */
-  loadItem(queryClient: QueryClient, id: string): Promise<Row>;
+  /** Route loader: fills the cache entry `useItem` reads. A 404 resolves to null, since a loader throw
+   * swaps the whole tree for the error page and the not-found copy and delete dialog never render. */
+  loadItem(queryClient: QueryClient, id: string): Promise<Row | null>;
   detail(id: string): LinkOptions;
   edit(id: string): LinkOptions;
   remove(id: string): LinkOptions;
@@ -181,7 +150,7 @@ const consoleFields = (port: DcimConsolePort | DcimConsoleServerPort) => (
   </>
 );
 
-const feedFilter: ExtraPortFilter = { name: 'feedSide', allLabel: 'All feeds', options: FEED_SIDE_OPTIONS };
+const feedFilter = enumFilter('feedSide', 'Feed', DcimFeedSideSchema.options);
 
 const CONSOLE_KEYS = { listKey: 'dcim-console-ports', itemKey: 'dcim-console-port' } as const;
 const CONSOLE_SERVER_KEYS = { listKey: 'dcim-console-server-ports', itemKey: 'dcim-console-server-port' } as const;
@@ -197,19 +166,14 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     entityKind: 'consolePort',
     terminationType: 'CONSOLE_PORT',
     tagObjectType: 'CONSOLE_PORT',
-    typeOptions: CONSOLE_PORT_TYPE_OPTIONS,
+    filterFields: [enumFilter('type', 'Type', DcimConsolePortTypeSchema.options)],
     columns: consoleColumns(),
     fields: consoleFields,
     ...CONSOLE_KEYS,
     useList: (query) => {
       const result = tsr.listDcimConsolePorts.useQuery({
         queryKey: [CONSOLE_KEYS.listKey, query],
-        queryData: {
-          query: {
-            ...sharedQuery(query),
-            type: DcimConsolePortListQuerySchema.shape.type.safeParse(query.type).data,
-          },
-        },
+        queryData: { query },
         placeholderData: keepPreviousData,
       });
       const body = result.data?.status === 200 ? result.data.body : undefined;
@@ -227,6 +191,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
         queryKey: [CONSOLE_KEYS.itemKey, id],
         queryFn: () => tsr.getDcimConsolePort.query({ params: { id } }),
       });
+      if (response.status === 404) return null;
       if (response.status !== 200) throw new Error('Failed to load console port');
       return response.body;
     },
@@ -240,19 +205,14 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     entityKind: 'consoleServerPort',
     terminationType: 'CONSOLE_SERVER_PORT',
     tagObjectType: 'CONSOLE_SERVER_PORT',
-    typeOptions: CONSOLE_PORT_TYPE_OPTIONS,
+    filterFields: [enumFilter('type', 'Type', DcimConsolePortTypeSchema.options)],
     columns: consoleColumns(),
     fields: consoleFields,
     ...CONSOLE_SERVER_KEYS,
     useList: (query) => {
       const result = tsr.listDcimConsoleServerPorts.useQuery({
         queryKey: [CONSOLE_SERVER_KEYS.listKey, query],
-        queryData: {
-          query: {
-            ...sharedQuery(query),
-            type: DcimConsoleServerPortListQuerySchema.shape.type.safeParse(query.type).data,
-          },
-        },
+        queryData: { query },
         placeholderData: keepPreviousData,
       });
       const body = result.data?.status === 200 ? result.data.body : undefined;
@@ -270,6 +230,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
         queryKey: [CONSOLE_SERVER_KEYS.itemKey, id],
         queryFn: () => tsr.getDcimConsoleServerPort.query({ params: { id } }),
       });
+      if (response.status === 404) return null;
       if (response.status !== 200) throw new Error('Failed to load console server port');
       return response.body;
     },
@@ -283,8 +244,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     entityKind: 'powerPort',
     terminationType: 'POWER_PORT',
     tagObjectType: 'POWER_PORT',
-    typeOptions: POWER_PORT_TYPE_OPTIONS,
-    extraFilters: [feedFilter],
+    filterFields: [enumFilter('type', 'Type', DcimPowerPortTypeSchema.options), feedFilter],
     columns: [
       typeColumn(POWER_PORT_TYPE_OPTIONS),
       {
@@ -319,13 +279,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     useList: (query) => {
       const result = tsr.listDcimPowerPorts.useQuery({
         queryKey: [POWER_PORT_KEYS.listKey, query],
-        queryData: {
-          query: {
-            ...sharedQuery(query),
-            type: DcimPowerPortListQuerySchema.shape.type.safeParse(query.type).data,
-            feedSide: DcimPowerPortListQuerySchema.shape.feedSide.safeParse(query.feedSide).data,
-          },
-        },
+        queryData: { query },
         placeholderData: keepPreviousData,
       });
       const body = result.data?.status === 200 ? result.data.body : undefined;
@@ -343,6 +297,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
         queryKey: [POWER_PORT_KEYS.itemKey, id],
         queryFn: () => tsr.getDcimPowerPort.query({ params: { id } }),
       });
+      if (response.status === 404) return null;
       if (response.status !== 200) throw new Error('Failed to load power port');
       return response.body;
     },
@@ -356,8 +311,11 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     entityKind: 'powerOutlet',
     terminationType: 'POWER_OUTLET',
     tagObjectType: 'POWER_OUTLET',
-    typeOptions: POWER_OUTLET_TYPE_OPTIONS,
-    extraFilters: [feedFilter, { name: 'feedLegPhase', allLabel: 'All feed legs', options: FEED_LEG_PHASE_OPTIONS }],
+    filterFields: [
+      enumFilter('type', 'Type', DcimPowerOutletTypeSchema.options),
+      feedFilter,
+      enumFilter('feedLegPhase', 'Feed leg', DcimFeedLegPhaseSchema.options),
+    ],
     columns: [
       typeColumn(POWER_OUTLET_TYPE_OPTIONS),
       {
@@ -395,14 +353,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     useList: (query) => {
       const result = tsr.listDcimPowerOutlets.useQuery({
         queryKey: [POWER_OUTLET_KEYS.listKey, query],
-        queryData: {
-          query: {
-            ...sharedQuery(query),
-            type: DcimPowerOutletListQuerySchema.shape.type.safeParse(query.type).data,
-            feedSide: DcimPowerOutletListQuerySchema.shape.feedSide.safeParse(query.feedSide).data,
-            feedLegPhase: DcimPowerOutletListQuerySchema.shape.feedLegPhase.safeParse(query.feedLegPhase).data,
-          },
-        },
+        queryData: { query },
         placeholderData: keepPreviousData,
       });
       const body = result.data?.status === 200 ? result.data.body : undefined;
@@ -420,6 +371,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
         queryKey: [POWER_OUTLET_KEYS.itemKey, id],
         queryFn: () => tsr.getDcimPowerOutlet.query({ params: { id } }),
       });
+      if (response.status === 404) return null;
       if (response.status !== 200) throw new Error('Failed to load power outlet');
       return response.body;
     },
@@ -433,7 +385,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     entityKind: 'frontPort',
     terminationType: 'FRONT_PORT',
     tagObjectType: 'FRONT_PORT',
-    typeOptions: PORT_TYPE_OPTIONS,
+    filterFields: [enumFilter('type', 'Type', DcimPortTypeSchema.options)],
     columns: [
       typeColumn(PORT_TYPE_OPTIONS),
       {
@@ -466,13 +418,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     useList: (query) => {
       const result = tsr.listDcimFrontPorts.useQuery({
         queryKey: [FRONT_PORT_KEYS.listKey, query],
-        queryData: {
-          query: {
-            ...sharedQuery(query),
-            type: DcimFrontPortListQuerySchema.shape.type.safeParse(query.type).data,
-            rearPortId: DcimFrontPortListQuerySchema.shape.rearPortId.safeParse(query.rearPortId).data,
-          },
-        },
+        queryData: { query },
         placeholderData: keepPreviousData,
       });
       const body = result.data?.status === 200 ? result.data.body : undefined;
@@ -490,6 +436,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
         queryKey: [FRONT_PORT_KEYS.itemKey, id],
         queryFn: () => tsr.getDcimFrontPort.query({ params: { id } }),
       });
+      if (response.status === 404) return null;
       if (response.status !== 200) throw new Error('Failed to load front port');
       return response.body;
     },
@@ -503,7 +450,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     entityKind: 'rearPort',
     terminationType: 'REAR_PORT',
     tagObjectType: 'REAR_PORT',
-    typeOptions: PORT_TYPE_OPTIONS,
+    filterFields: [enumFilter('type', 'Type', DcimPortTypeSchema.options)],
     columns: [
       typeColumn(PORT_TYPE_OPTIONS),
       {
@@ -534,12 +481,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
     useList: (query) => {
       const result = tsr.listDcimRearPorts.useQuery({
         queryKey: [REAR_PORT_KEYS.listKey, query],
-        queryData: {
-          query: {
-            ...sharedQuery(query),
-            type: DcimRearPortListQuerySchema.shape.type.safeParse(query.type).data,
-          },
-        },
+        queryData: { query },
         placeholderData: keepPreviousData,
       });
       const body = result.data?.status === 200 ? result.data.body : undefined;
@@ -557,6 +499,7 @@ export const PORT_KINDS: { [K in PortKind]: PortKindConfig<PortRow<K>> } = {
         queryKey: [REAR_PORT_KEYS.itemKey, id],
         queryFn: () => tsr.getDcimRearPort.query({ params: { id } }),
       });
+      if (response.status === 404) return null;
       if (response.status !== 200) throw new Error('Failed to load rear port');
       return response.body;
     },

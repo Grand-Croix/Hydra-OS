@@ -1,8 +1,8 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { load as loadYaml } from 'js-yaml';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 
-import { getErrorMessage } from '@repo/utils';
+import { getErrorMessage, isRecord } from '@repo/utils';
 import { parseBoundary, RenderedConfigSchema, type RenderedConfig } from '../common/pc-schemas';
 import { fingerprintSecret, isSecretKey, looksLikeDsn, maskDsn } from '../common/redact';
 import type { ProcessEnv } from '../contract';
@@ -19,6 +19,100 @@ function maskEnvValue(key: string, value: string): string {
 export function displayEnvValue(key: string, value: string, reveal: boolean): string {
   if (!reveal) return maskEnvValue(key, value);
   return isSecretKey(key) ? fingerprintSecret(value) : looksLikeDsn(value) ? maskDsn(value) : value;
+}
+
+export interface ProcFs {
+  children(pid: number): number[];
+  comm(pid: number): string | null;
+  socketInodes(pid: number): Set<string>;
+  listenInodes(port: number): Set<string>;
+  environ(pid: number): string;
+}
+
+const readOr = <T>(read: () => T, fallback: T): T => {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+};
+
+const TCP_LISTEN = '0A';
+
+function listenInodesIn(table: string, port: number): string[] {
+  const hexPort = port.toString(16).toUpperCase().padStart(4, '0');
+  return table
+    .split('\n')
+    .slice(1)
+    .map((row) => row.trim().split(/\s+/))
+    .filter((cols) => cols[3] === TCP_LISTEN && cols[1]?.split(':')[1] === hexPort && cols[9] && cols[9] !== '0')
+    .map((cols) => cols[9]);
+}
+
+// environ throws so a caller can tell an unreadable (sudo-owned) process from an empty env.
+export const LINUX_PROCFS: ProcFs = {
+  children: (pid) =>
+    readOr(
+      () =>
+        readdirSync(`/proc/${pid}/task`).flatMap((tid) =>
+          readOr(() => readFileSync(`/proc/${pid}/task/${tid}/children`, 'utf8'), '')
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((c) => parseInt(c, 10)),
+        ),
+      [],
+    ),
+  comm: (pid) => readOr(() => readFileSync(`/proc/${pid}/comm`, 'utf8').trim() || null, null),
+  socketInodes: (pid) =>
+    new Set(
+      readOr(() => readdirSync(`/proc/${pid}/fd`), []).flatMap((fd) => {
+        const m = /^socket:\[(\d+)\]$/.exec(readOr(() => readlinkSync(`/proc/${pid}/fd/${fd}`), ''));
+        return m ? [m[1]] : [];
+      }),
+    ),
+  listenInodes: (port) =>
+    new Set(
+      ['/proc/net/tcp', '/proc/net/tcp6'].flatMap((f) =>
+        listenInodesIn(
+          readOr(() => readFileSync(f, 'utf8'), ''),
+          port,
+        ),
+      ),
+    ),
+  environ: (pid) => readFileSync(`/proc/${pid}/environ`, 'utf8'),
+};
+
+export const WRAPPER_COMMS = new Set(['devenv-tasks', 'bash', 'sh', 'sleep']);
+
+// a supervisor keeps the workload and a looping sleep side by side, so a single-child walk stops at bash.
+export function resolveLivePid(rootPid: number, port: number | null, fs: ProcFs): { pid: number; comm: string | null } {
+  const order: number[] = [];
+  const seen = new Set<number>();
+  for (const queue = [rootPid]; queue.length > 0; ) {
+    const pid = queue.shift();
+    if (pid === undefined || seen.has(pid)) continue;
+    seen.add(pid);
+    order.push(pid);
+    queue.push(...fs.children(pid));
+  }
+  const listening = port === null ? new Set<string>() : fs.listenInodes(port);
+  const listener = listening.size
+    ? order.find((pid) => [...fs.socketInodes(pid)].some((inode) => listening.has(inode)))
+    : undefined;
+  const pid =
+    listener ??
+    order.slice(1).find((p) => {
+      const comm = fs.comm(p);
+      return comm !== null && !WRAPPER_COMMS.has(comm);
+    }) ??
+    rootPid;
+  return { pid, comm: fs.comm(pid) };
+}
+
+export interface LiveProcessEnv {
+  pid: number;
+  comm: string | null;
+  env: Map<string, string>;
 }
 
 @Injectable()
@@ -39,6 +133,15 @@ export class ProcessEnvService {
     } catch {
       return null;
     }
+  }
+
+  /** The env of the process serving `name` (the `port` listener, else the first non-wrapper descendant).
+   *  Null when the process is not running; rejects when its environ is unreadable. */
+  async liveEnv(name: string, port: number | null): Promise<LiveProcessEnv | null> {
+    const root = await this.pidOf(name);
+    if (!root) return null;
+    const { pid, comm } = resolveLivePid(root, port, LINUX_PROCFS);
+    return { pid, comm, env: parseEnvEntries(LINUX_PROCFS.environ(pid).split('\0')) };
   }
 
   async getProcessEnv(name: string, reveal: boolean): Promise<ProcessEnv | null> {
@@ -62,25 +165,23 @@ export class ProcessEnvService {
 
     let source: 'configured' | 'live' = 'configured';
     let note: string | undefined;
-    let live: Map<string, string> | null = null;
+    let live: LiveProcessEnv | null = null;
     if (process.platform !== 'linux') {
       note = 'live env (/proc) is Linux-only — showing the configured process-compose env';
     } else {
-      const pid = await this.pidOf(name);
-      if (!pid) {
-        note = 'process not running — showing the configured process-compose env';
-      } else {
-        try {
-          live = parseEnvEntries(readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0'));
-          source = 'live';
-        } catch (e) {
-          const code = (e as NodeJS.ErrnoException).code ?? 'error';
-          note = `live env unavailable (${code}) — showing the configured process-compose env`;
-        }
+      const configuredPort = parseInt(configured.get('PORT') ?? '', 10);
+      const port = proc.readiness_probe?.http_get?.port ?? (Number.isInteger(configuredPort) ? configuredPort : null);
+      try {
+        live = await this.liveEnv(name, port);
+        if (live) source = 'live';
+        else note = 'process not running — showing the configured process-compose env';
+      } catch (e) {
+        const code = isRecord(e) && typeof e.code === 'string' ? e.code : 'error';
+        note = `live env unavailable (${code}) — showing the configured process-compose env`;
       }
     }
 
-    const effective = live ?? configured;
+    const effective = live?.env ?? configured;
     const driftKeys: string[] = [];
     const vars = [...effective.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
@@ -94,6 +195,14 @@ export class ProcessEnvService {
           origin: inConfig ? ('process' as const) : ('live-only' as const),
         };
       });
-    return { name, source, note, vars, driftKeys: driftKeys.length ? driftKeys.sort() : undefined };
+    return {
+      name,
+      source,
+      note,
+      livePid: live?.pid,
+      liveComm: live?.comm ?? undefined,
+      vars,
+      driftKeys: driftKeys.length ? driftKeys.sort() : undefined,
+    };
   }
 }

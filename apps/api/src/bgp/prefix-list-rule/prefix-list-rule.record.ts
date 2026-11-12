@@ -3,7 +3,10 @@ import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import { PrefixListRuleActionSchema } from '@repo/api-client';
 import { Prisma } from '@repo/database';
 import { prefixListRuleViolation } from '@repo/utils';
+import { conflictOnUniqueViolation } from 'src/common/errors/unique-violation';
 import { z } from 'zod';
+
+const SEQUENCE_TAKEN = 'Rule sequence must be unique within the prefix list';
 
 export const PrefixListRulePersistenceSchema = z.object({
   id: z.string(),
@@ -62,21 +65,21 @@ export class PrefixListRuleRecord extends createActiveRecord(PrefixListRulePersi
       if (violation) throw new BadRequestException(violation.message);
       await this.ensureSequenceUnique(tx, input.prefixListId, input.sequence);
 
-      try {
-        const created = await this._unscopedDelegate(tx).create({
-          data: {
-            action: input.action,
-            prefix: input.prefix ?? undefined,
-            ge: input.ge ?? undefined,
-            le: input.le ?? undefined,
-            sequence: input.sequence,
-            prefixListId: input.prefixListId,
-          },
-        });
-        return new this(created, 'persisted');
-      } catch (error) {
-        this.rethrowSequenceConflict(error);
-      }
+      const created = await conflictOnUniqueViolation(
+        () =>
+          this._unscopedDelegate(tx).create({
+            data: {
+              action: input.action,
+              prefix: input.prefix ?? undefined,
+              ge: input.ge ?? undefined,
+              le: input.le ?? undefined,
+              sequence: input.sequence,
+              prefixListId: input.prefixListId,
+            },
+          }),
+        SEQUENCE_TAKEN,
+      );
+      return new this(created, 'persisted');
     });
   }
 
@@ -99,18 +102,18 @@ export class PrefixListRuleRecord extends createActiveRecord(PrefixListRulePersi
       }
 
       const { prefixListId, ...rest } = input;
-      try {
-        const updated = await this._unscopedDelegate(tx).update({
-          where: { id },
-          data: {
-            ...rest,
-            ...(prefixListId !== undefined ? { prefixListId } : {}),
-          },
-        });
-        return new this(updated, 'persisted');
-      } catch (error) {
-        this.rethrowSequenceConflict(error);
-      }
+      const updated = await conflictOnUniqueViolation(
+        () =>
+          this._unscopedDelegate(tx).update({
+            where: { id },
+            data: {
+              ...rest,
+              ...(prefixListId !== undefined ? { prefixListId } : {}),
+            },
+          }),
+        SEQUENCE_TAKEN,
+      );
+      return new this(updated, 'persisted');
     });
   }
 
@@ -136,15 +139,8 @@ export class PrefixListRuleRecord extends createActiveRecord(PrefixListRulePersi
       select: { id: true },
     });
     if (existing) {
-      throw new ConflictException('Rule sequence must be unique within the prefix list');
+      throw new ConflictException(SEQUENCE_TAKEN);
     }
-  }
-
-  private static rethrowSequenceConflict(error: unknown): never {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      throw new ConflictException('Rule sequence must be unique within the prefix list');
-    }
-    throw error;
   }
 }
 

@@ -16,8 +16,8 @@ One `space-y-6` column, top to bottom:
    in a `Card`.
    - `title` — the page or entity name. Detail pages wrap it in `TypewriterText`.
    - `description` — listing pages only: one sentence explaining what the default view lists.
-   - `meta` — detail pages only: the copyable id (`ClickToCopyString`), status badges, then
-     `Key: value` facts. The header lays them out as one wrapping `text-sm` row.
+   - `meta` — detail pages only: status badges, link chips, then `Key: value` facts. Never the
+     record id; it lives only in Metadata. The header lays them out as one wrapping `text-sm` row.
    - `tags` — detail pages of taggable entities only: the tag editor, on its own line under
      `meta` (see Inner page → Tags).
    - `actions` — buttons on the right. Primary first, then outline.
@@ -78,9 +78,19 @@ Spacing is fixed: `space-y-6` between header and content, `space-y-4` between st
      text, `date` for timestamps. Labels match the column header.
   3. Page controls last, pushed right with `ml-auto`: `ColumnPicker`
      (`@repo/ui/components/column-picker`, `ServerDataTable` adds it), then export.
-- Never add a second search box, a filter dropdown or a filter button somewhere else on the page.
-  Don't use `DataTable`'s own `searchableColumns`/`filters` on a listing page; the toolbar
-  replaces them.
+- **Every filter is a pill.** No `Select`, `Combobox`, "All zones" dropdown, yes/no toggle or
+  filter button above, beside or below the table, and no second search box. A page that needs a
+  new filter adds one `FilterFieldConfig`, never a control. Pick the field type by what it filters:
+  - a fixed set (status, type, role): `enum` with the schema's values;
+  - a small catalog (zone, rack, VRF, peer group, organization): `enum` of its names;
+  - a large catalog (device, device model, circuit, prefix): `string`, matched by name with
+    `=`, `≠` or `~ contains`;
+  - a flag (cabled, connected, unracked): `enum` of `Yes` / `No`.
+
+  The tag picker is the only control that sits beside the pills: tags are many-to-many, so it
+  keeps its own `?tagId=` multi-select. Don't use `DataTable`'s own
+  `searchableColumns`/`filters` on a listing page; the toolbar replaces them.
+
 - Filters live in the URL: `?filters=field:op:value|field:op:value`
   (`gpuCount:eq:2|gpuModel:neq:NVIDIA B200`). Changing a filter resets to page 1.
 - No UUID columns. Every foreign-key cell is a `LinkChip` (`@repo/ui/components/link-chip`) to the
@@ -93,7 +103,7 @@ Spacing is fixed: `space-y-6` between header and content, `space-y-4` between st
   ("Interfaces 52 · Cables 48"), then `DetailSection` blocks of `SummaryRow`s
   (`@repo/ui/components/detail-section`) with every foreign key as a `LinkChip`, then
   `EntityPanelFooter`: Close · actions · "Open full page". The id belongs in the full page's
-  `MetadataCard`, not in the panel.
+  Metadata tab, not in the panel.
 - Blank slate keeps the header and replaces the table card with a centered card (icon, heading,
   one sentence, primary button).
 
@@ -105,8 +115,9 @@ Spacing is fixed: `space-y-6` between header and content, `space-y-4` between st
 - Detail rows are `SummaryRow`s; `null` renders the em dash. Every foreign key is a link chip
   (`LinkChip`, `@repo/ui/components/link-chip`; the app wraps it as `EntityChip kind=...`), never
   a bare id.
-- The last card is `MetadataCard` (`@repo/ui/components/metadata-card`): collapsed, holds the
-  record id, related ids not shown as chips, created and updated. UUIDs appear nowhere else.
+- The last tab is always Metadata. Its body is `MetadataFacts` (`@repo/ui/components/metadata-facts`):
+  the record id, related ids not shown as chips, created and updated. UUIDs appear nowhere else.
+  Never put metadata in a collapsible card at the bottom of another tab.
 - Loading state: two `Skeleton` bars where the header goes, one `h-64` block where the body goes.
 
 ### Tags
@@ -114,7 +125,7 @@ Spacing is fixed: `space-y-6` between header and content, `space-y-4` between st
 Every detail page of a taggable entity edits its tags in the header, the same way on every page.
 
 - Pass the editor as `PageHeader`'s `tags` prop. It renders on its own line under `meta`, left
-  aligned with the id. Never put tags inside `meta`, a card, a `SummaryRow` or a tab body.
+  aligned with the title. Never put tags inside `meta`, a card, a `SummaryRow` or a tab body.
 - In an app route, pass the wired editor: `TagsEditor` (`~/components/tags-editor`) in `apps/web`,
   `AdminTagsEditor` (`@/components/admin-tags-editor`) in `apps/admin-web`. Each one loads the
   object's tags, checks the update permission and saves through the API. Mount it with
@@ -138,6 +149,7 @@ Every detail page of a taggable entity edits its tags in the header, the same wa
 - Do give every main listing a row side panel.
 - Do put a taggable entity's tag editor in the detail header's `tags` slot, nowhere else.
 - Do give every listing table a `TableToolbar` with a `FilterBuilder` beside the search box.
+- Don't filter a table with dropdowns; every filter, a foreign key or a flag too, is a `FilterBuilder` pill.
 - Do put small cards side by side; don't leave a short card alone on a full-width row.
 - Don't wrap the header in a `Card`, don't add page backgrounds or textures, don't invent
   spacing outside the values above.
@@ -154,4 +166,8 @@ exposes `panelId` / `openPanel` / `closePanel` / `stepPanel`); Boss documents th
 The template keeps search and filters in local state and filters rows in the browser. In Boss,
 `ServerDataTable` (`@repo/domain-ui`) renders the same `TableToolbar` + `FilterBuilder` row:
 pass `filterFields` to `useServerTable` and the filters sync to the URL and reach the API as the
-`filters` query param.
+`filters` query param. Build the fields with the helpers in `@repo/domain-ui/filter-fields`
+(`enumFilter`, `nameFilter`, `textFilter`, `yesNoFilter`); each app's
+`components/filter-fields.ts` holds the catalog hooks (`useZoneFilter`, `useRackFilter`,
+`useOrganizationFilter`, …) so a page gets a zone pill with one line. The API maps each field
+name in the list's pagination config `advancedFilterFields`.

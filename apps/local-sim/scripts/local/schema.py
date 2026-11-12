@@ -8,7 +8,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from local.derived import bmc_ip, console_tcp_port, node_ip
+from local.derived import NODE_IP_BASE, bmc_ip, console_tcp_port, node_ip
 from local.zones import zone_name
 
 MAC_RE = re.compile(r"^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
@@ -21,6 +21,8 @@ NAME_MAX_LEN = 64
 IFACE_RE = re.compile(r"^[a-zA-Z0-9._-]{1,15}\Z")
 # BMC creds are interpolated inside double quotes into the ipmi_sim lan.conf (daemons.start_ipmi_sim)
 BMC_CRED_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}\Z")
+# ceilings on what one node may ask for: vCPUs, MiB of RAM, GB of OS disk
+CAPS = {"cpus": 256, "memory_mb": 1048576, "disk_gb": 4096}
 # qemu NIC device models we expose in the fleet builder.
 NIC_MODELS = ("virtio", "e1000e", "e1000", "rtl8139", "vmxnet3")
 SeedMode = Literal["server", "commissioning", "none"]
@@ -144,9 +146,9 @@ def _default_arch() -> str:
 class Defaults(BaseModel):
     """Fleet-wide defaults applied to any node field left unset."""
 
-    cpus: int = 2
-    memory_mb: int = 4096
-    disk_gb: int = 40
+    cpus: int = Field(default=2, le=CAPS["cpus"])
+    memory_mb: int = Field(default=4096, le=CAPS["memory_mb"])
+    disk_gb: int = Field(default=40, le=CAPS["disk_gb"])
     arch: str = Field(default_factory=_default_arch)
     bmc: BmcConfig = Field(default_factory=BmcConfig)
     disks: list[DiskSpec] = Field(default_factory=list)
@@ -213,9 +215,9 @@ class NodeRaw(BaseModel):
     name: str
     ipmi_mac: str
     data_mac: str
-    cpus: int | None = None
-    memory_mb: int | None = None
-    disk_gb: int | None = None
+    cpus: int | None = Field(default=None, le=CAPS["cpus"])
+    memory_mb: int | None = Field(default=None, le=CAPS["memory_mb"])
+    disk_gb: int | None = Field(default=None, le=CAPS["disk_gb"])
     arch: str | None = None
     bmc: BmcConfig | None = None
     disks: list[DiskSpec] | None = None
@@ -433,9 +435,23 @@ class Fleet(BaseModel):
                 seen_macs.add(mac)
             seen_names.add(n.name)
 
+        net = ipaddress.ip_network(self.network.cidr, strict=False)
+        bmc_net = ipaddress.ip_network(self.network.bmc_cidr, strict=False)
+        # node i derives at network + NODE_IP_BASE + i, so each plane must hold the first one below its broadcast
+        for key, plane in (("cidr", net), ("bmc_cidr", bmc_net)):
+            if plane.num_addresses - 1 <= NODE_IP_BASE:
+                raise ValueError(
+                    f"network.{key} {getattr(self.network, key)} is too small: the first node address "
+                    f"(network + {NODE_IP_BASE}) must sit below its broadcast address"
+                )
+        if net.overlaps(bmc_net):
+            raise ValueError(
+                f"network.cidr {self.network.cidr} overlaps network.bmc_cidr {self.network.bmc_cidr} — "
+                "the data and BMC planes need disjoint ranges"
+            )
+
         # Data-plane IPs: an override must land in the data CIDR (not network/gateway/broadcast), and
         # every effective IP (override or index-derived) must be unique — no override/derived collision.
-        net = ipaddress.ip_network(self.network.cidr, strict=False)
         reserved = {net.network_address, net.network_address + 1, net.broadcast_address}
         seen_ips: dict[str, str] = {}
         for i, n in enumerate(self.nodes_raw):
@@ -452,7 +468,6 @@ class Fleet(BaseModel):
 
         # BMC-plane IPs: same checks against bmc_cidr (an override re-binds ipmi_sim
         # at that address on rebuild; the seeded Device.ipmiIpAddress + Hub join follow).
-        bmc_net = ipaddress.ip_network(self.network.bmc_cidr, strict=False)
         bmc_reserved = {bmc_net.network_address, bmc_net.network_address + 1, bmc_net.broadcast_address}
         seen_bmc: dict[str, str] = {}
         for i, n in enumerate(self.nodes_raw):
@@ -477,6 +492,9 @@ class Fleet(BaseModel):
         if self.nodes_raw and self.baremetal_raw.nodes:
             vm_names = {n.name for n in self.nodes_raw}
             vm_bmc = {n.bmc_ip or bmc_ip(self.network.bmc_cidr, i): n.name for i, n in enumerate(self.nodes_raw)}
+            vm_macs = {
+                mac: n.name for n in self.nodes_raw for mac in (n.ipmi_mac, n.data_mac, *(x.mac for x in n.nics or []))
+            }
             for n in self.baremetal_raw.nodes:
                 if n.name in vm_names:
                     raise ValueError(f"baremetal node {n.name!r}: name collides with VM node {n.name!r}")
@@ -484,6 +502,11 @@ class Fleet(BaseModel):
                     raise ValueError(
                         f"baremetal node {n.name!r}: bmc_ip {n.bmc_ip} collides with VM node {vm_bmc[n.bmc_ip]!r}"
                     )
+                for which, mac in (("pxe_mac", n.pxe_mac), ("bmc_mac", n.bmc_mac)):
+                    if mac in vm_macs:
+                        raise ValueError(
+                            f"baremetal node {n.name!r}: {which} {mac} collides with a mac of VM node {vm_macs[mac]!r}"
+                        )
         seen_names: set[str] = set()
         seen_pxe: set[str] = set()
         seen_bmc_mac: set[str] = set()

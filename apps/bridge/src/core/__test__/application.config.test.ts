@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -55,6 +55,39 @@ describe('ApplicationConfig', () => {
     });
   });
 
+  it('applies ENVIRONMENT, LOG_LEVEL, HOST and PORT overrides together', () => {
+    const cfg = buildApplicationConfig({
+      ENVIRONMENT: 'production',
+      LOG_LEVEL: 'debug',
+      HOST: '192.168.1.100',
+      PORT: '9090',
+    });
+    expect(cfg.environment).toBe('production');
+    expect(cfg.logLevel).toBe('debug');
+    expect(cfg.host).toBe('192.168.1.100');
+    expect(cfg.port).toBe(9090);
+  });
+
+  it.each([
+    ['debug', true],
+    ['DEBUG', true],
+    ['Debug', true],
+    ['info', false],
+    ['INFO', false],
+    ['warn', false],
+    ['error', false],
+    ['', false],
+  ])('LOG_LEVEL=%j sets debug=%s', (logLevel, debug) => {
+    expect(buildApplicationConfig({ LOG_LEVEL: logLevel }).debug).toBe(debug);
+  });
+
+  it('resolves appRoot to the absolute bridge package root and assetsDir beneath it', () => {
+    const cfg = buildApplicationConfig({});
+    expect(isAbsolute(cfg.appRoot)).toBe(true);
+    expect(basename(cfg.appRoot)).toBe('bridge');
+    expect(cfg.assetsDir).toBe(join(cfg.appRoot, 'assets'));
+  });
+
   it('reports the container bind host (0.0.0.0) when HOST is set', () => {
     expect(buildApplicationConfig({ HOST: '0.0.0.0' }).host).toBe('0.0.0.0');
   });
@@ -91,8 +124,14 @@ describe('ApplicationConfig', () => {
     expect(() => buildApplicationConfig({ PORT: 'not-a-number' })).toThrow();
   });
 
-  it('rejects explicit-empty PORT (default only applies when unset)', () => {
-    expect(() => buildApplicationConfig({ PORT: '' })).toThrow(/invalid integer/);
+  it('rejects explicit-empty PORT with the listener refusal (default only applies when unset)', () => {
+    expect(() => buildApplicationConfig({ PORT: '' })).toThrow(
+      'Invalid PORT environment variable: "" (must be an integer)',
+    );
+  });
+
+  it('parses PORT with the listener rules (PEP 515 underscores accepted)', () => {
+    expect(buildApplicationConfig({ PORT: '8_080' }).port).toBe(8080);
   });
 
   it('trims zoneId whitespace', () => {

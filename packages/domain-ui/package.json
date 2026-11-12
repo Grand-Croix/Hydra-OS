@@ -9,6 +9,14 @@
       "types": "./src/csv.ts",
       "import": "./src/csv.ts"
     },
+    "./filter-fields": {
+      "types": "./src/filter-fields.ts",
+      "import": "./src/filter-fields.ts"
+    },
+    "./port-filter-fields": {
+      "types": "./src/port-filter-fields.ts",
+      "import": "./src/port-filter-fields.ts"
+    },
     "./hooks/*": {
       "types": "./src/hooks/*.ts",
       "import": "./src/hooks/*.ts"
@@ -50,7 +58,11 @@
     "@tanstack/react-table": "^8.16.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
+    "date-fns": "^3.0.0",
     "lucide-react": "^0.562.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "sonner": "^2.0.6",
     "zod": "^3.25.0"
   },
   "peerDependencies": {

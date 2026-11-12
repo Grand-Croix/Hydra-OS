@@ -72,10 +72,11 @@ export const manufacturersRoutes = c.router({
     method: 'DELETE',
     path: '/manufacturers/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedRoleGatedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    responses: { ...authedRoleGatedErrorResponses, 204: z.void(), 404: ErrorResponseSchema, 409: ErrorResponseSchema },
     summary: 'Delete manufacturer',
-    description: 'Deletes a manufacturer by its UUID together with its contacts.',
+    description:
+      'Deletes a manufacturer by its UUID together with its contacts. Refused with 409 while any device model names the manufacturer.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

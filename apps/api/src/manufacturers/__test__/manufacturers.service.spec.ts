@@ -17,7 +17,7 @@ const meta = { page: 1, pageSize: 50, totalItems: 1, totalPages: 1 };
 
 function build() {
   const requirePermission = vi.fn();
-  const groupBy = vi.fn().mockResolvedValue([{ manufacturer: 'dell', _count: { _all: 3 } }]);
+  const groupBy = vi.fn().mockResolvedValue([{ manufacturerId: 'm-1', _count: { _all: 3 } }]);
   const service = new ManufacturersService(
     { requirePermission } as unknown as ContextService,
     { deviceModel: { groupBy } } as unknown as PrismaClient,
@@ -28,7 +28,7 @@ function build() {
 describe('ManufacturersService', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('list gates on manufacturer:read and joins device model counts by name, case-insensitively', async () => {
+  it('list gates on manufacturer:read and joins device model counts by manufacturer id', async () => {
     const { service, requirePermission, groupBy } = build();
     const record = ManufacturerRecord.fromRow(row);
     vi.spyOn(ManufacturerRecord, 'listPaginated').mockResolvedValue({ data: [record], meta });
@@ -37,7 +37,7 @@ describe('ManufacturersService', () => {
 
     expect(requirePermission).toHaveBeenCalledWith('manufacturer', 'read');
     expect(groupBy).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { manufacturer: { in: ['Dell'], mode: 'insensitive' } } }),
+      expect.objectContaining({ where: { manufacturerId: { in: ['m-1'] } } }),
     );
     expect(result.meta).toEqual(meta);
     expect(result.data).toEqual([{ ...row, deviceModelCount: 3 }]);

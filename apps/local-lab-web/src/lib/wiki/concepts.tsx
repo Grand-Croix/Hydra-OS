@@ -417,7 +417,15 @@ export const CONCEPT_ENTRIES: WikiEntry[] = [
           <LI>A hub reload, or a spoke reload.</LI>
           <LI>A redeploy, which rebuilds the process.</LI>
           <LI>A fleet apply, which reconciles the VMs.</LI>
-          <LI>The zone seed, which also restarts the bridges.</LI>
+          <LI>
+            A fleet network change, which the fleet apply covers. It also restarts the spoke, because the spoke reads
+            the fleet network only when it starts.
+          </LI>
+          <LI>The zone seed, which also restarts the bridges. It covers a moved zone index.</LI>
+          <LI>
+            A zone roster change — a zone added, removed or renamed, or a bridge count moved. It needs a full
+            recreation, because the bridge processes are fixed at bring-up.
+          </LI>
           <LI>
             A full recreation. A reload cannot pick up a re-bind, and a new <WikiLink slug="stack-slot">slot</WikiLink>{' '}
             recreates everything on a new port band.

@@ -26,7 +26,8 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment } from 'react';
+import { Fragment, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { createPortal } from 'react-dom';
 
 import { SidebarWordmark } from '@/components/logos/sidebar-wordmark';
 import { cn } from '@/components/ui/utils';
@@ -132,6 +133,40 @@ function ActiveMarker() {
   return <span className="bg-accent ml-auto h-4 w-2 shrink-0 shadow-[0_0_4px_var(--color-accent-glow)]" />;
 }
 
+// Portalled and fixed-positioned: an absolute tooltip beside the 48px rail sits outside it, where the
+// nav's overflow-hidden and the scroller's overflow-y-auto both clip it away.
+function RailTooltip({ label, dataTour, children }: { label: string; dataTour?: string; children: ReactNode }) {
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
+  const show = (e: SyntheticEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setAt({ top: r.top + r.height / 2, left: r.right + 8 });
+  };
+  const hide = () => setAt(null);
+  return (
+    <div
+      data-tour={dataTour}
+      className="relative"
+      onPointerEnter={show}
+      onPointerLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+    >
+      {children}
+      {at &&
+        createPortal(
+          <span
+            role="tooltip"
+            style={{ top: at.top, left: at.left }}
+            className="border-border-dim bg-bg-secondary text-text-primary pointer-events-none fixed z-50 -translate-y-1/2 rounded-sm border px-2 py-1 font-mono text-xs whitespace-nowrap shadow-xl"
+          >
+            {label}
+          </span>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 export function AppSidebar({
   open,
   setOpen,
@@ -168,7 +203,7 @@ export function AppSidebar({
           const sectionActive = section === activeSection;
 
           const body = !open ? (
-            <div className="group/rail relative">
+            <RailTooltip label={section.title}>
               <button
                 type="button"
                 aria-label={section.title}
@@ -181,10 +216,7 @@ export function AppSidebar({
                   <span className="bg-accent absolute top-1/2 -right-px h-4 w-[2px] -translate-y-1/2 shadow-[0_0_4px_var(--color-accent-glow)]" />
                 )}
               </button>
-              <span className="border-border-dim bg-bg-secondary text-text-primary pointer-events-none absolute top-1/2 left-full z-50 ml-2 -translate-y-1/2 rounded-sm border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-xl transition-opacity group-hover/rail:opacity-100">
-                {section.title}
-              </span>
-            </div>
+            </RailTooltip>
           ) : (
             <div className="pt-1 first:pt-0">
               <div className="bg-sidebar-section-bg text-sidebar-foreground flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm font-bold">
@@ -259,7 +291,7 @@ function AppsSection({ open, setOpen }: { open: boolean; setOpen: (v: boolean | 
 
   if (!open) {
     return (
-      <div data-tour="sidebar-apps" className="group/rail relative">
+      <RailTooltip label="Apps" dataTour="sidebar-apps">
         <button
           type="button"
           aria-label="Apps"
@@ -268,10 +300,7 @@ function AppsSection({ open, setOpen }: { open: boolean; setOpen: (v: boolean | 
         >
           <AppWindow className="size-4" />
         </button>
-        <span className="border-border-dim bg-bg-secondary text-text-primary pointer-events-none absolute top-1/2 left-full z-50 ml-2 -translate-y-1/2 rounded-sm border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-xl transition-opacity group-hover/rail:opacity-100">
-          Apps
-        </span>
-      </div>
+      </RailTooltip>
     );
   }
 

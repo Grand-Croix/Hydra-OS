@@ -19,10 +19,9 @@ Check the requirements below before starting the [installation](/installation-ov
 | Hub    | one central machine              | Docker Engine + Compose v2 on Linux; ~4 vCPU / 8 GB RAM / 50 GB disk                           |
 | Bridge | one deployment per zone, on site | Docker Engine + Compose v2 on Linux; NICs on both the BMC network and the provisioning network |
 
-The hub unit runs Postgres 16, Redis 7, a one-shot database migration, the hub app, and nginx terminating TLS. The hub machine also needs:
+The hub unit runs Postgres 16, Redis 7, the hub app, and nginx terminating TLS. The hub app applies pending database migrations from its own image at every start, so the hub machine needs no checkout of the repository.
 
-- A hub FQDN and a TLS certificate for it. The FQDN is a DNS record that points at the machine or your edge.
-- A checkout of the repository. The migration step bind-mounts `packages/database/` from it.
+The hub machine also needs a hub FQDN and a TLS certificate for it. The FQDN is a DNS record that points at the machine or your edge.
 
 The Bridge container runs with host networking and `CAP_NET_ADMIN`. DHCP, TFTP, and the VRRP VIP must live on the host's real NICs, so an isolated container network cannot serve the zone. Give the Bridge host one interface on the BMC network and one on the provisioning network that machines boot from.
 
@@ -80,4 +79,6 @@ The Bridge does not reject hardware from unlisted brands. Unlisted hardware reso
 Deploy the hub. Then create a zone and enroll its Bridge:
 
 - [Docker Compose deployment](/self-host/docker-compose)
+- [Helm deployment](/self-host/helm)
+- [Nomad deployment](/self-host/nomad)
 - [Create and enroll a zone](/zones/create-and-enroll)

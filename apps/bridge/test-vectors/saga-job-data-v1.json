@@ -1,0 +1,513 @@
+{
+  "version": "saga-job-data-v1",
+  "comment": "Golden saga.run jobs the hub's BridgeQueueService enqueues on the zone's lifecycle queue, captured from master with Date.now frozen at created_at; one per saga in the bridge's production payload registry except sol, whose workflow the bridge never mounts. The sealed ciphertext is random, so the pin is the plaintext the hub seals (`plaintext`, exact JSON.stringify of {plan_id, saga_name, payload, device_id}), the AAD fields it binds (`aad`), and their @repo/crypto canonical form (`aad_canonical`). The bridge reads plan_id, saga_name and payload from the opened plaintext, takes the device from payload.device_id rather than the top-level device_id, and validates payload against the saga's registry schema. Any change to these bytes is a hub/bridge wire change and must update this corpus deliberately.",
+  "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+  "created_at": 1767225600123,
+  "queue_name": "lifecycle",
+  "jobs": [
+    {
+      "saga_name": "bmc_reset",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000001",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        }
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-bmc_reset-5e7a9c1b-3d5f-4a6b-8c0d-000000000001",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000001\",\"saga_name\":\"bmc_reset\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}}},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000001",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000001\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "commission",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000002",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        },
+        "boot_device": "pxe",
+        "storage_layouts": {
+          "default": {
+            "raid": "none"
+          }
+        }
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-commission-5e7a9c1b-3d5f-4a6b-8c0d-000000000002",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000002\",\"saga_name\":\"commission\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}},\"boot_device\":\"pxe\",\"storage_layouts\":{\"default\":{\"raid\":\"none\"}}},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000002",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000002\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "deprovision",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000003",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        },
+        "tee_enabled": false,
+        "boot_device": "pxe"
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-deprovision-5e7a9c1b-3d5f-4a6b-8c0d-000000000003",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000003\",\"saga_name\":\"deprovision\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}},\"tee_enabled\":false,\"boot_device\":\"pxe\"},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000003",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000003\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "device_health_check",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000004",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        },
+        "primary_ip": "10.0.1.50"
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-device_health_check-5e7a9c1b-3d5f-4a6b-8c0d-000000000004",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000004\",\"saga_name\":\"device_health_check\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}},\"primary_ip\":\"10.0.1.50\"},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000004",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000004\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "gpu_validation",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000005",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "test_run_id": "7b9d1f3a-5c7e-4a9b-8d1f-3a5c7e9b1d3f",
+        "profile": "quick",
+        "tests": [
+          "health",
+          "primitives.gemm"
+        ],
+        "expect_gpus": 8,
+        "image_prefix": "registry.example.test/gpuval",
+        "runner_tag": "v1.4.0",
+        "scratch_allowlist": [
+          {
+            "serial": "S5GXNF0R123456",
+            "wwn": null
+          },
+          {
+            "serial": null,
+            "wwn": "0x5002538e40a1b2c3"
+          }
+        ]
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-gpu_validation-5e7a9c1b-3d5f-4a6b-8c0d-000000000005",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000005\",\"saga_name\":\"gpu_validation\",\"payload\":{\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"test_run_id\":\"7b9d1f3a-5c7e-4a9b-8d1f-3a5c7e9b1d3f\",\"profile\":\"quick\",\"tests\":[\"health\",\"primitives.gemm\"],\"expect_gpus\":8,\"image_prefix\":\"registry.example.test/gpuval\",\"runner_tag\":\"v1.4.0\",\"scratch_allowlist\":[{\"serial\":\"S5GXNF0R123456\",\"wwn\":null},{\"serial\":null,\"wwn\":\"0x5002538e40a1b2c3\"}]},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000005",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000005\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "inventory_collection",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000006",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10"
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-inventory_collection-5e7a9c1b-3d5f-4a6b-8c0d-000000000006",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000006\",\"saga_name\":\"inventory_collection\",\"payload\":{\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000006",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000006\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "network_scan",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000007",
+      "device_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+      "payload": {
+        "subnet": "10.0.1.0/24"
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21-network_scan-5e7a9c1b-3d5f-4a6b-8c0d-000000000007",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000007\",\"saga_name\":\"network_scan\",\"payload\":{\"subnet\":\"10.0.1.0/24\"},\"device_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000007",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000007\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "power_off",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000008",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        }
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-power_off-5e7a9c1b-3d5f-4a6b-8c0d-000000000008",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000008\",\"saga_name\":\"power_off\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}}},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000008",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000008\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "power_on",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000009",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        },
+        "boot_device": "disk",
+        "boot_target": "os"
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-power_on-5e7a9c1b-3d5f-4a6b-8c0d-000000000009",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000009\",\"saga_name\":\"power_on\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}},\"boot_device\":\"disk\",\"boot_target\":\"os\"},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000009",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000009\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "power_status",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000010",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        }
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-power_status-5e7a9c1b-3d5f-4a6b-8c0d-000000000010",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000010\",\"saga_name\":\"power_status\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}}},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000010",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000010\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "provision",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000011",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        },
+        "status": "provisioning",
+        "tee_enabled": false,
+        "tee_requested": false,
+        "boot_device": "pxe",
+        "platform": {
+          "slug": "ubuntu-24.04",
+          "codename": "noble",
+          "os_version": "24.04",
+          "os_distro": "ubuntu",
+          "variant": "server"
+        },
+        "device_data": {
+          "netplan": null,
+          "gpu_model": "H100",
+          "purge_ttys": false,
+          "ram_params": null,
+          "serial_port": "ttyS1",
+          "serial_baud": 115200,
+          "device_type": "sys-821ge-tnhr",
+          "network_type": "public"
+        },
+        "lifecycle_data": {
+          "hostname": "server-1",
+          "node_desc": "server-1 (H100x8)",
+          "disk_layouts": [
+            {
+              "name": "default"
+            }
+          ],
+          "pubkeys": [
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGolden golden@example.test"
+          ],
+          "user_data": null,
+          "ipxe_url": null,
+          "os_layers": [
+            {
+              "layer": "cuda-12.8",
+              "sha256": "5f0b6c2d",
+              "compression": "zstd",
+              "stack_position": 0
+            }
+          ],
+          "password_hash": null,
+          "server_token": {
+            "deployment_os_token": "dot_live_0123456789abcdef",
+            "endpoint": "https://hub.example.test/api/v1/phone-home",
+            "exp": 1767312000
+          }
+        }
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-provision-5e7a9c1b-3d5f-4a6b-8c0d-000000000011",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000011\",\"saga_name\":\"provision\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}},\"status\":\"provisioning\",\"tee_enabled\":false,\"tee_requested\":false,\"boot_device\":\"pxe\",\"platform\":{\"slug\":\"ubuntu-24.04\",\"codename\":\"noble\",\"os_version\":\"24.04\",\"os_distro\":\"ubuntu\",\"variant\":\"server\"},\"device_data\":{\"netplan\":null,\"gpu_model\":\"H100\",\"purge_ttys\":false,\"ram_params\":null,\"serial_port\":\"ttyS1\",\"serial_baud\":115200,\"device_type\":\"sys-821ge-tnhr\",\"network_type\":\"public\"},\"lifecycle_data\":{\"hostname\":\"server-1\",\"node_desc\":\"server-1 (H100x8)\",\"disk_layouts\":[{\"name\":\"default\"}],\"pubkeys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGolden golden@example.test\"],\"user_data\":null,\"ipxe_url\":null,\"os_layers\":[{\"layer\":\"cuda-12.8\",\"sha256\":\"5f0b6c2d\",\"compression\":\"zstd\",\"stack_position\":0}],\"password_hash\":null,\"server_token\":{\"deployment_os_token\":\"dot_live_0123456789abcdef\",\"endpoint\":\"https://hub.example.test/api/v1/phone-home\",\"exp\":1767312000}}},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000011",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000011\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "reboot",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000012",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        },
+        "boot_device": "pxe",
+        "boot_target": "live"
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-reboot-5e7a9c1b-3d5f-4a6b-8c0d-000000000012",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000012\",\"saga_name\":\"reboot\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}},\"boot_device\":\"pxe\",\"boot_target\":\"live\"},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000012",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000012\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "redfish",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000013",
+      "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+      "payload": {
+        "bmc_ip": "10.0.2.50",
+        "device_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+        "secrets": {
+          "bmc": {
+            "zoneId": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+            "zoneKeyId": "00000000-0000-4000-8000-000000000003",
+            "deviceId": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10",
+            "purpose": "BMC",
+            "kind": "USER",
+            "keyGen": 3,
+            "ephPub": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+            "ciphertext": "c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=",
+            "tag": "EBESExQVFhcYGRobHB0eHw=="
+          }
+        },
+        "command": "get_system",
+        "kwargs": null
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10-redfish-5e7a9c1b-3d5f-4a6b-8c0d-000000000013",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000013\",\"saga_name\":\"redfish\",\"payload\":{\"bmc_ip\":\"10.0.2.50\",\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"secrets\":{\"bmc\":{\"zoneId\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\",\"zoneKeyId\":\"00000000-0000-4000-8000-000000000003\",\"deviceId\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\",\"purpose\":\"BMC\",\"kind\":\"USER\",\"keyGen\":3,\"ephPub\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\",\"ciphertext\":\"c2VhbGVkLWJtYy11c2VyLWNpcGhlcnRleHQ=\",\"tag\":\"EBESExQVFhcYGRobHB0eHw==\"}},\"command\":\"get_system\",\"kwargs\":null},\"device_id\":\"8d1f4b2a-6c3e-4f5a-b7d9-0e2c4a6b8d10\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000013",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000013\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    },
+    {
+      "saga_name": "sync",
+      "plan_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000014",
+      "device_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+      "payload": {
+        "sync_type": "discovery",
+        "force": true
+      },
+      "job_name": "saga.run",
+      "bullmq_job_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21-sync-5e7a9c1b-3d5f-4a6b-8c0d-000000000014",
+      "plaintext": "{\"plan_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000014\",\"saga_name\":\"sync\",\"payload\":{\"sync_type\":\"discovery\",\"force\":true},\"device_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}",
+      "aad": {
+        "aad_v": 1,
+        "zone_id": "3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21",
+        "queue_name": "lifecycle",
+        "direction": "hub_to_bridge",
+        "job_id": "5e7a9c1b-3d5f-4a6b-8c0d-000000000014",
+        "created_at": 1767225600123
+      },
+      "aad_canonical": "{\"aad_v\":1,\"created_at\":1767225600123,\"direction\":\"hub_to_bridge\",\"job_id\":\"5e7a9c1b-3d5f-4a6b-8c0d-000000000014\",\"queue_name\":\"lifecycle\",\"zone_id\":\"3f2a9c1e-7b4d-4e8a-9c2f-1d6e5b4a3c21\"}"
+    }
+  ]
+}

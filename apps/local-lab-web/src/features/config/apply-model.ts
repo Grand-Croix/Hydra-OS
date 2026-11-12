@@ -4,9 +4,11 @@ import {
   applyClassFor,
   type ApplyAction,
   type ApplyClass,
+  type ApplyPlan,
   type FleetPending,
   type StackPending,
 } from '@/contract';
+import { fmtSpan } from '@/lib/format';
 import { pendingChangeCount } from '@/lib/pending';
 
 /** Which form owns a row, so a dirty form blocks only its own domain. Editing a stack knob does not
@@ -20,6 +22,8 @@ export interface ApplyRow {
   detail: string;
   /** What the apply costs, in the operator's words. */
   cost: string;
+  /** Button text, before the destructive suffix. */
+  label: string;
   /** Null means no action exists. The row names the work and offers no button. */
   action: ApplyAction | null;
   destructive: boolean;
@@ -37,9 +41,11 @@ const COST: Record<ApplyClass, string> = {
   'reload-spoke': 'needs a spoke reload',
   redeploy: 'needs a redeploy',
   'fleet-op': 'needs a fleet apply',
+  'fleet-net': 'needs a fleet apply, which also restarts the spoke so it reads the new network',
   'rebind-recreate': 'needs a full recreation — a reload cannot pick it up',
   reslot: 'needs a full recreation on the new port band',
-  'zone-apply': 'needs the zone seed, which also restarts the bridges',
+  'zone-seed': 'needs the zone seed, which also restarts the bridges',
+  'zone-roster': 'needs a full recreation — a zone roster change adds, drops or renames bridges',
   'datastore-reset': 'needs a datastore reset, which wipes the hub DB and Redis',
 };
 
@@ -48,16 +54,18 @@ const COST: Record<ApplyClass, string> = {
 export const applyCosts = (classes: readonly ApplyClass[]): string[] =>
   [...new Set(classes)].sort((a, b) => APPLY_CLASS_RANK[b] - APPLY_CLASS_RANK[a]).map((cls) => COST[cls]);
 
-const DOMAIN: Record<ApplyClass, ApplyDomain> = {
+export const APPLY_DOMAIN: Record<ApplyClass, ApplyDomain> = {
   inert: 'stack',
   auto: 'stack',
   'reload-hub': 'stack',
   'reload-spoke': 'stack',
   redeploy: 'stack',
   'fleet-op': 'fleet',
+  'fleet-net': 'fleet',
   'rebind-recreate': 'stack',
   reslot: 'stack',
-  'zone-apply': 'zones',
+  'zone-seed': 'zones',
+  'zone-roster': 'zones',
   'datastore-reset': 'stack',
 };
 
@@ -71,17 +79,37 @@ const blockOf = (domain: ApplyDomain, dirtyDomain: ApplyDomain | null): string |
 export function applyRows(input: {
   pending: StackPending | null;
   fleet?: FleetPending | null;
+  /** The engine's plan for the applied-vs-desired drift; it alone knows a full rebuild's reason and time. */
+  plan?: ApplyPlan | null;
   dirtyDomain?: ApplyDomain | null;
 }): ApplyRow[] {
   const { pending, fleet } = input;
   const dirtyDomain = input.dirtyDomain ?? null;
-  const rows: ApplyRow[] = [];
-  if (pending !== null && pending.seeded) {
-    rows.push(...stackRows(pending, dirtyDomain));
+  const rows: ApplyRow[] = pending !== null && pending.seeded ? stackRows(pending, dirtyDomain) : [];
+  if (fleet == null || fleet.inSync) return rows;
+  const isFleetStackRow = (r: ApplyRow) => FLEET_STACK_ROWS.has(r.id);
+  if (FLEET_OP[fleet.severity] !== 'fleet-apply') {
+    // fleet-apply refuses while a plane change is pending, so these rows cannot run before it
+    const blocked = rows.map((r) =>
+      isFleetStackRow(r) ? { ...r, blockedBy: r.blockedBy ?? 'apply the plane change first' } : r,
+    );
+    return [...blocked, fleetRow(fleet, input.plan ?? null, dirtyDomain, NOTHING_FOLDED)];
   }
-  if (fleet != null && !fleet.inSync) rows.push(fleetRow(fleet, dirtyDomain));
-  return rows;
+  // one fleet apply clears these too, so a second button for the same op would only race the first
+  const folded = rows.filter(isFleetStackRow);
+  return [
+    ...rows.filter((r) => !isFleetStackRow(r)),
+    fleetRow(fleet, input.plan ?? null, dirtyDomain, {
+      paths: folded.map((r) => r.detail),
+      net: folded.some((r) => r.id === 'fleet-net'),
+    }),
+  ];
 }
+
+const FLEET_STACK_ROWS: ReadonlySet<string> = new Set<ApplyClass>(['fleet-net', 'fleet-op']);
+
+type Folded = { paths: string[]; net: boolean };
+const NOTHING_FOLDED: Folded = { paths: [], net: false };
 
 function stackRows(pending: StackPending, dirtyDomain: ApplyDomain | null): ApplyRow[] {
   const byClass = new Map<ApplyClass, string[]>();
@@ -99,13 +127,14 @@ function stackRows(pending: StackPending, dirtyDomain: ApplyDomain | null): Appl
     .sort(([a], [b]) => APPLY_CLASS_RANK[b] - APPLY_CLASS_RANK[a])
     .map(([cls, paths]) => ({
       id: cls,
-      domain: DOMAIN[cls],
+      domain: APPLY_DOMAIN[cls],
       detail: paths.join(' · '),
       cost: COST[cls],
+      label: 'Apply',
       action: APPLY_ACTION[cls],
       destructive: DESTRUCTIVE.has(cls),
-      blockedBy: blockOf(DOMAIN[cls], dirtyDomain),
-      steps: cls === 'zone-apply' ? pending.zoneSteps : [],
+      blockedBy: blockOf(APPLY_DOMAIN[cls], dirtyDomain),
+      steps: cls === 'zone-seed' ? pending.zoneSteps : [],
     }));
 
   if (unclassified.length > 0) {
@@ -114,6 +143,7 @@ function stackRows(pending: StackPending, dirtyDomain: ApplyDomain | null): Appl
       domain: 'stack',
       detail: unclassified.join(' · '),
       cost: 'no rule owns this path, so its cost is unknown — a redeploy is the safe move',
+      label: 'Apply',
       action: null,
       destructive: false,
       blockedBy: null,
@@ -129,6 +159,7 @@ function stackRows(pending: StackPending, dirtyDomain: ApplyDomain | null): Appl
       domain: 'stack',
       detail: 'a datastore or LAN binding moved',
       cost: COST['rebind-recreate'],
+      label: 'Apply',
       action: APPLY_ACTION['rebind-recreate'],
       destructive: false,
       blockedBy: blockOf('stack', dirtyDomain),
@@ -142,6 +173,7 @@ function stackRows(pending: StackPending, dirtyDomain: ApplyDomain | null): Appl
       domain: 'stack',
       detail: `the overlay changed at ${pending.unknownSince} and this control center did not write it`,
       cost: 'what is outstanding cannot be told, so a redeploy is the safe move',
+      label: 'Apply',
       action: { kind: 'redeploy' },
       destructive: false,
       blockedBy: blockOf('stack', dirtyDomain),
@@ -158,6 +190,7 @@ function stackRows(pending: StackPending, dirtyDomain: ApplyDomain | null): Appl
         pending.restart.status === 'failed'
           ? 'read the log before running anything else'
           : 'it passed the stale bound, so read the log rather than wait',
+      label: 'Apply',
       action: null,
       destructive: false,
       blockedBy: null,
@@ -169,7 +202,7 @@ function stackRows(pending: StackPending, dirtyDomain: ApplyDomain | null): Appl
 
 /** Which stack op clears each severity. Total over the contract enum, so a severity added there is a
  *  type error here rather than a silent fall-through to the plain fleet apply. */
-const FLEET_OP: Record<FleetPending['severity'], 'fleet-apply' | 'fleet-planes-apply'> = {
+export const FLEET_OP: Record<FleetPending['severity'], 'fleet-apply' | 'fleet-planes-apply'> = {
   'in-sync': 'fleet-apply',
   'hot-appliable': 'fleet-apply',
   'needs-full-rebuild': 'fleet-apply',
@@ -178,9 +211,56 @@ const FLEET_OP: Record<FleetPending['severity'], 'fleet-apply' | 'fleet-planes-a
   'stale-bake': 'fleet-apply',
 };
 
-function fleetRow(fleet: FleetPending, dirtyDomain: ApplyDomain | null): ApplyRow {
+// the coarse severity can overstate: the planner may refine it to per-node ops, and only it knows the time
+const fullRebuildCost = (plan: ApplyPlan | null): string =>
+  plan === null ? 'needs a full rebuild' : `${plan.reason ?? 'per-node ops only'} · about ${fmtSpan(plan.etaSec)}`;
+
+const DEGRADED_COST = 'the drift check failed, so the cost is unknown — the apply re-plans when it runs';
+const SPOKE_RESTART = 'also restarts the spoke so it reads the new network';
+
+const wipeLabel = (plan: ApplyPlan): string => {
+  const names = plan.items.filter((i) => i.dataLoss).map((i) => i.name);
+  if (names.length === 1) return `Apply (wipes ${names[0]}'s disk)`;
+  return `Apply (wipes ${names.length > 2 ? `${names.length} nodes'` : names.join(' and ') + "'s"} disks)`;
+};
+
+/** Button label and destructive flag: the live plan when it is in, else the coarse severity. */
+function fleetVerdict(fleet: FleetPending, plan: ApplyPlan | null): { label: string; destructive: boolean } {
+  if (fleet.severity === 'planes-change') return { label: 'Apply planes', destructive: true };
+  if (fleet.severity === 'stale-bake') return { label: 'Apply', destructive: false };
+  if (plan === null) {
+    const full = fleet.severity === 'needs-full-rebuild';
+    return { label: full ? 'Apply (full rebuild)' : 'Apply', destructive: full };
+  }
+  if (plan.fallbackFullRebuild) return { label: 'Apply (full rebuild)', destructive: true };
+  if (plan.dataLoss) return { label: wipeLabel(plan), destructive: true };
+  return { label: 'Apply', destructive: false };
+}
+
+/** The coarse verdict from the severity alone. The pending banner reads it, so a fleet apply has one label on every page. */
+export const severityVerdict = (fleet: FleetPending): { label: string; destructive: boolean } =>
+  fleetVerdict(fleet, null);
+
+function fleetCost(fleet: FleetPending, plan: ApplyPlan | null): string {
+  if (fleet.severity === 'needs-full-rebuild') return fullRebuildCost(plan);
+  if (fleet.severity === 'planes-change') return 'needs the fleet-planes apply, which needs sudo';
+  if (fleet.severity === 'stale-bake') return 'needs a fleet apply, which re-bakes iPXE';
+  return plan === null ? COST['fleet-op'] : `${COST['fleet-op']} · about ${fmtSpan(plan.etaSec)}`;
+}
+
+// a failed drift check reports needs-full-rebuild with an empty digest and a note; it is not a real rebuild
+const isDegraded = (fleet: FleetPending): fleet is FleetPending & { note: string } =>
+  fleet.desiredDigest === '' && fleet.note !== null;
+
+function fleetRow(
+  fleet: FleetPending,
+  plan: ApplyPlan | null,
+  dirtyDomain: ApplyDomain | null,
+  folded: Folded,
+): ApplyRow {
   const planesChange = fleet.severity === 'planes-change';
   const staleBake = fleet.severity === 'stale-bake';
+  const degraded = isDegraded(fleet);
   const n = pendingChangeCount(fleet);
   const parts = [
     fleet.summary.added && `${fleet.summary.added} added`,
@@ -188,24 +268,24 @@ function fleetRow(fleet: FleetPending, dirtyDomain: ApplyDomain | null): ApplyRo
     fleet.summary.changed && `${fleet.summary.changed} changed`,
     fleet.network.changed && 'network',
   ].filter(Boolean);
-  return {
-    id: planesChange ? 'fleet-planes' : staleBake ? 'fleet-bake' : 'fleet',
-    domain: 'fleet',
-    detail: planesChange
+  const detail = degraded
+    ? fleet.note
+    : planesChange
       ? 'the desired fleet planes differ from the applied ones'
       : staleBake
         ? (fleet.note ?? 'the baked boot binaries no longer name this stack')
-        : parts.join(', ') || fleet.note || `${n} pending`,
-    cost:
-      fleet.severity === 'needs-full-rebuild'
-        ? 'needs a full rebuild of the changed nodes'
-        : planesChange
-          ? 'needs the fleet-planes apply, which needs sudo'
-          : staleBake
-            ? 'needs a fleet apply, which re-bakes iPXE'
-            : COST['fleet-op'],
+        : parts.join(', ') || fleet.note || `${n} pending`;
+  const cost = degraded ? DEGRADED_COST : fleetCost(fleet, plan);
+  // fail closed: the confirm modal prompts on a plan it cannot read anyway
+  const verdict = degraded ? { label: 'Apply', destructive: true } : fleetVerdict(fleet, plan);
+  return {
+    id: planesChange ? 'fleet-planes' : staleBake ? 'fleet-bake' : 'fleet',
+    domain: 'fleet',
+    detail: [detail, ...folded.paths].join(' · '),
+    cost: folded.net ? `${cost} · ${SPOKE_RESTART}` : cost,
+    label: verdict.label,
     action: { kind: 'stack-op', opId: FLEET_OP[fleet.severity] },
-    destructive: fleet.severity === 'needs-full-rebuild' || planesChange,
+    destructive: verdict.destructive,
     blockedBy: blockOf('fleet', dirtyDomain),
     steps: [],
   };

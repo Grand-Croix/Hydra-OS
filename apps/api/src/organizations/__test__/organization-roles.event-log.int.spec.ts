@@ -9,6 +9,8 @@ import { ContextService } from 'src/common/context/context.service';
 import { EventLogInterceptor } from 'src/event-log/event-log.interceptor';
 import { EventLogRepository } from 'src/event-log/event-log.repository';
 import { EventLogService } from 'src/event-log/event-log.service';
+import { OrganizationSsoRepository } from 'src/organizations/sso/organization-sso.repository';
+import { seedPermissionRows } from 'src/permissions/__test__/seed-permission-rows';
 import { MAIN_APP_PERMISSIONS } from 'src/permissions/permissions.constants';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -44,7 +46,14 @@ describe.skipIf(!connectionString)('role event capture (integration, live DB)', 
   }
 
   function buildService(eventLog: EventLogService) {
-    return new OrganizationRolesService(contextService, rbacService, eventLog, logger as never);
+    return new OrganizationRolesService(
+      contextService,
+      rbacService,
+      eventLog,
+      logger as never,
+      prisma,
+      new OrganizationSsoRepository(prisma),
+    );
   }
 
   const realEventLog = () => new EventLogService(new EventLogRepository(prisma), logger as never, contextService);
@@ -174,12 +183,10 @@ describe.skipIf(!connectionString)('role event capture (integration, live DB)', 
     });
     organizationId = org.id;
 
-    const permission = await prisma.permission.upsert({
-      where: { resource_action: { resource: 'device', action: 'read' } },
-      update: {},
-      create: { resource: 'device', action: 'read', description: 'View devices' },
-    });
-    devicePermissionId = permission.id;
+    const [permission] = await seedPermissionRows(prisma, [
+      { resource: 'device', action: 'read', description: 'View devices' },
+    ]);
+    devicePermissionId = permission!.id;
   }, 60_000);
 
   afterAll(async () => {

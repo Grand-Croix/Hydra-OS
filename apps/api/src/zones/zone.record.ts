@@ -1,4 +1,4 @@
-import { createActiveRecord, type SaveOptions } from '@repo/active-record';
+import { ActiveRecordRegistry, createActiveRecord, type SaveOptions } from '@repo/active-record';
 import {
   toZoneAddress,
   ZoneAddressPersistenceSchema,
@@ -11,6 +11,7 @@ import {
 } from '@repo/api-client';
 import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
+import { nameSummary, NameSummaryRowSchema, nameSummarySelect } from 'src/common/summary-select';
 import { z } from 'zod';
 import { colocationZonesPaginationConfig } from './colocation-zones.pagination';
 
@@ -26,6 +27,9 @@ const ZonePersistenceSchema = z.object({
   updatedAt: z.date(),
   deletedAt: z.date().nullable(),
   addresses: z.array(ZoneAddressPersistenceSchema).optional(),
+  organization: NameSummaryRowSchema.optional(),
+  region: NameSummaryRowSchema.nullable().optional(),
+  colocation: NameSummaryRowSchema.extend({ facility: NameSummaryRowSchema.nullable() }).nullable().optional(),
   _count: z.object({ contacts: z.number(), devices: z.number().optional(), racks: z.number().optional() }).optional(),
 });
 
@@ -34,7 +38,16 @@ export interface ZoneListFilter {
   colocationId?: string;
 }
 
-const liveDeviceAndRackCounts = { devices: { where: { deletedAt: null } }, racks: true } as const;
+const regionInclude = { region: { select: nameSummarySelect } } as const;
+
+// Scoped like the device and rack lists so the zone's counts equal their totals.
+function liveDeviceAndRackCounts() {
+  const organizationId = ActiveRecordRegistry.context?.organizationId;
+  return {
+    devices: { where: { deletedAt: null, supplierId: organizationId } },
+    racks: { where: { organizationId } },
+  };
+}
 
 const ColocationZoneRowSchema = z.object({
   id: z.string(),
@@ -68,8 +81,9 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
         ...(filter.colocationId ? { colocationId: filter.colocationId } : {}),
       },
       include: {
+        ...regionInclude,
         addresses: { where: { deletedAt: null } },
-        _count: { select: { contacts: { where: { deletedAt: null } }, ...liveDeviceAndRackCounts } },
+        _count: { select: { contacts: { where: { deletedAt: null } }, ...liveDeviceAndRackCounts() } },
       },
       orderBy: { name: 'asc' },
     });
@@ -107,7 +121,7 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
     this.requireAction('read');
     const page = await paginateQuery<unknown>(this._delegate(), query, colocationZonesPaginationConfig, {
       where: { colocationId, deletedAt: null },
-      select: { id: true, name: true, createdAt: true, _count: { select: liveDeviceAndRackCounts } },
+      select: { id: true, name: true, createdAt: true, _count: { select: liveDeviceAndRackCounts() } },
     });
     const rows = ColocationZoneRowSchema.array().parse(page.data);
     return {
@@ -132,6 +146,9 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
     return this.findOne({
       where: { id, deletedAt: null },
       include: {
+        ...regionInclude,
+        organization: { select: nameSummarySelect },
+        colocation: { select: { ...nameSummarySelect, facility: { select: nameSummarySelect } } },
         addresses: { where: { deletedAt: null } },
         _count: { select: { contacts: { where: { deletedAt: null } } } },
       },
@@ -173,6 +190,11 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
       id: this.data.id,
       name: this.data.name,
       organizationId: this.data.organizationId,
+      organization: nameSummary(this.data.organization),
+      region: nameSummary(this.data.region ?? null),
+      colocation: this.data.colocation
+        ? { ...nameSummary(this.data.colocation), facility: nameSummary(this.data.colocation.facility) }
+        : null,
       primaryAddress: this.primaryAddress ? toZoneAddress(this.primaryAddress) : null,
       shippingAddress: this.shippingAddress ? toZoneAddress(this.shippingAddress) : null,
       bridges,
@@ -186,6 +208,7 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
       id: this.data.id,
       name: this.data.name,
       organizationId: this.data.organizationId,
+      region: nameSummary(this.data.region ?? null),
       primaryAddress: this.primaryAddress ? toZoneAddress(this.primaryAddress) : null,
       contactCount: this.data._count?.contacts ?? 0,
       deviceCount: this.data._count?.devices ?? 0,

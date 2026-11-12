@@ -1,5 +1,7 @@
 import { JobStatus, JobType } from '@repo/database';
 
+export const OPEN_COMMISSION_JOB_STATUSES: JobStatus[] = [JobStatus.Pending, JobStatus.InProgress];
+
 /** Prisma client or interactive transaction client with job.updateMany. */
 export type SettleCommissionJobClient = {
   job: {
@@ -34,7 +36,7 @@ export async function settleCommissionJob(
     where: {
       id: jobId,
       jobType: JobType.Commission,
-      status: { in: [JobStatus.Pending, JobStatus.InProgress] },
+      status: { in: OPEN_COMMISSION_JOB_STATUSES },
     },
     data: {
       status,

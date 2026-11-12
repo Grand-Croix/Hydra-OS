@@ -7,7 +7,8 @@ export default defineConfig({
   plugins: [
     tanstackRouter({
       target: 'react',
-      autoCodeSplitting: true,
+      // Unsplit, components load at import time, not as lazy chunks inside a test timeout (the build still splits).
+      autoCodeSplitting: false,
     }),
     react(),
   ],

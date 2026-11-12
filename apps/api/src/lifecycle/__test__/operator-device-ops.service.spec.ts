@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { LayerRecord } from '@repo/layers';
-import { BenchmarkService } from 'src/brokkr-bridge/benchmarks/benchmarks.service';
+import { GpuValidationService } from 'src/brokkr-bridge/benchmarks/gpu-validation.service';
 import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
 import { LiveOsReader } from 'src/brokkr-bridge/device-record/live-os.reader';
@@ -12,6 +12,7 @@ import { createLoggerMock, createLoggerProvidersForTest } from 'src/common/logge
 import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { RescueModeService } from 'src/deployments/rescue-mode.service';
+import { DeviceSecretService } from 'src/device-secret/device-secret.service';
 import {
   mockDeployment,
   mockDevice,
@@ -21,6 +22,7 @@ import {
   mockSupplyOrganizationMembership,
   mockUser,
 } from 'src/prisma/fixtures';
+import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { OperatorDeviceOpsService } from '../operator-device-ops.service';
 
@@ -38,10 +40,11 @@ describe('OperatorDeviceOpsService', () => {
   let mockServerTokenWrite: Mock;
   let mockDeviceRecordWrite: Mock;
   let mockResolveZoneContext: Mock;
+  let mockResolveBmcZoneContext: Mock;
   let mockConfigAtomSetString: Mock;
   let mockConfigAtomDelKey: Mock;
   let mockStartInventoryCollection: Mock;
-  let mockRunBenchmarks: Mock;
+  let mockRunGpuValidation: Mock;
   let mockLoggerWarn: Mock;
   let rescueModeService: RescueModeService;
 
@@ -84,12 +87,11 @@ describe('OperatorDeviceOpsService', () => {
     mockServerTokenWrite = vi.fn().mockResolvedValue({ cipher: 'c', signature: 's' });
     mockDeviceRecordWrite = vi.fn().mockResolvedValue({ written: true });
     mockResolveZoneContext = vi.fn().mockResolvedValue({ zoneId: 'zone-1' });
+    mockResolveBmcZoneContext = vi.fn().mockResolvedValue({ zoneId: 'zone-1' });
     mockConfigAtomSetString = vi.fn().mockResolvedValue(undefined);
     mockConfigAtomDelKey = vi.fn().mockResolvedValue(undefined);
     mockStartInventoryCollection = vi.fn().mockResolvedValue({ jobId: 'discovery-1' });
-    mockRunBenchmarks = vi
-      .fn()
-      .mockResolvedValue({ enqueued: true, plan_id: 'p', gpu_burn_run_id: 'g', nccl_run_id: 'n' });
+    mockRunGpuValidation = vi.fn().mockResolvedValue({ enqueued: true, plan_id: 'p', test_run_id: 't' });
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -99,8 +101,11 @@ describe('OperatorDeviceOpsService', () => {
           provide: BridgeInventoryCollectionService,
           useValue: { startInventoryCollection: mockStartInventoryCollection },
         },
-        { provide: BenchmarkService, useValue: { runBenchmarks: mockRunBenchmarks } },
-        { provide: DeviceContextService, useValue: { resolveZoneContext: mockResolveZoneContext } },
+        { provide: GpuValidationService, useValue: { runGpuValidation: mockRunGpuValidation } },
+        {
+          provide: DeviceContextService,
+          useValue: { resolveZoneContext: mockResolveZoneContext, resolveBmcZoneContext: mockResolveBmcZoneContext },
+        },
         { provide: BridgePowerControlService, useValue: { rebootDevice: mockRebootDevice } },
         { provide: ServerTokenService, useValue: { writeForDeviceBestEffort: mockServerTokenWrite } },
         { provide: DeviceRecordPublisher, useValue: { writeForDevice: mockDeviceRecordWrite } },
@@ -127,17 +132,69 @@ describe('OperatorDeviceOpsService', () => {
   });
 
   describe('forceDiscovery', () => {
-    it('resolves the zone and starts inventory collection', async () => {
+    it('resolves the zone behind the BMC gate and starts inventory collection', async () => {
       await expect(service.forceDiscovery(deviceId)).resolves.toEqual({ jobId: 'discovery-1' });
-      expect(mockResolveZoneContext).toHaveBeenCalledWith(deviceId);
+      expect(mockResolveBmcZoneContext).toHaveBeenCalledWith(deviceId);
+      expect(mockStartInventoryCollection).toHaveBeenCalledWith(deviceId, 'zone-1', 'manual');
+    });
+
+    it('rejects a BMC-less device with 400 and never enqueues the collection', async () => {
+      mockResolveBmcZoneContext.mockRejectedValue(
+        new BadRequestException(`Device ${deviceId} has no IPv4 IPMI address on its management interface`),
+      );
+
+      await expect(service.forceDiscovery(deviceId)).rejects.toThrow(/has no IPv4 IPMI address/);
+      expect(mockStartInventoryCollection).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('forceDiscovery with the real DeviceContextService', () => {
+    let findUnique: Mock;
+    let realService: OperatorDeviceOpsService;
+
+    beforeEach(async () => {
+      findUnique = vi.fn();
+      const module = await Test.createTestingModule({
+        providers: [
+          OperatorDeviceOpsService,
+          DeviceContextService,
+          { provide: PrismaClient, useValue: { device: { findUnique } } },
+          { provide: DeviceSecretService, useValue: { getCurrentSealedByKind: vi.fn().mockResolvedValue(null) } },
+          {
+            provide: BridgeInventoryCollectionService,
+            useValue: { startInventoryCollection: mockStartInventoryCollection },
+          },
+          { provide: GpuValidationService, useValue: { runGpuValidation: mockRunGpuValidation } },
+          { provide: RescueModeService, useValue: {} },
+        ],
+      }).compile();
+      realService = module.get(OperatorDeviceOpsService);
+    });
+
+    it('answers 400 for a device with no management interface and enqueues nothing', async () => {
+      findUnique.mockResolvedValue({ id: deviceId, zoneId: 'zone-1', supplier: { id: 'supplier-1' }, interfaces: [] });
+
+      await expect(realService.forceDiscovery(deviceId)).rejects.toThrow(BadRequestException);
+      expect(mockStartInventoryCollection).not.toHaveBeenCalled();
+    });
+
+    it('enqueues for a device with a BMC IPv4 even without a stored BMC credential', async () => {
+      findUnique.mockResolvedValue({
+        id: deviceId,
+        zoneId: 'zone-1',
+        supplier: { id: 'supplier-1' },
+        interfaces: [{ mgmtOnly: true, ipAddresses: [{ address: '10.0.0.5/24' }] }],
+      });
+
+      await expect(realService.forceDiscovery(deviceId)).resolves.toEqual({ jobId: 'discovery-1' });
       expect(mockStartInventoryCollection).toHaveBeenCalledWith(deviceId, 'zone-1', 'manual');
     });
   });
 
-  describe('runBenchmarks', () => {
-    it('delegates to BenchmarkService', async () => {
-      await service.runBenchmarks(deviceId);
-      expect(mockRunBenchmarks).toHaveBeenCalledWith(deviceId);
+  describe('runGpuValidation', () => {
+    it('delegates to GpuValidationService with the profile and tiers', async () => {
+      await service.runGpuValidation(deviceId, { profile: 'quick', tiers: ['health'] });
+      expect(mockRunGpuValidation).toHaveBeenCalledWith(deviceId, { profile: 'quick', tiers: ['health'] });
     });
   });
 

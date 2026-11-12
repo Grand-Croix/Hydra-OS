@@ -1,7 +1,8 @@
 import type { ProviderNetwork } from '@repo/api-client';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { PROVIDER_NETWORK_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
@@ -9,6 +10,7 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
 import { EntityChip } from '~/components/entity-chip';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/circuits/provider-networks/$networkId')({
@@ -56,13 +58,12 @@ function ProviderNetworkLayout() {
         title={<TypewriterText text={network.name} />}
         meta={
           <>
-            <ClickToCopyString value={network.id} />
             <EntityChip kind="provider" id={network.provider.id} label={network.provider.name} />
             <Badge variant="secondary">Circuits {network.circuitCount}</Badge>
           </>
         }
         actions={
-          <>
+          <OperatorOnly>
             <ButtonLink
               variant="outline"
               size="sm"
@@ -81,9 +82,11 @@ function ProviderNetworkLayout() {
               <Trash2 className="mr-2 h-4 w-4" />
               Delete
             </ButtonLink>
-          </>
+          </OperatorOnly>
         }
-      />
+      >
+        <DetailTabs basePath={`/circuits/provider-networks/${networkId}`} tabs={PROVIDER_NETWORK_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

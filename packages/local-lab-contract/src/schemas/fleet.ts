@@ -1,7 +1,52 @@
 import { z } from 'zod';
 
-import { BOOT_SEVERITIES } from '@repo/utils';
+import { BOOT_SEVERITIES, intToIpv4, ipInCidr, networkBase, parseCidr, REDACTED } from '@repo/utils';
+import { NODE_IP_BASE } from '../ipv4';
 import { CcBuildSchema } from './common';
+import { BMC_CRED_RE, CAPS, MAC_RE, NAME_MAX_LEN, NAME_RE } from './fleet-rules';
+
+// write-side refinements: the read schemas below stay lenient so a saved overlay the engine would now
+// refuse still renders; only the PUT body (FleetConfigWriteSchema) carries these.
+const NAME_RULE = `must match ${NAME_RE.source}: a letter or digit first, then only letters, digits, '.', '_' or '-'`;
+const MAC_RULE = 'must be six colon-separated hex pairs, e.g. 52:54:00:bc:00:01';
+const CRED_RULE =
+  "must be 1-32 chars of letters, digits, '.', '_' or '-': the engine writes it verbatim into the ipmi_sim lan.conf";
+
+const nameWrite = (base: z.ZodString) =>
+  base.max(NAME_MAX_LEN, `must be at most ${NAME_MAX_LEN} characters`).regex(NAME_RE, NAME_RULE);
+const macWrite = (base: z.ZodString) => base.regex(MAC_RE, MAC_RULE);
+// blank reads as unset: the node inherits the defaults row
+const isCredential = (v: string): boolean => v === '' || BMC_CRED_RE.test(v);
+const credWrite = (base: z.ZodString) => base.refine(isCredential, CRED_RULE);
+// the GET echoes a stored password as the mask, and the server swaps the stored value back in
+const maskedCredWrite = (base: z.ZodString) => base.refine((v) => v === REDACTED || isCredential(v), CRED_RULE);
+
+type SizeField = z.ZodNullable<z.ZodNumber>;
+type CappedField = z.ZodEffects<SizeField>;
+const capped = (base: SizeField, max: number): CappedField =>
+  base.refine((v) => v === null || v <= max, `must be at most ${max}`);
+// keyed off CAPS, so a cap added there fails to compile until it is applied here
+const cappedSizes = (shape: Record<keyof typeof CAPS, SizeField>): Record<keyof typeof CAPS, CappedField> => ({
+  cpus: capped(shape.cpus, CAPS.cpus),
+  memory_mb: capped(shape.memory_mb, CAPS.memory_mb),
+  disk_gb: capped(shape.disk_gb, CAPS.disk_gb),
+});
+
+// the engine derives node i at network base + NODE_IP_BASE + i, so a plane must hold the first one below its broadcast
+function cidrProblem(cidr: string): string | null {
+  const parsed = parseCidr(cidr);
+  if (!parsed) return `${cidr} is not an IPv4 CIDR, e.g. 192.168.200.0/24`;
+  if (2 ** (32 - parsed.prefix) - 1 <= NODE_IP_BASE)
+    return `${cidr} is too small: the first node address (network + ${NODE_IP_BASE}) must sit below its broadcast address`;
+  return null;
+}
+
+function cidrsOverlap(a: string, b: string): boolean {
+  const baseA = networkBase(a);
+  const baseB = networkBase(b);
+  if (baseA === null || baseB === null) return false;
+  return ipInCidr(intToIpv4(baseA), b) || ipInCidr(intToIpv4(baseB), a);
+}
 
 export const NodeKindSchema = z
   .enum(['vm', 'baremetal'])
@@ -19,6 +64,13 @@ export const BmcProbeSchema = z.object({
   powerState: z.string().nullable().describe('Raw Redfish PowerState when reachable is ok; null otherwise'),
 });
 export type BmcProbe = z.infer<typeof BmcProbeSchema>;
+
+export const FleetNodeSeedSchema = z
+  .enum(['server', 'commissioning', 'none'])
+  .describe(
+    "How the hub learns of the node. 'server' seeds a role=Server device + Server row; 'commissioning' a role=NULL commissioning device that PXE-boots and self-collects; 'none' seeds no hub row and leaves the VM powered off, so only a BMC-subnet scan finds it and enrich boots it.",
+  );
+export type FleetNodeSeed = z.infer<typeof FleetNodeSeedSchema>;
 
 export const MachineSchema = z.object({
   name: z.string().describe('Fleet node name (e.g. cpu-1)'),
@@ -39,6 +91,9 @@ export const MachineSchema = z.object({
     ),
   bmc: BmcProbeSchema.nullable().describe(
     'Live BMC probe for a bare-metal row; null for a VM row, whose power comes from libvirt',
+  ),
+  seed: FleetNodeSeedSchema.nullish().describe(
+    'How the hub learns of a configured VM: server, commissioning or none; null for a domain outside the fleet config; absent on a bare-metal row',
   ),
 });
 export type Machine = z.infer<typeof MachineSchema>;
@@ -81,8 +136,15 @@ export const NicSpecSchema = z.object({
 });
 export type NicSpec = z.infer<typeof NicSpecSchema>;
 
+const NicSpecWriteSchema = NicSpecSchema.extend({ mac: macWrite(NicSpecSchema.shape.mac) });
+
 export const BmcCredsSchema = z.object({ username: z.string(), password: z.string() });
 export type BmcCreds = z.infer<typeof BmcCredsSchema>;
+
+const MaskedBmcCredsWriteSchema = BmcCredsSchema.extend({
+  username: credWrite(BmcCredsSchema.shape.username),
+  password: maskedCredWrite(BmcCredsSchema.shape.password),
+});
 
 export const NetworkTypeSchema = z
   .enum(['nat', 'public'])
@@ -131,6 +193,10 @@ export const BareMetalNodeSchema = z.object({
 export type BareMetalNode = z.infer<typeof BareMetalNodeSchema>;
 
 export const BareMetalNodeWriteSchema = BareMetalNodeSchema.extend({
+  name: nameWrite(BareMetalNodeSchema.shape.name),
+  bmc_mac: macWrite(BareMetalNodeSchema.shape.bmc_mac),
+  pxe_mac: macWrite(BareMetalNodeSchema.shape.pxe_mac),
+  // a real BMC's creds reach only the 0600 bmc-creds.json and Redfish Basic auth, never the ipmi_sim lan.conf
   bmc_user: z
     .string()
     .nullable()
@@ -171,13 +237,6 @@ export type BareMetalPowerAction = z.infer<typeof BareMetalPowerActionSchema>;
 export const CONSOLE_PORT_MIN = 1024;
 export const CONSOLE_PORT_MAX = 65535;
 export const CONSOLE_PORT_BASE = 9300;
-
-export const FleetNodeSeedSchema = z
-  .enum(['server', 'commissioning', 'none'])
-  .describe(
-    "How the hub learns of the node. 'server' seeds a role=Server device + Server row; 'commissioning' a role=NULL commissioning device that PXE-boots and self-collects; 'none' seeds no hub row and leaves the VM powered off, so only a BMC-subnet scan finds it and enrich boots it.",
-  );
-export type FleetNodeSeed = z.infer<typeof FleetNodeSeedSchema>;
 
 /** The engine's alias rule (schema.py): a node without `seed` reads its mode off `seed_as_server`, and one with neither is a server. */
 export function resolveNodeSeed(node: { seed?: FleetNodeSeed; seed_as_server?: boolean }): FleetNodeSeed {
@@ -225,7 +284,7 @@ export const FleetNodeSchema = z.object({
   bmc_ip: z
     .string()
     .nullable()
-    .describe('Static BMC-plane IP override; null = index-derived. Applies on rebuild (vbmc re-register)'),
+    .describe('Static BMC-plane IP override; null = index-derived. Applies on rebuild (ipmi_sim and sushy rebind)'),
   bmc: BmcCredsSchema.nullable().describe('Per-node BMC creds override; null = inherit defaults.bmc'),
   console_port: z
     .number()
@@ -247,6 +306,26 @@ export const FleetNodeSchema = z.object({
     ),
 });
 export type FleetNode = z.infer<typeof FleetNodeSchema>;
+
+const FleetNodeWriteSchema = FleetNodeSchema.extend({
+  name: nameWrite(FleetNodeSchema.shape.name),
+  ipmi_mac: macWrite(FleetNodeSchema.shape.ipmi_mac),
+  data_mac: macWrite(FleetNodeSchema.shape.data_mac),
+  ...cappedSizes(FleetNodeSchema.shape),
+  nics: z.array(NicSpecWriteSchema),
+  bmc: MaskedBmcCredsWriteSchema.nullable().describe(
+    'Per-node BMC creds override; null = inherit defaults.bmc. A masked password keeps the stored one',
+  ),
+}).superRefine((n, ctx) => {
+  if (n.seed === undefined || n.seed_as_server === undefined) return;
+  const aliased = resolveNodeSeed({ seed_as_server: n.seed_as_server });
+  if (n.seed !== aliased)
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['seed'],
+      message: `seed '${n.seed}' contradicts seed_as_server=${n.seed_as_server} (seed_as_server is a deprecated alias for seed — drop it)`,
+    });
+});
 
 export const FleetNodeEffectiveSchema = FleetNodeSchema.extend({
   effective_ip: z
@@ -375,13 +454,18 @@ export const VerifyFindingKindSchema = z
   .enum([
     'no-manifest',
     'domain-undefined',
+    'virsh-unusable',
     'domain-not-running',
     'ipmi-sim-down',
     'sushy-down',
     'lo-alias-missing',
     'vmnet-socket-missing',
     'bootptab-missing',
+    'data-bridge-missing',
+    'data-bridge-nat-missing',
+    'data-bridge-tap-detached',
     'orphan-domain',
+    'stale-host-state',
     'bmc-unreachable',
     'bmc-auth-failed',
     'no-hub-device',
@@ -389,7 +473,7 @@ export const VerifyFindingKindSchema = z
     'boot-readiness',
   ])
   .describe(
-    'What a verify finding flags. domain-undefined and orphan-domain need an apply/adopt, and the four bare-metal kinds (bmc-unreachable, bmc-auth-failed, no-hub-device, identity-split) need an off-box fix — cabling, credentials, or a re-seed; the rest are daemon/binding repairs verify --heal can perform. boot-readiness carries a bridge or hub PXE-nnn code and leads its detail with that code and severity.',
+    "What a verify finding flags. domain-undefined and orphan-domain need an apply/adopt. virsh-unusable means virsh itself failed (a loader or socket error, quoted in the detail), so no domain state could be read; point LOCAL_VIRSH_BIN at a working virsh. stale-host-state lists loopback aliases, reject routes and data-plane NAT/FORWARD rules outside every registered stack's bindings: when this slot's host-state ledger recorded adding them it is healable and verify --heal removes them, otherwise it is not healable and only `task sim:host:sweep` removes them. The four bare-metal kinds (bmc-unreachable, bmc-auth-failed, no-hub-device, identity-split) need an off-box fix — cabling, credentials, or a re-seed. The rest are daemon/binding repairs verify --heal can perform, data-bridge-missing, data-bridge-nat-missing and data-bridge-tap-detached (the Linux data-plane bridge, its MASQUERADE rule, and running guests' taps re-attached to it without a power cycle) among them. boot-readiness carries a bridge or hub PXE-nnn code and leads its detail with that code and severity.",
   );
 export type VerifyFindingKind = z.infer<typeof VerifyFindingKindSchema>;
 
@@ -581,6 +665,44 @@ export const FleetConfigSchema = z.object({
 });
 export type FleetConfig = z.infer<typeof FleetConfigSchema>;
 
+const FleetDefaultsWriteSchema = FleetDefaultsSchema.extend(cappedSizes(FleetDefaultsSchema.shape));
+
+const FleetNetworkWriteSchema = FleetNetworkSchema.superRefine((net, ctx) => {
+  const cidr = cidrProblem(net.cidr);
+  if (cidr) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['cidr'], message: cidr });
+  const bmcCidr = cidrProblem(net.bmcCidr);
+  if (bmcCidr) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['bmcCidr'], message: bmcCidr });
+  if (!cidr && !bmcCidr && cidrsOverlap(net.cidr, net.bmcCidr))
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['cidr'],
+      message: `network.cidr ${net.cidr} overlaps network.bmc_cidr ${net.bmcCidr} — the data and BMC planes need disjoint ranges`,
+    });
+});
+
+export const FleetConfigWriteSchema = z.object({
+  nodes: z
+    .array(FleetNodeWriteSchema)
+    .describe('Full current VM topology (always sent; an empty list turns the vm plane off)'),
+  defaults: FleetDefaultsWriteSchema.optional().describe(
+    'Fleet-wide fallbacks for node size. A null leaf clears that default, so the engine value applies instead',
+  ),
+  bmcDefaults: MaskedBmcCredsWriteSchema.optional().describe('Default VM BMC creds'),
+  baremetal: BareMetalConfigWriteSchema.describe(
+    'Full current bare-metal config incl. write-only per-node + default BMC creds; creds are split into the 0600 secrets file, never the overlay.',
+  ),
+  network: FleetNetworkWriteSchema.optional().describe(
+    'Both network planes. Omitted leaves the persisted network untouched',
+  ),
+  prune: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Tombstoned node names to drop from the overlay outright. A base-declared name is refused, because dropping its tombstone restores the node',
+    ),
+});
+export type FleetConfigWrite = z.infer<typeof FleetConfigWriteSchema>;
+
 export const ExecResultSchema = z.object({
   stdout: z.string(),
   stderr: z.string(),
@@ -648,7 +770,10 @@ export const LayersManifestSchema = z
     version: z.string().optional().describe('Release version string'),
     env: z.string().optional().describe('Environment the release was built for (e.g. dev, prod)'),
     generated_at: z.string().optional().describe('When the manifest was generated (ISO timestamp)'),
-    pipeline_id: z.number().optional().describe('CI pipeline id that produced the release'),
+    pipeline_id: z
+      .number()
+      .nullish()
+      .describe('CI pipeline id that produced the release; absent or null when withheld'),
   })
   .passthrough()
   .describe(

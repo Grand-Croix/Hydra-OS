@@ -6,7 +6,7 @@ import type {
   InterfaceUpsert,
   NatMappingUpsert,
 } from '../collectors/collector.types';
-import { isUsbIpmiNicName } from '../collectors/interface-name';
+import { isUsbIpmiNicName, virtualNicNames } from '../collectors/interface-name';
 import { ipASchema, ipInterfaceSchema } from '../collectors/ip_a/ip_a.schema';
 import { publicIpSchema } from '../collectors/public_ip/public_ip.schema';
 import { routeSchema } from '../collectors/route/route.schema';
@@ -24,12 +24,13 @@ export class NetworkIpComposer implements Composer {
     const route = routeSchema.safeParse(ctx.rawBundle.route);
     const publicIp = publicIpSchema.safeParse(ctx.rawBundle.public_ip);
 
+    const virtual = virtualNicNames(ctx.rawBundle.ghw_net, ctx.resolveInterfaceName);
     const interfaces = ipA.data
       .map((raw) => {
         const parsed = ipInterfaceSchema.safeParse(raw);
         return parsed.success ? parsed.data : null;
       })
-      .filter((i): i is IpIface => i !== null && !isExcluded(i));
+      .filter((i): i is IpIface => i !== null && !isExcluded(i) && !virtual.has(i.ifname));
 
     const defaultIface4 = route.success
       ? route.data.find((r) => r.destination === '0.0.0.0' && r.flags.includes('G'))?.iface

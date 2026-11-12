@@ -130,6 +130,15 @@ function EditWebhookPage() {
             <Skeleton className="h-16 w-full" />
             <Skeleton className="h-10 w-full" />
           </div>
+        ) : !webhook ? (
+          <>
+            <p className="text-muted-foreground py-4 text-sm">Webhook not found.</p>
+            <DialogFooter>
+              <Button type="button" variant="secondary" onClick={onClose}>
+                Close
+              </Button>
+            </DialogFooter>
+          </>
         ) : (
           <form onSubmit={form.handleSubmit(onSubmit)}>
             <div className="flex flex-col gap-4 py-4">

@@ -752,3 +752,31 @@ message StoragePrepareStorageOutput {
   // Layouts with identifiers resolved to concrete device names.
   repeated StorageResolvedDiskLayout resolved_layouts = 6;
 }
+
+message StorageScratchDiskId {
+  // Disk serial number from the hub wipe report.
+  optional string serial = 1;
+  // Disk WWN from the hub wipe report.
+  optional string wwn = 2;
+}
+
+// storage.prepareScratch — formats or reuses one blank, allowlisted NVMe disk
+// as scratch for Docker's storage and /models.
+message StoragePrepareScratchInput {
+  // Disks the latest passing wipe sanitized, each with a serial or WWN unique
+  // among them. Only these may become scratch.
+  repeated StorageScratchDiskId allowlist = 1;
+}
+
+message StoragePrepareScratchOutput {
+  // Disk used as scratch, without /dev/.
+  string device = 1;
+  // Serial of the scratch disk, or null.
+  optional string serial = 2;
+  // WWN of the scratch disk, or null.
+  optional string wwn = 3;
+  // Size of the scratch disk in bytes. int64: disk sizes exceed 2^31.
+  int64 size_bytes = 4;
+  // True when the disk already held brokkr-scr and was not formatted.
+  bool reused = 5;
+}

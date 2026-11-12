@@ -12,6 +12,7 @@ vi.mock('node:child_process', async (orig) => ({
 
 import type { FleetPlanes } from '@repo/local-lab-contract';
 
+import type { LiveProcessEnv } from '../../services/process-env.service';
 import { FleetTopologyService } from '../fleet-topology.service';
 
 const VM_ONLY: FleetPlanes = { vm: true, baremetal: false };
@@ -49,12 +50,20 @@ describe('FleetTopologyService.pending — stale iPXE bake', () => {
   const stamp = (chainBaseUrl: string): void =>
     writeFileSync(join(buildsDir, '.chain-stamp.json'), JSON.stringify({ chain_base_url: chainBaseUrl, built_at: 1 }));
 
-  const svc = (planes: FleetPlanes, uplink: { iface: string; ip: string } | null) => {
-    applied(planes);
+  const svc = (
+    planes: FleetPlanes,
+    uplink: { iface: string; ip: string } | null,
+    opts: { appliedPlanes?: FleetPlanes; spokeEnv?: Record<string, string> } = {},
+  ) => {
+    applied(opts.appliedPlanes ?? planes);
+    const live: LiveProcessEnv | null = opts.spokeEnv
+      ? { pid: 104, comm: 'node', env: new Map(Object.entries(opts.spokeEnv)) }
+      : null;
     return new FleetTopologyService(
       { repoRoot: '/repo' } as never,
       { planes: () => planes, bmUplink: () => uplink } as never,
       { renderDesiredFleetYaml: () => Promise.resolve('/repo/fleet.yml') } as never,
+      { liveEnv: () => Promise.resolve(live) },
     );
   };
 
@@ -112,6 +121,17 @@ describe('FleetTopologyService.pending — stale iPXE bake', () => {
     expect(p.note).toContain(EXPECTED);
   });
 
+  it('names the fleet apply as the remedy in the stale-bake note', async () => {
+    const unbaked = await bareMetal().pending();
+    stamp('http://198.51.100.9:8123');
+    const stale = await bareMetal().pending();
+
+    for (const note of [unbaked.note, stale.note]) {
+      expect(note).toContain('a fleet apply');
+      expect(note).not.toMatch(/Build →/);
+    }
+  });
+
   it('keeps a pending rebuild severity and adds the bake to its note', async () => {
     const rebuild = JSON.stringify({
       inSync: false,
@@ -142,5 +162,30 @@ describe('FleetTopologyService.pending — stale iPXE bake', () => {
     expect(p.severity).toBe('stale-bake');
     expect(p.inSync).toBe(false);
     expect(p.note).toContain(`http://${UPLINK_IP}:8000`);
+  });
+
+  it('reports a stale bake when the stamp host differs from the running spoke BRIDGE_URL host while a planes change is pending', async () => {
+    stamp(EXPECTED);
+    const running = `http://192.168.200.1:${SPOKE_PORT}`;
+    const p = await svc(BM_ONLY, { iface: 'eth0', ip: UPLINK_IP }, {
+      appliedPlanes: VM_ONLY,
+      spokeEnv: { BRIDGE_URL: running, BRIDGE_IPXE_BUILDS_STRICT: 'true' },
+    }).pending();
+
+    expect(p.severity).toBe('planes-change');
+    expect(p.inSync).toBe(false);
+    expect(p.note).toContain(running);
+    expect(p.note).toContain(EXPECTED);
+  });
+
+  it('adds no split note during a planes change when the running spoke is not strict', async () => {
+    stamp(EXPECTED);
+    const p = await svc(BM_ONLY, { iface: 'eth0', ip: UPLINK_IP }, {
+      appliedPlanes: VM_ONLY,
+      spokeEnv: { BRIDGE_URL: `http://192.168.200.1:${SPOKE_PORT}` },
+    }).pending();
+
+    expect(p.severity).toBe('planes-change');
+    expect(p.note).toBeNull();
   });
 });

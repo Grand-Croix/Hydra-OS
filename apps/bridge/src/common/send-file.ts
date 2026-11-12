@@ -22,6 +22,8 @@ export interface SendFileOptions {
   maxAge?: number;
   conditional?: boolean;
   noStore?: boolean;
+  // bytes served after the file; Content-Length covers both
+  trailer?: Buffer;
 }
 
 function adler32(input: string): number {
@@ -149,6 +151,7 @@ export async function sendFileAttachment(
     request?: SendFileRequest;
     conditional?: boolean;
     noStore?: boolean;
+    trailer?: Buffer;
   },
 ): Promise<void> {
   await sendFile(res, filePath, {
@@ -159,12 +162,14 @@ export async function sendFileAttachment(
     request: options.request,
     conditional: options.conditional,
     noStore: options.noStore,
+    trailer: options.trailer,
   });
 }
 
 export async function sendFile(res: SendFileResponse, filePath: string, options: SendFileOptions): Promise<void> {
   const fileStat = await stat(filePath, { bigint: true });
-  const size = Number(fileStat.size);
+  const trailer = options.trailer ?? Buffer.alloc(0);
+  const size = Number(fileStat.size) + trailer.length;
   const mtimeFloat = Number(fileStat.mtimeNs) / 1e9;
   const mtimeSec = Math.floor(mtimeFloat);
   const lastModified = formatHttpDate(new Date(mtimeSec * 1000));
@@ -219,6 +224,7 @@ export async function sendFile(res: SendFileResponse, filePath: string, options:
     stream.on('error', reject);
     stream.on('data', (chunk) => res.write(chunk));
     stream.on('end', () => {
+      if (trailer.length > 0) res.write(trailer);
       res.end(() => resolve());
     });
     res.on('close', () => stream.destroy());

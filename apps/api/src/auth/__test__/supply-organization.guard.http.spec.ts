@@ -7,6 +7,7 @@ import { DesignationOperatorPolicy, OPERATOR_POLICY } from 'src/common/authz/ope
 import { ContextService } from 'src/common/context/context.service';
 import { CableController } from 'src/dcim/cable/cable.controller';
 import { CableService } from 'src/dcim/cable/cable.service';
+import { PortCascadeService } from 'src/dcim/cable/port-cascade.service';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -38,6 +39,7 @@ describe('SupplyOrganizationGuard (HTTP)', () => {
         ContextService,
         { provide: OPERATOR_POLICY, useClass: DesignationOperatorPolicy },
         { provide: CableService, useValue: { findById } },
+        { provide: PortCascadeService, useValue: {} },
       ],
     }).compile();
 

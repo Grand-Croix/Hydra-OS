@@ -11,6 +11,9 @@ const { listVlanGroups, useVlanGroup } = vi.hoisted(() => ({ listVlanGroups: vi.
 vi.mock('~/lib/api', () => ({
   tsr: { listVlanGroups: { useQuery: listVlanGroups }, getZones: { useQuery: () => ({ data: undefined }) } },
 }));
+vi.mock('~/hooks/use-permissions', () => ({
+  usePermissions: () => ({ can: () => true, isLoading: false, permissions: new Set<string>() }),
+}));
 vi.mock('~/components/entity-panel', () => ({ EntityPanel: () => null }));
 vi.mock('../use-vlan-group', () => ({ useVlanGroup }));
 
@@ -59,9 +62,9 @@ function listResult(rows: VlanGroup[]) {
   };
 }
 
-function renderInApp(node: ReactNode) {
+function renderInApp(node: ReactNode, path = '/') {
   const rootRoute = createRootRoute({ component: () => node });
-  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: ['/'] }) });
+  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: [path] }) });
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <RouterProvider router={router} />
@@ -100,6 +103,7 @@ describe('VlanGroupDetailLayout', () => {
       <VlanGroupDetailLayout vlanGroupId={group.id}>
         <p>tab content</p>
       </VlanGroupDetailLayout>,
+      `/ipam/vlan-groups/${group.id}`,
     );
 
     expect(await screen.findByText('phx-1')).toBeInTheDocument();
@@ -114,6 +118,7 @@ describe('VlanGroupDetailLayout', () => {
       <VlanGroupDetailLayout vlanGroupId={globalGroup.id}>
         <p>tab content</p>
       </VlanGroupDetailLayout>,
+      `/ipam/vlan-groups/${globalGroup.id}`,
     );
 
     expect(await screen.findByText('Global')).toBeInTheDocument();
@@ -128,6 +133,7 @@ describe('VlanGroupDetailLayout', () => {
       <VlanGroupDetailLayout vlanGroupId={group.id}>
         <p>tab content</p>
       </VlanGroupDetailLayout>,
+      `/ipam/vlan-groups/${group.id}`,
     );
 
     expect(await screen.findByText('VLAN group not found.')).toBeInTheDocument();

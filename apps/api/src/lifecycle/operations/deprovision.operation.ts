@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DeviceTokenRevocationReason } from '@repo/database';
+import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { BridgeDeprovisionService } from 'src/brokkr-bridge/lifecycle/deprovision.service';
 import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
@@ -16,6 +17,7 @@ export class DeprovisionOperation {
     private readonly lifecyclePrep: LifecyclePreparationService,
     private readonly bridgeDeprovision: BridgeDeprovisionService,
     private readonly deviceTokensService: DeviceTokensService,
+    private readonly deviceContext: DeviceContextService,
   ) {}
 
   async assembleContext(deviceId: string, organizationId: string): Promise<DeprovisionContext> {
@@ -25,7 +27,13 @@ export class DeprovisionOperation {
     if (!aggregate) {
       throw new NotFoundException('No active deployment to deprovision for this device');
     }
+    await this.assertDispatchable(deviceId);
     return { deploymentId: aggregate.id };
+  }
+
+  // Same precondition the bridge dispatch enforces; checked before any write so a 400 changes nothing.
+  async assertDispatchable(deviceId: string): Promise<void> {
+    await this.deviceContext.resolve(deviceId);
   }
 
   /** Wipe-only path: re-check at dispatch so a rental that raced in after request gating cannot be wiped open. */

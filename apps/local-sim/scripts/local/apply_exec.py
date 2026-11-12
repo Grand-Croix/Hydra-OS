@@ -27,7 +27,7 @@ from local.network import (
     remove_lo_alias,
     write_bootptab,
 )
-from local.process_utils import virsh
+from local.process_utils import _require_slot_owned, _slot_owns_domain, virsh
 from local.schema import Fleet, Node
 
 
@@ -61,12 +61,14 @@ def _redefine_and_restart(fleet: Fleet, node: Node, idx: int, fields: set[str] |
 
     A bmc-creds-only change (``fields <= {"bmc"}``) restarts just ipmi_sim/sushy and skips the
     cold cycle — nothing in the rendered XML changed. A ``seed: none`` node that was powered off
-    stays off: the hub, not the apply, decides when a discoverable node boots."""
+    stays off: the hub, not the apply, decides when a discoverable node boots. A domain this slot
+    does not own raises ``SlotConflictError`` before anything is powered off."""
     from local.fleet import _reclaim_stale_uuid
 
     hot_bmc_only = bool(fields) and fields <= {"bmc"}
     was_running = False
     if not hot_bmc_only:
+        _require_slot_owned(node.name)
         s = get_settings()
         was_running = virsh("domstate", node.name, check=False, capture=True).stdout.strip() == "running"
         if was_running:
@@ -99,11 +101,12 @@ def _teardown_one_node(name: str, bmc_ip: str | None, purge_disks: bool = True) 
     """Per-node teardown — the single-node slice of cmd_nuke. ``purge_disks=False`` preserves
     on-disk state (overlays/NVRAM/sushy conf) so a later ``node up`` finds the OS disk intact —
     ``undefine`` must pass ``--keep-nvram`` there, or libvirt deletes the NVRAM file before the
-    unlink loop is ever skipped."""
-    if virsh("domstate", name, check=False, capture=True).stdout.strip() == "running":
-        virsh("destroy", name, check=False, capture=True)
-    nvram_args = ("--nvram",) if purge_disks else ("--keep-nvram",)
-    virsh("undefine", name, *nvram_args, check=False, capture=True)
+    unlink loop is ever skipped. A domain another slot or no stack tags is never destroyed."""
+    if _slot_owns_domain(name):
+        if virsh("domstate", name, check=False, capture=True).stdout.strip() == "running":
+            virsh("destroy", name, check=False, capture=True)
+        nvram_args = ("--nvram",) if purge_disks else ("--keep-nvram",)
+        virsh("undefine", name, *nvram_args, check=False, capture=True)
     stop_sushy_emulator(name)
     purge_ipmi_sim(name)
     if bmc_ip:

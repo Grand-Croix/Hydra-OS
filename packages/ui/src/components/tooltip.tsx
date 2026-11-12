@@ -3,8 +3,17 @@ import * as React from 'react';
 
 import { cn } from './utils';
 
-const TooltipProvider = ({ children }: { children: React.ReactNode; delayDuration?: number }) => {
-  return <>{children}</>;
+/** Base UI Tooltip.Provider; `delayDuration` is a Radix-style alias for `delay`. */
+const TooltipProvider = ({
+  children,
+  delay,
+  delayDuration,
+}: {
+  children: React.ReactNode;
+  delay?: number;
+  delayDuration?: number;
+}) => {
+  return <BaseTooltip.Provider delay={delay ?? delayDuration}>{children}</BaseTooltip.Provider>;
 };
 
 const Tooltip = BaseTooltip.Root;

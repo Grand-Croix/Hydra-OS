@@ -1,18 +1,6 @@
 _final: prev:
 let
   inherit (prev) lib;
-  macosMajor =
-    let
-      plist = "/System/Library/CoreServices/SystemVersion.plist";
-      m =
-        if prev.stdenv.isDarwin && builtins.pathExists plist then
-          builtins.match ".*<key>ProductVersion</key>[[:space:]]*<string>([0-9]+)[.0-9]*</string>.*" (
-            builtins.readFile plist
-          )
-        else
-          null;
-    in
-    if m == null then 0 else lib.toInt (builtins.head m);
   dropPkgResources =
     pkg:
     pkg.overrideAttrs (old: {
@@ -37,13 +25,6 @@ in
           dropPkgResources pyprev.allure-pytest
         else
           pyprev.allure-pytest;
-      anyio =
-        if macosMajor >= 27 then
-          pyprev.anyio.overridePythonAttrs (_: {
-            doCheck = false;
-          })
-        else
-          pyprev.anyio;
       libvirt =
         if prev.stdenv.hostPlatform.isDarwin then
           pyprev.libvirt.overridePythonAttrs (o: {

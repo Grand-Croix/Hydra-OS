@@ -58,8 +58,8 @@ export class ManufacturersService {
   private async modelCounts(records: ManufacturerRecord[]) {
     const countFor = await deviceModelCountsByManufacturer(
       this.prisma,
-      records.map((record) => record.data.name),
+      records.map((record) => record.data.id),
     );
-    return (record: ManufacturerRecord) => countFor(record.data.name);
+    return (record: ManufacturerRecord) => countFor(record.data.id);
   }
 }

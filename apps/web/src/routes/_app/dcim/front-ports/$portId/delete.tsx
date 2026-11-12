@@ -10,8 +10,10 @@ import {
 import { Button } from '@repo/ui/components/button';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { CABLED_PORT_DELETE_MESSAGE } from '@repo/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { CascadeDeleteButton, CascadeDeleteOffer } from '~/components/cascade-delete-offer';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/front-ports/$portId/delete')({
@@ -30,6 +32,14 @@ function DeleteFrontPortRoute() {
   });
 
   const port = data?.status === 200 ? data.body : null;
+  const inUse = port !== null && port.cable !== null;
+
+  const { data: impactData } = tsr.getDcimPortDeleteImpact.useQuery({
+    queryKey: ['dcim-port-delete-impact', 'front-port', portId],
+    queryData: { params: { portType: 'front-port', portId } },
+    enabled: inUse,
+  });
+  const impact = impactData?.status === 200 ? impactData.body : undefined;
 
   useDocumentTitle(port ? `Delete ${port.name}` : 'Delete Front Port');
 
@@ -41,11 +51,17 @@ function DeleteFrontPortRoute() {
     navigate({ to: '/dcim/front-ports/$portId', params: { portId } });
   };
 
-  const onDelete = async () => {
-    await deletePort({
-      params: { id: portId },
-      body: {},
-    });
+  const onDelete = async (force = false) => {
+    try {
+      await deletePort({
+        params: { id: portId },
+        body: {},
+        query: force ? { force: true } : {},
+      });
+    } catch {
+      await queryClient.invalidateQueries({ queryKey: ['dcim-front-port', portId] });
+      return;
+    }
     await queryClient.invalidateQueries({ queryKey: ['dcim-front-ports'] });
     navigate({ to: '/dcim/front-ports' });
   };
@@ -82,14 +98,22 @@ function DeleteFrontPortRoute() {
         <AlertDialogHeader>
           <AlertDialogTitle>Delete Front Port: {port.name}</AlertDialogTitle>
           <AlertDialogDescription>
-            Are you sure you want to delete <strong>{port.name}</strong>? This action cannot be undone.
+            {port.cable ? (
+              CABLED_PORT_DELETE_MESSAGE
+            ) : (
+              <>
+                Are you sure you want to delete <strong>{port.name}</strong>? This action cannot be undone.
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {inUse && <CascadeDeleteOffer impact={impact} noun="port" />}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" onClick={onDelete} disabled={isPending}>
+          <Button variant="destructive" onClick={() => onDelete()} disabled={isPending || inUse}>
             {isPending ? 'Deleting...' : 'Delete Front Port'}
           </Button>
+          {inUse && <CascadeDeleteButton impact={impact} isPending={isPending} onConfirm={() => onDelete(true)} />}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

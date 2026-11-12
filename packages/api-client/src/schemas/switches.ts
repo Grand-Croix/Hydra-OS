@@ -1,6 +1,6 @@
 import { SwitchPowerStatus } from '@repo/database/enums';
 import { z } from 'zod';
-import { BooleanQueryParamSchema } from './common';
+import { BooleanQueryParamSchema, INT4_MAX } from './common';
 import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
@@ -42,7 +42,14 @@ export const UpdateSwitchRequestSchema = z.object({
   description: DeviceDescriptionUpdateSchema,
   switchRole: SwitchRoleSchema.nullable().optional().describe('Switch role; null clears it.'),
   fabric: SwitchFabricSchema.nullable().optional().describe('Fabric the switch serves; null clears it.'),
-  portCount: z.number().int().min(0).nullable().optional().describe('Physical port count on the chassis.'),
+  portCount: z
+    .number()
+    .int()
+    .min(0)
+    .max(INT4_MAX)
+    .nullable()
+    .optional()
+    .describe('Physical port count on the chassis.'),
   powerStatus: SwitchPowerStatusSchema.nullable().optional().describe('Observed power state.'),
 });
 export type UpdateSwitchRequest = z.infer<typeof UpdateSwitchRequestSchema>;

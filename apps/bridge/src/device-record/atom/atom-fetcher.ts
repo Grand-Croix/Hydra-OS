@@ -183,7 +183,7 @@ export interface ReadAtomOptions {
 }
 
 export async function readAtom<T>(
-  cache: AtomCache,
+  cache: Pick<AtomCache, 'get'>,
   key: string,
   valueSchema: z.ZodType<T, z.ZodTypeDef, unknown>,
   options: ReadAtomOptions = {},

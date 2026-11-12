@@ -162,7 +162,7 @@ export function LayerPicker({
       confirmDisabled={!baseValid}
     >
       <div className="space-y-1">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Node</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Node</span>
         <NodeChips nodes={nodes} isSelected={(i) => node === i} onToggle={setNode} />
       </div>
 
@@ -183,7 +183,7 @@ export function LayerPicker({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-text-muted text-[11px] tracking-wide uppercase">Base OS</label>
+            <span className="text-text-muted text-[11px] tracking-wide uppercase">Base OS</span>
             <div className="flex flex-wrap gap-1.5">
               {cat.baseLayers.map((b) => (
                 <button

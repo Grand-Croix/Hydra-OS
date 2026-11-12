@@ -10,5 +10,7 @@ export const Route = createFileRoute('/_app/ipam/vrfs/$vrfId/metadata')({
 
 function VrfMetadata() {
   const vrf = parentRoute.useLoaderData();
+  if (!vrf) return null;
+
   return <MetadataFacts id={vrf.id} createdAt={vrf.createdAt} updatedAt={vrf.updatedAt} />;
 }

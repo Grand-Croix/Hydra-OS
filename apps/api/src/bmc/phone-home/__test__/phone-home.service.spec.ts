@@ -4,6 +4,8 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { CreateDeviceDiagnosticsRequest } from '@repo/api-client';
 import { DeviceStatus, DeviceTokenContext, ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { JobLogWriterService } from 'src/brokkr-bridge/job-logs/job-log-writer.service';
 import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
 import { QualifyOrchestrationService } from 'src/brokkr-bridge/lifecycle/qualify-orchestration.service';
@@ -89,6 +91,10 @@ describe('PhoneHomeService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         PhoneHomeService,
         { provide: PhoneHomeRepository, useValue: repo },
         { provide: QualifyOrchestrationService, useValue: qualifyOrchestration },

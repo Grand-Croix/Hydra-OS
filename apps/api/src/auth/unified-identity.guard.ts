@@ -92,6 +92,10 @@ export class UnifiedIdentityGuard implements CanActivate {
     })();
 
     this.contextService.identity = Object.freeze(identityContext);
+    // The session arm carries the raw Better Auth user, not the coalesced `SessionUser` the
+    // express augmentation declares — write through `unknown` rather than re-shaping it here.
+    (req as { user?: unknown }).user =
+      identityContext.authType === AuthType.Session ? identityContext.session.user : identityContext.user;
 
     return true;
   }

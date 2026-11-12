@@ -13,6 +13,8 @@ import {
 
 import { isRecord } from '@repo/utils';
 
+import { getRedfishConfig } from '../../../oob/oob.config.js';
+
 const APP_CLASS = 'adapters-redfish';
 
 export const DELL_IDRAC9_TERMINAL_FAILURE_STATES: ReadonlySet<string> = new Set([
@@ -21,7 +23,6 @@ export const DELL_IDRAC9_TERMINAL_FAILURE_STATES: ReadonlySet<string> = new Set(
   'rebootfailed',
   'killed',
 ]);
-export const DELL_JOB_STALL_TIMEOUT = 20 * 60;
 export const DELL_BOOTPROGRESS_SUCCESS: ReadonlySet<string> = new Set(['osrunning', 'osbootstarted']);
 export const DELL_BOOTPROGRESS_HARD_FAIL: ReadonlySet<string> = new Set(['setupentered']);
 export const DELL_SEL_ENTRIES_ENDPOINT = '/redfish/v1/Managers/iDRAC.Embedded.1/LogServices/Sel/Entries';
@@ -30,9 +31,26 @@ export const DELL_LAST_RESET_UNKNOWN = '0001-01-01T00:00:00+00:00';
 export const DELL_JID_RESOLVE_ATTEMPTS = 5;
 export const DELL_JID_RESOLVE_INTERVAL = 2;
 
-export type JobOutcome = 'completed' | 'failed' | 'stalled';
+export type JobOutcome = 'completed' | 'failed' | 'stalled' | 'timed_out';
 
 export type RebootOutcome = 'os_running' | 'setup_halt' | 'hardware_fail' | 'timeout' | 'bios_not_applied';
+
+function percentOrNull(value: unknown): number | null {
+  let parsed: number;
+  if (typeof value === 'number') {
+    parsed = value;
+  } else if (typeof value === 'string' && value.trim() !== '') {
+    parsed = Number(value.trim());
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) return null;
+  return parsed;
+}
+
+function formatPercent(value: number | null): string {
+  return value === null ? 'N/A' : value.toFixed(1);
+}
 
 function membersOrEmpty(value: unknown): unknown[] {
   if (value === null || value === undefined) return [];
@@ -114,11 +132,18 @@ export class DellRedfishLib extends RedfishBaseHandler {
 
   async waitForBiosJobTerminal(jobUrl: string): Promise<JobOutcome> {
     logger.info('monitoring bios change job progress', { jobId: this.jobId, appClassName: APP_CLASS });
-    await sleep(this.device.rebootTimeout * 1000);
-    let attempt = 0;
-    let lastPercent: unknown = null;
-    const stallCap = Math.max(1, Math.floor(DELL_JOB_STALL_TIMEOUT / Math.max(1, this.device.rebootTimeout)));
-    while (attempt <= stallCap) {
+    const cfg = getRedfishConfig();
+    const stallMs = cfg.dellBiosJobStallTimeoutSeconds * 1000;
+    const absMs = cfg.dellBiosJobAbsoluteTimeoutSeconds * 1000;
+    const rebootMs = this.device.rebootTimeout * 1000;
+    const deadline = performance.now() + absMs;
+    const remainingAbs = (): number => deadline - performance.now();
+    let highest: number | null = null;
+
+    await sleep(Math.min(rebootMs, Math.max(0, remainingAbs())));
+    let lastProgressAt = performance.now();
+    // An in-flight fetch cannot be cancelled, so the absolute deadline may overrun by one request timeout.
+    while (remainingAbs() > 0) {
       const response = await this.fetch('GET', jobUrl, {});
       const percentComplete: unknown = 'PercentComplete' in response ? response['PercentComplete'] : 'na';
       const stateRaw = 'JobState' in response ? response['JobState'] : '';
@@ -143,22 +168,29 @@ export class DellRedfishLib extends RedfishBaseHandler {
         );
         return 'failed';
       }
-      await sleep(this.device.rebootTimeout * 1000);
-      if (percentComplete !== 'na' && percentComplete !== lastPercent) {
-        lastPercent = percentComplete;
-        attempt = 0;
-      } else {
-        attempt += 1;
+      const progress = percentOrNull(percentComplete);
+      const now = performance.now();
+      // Only a new high counts as progress, so a job oscillating between values still stalls.
+      if (progress !== null && (highest === null || progress > highest)) {
+        highest = progress;
+        lastProgressAt = now;
       }
+      const stalledFor = now - lastProgressAt;
+      if (stalledFor >= stallMs) {
+        logger.error(
+          `bios change job stalled at ${formatPercent(highest)}% for ${(stalledFor / 1000).toFixed(0)}s; giving up`,
+          { jobId: this.jobId, appClassName: APP_CLASS },
+        );
+        return 'stalled';
+      }
+      if (remainingAbs() <= 0) break;
+      await sleep(Math.min(rebootMs, stallMs - stalledFor, remainingAbs()));
     }
     logger.error(
-      `bios change job stalled at ${JSON.stringify(lastPercent)}% for ~${DELL_JOB_STALL_TIMEOUT}s; giving up`,
-      {
-        jobId: this.jobId,
-        appClassName: APP_CLASS,
-      },
+      `bios change job exceeded absolute timeout of ${(absMs / 1000).toFixed(0)}s at ${formatPercent(highest)}%; giving up`,
+      { jobId: this.jobId, appClassName: APP_CLASS },
     );
-    return 'stalled';
+    return 'timed_out';
   }
 
   async waitForHostReboot(baseline: string): Promise<RebootOutcome> {
@@ -283,6 +315,21 @@ export class DellRedfishLib extends RedfishBaseHandler {
       }
     }
     return ids;
+  }
+
+  async findPendingBiosJobUrl(): Promise<string> {
+    if (!this.device.jobserviceEndpoint) {
+      return '';
+    }
+    const response = await this.fetch('GET', `${this.device.jobserviceEndpoint}?$expand=*($levels=1)`, {});
+    for (const member of membersOrEmpty(response['Members'])) {
+      if (!isRecord(member) || member['JobType'] !== 'BIOSConfiguration') continue;
+      const state = String(member['JobState'] ?? '').toLowerCase();
+      if (state === 'completed' || DELL_IDRAC9_TERMINAL_FAILURE_STATES.has(state)) continue;
+      const odataId = member['@odata.id'];
+      if (typeof odataId === 'string' && odataId) return odataId;
+    }
+    return '';
   }
 
   async findNewBiosJobUrl(excludeIds: Set<string>): Promise<string> {

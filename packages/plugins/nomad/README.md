@@ -7,7 +7,7 @@ call Nomad directly.
 
 ## Enable
 
-The plugin ships **off**. Set `NOMAD_PLUGIN_ENABLED=true` to opt in (never from
+The plugin ships **off**. Set `HYDRAOS_PLUGIN_NOMAD_ENABLED=true` to opt in (never from
 `NOMAD_ADDR` alone). With the flag set, missing/invalid `NOMAD_ADDR` /
 `NOMAD_TOKEN` fail hub boot with `Plugin "nomad" config validation failed`.
 Without the flag the hub boots with no Nomad routes.
@@ -16,7 +16,7 @@ To turn it on:
 
 1. Create a Nomad ACL token with the permissions below (namespace-scoped; not a
    management token).
-2. Set `NOMAD_ADDR`, `NOMAD_TOKEN`, and `NOMAD_PLUGIN_ENABLED=true` (see
+2. Set `NOMAD_ADDR`, `NOMAD_TOKEN`, and `HYDRAOS_PLUGIN_NOMAD_ENABLED=true` (see
    [Example config](#example-config)).
 3. Restart the hub. Confirm `GET /api/v1/plugins/nomad/health` returns
    `{ "ok": true, "pluginId": "nomad" }` when called as an instance operator.
@@ -56,7 +56,7 @@ Environment (real `configSchema` field ↔ env mapping):
 
 ```bash
 # Required to enable (all three)
-export NOMAD_PLUGIN_ENABLED="true"
+export HYDRAOS_PLUGIN_NOMAD_ENABLED="true"
 export NOMAD_ADDR="http://127.0.0.1:4646"   # settings.address
 export NOMAD_TOKEN="00000000-0000-0000-0000-000000000000"  # settings.token (placeholder)
 
@@ -67,17 +67,17 @@ export NOMAD_HTTP_TIMEOUT_MS="30000"        # settings.timeoutMs (default: 30000
 # export NOMAD_SKIP_VERIFY="true"           # settings.tlsSkipVerify — lab only
 ```
 
-| Env var                 | Setting         | Required when enabled | Notes                                                                                         |
-| ----------------------- | --------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| `NOMAD_PLUGIN_ENABLED`  | (host flag)     | yes (`true`)          | Opt-in intent. Incomplete addr/token then fails boot (does not silently stay disabled).       |
-| `NOMAD_ADDR`            | `address`       | yes                   | Nomad HTTP API base URL                                                                       |
-| `NOMAD_TOKEN`           | `token`         | yes                   | ACL token SecretID (`X-Nomad-Token`)                                                          |
-| `NOMAD_NAMESPACE`       | `namespace`     | no                    | Defaults to `default`                                                                         |
-| `NOMAD_REGION`          | `region`        | no                    | Uses the Nomad agent default when unset                                                       |
-| `NOMAD_HTTP_TIMEOUT_MS` | `timeoutMs`     | no                    | Defaults to `30000`                                                                           |
-| `NOMAD_SKIP_VERIFY`     | `tlsSkipVerify` | no                    | Lab only. Skips TLS verify; the client logs a warning when enabled. Do not use outside a lab. |
+| Env var                        | Setting         | Required when enabled | Notes                                                                                         |
+| ------------------------------ | --------------- | --------------------- | --------------------------------------------------------------------------------------------- |
+| `HYDRAOS_PLUGIN_NOMAD_ENABLED` | (host flag)     | yes (`true`)          | Opt-in intent. Incomplete addr/token then fails boot (does not silently stay disabled).       |
+| `NOMAD_ADDR`                   | `address`       | yes                   | Nomad HTTP API base URL                                                                       |
+| `NOMAD_TOKEN`                  | `token`         | yes                   | ACL token SecretID (`X-Nomad-Token`)                                                          |
+| `NOMAD_NAMESPACE`              | `namespace`     | no                    | Defaults to `default`                                                                         |
+| `NOMAD_REGION`                 | `region`        | no                    | Uses the Nomad agent default when unset                                                       |
+| `NOMAD_HTTP_TIMEOUT_MS`        | `timeoutMs`     | no                    | Defaults to `30000`                                                                           |
+| `NOMAD_SKIP_VERIFY`            | `tlsSkipVerify` | no                    | Lab only. Skips TLS verify; the client logs a warning when enabled. Do not use outside a lab. |
 
-Host registry (`plugins-config`) sets `enabled` from `NOMAD_PLUGIN_ENABLED=true`
+Host registry (`plugins-config`) sets `enabled` from `HYDRAOS_PLUGIN_NOMAD_ENABLED=true`
 and validates settings via `NomadConfigSchema`.
 
 Examples use placeholder tokens and `127.0.0.1` only — no private registries or
@@ -85,7 +85,7 @@ host-specific DNS.
 
 ## Fail-closed behavior
 
-While disabled (default — no `NOMAD_PLUGIN_ENABLED=true`):
+While disabled (default — no `HYDRAOS_PLUGIN_NOMAD_ENABLED=true`):
 
 - Nomad routes are **not** merged into the hub contract.
 - Requests to `/api/v1/plugins/nomad/*` return Nest **404** (not a dedicated
@@ -127,7 +127,14 @@ Routes (under the host `API_PREFIX`, typically `/api/v1`):
 
 Validate / plan / submit bodies accept `job` (parsed JSON), `jobHCL`, or
 `jobspecId` (default `bridge-services`) plus optional `variables` / `namespace`.
-Submit is Nomad create-or-update by `Job.ID`. Status is a single snapshot; the
+Submit is Nomad create-or-update by `Job.ID`. Submit also sends a Nomad
+`Submission` (`Source` = the HCL, `Format: hcl2`, `Variables` = the JSON string
+passed to parse) so Nomad stores the spec: the UI "Job Spec" tab renders it and
+a later edit from the UI keeps the variable values. When `job` is pre-parsed,
+pass the original HCL as `source` to get the same behaviour; without a source
+no `Submission` is sent. Requires Nomad >= 1.6 (older servers ignore the field;
+the plan endpoint has no `Submission`, so plan never carries one). Status is a
+single snapshot; the
 caller owns polling. Stop body is `{ jobId, purge?, namespace? }` — `purge: false`
 (default) deregisters so the same ID can be re-registered; `purge: true` also
 removes Nomad GC history (useful for lab/smoke teardown). Schemas export from

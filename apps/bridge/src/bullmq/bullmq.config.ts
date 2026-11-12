@@ -68,6 +68,7 @@ const envSchema = z
     BULLMQ_MAX_STALLED_COUNT: envInt(5),
     BULLMQ_STALLED_INTERVAL_MS: envInt(30_000),
     BULLMQ_RESULTS_QUEUE_NAME: z.string().optional(),
+    RESULT_OFFLOAD_MIN_BYTES: envInt(0),
     BULLMQ_RESULTS_PREFIX: z.string().optional(),
     BULLMQ_COLLECTION_QUEUE_NAME: z.string().optional(),
     COLLECTION_WORKER_CONCURRENCY: envInt(1),
@@ -76,7 +77,7 @@ const envSchema = z
     STRANDED_PLAN_RESUME_INTERVAL_SECONDS: envInt(30),
     STRANDED_PLAN_GRACE_SECONDS: envInt(60),
     STRANDED_PLAN_RESUME_BATCH_SIZE: envInt(10),
-    STRANDED_PLAN_RUNNING_STALE_SECONDS: envInt(1800),
+    STRANDED_PLAN_RUNNING_STALE_SECONDS: envInt(2_400),
   })
   .superRefine((env, ctx) => {
     const redisSocketTimeoutSeconds = env.REDIS_SOCKET_TIMEOUT;
@@ -173,6 +174,14 @@ const envSchema = z
           `DEVICE_LOCK_TIMEOUT_SECONDS (${env.DEVICE_LOCK_TIMEOUT_SECONDS})`,
       });
     }
+    if (env.STRANDED_PLAN_RUNNING_STALE_SECONDS <= brokkrLiveBootWindowSeconds) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          `STRANDED_PLAN_RUNNING_STALE_SECONDS (${env.STRANDED_PLAN_RUNNING_STALE_SECONDS}) must exceed the brokkr-live boot window ` +
+          `(BROKKR_LIVE_INITIAL_DELAY_SECONDS + BROKKR_LIVE_WAIT_SECONDS = ${brokkrLiveBootWindowSeconds})`,
+      });
+    }
   });
 
 export interface BullmqConfig {
@@ -201,6 +210,7 @@ export interface BullmqConfig {
   bullmqStalledIntervalMs: number;
 
   resultsQueueName: string;
+  resultOffloadMinBytes: number;
   resultsQueuePrefix: string;
 
   collectionQueueName: string;
@@ -262,6 +272,7 @@ export function buildBullmqConfig(env: NodeJS.ProcessEnv = process.env): Resolve
     bullmqMaxStalledCount: parsed.BULLMQ_MAX_STALLED_COUNT,
     bullmqStalledIntervalMs: parsed.BULLMQ_STALLED_INTERVAL_MS,
     resultsQueueName: (parsed.BULLMQ_RESULTS_QUEUE_NAME ?? 'inbox').trim(),
+    resultOffloadMinBytes: parsed.RESULT_OFFLOAD_MIN_BYTES,
     resultsQueuePrefix: (parsed.BULLMQ_RESULTS_PREFIX ?? 'results').trim(),
     collectionQueueName: (parsed.BULLMQ_COLLECTION_QUEUE_NAME ?? 'collection').trim(),
     collectionWorkerConcurrency: parsed.COLLECTION_WORKER_CONCURRENCY,

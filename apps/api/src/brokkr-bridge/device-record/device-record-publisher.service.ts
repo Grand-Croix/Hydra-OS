@@ -1,27 +1,38 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { PersistedDeviceSecretPurposeSchema } from '@repo/api-client';
-import { DeviceRole, DeviceSecretKind, Prisma, TagObjectType, ZoneNetworkType } from '@repo/database';
+import { PersistedDeviceSecretPurposeSchema, SNMP_DEVICE_SECRET_KINDS } from '@repo/api-client';
+import {
+  DeviceRole,
+  DeviceSecretKind,
+  DeviceSecretPurpose,
+  JobType,
+  Prisma,
+  TagObjectType,
+  ZoneNetworkType,
+} from '@repo/database';
+import { deviceRoleSlug } from '@repo/lifecycle';
 import type { ResolvedLiveOs } from '@repo/utils';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import {
   ConfigAtomWriter,
-  deviceData,
   deviceLookup,
   devicePointers,
   deviceRecord,
   deviceSecret,
+  deviceTelemetry,
   netplanConfig,
   type DeviceLookupKind,
 } from 'src/common/redis';
 import { NetplanService } from 'src/devices/netplan/netplan.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { commissionBootOptions } from 'src/utils/commission-job-payload';
+import { OPEN_COMMISSION_JOB_STATUSES } from 'src/utils/settle-commission-job';
 import { z } from 'zod';
 import { resolveLocationEastWestNetworkType } from '../common/zone-east-west-network-type';
 import type { IpxeIdentifierBundle } from '../types/render-request.types';
 import { DeviceRecordSchema, type DeviceRecord } from './device-record.schema';
-import { identifierBundleFor, type IdentifierBundle } from './identifier-bundle';
+import { identifierBundleFor, usableIdentifier, type IdentifierBundle } from './identifier-bundle';
 import { LiveOsReader } from './live-os.reader';
 import { placeholderIdFromBundle } from './placeholder-id';
 
@@ -31,18 +42,9 @@ const trackingKeySchema = z.array(z.string());
 
 const orphanRecordSchema = z.object({ is_placeholder: DeviceRecordSchema.shape.is_placeholder });
 
-export const PUBLISHED_DEVICE_ROLES: ReadonlySet<DeviceRole> = new Set([DeviceRole.Server]);
+const MAX_PREDECESSOR_INCARNATIONS = 50;
 
-export const MONITORED_DEVICE_ROLES: ReadonlySet<DeviceRole> = new Set([
-  DeviceRole.Server,
-  DeviceRole.PDU,
-  DeviceRole.CDU,
-  // All three collapse to the 'network-switch' slug downstream. Without them a switch
-  // never gets a device:{id}:data blob, so no spoke-side scrape plan can ever see one.
-  DeviceRole.NetworkSwitch,
-  DeviceRole.Switch,
-  DeviceRole.Router,
-]);
+export const PUBLISHED_DEVICE_ROLES: ReadonlySet<DeviceRole> = new Set([DeviceRole.Server]);
 
 const NETPLAN_COMPUTED_ROLES: ReadonlySet<DeviceRole> = new Set([DeviceRole.Server]);
 
@@ -54,14 +56,21 @@ const deviceRecordSelect = {
   role: true,
   lastJobId: true,
   ipmiBootDeviceOverride: true,
-  server: { select: { lifecycleStatus: true } },
+  server: { select: { lifecycleStatus: true, purgeTtys: true } },
+  // before the qualify claim creates the Server row, the open commission job holds the operator boot options
+  jobs: {
+    where: { jobType: JobType.Commission, status: { in: OPEN_COMMISSION_JOB_STATUSES } },
+    select: { job: true },
+    take: 1,
+  },
   zoneId: true,
   zone: { select: { networkType: true } },
   serial: true,
+  systemSerial: true,
   systemUuid: true,
   chassisSerial: true,
   baseboardSerial: true,
-  deviceModel: { select: { slug: true, model: true, manufacturer: true } },
+  deviceModel: { select: { slug: true, model: true, manufacturer: { select: { name: true } } } },
   solConfig: { select: { optimalPort: true, baudRate: true, resolvedPort: true, resolvedBaud: true } },
   interfaces: {
     where: { deletedAt: null },
@@ -82,23 +91,12 @@ type TaggedDevice = {
   tagAssignments: Array<Prisma.TagAssignmentGetPayload<{ select: typeof deviceTagAssignmentSelect }>>;
 };
 
-export const deviceDataSyncSelect = {
-  id: true,
-  role: true,
-  deviceModel: { select: { slug: true, model: true, manufacturer: true } },
-  interfaces: {
-    where: { deletedAt: null },
-    select: { mgmtOnly: true, ipAddresses: { where: { deletedAt: null }, select: { address: true } } },
-  },
-} as const satisfies Prisma.DeviceSelect;
-
-export type DeviceDataSyncRow = Prisma.DeviceGetPayload<{ select: typeof deviceDataSyncSelect }>;
-
 // Soft-deleted NICs stay in: their MACs may still be pointer keys, and the compare-and-delete makes over-listing harmless.
 const teardownIdentifierSelect = {
   id: true,
   zoneId: true,
   serial: true,
+  systemSerial: true,
   systemUuid: true,
   chassisSerial: true,
   baseboardSerial: true,
@@ -139,7 +137,10 @@ export class DeviceRecordPublisher {
     );
   }
 
-  async writeForDevice(deviceId: string, opts: { requestId?: string | null } = {}): Promise<DeviceRecordWriteResult> {
+  async writeForDevice(
+    deviceId: string,
+    opts: { requestId?: string | null; supersedePlaceholders?: boolean } = {},
+  ): Promise<DeviceRecordWriteResult> {
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId, deletedAt: null },
       select: deviceRecordSelect,
@@ -156,8 +157,10 @@ export class DeviceRecordPublisher {
       this.logger.log(
         `Skipping device_record publish for device ${device.id}: role ${device.role} is not in the publish allow-list`,
       );
-      await this.syncDeviceData(device.zoneId, device);
       return { written: false, reason: 'role-not-published' };
+    }
+    if (opts.supersedePlaceholders) {
+      await this.retireShadowingPlaceholders(device.zoneId, device);
     }
 
     const locationNetworkType = await resolveLocationEastWestNetworkType(this.prisma, device.zoneId);
@@ -192,66 +195,7 @@ export class DeviceRecordPublisher {
       requestId: opts.requestId ?? null,
       ttlSeconds: 0,
     });
-    // On a stale-race skip a newer publish owns the atom — don't clobber (unmonitored roles still get their idempotent DEL); best-effort so a monitoring blip can't mask the publish result.
-    const isMonitored = device.role == null || MONITORED_DEVICE_ROLES.has(device.role);
-    if (result.written || !isMonitored) {
-      try {
-        await this.syncDeviceData(device.zoneId, device);
-      } catch (error) {
-        this.logger.warn(
-          `Published device_record for ${device.id} but failed to sync device:{id}:data (monitoring atom); ` +
-            `it will be synced on the next publish or reconciler sweep: ${getErrorMessage(error)}`,
-        );
-      }
-    }
     return result;
-  }
-
-  async syncDeviceData(zoneId: string, device: DeviceDataSyncRow): Promise<'written' | 'deleted'> {
-    const isMonitored = device.role == null || MONITORED_DEVICE_ROLES.has(device.role);
-    if (isMonitored) {
-      await this.writeDeviceData(zoneId, device);
-      return 'written';
-    }
-    await this.deleteDeviceData(zoneId, device.id);
-    return 'deleted';
-  }
-
-  async syncDeviceDataBatch(
-    zoneId: string,
-    devices: DeviceDataSyncRow[],
-  ): Promise<{ written: number; deleted: number }> {
-    if (devices.length === 0) {
-      return { written: 0, deleted: 0 };
-    }
-    const ops = devices.map((device) =>
-      device.role == null || MONITORED_DEVICE_ROLES.has(device.role)
-        ? { op: 'set' as const, key: deviceData(device.id), value: JSON.stringify(buildDeviceDataBlob(device)) }
-        : { op: 'del' as const, key: deviceData(device.id) },
-    );
-    await this.atomWriter.writeMulti(zoneId, ops);
-    const written = ops.filter((op) => op.op === 'set').length;
-    return { written, deleted: ops.length - written };
-  }
-
-  async purgeDeviceData(zoneId: string, deviceIds: string[]): Promise<void> {
-    if (deviceIds.length === 0) {
-      return;
-    }
-    await this.atomWriter.writeMulti(
-      zoneId,
-      deviceIds.map((id) => ({ op: 'del' as const, key: deviceData(id) })),
-    );
-  }
-
-  private async writeDeviceData(zoneId: string, device: DeviceDataSyncRow): Promise<void> {
-    await this.atomWriter.writeMulti(zoneId, [
-      { op: 'set', key: deviceData(device.id), value: JSON.stringify(buildDeviceDataBlob(device)) },
-    ]);
-  }
-
-  private async deleteDeviceData(zoneId: string, deviceId: string): Promise<void> {
-    await this.atomWriter.writeMulti(zoneId, [{ op: 'del', key: deviceData(deviceId) }]);
   }
 
   async writePlaceholder(
@@ -277,6 +221,7 @@ export class DeviceRecordPublisher {
       netplan: null,
       serial_port_recommended: null,
       serial_baud_recommended: null,
+      purge_ttys: false,
       location_network_type: null,
       is_vpc: false,
       last_job_id: null,
@@ -369,6 +314,65 @@ export class DeviceRecordPublisher {
     this.logger.log(
       `Withdrew device atoms for ${deviceId} (zone=${zoneId}, atoms=${ownedKeys.length}, pointers=${pointersDeleted}/${pointerKeys.length})`,
     );
+  }
+
+  // The bridge takes the first pointer hit (data-NIC mac before ipmi_mac), so a placeholder outranks a BMC-only row.
+  // Must run before the publish, which repoints shared keys and would hide the placeholder as their owner.
+  private async retireShadowingPlaceholders(zoneId: string, device: DeviceRecordRow): Promise<void> {
+    const bmcMacs = device.interfaces.flatMap((i) => (i.mgmtOnly && i.macAddress ? [i.macAddress] : []));
+    let predecessors: Awaited<ReturnType<DeviceRecordPublisher['loadPredecessors']>> = [];
+    if (bmcMacs.length > 0) {
+      try {
+        predecessors = await this.loadPredecessors(device.id, bmcMacs);
+      } catch (error) {
+        this.logger.warn(
+          `Could not query predecessor incarnations for device ${device.id}, skipping placeholder retirement: ${getErrorMessage(error)}`,
+        );
+        return;
+      }
+    }
+
+    const candidateKeys = [
+      ...new Set([device, ...predecessors].flatMap((row) => pointerKeysFor(identifierBundleFor(row)))),
+    ];
+    let owners: Array<string | null>;
+    try {
+      owners = await this.atomWriter.readStrings(zoneId, candidateKeys);
+    } catch (error) {
+      this.logger.warn(
+        `Could not read pointer owners for device ${device.id} (zone=${zoneId}), skipping placeholder retirement: ${getErrorMessage(error)}`,
+      );
+      return;
+    }
+    const ownerIds = new Set(owners.filter((owner): owner is string => owner !== null && owner !== device.id));
+    for (const ownerId of ownerIds) {
+      try {
+        const record = await this.atomWriter.readAtom(zoneId, deviceRecord(ownerId), orphanRecordSchema);
+        if (!record?.is_placeholder) continue;
+        const seen = candidateKeys.filter((_, i) => owners[i] === ownerId);
+        await this.teardown(zoneId, ownerId, seen);
+        this.logger.log(`Retired placeholder ${ownerId} shadowing device ${device.id} (zone=${zoneId})`);
+      } catch (error) {
+        this.logger.warn(
+          `Could not retire placeholder ${ownerId} shadowing device ${device.id}: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+  }
+
+  private loadPredecessors(deviceId: string, bmcMacs: string[]) {
+    return this.prisma.device.findMany({
+      where: {
+        id: { not: deviceId },
+        deletedAt: { not: null },
+        interfaces: {
+          some: { OR: bmcMacs.map((mac) => ({ macAddress: { equals: mac, mode: 'insensitive' as const } })) },
+        },
+      },
+      select: teardownIdentifierSelect,
+      orderBy: { deletedAt: 'desc' },
+      take: MAX_PREDECESSOR_INCARNATIONS,
+    });
   }
 
   // Pointer rotation runs under WATCH/MULTI so stale pointers (NIC swap, BMC reseat) are DEL'd in the same transaction that adds new ones.
@@ -468,7 +472,7 @@ function buildRecord(
     id: device.id,
     is_placeholder: false,
     status: device.server?.lifecycleStatus ?? device.status ?? null,
-    role: deviceRoleToBootSlug(device.role),
+    role: deviceRoleSlug(device.role),
     installed_os: deploymentOs.installed,
     rescue_os: deploymentOs.rescue,
     live_os: liveOs.slug,
@@ -478,6 +482,8 @@ function buildRecord(
     netplan,
     serial_port_recommended: device.solConfig?.resolvedPort ?? device.solConfig?.optimalPort ?? null,
     serial_baud_recommended: device.solConfig?.resolvedBaud ?? device.solConfig?.baudRate ?? null,
+    purge_ttys:
+      (device.server ? device.server.purgeTtys : commissionBootOptions(device.jobs[0]?.job).purgeTtys) ?? false,
     location_network_type: locationNetworkType,
     is_vpc: isVpc,
     last_job_id: device.lastJobId ?? null,
@@ -494,42 +500,6 @@ function platformTagsOf(device: TaggedDevice | null): string[] {
   return [...slugs].sort();
 }
 
-function buildDeviceDataBlob(device: DeviceDataSyncRow): Record<string, unknown> {
-  return {
-    role: deviceRoleToBootSlug(device.role),
-    device_type: device.deviceModel
-      ? {
-          slug: device.deviceModel.slug,
-          model: device.deviceModel.model,
-          manufacturer: { name: device.deviceModel.manufacturer },
-        }
-      : null,
-    interfaces: device.interfaces.map((iface) => ({
-      mgmt_only: iface.mgmtOnly,
-      ip_addresses: iface.ipAddresses.map((ip) => ({ address: ip.address })),
-    })),
-  };
-}
-
-function deviceRoleToBootSlug(role: DeviceRole | null): string | null {
-  switch (role) {
-    case DeviceRole.Bridge:
-      return 'brokkr-bridge';
-    case DeviceRole.NetworkSwitch:
-    case DeviceRole.Switch:
-    case DeviceRole.Router:
-      return 'network-switch';
-    case DeviceRole.Server:
-      return 'marketplace-hosts';
-    case DeviceRole.PDU:
-      return 'pdu';
-    case DeviceRole.CDU:
-      return 'cdu';
-    default:
-      return null;
-  }
-}
-
 const POINTER_KINDS: ReadonlyArray<{ kind: DeviceLookupKind; bundleField: keyof IpxeIdentifierBundle }> = [
   { kind: 'mac', bundleField: 'mac' },
   { kind: 'ipmi_mac', bundleField: 'ipmi_mac' },
@@ -539,14 +509,20 @@ const POINTER_KINDS: ReadonlyArray<{ kind: DeviceLookupKind; bundleField: keyof 
   { kind: 'board_serial', bundleField: 'board_serial' },
 ];
 
+// purpose SNMP pairs only with the SNMP kinds and every other purpose only with the rest (refineDeviceSecretMaterial)
+const SNMP_KINDS: ReadonlySet<string> = new Set(SNMP_DEVICE_SECRET_KINDS);
+const ATOM_SECRET_KINDS = Object.values(DeviceSecretKind).filter((kind) => !SNMP_KINDS.has(kind));
+
 // Only hub-published per-device atoms; bridge-owned and other modules' device:{id}:* keys are never touched.
 export function ownedAtomKeysFor(deviceId: string): string[] {
   const secretKeys = PersistedDeviceSecretPurposeSchema.options.flatMap((purpose) =>
-    Object.values(DeviceSecretKind).map((kind) => deviceSecret(deviceId, purpose, kind)),
+    (purpose === DeviceSecretPurpose.SNMP ? SNMP_DEVICE_SECRET_KINDS : ATOM_SECRET_KINDS).map((kind) =>
+      deviceSecret(deviceId, purpose, kind),
+    ),
   );
   return [
     deviceRecord(deviceId),
-    deviceData(deviceId),
+    deviceTelemetry(deviceId),
     devicePointers(deviceId),
     netplanConfig(deviceId, 'live'),
     netplanConfig(deviceId, 'deploy'),
@@ -558,12 +534,12 @@ function pointerKeysFor(bundle: IdentifierBundle): string[] {
   const keys = new Set<string>();
   for (const { kind, bundleField } of POINTER_KINDS) {
     const value = bundle[bundleField];
-    if (typeof value === 'string' && value.length > 0) {
+    if (isUsableLookupValue(value)) {
       keys.add(deviceLookup(kind, value));
     }
   }
   for (const ifaceMac of bundle.interface_macs ?? []) {
-    if (ifaceMac.length > 0) {
+    if (isUsableLookupValue(ifaceMac)) {
       keys.add(deviceLookup('mac', ifaceMac));
     }
   }
@@ -572,8 +548,11 @@ function pointerKeysFor(bundle: IdentifierBundle): string[] {
 
 function hasAnyIdentifier(bundle: IdentifierBundle): boolean {
   const hasPrimary = POINTER_KINDS.some(({ bundleField }) => {
-    const value = bundle[bundleField];
-    return typeof value === 'string' && value.length > 0;
+    return isUsableLookupValue(bundle[bundleField]);
   });
-  return hasPrimary || (bundle.interface_macs ?? []).some((mac) => mac.length > 0);
+  return hasPrimary || (bundle.interface_macs ?? []).some(isUsableLookupValue);
+}
+
+function isUsableLookupValue(value: string | undefined): value is string {
+  return usableIdentifier(value) !== undefined;
 }

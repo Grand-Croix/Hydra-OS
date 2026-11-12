@@ -4,6 +4,8 @@ export interface AgentAuthConfig {
   tokenBytes: number;
   discoveryTtlS: number;
   deviceTtlS: number;
+  bootstrapTtlS: number;
+  bootstrapEnabled: boolean;
 }
 
 const STRICT_INT_PATTERN = /^\s*[+-]?\d+(?:_\d+)*\s*$/;
@@ -14,11 +16,20 @@ function parseIntOrDefault(value: string | undefined, def: number): number {
   return Number.parseInt(value.replace(/_/g, ''), 10);
 }
 
+// Redis SETEX rejects non-positive TTLs, so a zero/negative bootstrap TTL would mint never-expiring keys.
+function parsePositiveIntOrDefault(value: string | undefined, def: number): number {
+  const parsed = parseIntOrDefault(value, def);
+  return parsed <= 0 ? def : parsed;
+}
+
 export function buildAgentAuthConfig(env: NodeJS.ProcessEnv = process.env): AgentAuthConfig {
   return {
     tokenBytes: Math.max(MIN_TOKEN_BYTES, parseIntOrDefault(env.AGENT_AUTH_TOKEN_BYTES, 32)),
     discoveryTtlS: parseIntOrDefault(env.AGENT_AUTH_DISCOVERY_TTL_S, 86_400),
     deviceTtlS: parseIntOrDefault(env.AGENT_AUTH_DEVICE_TTL_S, 86_400),
+    bootstrapTtlS: parsePositiveIntOrDefault(env.AGENT_AUTH_BOOTSTRAP_TTL_S, 900),
+    // Only an explicit `false` (the rollback switch) re-embeds the agent token in discovery images.
+    bootstrapEnabled: (env.AGENT_AUTH_BOOTSTRAP_ENABLED ?? '').trim().toLowerCase() !== 'false',
   };
 }
 

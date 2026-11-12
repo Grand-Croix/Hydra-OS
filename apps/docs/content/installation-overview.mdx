@@ -31,22 +31,16 @@ Deploy in this order:
 
 The hub unit runs five services on one machine:
 
-| Service      | Image                  | Role                                        |
-| ------------ | ---------------------- | ------------------------------------------- |
-| `postgres`   | `postgres:16-alpine`   | Hub database, the source of truth           |
-| `redis`      | `redis:7-alpine`       | Cache and the hub-to-bridge message bus     |
-| `brokkr-hub` | `hydrahost/brokkr-hub` | Operator and customer app and API (`:3000`) |
-| `nginx`      | `nginx:1.27-alpine`    | TLS termination at the edge (`80`/`443`)    |
+| Service      | Image                    | Role                                        |
+| ------------ | ------------------------ | ------------------------------------------- |
+| `postgres`   | `postgres:16-alpine`     | Hub database, the source of truth           |
+| `redis`      | `redis:7-alpine`         | Cache and the hub-to-bridge message bus     |
+| `brokkr-hub` | `hydrahost/hydra-os-hub` | Operator and customer app and API (`:3000`) |
+| `nginx`      | `nginx:1.27-alpine`      | TLS termination at the edge (`80`/`443`)    |
 
-The Bridge unit is a single container, `brokkr-bridge` (`hydrahost/brokkr-bridge`). It uses host networking with `CAP_NET_ADMIN` because DHCP, TFTP, and VRRP need the machine's real NICs. The machine must be attached to both the BMC network and the provisioning network the servers boot on.
+The Bridge unit is a single container, `brokkr-bridge` (`hydrahost/hydra-os-bridge`). It uses host networking with `CAP_NET_ADMIN` because DHCP, TFTP, and VRRP need the machine's real NICs. The machine must be attached to both the BMC network and the provisioning network the servers boot on.
 
-CI publishes both images to the public Docker Hub repositories `hydrahost/brokkr-hub` and `hydrahost/brokkr-bridge` on each tagged release. Both images are multi-arch (amd64 and arm64).
-
-<Note>
-  The platform is in development and no release has been tagged yet. The repositories are empty, so the default image
-  references pull nothing. Until the first release, build from source. Point `BROKKR_APP_IMAGE` and
-  `BROKKR_BRIDGE_IMAGE` at your own tags.
-</Note>
+CI publishes both images to the public Docker Hub repositories `hydrahost/hydra-os-hub` and `hydrahost/hydra-os-bridge` on each tagged release. Both images are multi-arch (amd64 and arm64).
 
 Both units run the production posture: real authentication, the web UI, TLS at the edge, and registration-token Bridge enrollment. The unit files are printed in full on the [Docker Compose](/self-host/docker-compose) page. To evaluate the platform without hardware first, see the [quickstart](/get-started/quickstart) and the [simulation lab](/get-started/sim-lab).
 
@@ -54,13 +48,13 @@ Both units run the production posture: real authentication, the web UI, TLS at t
 
 Every deployment target sets the same keys. Only the delivery mechanism differs. The commented `.env` printed for each Compose unit on the [Docker Compose](/self-host/docker-compose) page is the authoritative listing of the configuration surface.
 
-| Group          | Keys                                      | Notes                                                                   |
-| -------------- | ----------------------------------------- | ----------------------------------------------------------------------- |
-| Images         | `BROKKR_APP_IMAGE`, `BROKKR_BRIDGE_IMAGE` | Default to the Docker Hub images (empty until the first tagged release) |
-| Identity       | `BROKKR_ZONE_ID`                          | The Bridge's Redis namespace. Must match a Zone in the hub              |
-| Datastores     | `DATABASE_URL`, `REDIS_URL`               | The two hard dependencies                                               |
-| Auth           | `BETTER_AUTH_SECRET`                      | Session signing secret                                                  |
-| Mode / toggles | `GRPC_INSECURE`, `LOG_LEVEL`, and others  | Operator-facing behavior switches                                       |
+| Group          | Keys                                      | Notes                                                      |
+| -------------- | ----------------------------------------- | ---------------------------------------------------------- |
+| Images         | `BROKKR_APP_IMAGE`, `BROKKR_BRIDGE_IMAGE` | Default to the `latest` tag of the Docker Hub images       |
+| Identity       | `BROKKR_ZONE_ID`                          | The Bridge's Redis namespace. Must match a Zone in the hub |
+| Datastores     | `DATABASE_URL`, `REDIS_URL`               | The two hard dependencies                                  |
+| Auth           | `BETTER_AUTH_SECRET`                      | Session signing secret                                     |
+| Mode / toggles | `GRPC_INSECURE`, `LOG_LEVEL`, and others  | Operator-facing behavior switches                          |
 
 The full key-by-key listing lives in the [configuration reference](/self-host/configuration-reference).
 

@@ -4,12 +4,13 @@ import {
   API_KEY_MAX_EXPIRES_IN_MILLISECONDS,
   API_KEY_MIN_EXPIRES_IN_DAYS,
   API_KEY_MIN_EXPIRES_IN_MILLISECONDS,
+  ApiKeyNameSchema,
   WebhookEventTypeSchema,
 } from '@repo/api-client';
 import { z } from 'zod';
-import { getApiUrl } from '../../config/env.js';
-import { getSession } from '../../config/store.js';
-import { getSession as getAuthSession } from '../../core/auth.js';
+import { getActiveEnv, getApiUrl } from '../../config/env.js';
+import { formatApiKeyWhoami, getSession as getAuthSession, verifyApiKey } from '../../core/auth.js';
+import { resolveCredential } from '../../core/fetch.js';
 import { createApiKey, deleteApiKey, getApiKey, listApiKeys } from '../../core/org/api-keys.js';
 import { cancelInvitation, createInvitation, getInvitation, listInvitations } from '../../core/org/invitations.js';
 import { getMember, listMembers, removeMember, updateMemberRole } from '../../core/org/members.js';
@@ -38,12 +39,20 @@ const webhookEndpointSchema = {
 };
 
 export function registerOrgTools(server: McpServer) {
-  server.tool('whoami', 'Get the current authenticated user and active organization info.', {}, () =>
-    withoutClient(() => {
-      const baseUrl = getApiUrl();
-      const session = getSession();
-      return getAuthSession(baseUrl, session?.cookie);
-    }),
+  server.tool(
+    'whoami',
+    "Get the current identity: the session user and active organization, or for an API key the key's organization, environment and API URL.",
+    {},
+    () =>
+      withoutClient(async () => {
+        const baseUrl = getApiUrl();
+        const credential = resolveCredential();
+        if ('cookie' in credential) return getAuthSession(baseUrl, credential.cookie);
+
+        // /auth/get-session returns null for an API key, so report the key's org as `brokkr whoami` does.
+        const org = await verifyApiKey(baseUrl, credential.apiKey);
+        return formatApiKeyWhoami(org, getActiveEnv(), baseUrl);
+      }),
   );
 
   server.tool('list_organizations', 'List all organizations the authenticated user belongs to.', {}, () =>
@@ -158,7 +167,7 @@ export function registerOrgTools(server: McpServer) {
     'create_api_key',
     'Create a new API key for the active organization. The key value is only returned once.',
     {
-      name: z.string().min(1).max(32).describe('Display name for the API key, limited to 32 characters'),
+      name: ApiKeyNameSchema,
       expiresIn: z
         .number()
         .int()

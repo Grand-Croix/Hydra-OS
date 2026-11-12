@@ -26,10 +26,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
       message: exception.message,
     };
 
-    // Structured exception bodies (e.g. 409 conflict details) pass through; status stays authoritative.
+    // Structured exception bodies (e.g. 409 conflict details) pass through; status stays authoritative
+    // and cause (the internal error cause) never reaches the client.
     if (isRecord(exceptionResponse)) {
       for (const [key, value] of Object.entries(exceptionResponse)) {
-        if (key !== 'statusCode' && value !== undefined) responseBody[key] = value;
+        if (key !== 'statusCode' && key !== 'cause' && value !== undefined) responseBody[key] = value;
       }
     }
 

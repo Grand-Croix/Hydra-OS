@@ -16,6 +16,7 @@ import uuid
 
 from local.derived import LOCAL_NS, NODE_IP_BASE
 from local.schema import require_fleet
+from local.seed.overlay import on_conflict, prefix_uuid, removed_seed_keys, seed_key
 from local.sqlemit import header, logs_to_stderr, q
 from local.zones import IPAM_OWNER_INDEX, zone_uuid
 
@@ -25,10 +26,6 @@ _ROLES = [
     ("primary", "Primary", "PRIMARY", "cidr"),
     ("management", "Management", "MANAGEMENT", "bmc_cidr"),
 ]
-
-
-def _prefix_uuid(zone_id: str, slug: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"prefix:{zone_id}:{slug}"))
 
 
 def _role_sql(slug: str, name: str) -> str:
@@ -120,6 +117,13 @@ WHERE p.id = {q(prefix_id)}
     return "\n".join(statements) + "\n"
 
 
+_PREFIX_UPDATE = """    prefix = EXCLUDED.prefix, status = EXCLUDED.status, role = EXCLUDED.role,
+    "organizationId" = EXCLUDED."organizationId", "zoneId" = EXCLUDED."zoneId",
+    "prefixRoleId" = EXCLUDED."prefixRoleId",
+    "dhcpMode" = EXCLUDED."dhcpMode", "gatewayIpId" = EXCLUDED."gatewayIpId",
+    "updatedAt" = NOW()"""
+
+
 def _prefix_sql(
     prefix_id: str,
     cidr: str,
@@ -129,6 +133,7 @@ def _prefix_sql(
     *,
     dhcp: bool = False,
     gw_ip_id: str | None = None,
+    removed: bool = False,
 ) -> str:
     org = f'(SELECT "organizationId" FROM "Zone" WHERE id = {q(zone_id)})'
     role_id = f'(SELECT id FROM "IpamPrefixVlanRole" WHERE slug = {q(slug)})'
@@ -149,12 +154,7 @@ INSERT INTO "Prefix" (
     {dhcp_mode}, {gateway_ip},
     NOW(), NOW()
 )
-ON CONFLICT (id) DO UPDATE SET
-    prefix = EXCLUDED.prefix, status = EXCLUDED.status, role = EXCLUDED.role,
-    "organizationId" = EXCLUDED."organizationId", "zoneId" = EXCLUDED."zoneId",
-    "prefixRoleId" = EXCLUDED."prefixRoleId",
-    "dhcpMode" = EXCLUDED."dhcpMode", "gatewayIpId" = EXCLUDED."gatewayIpId",
-    "updatedAt" = NOW();
+{on_conflict(_PREFIX_UPDATE, removed=removed)}
 """
 
 
@@ -202,6 +202,7 @@ def generate() -> str:
     node_count = len(fleet.nodes)
 
     out: list[str] = [header("46-prefixes.py"), "BEGIN;\n\n"]
+    removed = removed_seed_keys()
     for slug, name, _enum, _key in _ROLES:
         out.append(_role_sql(slug, name))
     out.append("\n")
@@ -210,7 +211,8 @@ def generate() -> str:
     zid = zone_uuid(IPAM_OWNER_INDEX)
     for slug, _name, role_enum, net_field in _ROLES:
         cidr = getattr(network, net_field)
-        prefix_id = _prefix_uuid(zid, slug)
+        prefix_id = prefix_uuid(zid, slug)
+        prefix_removed = seed_key("prefix", IPAM_OWNER_INDEX, slug) in removed
         net = ipaddress.ip_network(cidr, strict=False)
         gw_addr = str(net.network_address + 1)
         if slug == "primary":
@@ -221,7 +223,11 @@ def generate() -> str:
             legacy_gw_ip_id = str(uuid.uuid5(LOCAL_NS, f"rendered-gw-ip:{zid}"))
             out.append(_legacy_gateway_delete_sql(gw_id, legacy_gw_ip_id))
             out.append(_gateway_ip_sql(gw_ip_id, gw_addr, net.prefixlen, zid))
-            out.append(_prefix_sql(prefix_id, cidr, role_enum, slug, zid, dhcp=dhcp_enabled, gw_ip_id=gw_ip_id))
+            out.append(
+                _prefix_sql(
+                    prefix_id, cidr, role_enum, slug, zid, dhcp=dhcp_enabled, gw_ip_id=gw_ip_id, removed=prefix_removed
+                )
+            )
             out.append(_gateway_row_sql(gw_id, gw_ip_id, prefix_id))
             out.append(_gateway_heal_sql(gw_ip_id, gw_addr, gw_id, prefix_id, zid, dhcp=dhcp_enabled))
             if dhcp_enabled:
@@ -231,7 +237,7 @@ def generate() -> str:
                 pool_end = str(net.network_address + pool_end_offset)
                 out.append(_pool_sql(pool_id, prefix_id, pool_start, pool_end, zid))
         else:
-            out.append(_prefix_sql(prefix_id, cidr, role_enum, slug, zid))
+            out.append(_prefix_sql(prefix_id, cidr, role_enum, slug, zid, removed=prefix_removed))
             if slug == "management":
                 fixture_ip_id = str(uuid.uuid5(LOCAL_NS, f"gateway-fixture-ip:{zid}"))
                 fixture_id = str(uuid.uuid5(LOCAL_NS, f"gateway-fixture:{zid}"))

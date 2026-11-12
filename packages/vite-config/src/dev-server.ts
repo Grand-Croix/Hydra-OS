@@ -1,3 +1,5 @@
+import type { Plugin } from 'vite';
+
 // Vite passes bare IPs through its host check, so only names need listing; `true` disables the check outright.
 export function devAllowedHosts(): string[] {
   // '.localhost' keeps Vite 7's own default: the leading dot admits every *.localhost subdomain
@@ -23,3 +25,19 @@ export function devStrictPort(): boolean {
 
 // The proxied api resolves the caller from the forwarded headers, so a dev proxy must rewrite Host and append X-Forwarded-*.
 export const DEV_PROXY_FORWARDING = { changeOrigin: true, xfwd: true } as const;
+
+// Production serves the env-config.js the container entrypoint writes; the dev server has none, so answer an empty env.
+export function devEnvConfigStub(): Plugin {
+  return {
+    name: 'dev-env-config-stub',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.split('?')[0] !== '/env-config.js') return next();
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/javascript');
+        res.end('window.__ENV__ = {};');
+      });
+    },
+  };
+}

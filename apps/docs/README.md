@@ -1,8 +1,8 @@
 # Brokkr docs content
 
-Every `.mdx` file under `content/` becomes a page at `/docs/<slug>` in the web
+Every `.mdx` file under `content/` becomes a page at `/<slug>` in the docs
 app. There is nothing to register: the docs manifest
-(`apps/web/src/lib/docs-manifest.ts`) globs this directory and derives the
+(`apps/docs/src/lib/docs-manifest.ts`) globs this directory and derives the
 sidebar, ordering, landing-page cards, and previous/next navigation from
 frontmatter.
 
@@ -27,7 +27,7 @@ Prose. Standard markdown (GFM tables included) plus JSX where needed.
   section = one line there).
 - `order` positions the page within its section.
 - `slug` (optional) overrides the URL path; it defaults to the file's
-  content-relative path (`self-host/hub` → `/docs/self-host/hub`). Existing
+  content-relative path (`self-host/hub` → `/self-host/hub`). Existing
   pages keep their historical URLs this way — don't change a published slug.
 
 ## Branding tokens

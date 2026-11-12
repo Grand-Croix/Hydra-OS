@@ -25,6 +25,12 @@ declare module 'net-snmp' {
   }
   export const ObjectType: ObjectTypeMap;
 
+  export interface ResponseInvalidCodeMap {
+    ECouldNotDecrypt: number;
+    EAuthFailure: number;
+  }
+  export const ResponseInvalidCode: ResponseInvalidCodeMap;
+
   export interface SecurityLevelMap {
     noAuthNoPriv: number;
     authNoPriv: number;

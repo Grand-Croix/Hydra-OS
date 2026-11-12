@@ -1,4 +1,5 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@repo/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GatewayRepository } from '../gateway.repository';
 
@@ -131,6 +132,34 @@ describe('GatewayRepository', () => {
       data: { gatewayIpId: 'ip-2' },
       include: expectedInclude,
     });
+  });
+
+  it('maps a unique violation on create to a 409 naming the key', async () => {
+    mockPrisma.gateway.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' }),
+    );
+
+    const attempt = repo.create({ gatewayIpId: 'ip-1', prefixId: 'pfx-1' }, null);
+
+    await expect(attempt).rejects.toThrow(ConflictException);
+    await expect(attempt).rejects.toThrow('Prefix pfx-1 already has a gateway for IP address ip-1 with no VRF');
+  });
+
+  it('maps a unique violation on update to a 409 naming the merged key', async () => {
+    mockPrisma.gateway.findUnique.mockResolvedValue({
+      id: 'gw-1',
+      prefixId: 'pfx-1',
+      gatewayIpId: 'ip-1',
+      vrfId: 'vrf-1',
+    });
+    mockPrisma.gateway.update.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' }),
+    );
+
+    const attempt = repo.update('gw-1', { gatewayIpId: 'ip-2' }, null);
+
+    await expect(attempt).rejects.toThrow(ConflictException);
+    await expect(attempt).rejects.toThrow('Prefix pfx-1 already has a gateway for IP address ip-2 in VRF vrf-1');
   });
 
   it('customer scope: rejects delete on foreign gateway', async () => {

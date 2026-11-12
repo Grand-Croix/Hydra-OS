@@ -2,13 +2,12 @@ import { z } from 'zod';
 import { ErrorBodySchema } from '../schemas/common';
 import {
   ApplyPlanSchema,
-  BareMetalConfigWriteSchema,
   BareMetalPowerActionSchema,
-  BmcCredsSchema,
   BootTrailSchema,
   ConsoleLogSchema,
   ExecResultSchema,
   FleetConfigSchema,
+  FleetConfigWriteSchema,
   FleetDefaultsSchema,
   FleetNetworkSchema,
   FleetNodeSchema,
@@ -220,7 +219,7 @@ export const fleetRoutes = {
     },
     summary: 'Heal the applied fleet in place',
     description:
-      'Runs `local.fleet verify --heal` to repair every healable finding (restart a down ipmi_sim/sushy, re-add a missing loopback alias, rewrite the bootptab, power a stopped domain on) for the applied topology, returning a runId whose progress streams over SSE. Not an apply — findings that need a rebuild (undefined/orphan domains) are left for the fleet-apply op. Takes the fleet-wide lease, so it returns 409 while any power/discover/reset op or a fleet-mutating stack op is running. Loopback-only: a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
+      "Runs `local.fleet verify --heal` to repair every healable finding (restart a down ipmi_sim/sushy, re-add a missing loopback alias, rewrite the bootptab, power a stopped domain on, remove the stale host state this slot's ledger recorded adding) for the applied topology, returning a runId whose progress streams over SSE. Stale host state no ledger owns is never removed; it stays a warning that `task sim:host:sweep` clears, and the run passes when it is all that remains. Not an apply — findings that need a rebuild (undefined/orphan domains) are left for the fleet-apply op. Takes the fleet-wide lease, so it returns 409 while any power/discover/reset op or a fleet-mutating stack op is running. Loopback-only: a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.",
   },
   getDevPubkey: {
     method: 'GET',
@@ -233,27 +232,7 @@ export const fleetRoutes = {
   putFleetConfig: {
     method: 'PUT',
     path: '/api/fleet/config',
-    body: z.object({
-      nodes: z
-        .array(FleetNodeSchema)
-        .describe('Full current VM topology (always sent; an empty list turns the vm plane off)'),
-      defaults: FleetDefaultsSchema.optional().describe(
-        'Fleet-wide fallbacks for node size. A null leaf clears that default, so the engine value applies instead',
-      ),
-      bmcDefaults: BmcCredsSchema.optional().describe('Default VM BMC creds'),
-      baremetal: BareMetalConfigWriteSchema.describe(
-        'Full current bare-metal config incl. write-only per-node + default BMC creds; creds are split into the 0600 secrets file, never the overlay.',
-      ),
-      network: FleetNetworkSchema.optional().describe(
-        'Both network planes. Omitted leaves the persisted network untouched',
-      ),
-      prune: z
-        .array(z.string())
-        .optional()
-        .describe(
-          'Tombstoned node names to drop from the overlay outright. A base-declared name is refused, because dropping its tombstone restores the node',
-        ),
-    }),
+    body: FleetConfigWriteSchema,
     responses: {
       200: z.object({
         ok: z.boolean(),

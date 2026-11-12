@@ -11,7 +11,7 @@ export class DeviceModelController {
   async list() {
     return tsRestHandler(contract.listDeviceModels, async ({ query }) => ({
       status: 200,
-      body: await this.service.list(query.manufacturer),
+      body: await this.service.list(query),
     }));
   }
 

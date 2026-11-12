@@ -86,6 +86,10 @@ export class RunnerService {
     this.toSink('onOutput', () => this.sink.onOutput(run, text));
   }
 
+  expectRestart(run: RunState): void {
+    this.toSink('onExpectRestart', () => this.sink.onExpectRestart(run));
+  }
+
   finalize(run: RunState, code: number | null): void {
     if (run.status !== 'running') return;
     run.exitCode = code;

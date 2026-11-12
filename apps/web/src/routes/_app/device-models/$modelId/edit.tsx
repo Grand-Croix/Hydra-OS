@@ -1,134 +1,81 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { deviceModelLabel } from '@repo/domain-ui/components/device-views';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Skeleton } from '@repo/ui/components/skeleton';
-import { FormCheckbox } from '@repo/ui/form/form-checkbox';
-import { FormInput } from '@repo/ui/form/form-input';
-import { FormTextarea } from '@repo/ui/form/form-textarea';
+import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
+import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { createFileRoute, getRouteApi, useNavigate, useRouter } from '@tanstack/react-router';
+import { Pencil } from 'lucide-react';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
 import { tsr } from '~/lib/api';
-
-const editSchema = z.object({
-  manufacturer: z.string().min(1, 'Manufacturer is required'),
-  model: z.string().min(1, 'Model is required'),
-  formFactor: z.string(),
-  description: z.string(),
-  isFullDepth: z.boolean(),
-  heightU: z.coerce.number().int().min(0).optional().or(z.literal('')),
-  maxPowerW: z.coerce.number().int().min(0).optional().or(z.literal('')),
-});
-
-type FormData = z.infer<typeof editSchema>;
+import {
+  DeviceModelFields,
+  deviceModelFormSchema,
+  deviceModelFormValues,
+  deviceModelRequestBody,
+  type DeviceModelFormData,
+} from '../-device-model-form';
 
 export const Route = createFileRoute('/_app/device-models/$modelId/edit')({
   staticData: { breadcrumb: 'Edit' },
   component: EditDeviceModelPage,
 });
 
+const parentRoute = getRouteApi('/_app/device-models/$modelId');
+
 function EditDeviceModelPage() {
-  const { modelId } = Route.useParams();
+  const model = parentRoute.useLoaderData();
+  const router = useRouter();
+  useDocumentTitle(model ? `Edit ${deviceModelLabel(model)}` : 'Edit device model');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { data, isPending: isLoading } = tsr.getDeviceModel.useQuery({
-    queryKey: ['device-model', modelId],
-    queryData: { params: { id: modelId } },
-  });
-
-  const updateMutation = tsr.updateDeviceModel.useMutation({
+  const { mutateAsync: update, isPending } = tsr.updateDeviceModel.useMutation({
     meta: { successMessage: 'Device model updated' },
   });
 
-  const dm = data?.status === 200 ? data.body : null;
-
-  const { control, handleSubmit, reset } = useForm<FormData>({
-    resolver: zodResolver(editSchema),
-    defaultValues: {
-      manufacturer: '',
-      model: '',
-      formFactor: '',
-      description: '',
-      isFullDepth: true,
-      heightU: '',
-      maxPowerW: '',
-    },
+  const { control, handleSubmit } = useForm<DeviceModelFormData>({
+    resolver: zodResolver(deviceModelFormSchema),
+    defaultValues: deviceModelFormValues(model ?? undefined),
   });
 
-  useEffect(() => {
-    if (dm) {
-      reset({
-        manufacturer: dm.manufacturer,
-        model: dm.model,
-        formFactor: dm.formFactor ?? '',
-        description: dm.description ?? '',
-        isFullDepth: dm.isFullDepth,
-        heightU: dm.heightU ?? '',
-        maxPowerW: dm.maxPowerW ?? '',
-      });
-    }
-  }, [dm, reset]);
+  if (!model) return null;
 
-  if (isLoading) return <Skeleton className="h-64" />;
-  if (!dm) return null;
+  const modelId = model.id;
 
-  const onSubmit = async (formData: FormData) => {
-    await updateMutation.mutateAsync({
-      params: { id: modelId },
-      body: {
-        manufacturer: formData.manufacturer,
-        model: formData.model,
-        formFactor: formData.formFactor || null,
-        description: formData.description || null,
-        isFullDepth: formData.isFullDepth,
-        heightU: typeof formData.heightU === 'number' ? formData.heightU : null,
-        maxPowerW: typeof formData.maxPowerW === 'number' ? formData.maxPowerW : null,
-      },
-    });
+  const backToModel = () => navigate({ to: '/device-models/$modelId', params: { modelId } });
+
+  const onSubmit = async (data: DeviceModelFormData) => {
+    await update({ params: { id: modelId }, body: deviceModelRequestBody(data) });
     await queryClient.invalidateQueries({ queryKey: ['device-models'] });
     await queryClient.invalidateQueries({ queryKey: ['device-model', modelId] });
-    navigate({ to: '/device-models/$modelId', params: { modelId } });
+    await router.invalidate();
+    backToModel();
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Edit Device Model</CardTitle>
-        <CardDescription>
-          Update details for {dm.manufacturer} {dm.model}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <FormInput control={control} name="manufacturer" label="Manufacturer" />
-          <FormInput control={control} name="model" label="Model" />
-          <FormInput control={control} name="formFactor" label="Form Factor" description="e.g. 1U, 2U, blade" />
-          <FormTextarea control={control} name="description" label="Description" />
-          <FormCheckbox
-            control={control}
-            name="isFullDepth"
-            label="Full depth"
-            description="Occupies the full depth of a rack"
-          />
-          <FormInput control={control} name="heightU" label="Height (U)" type="number" />
-          <FormInput control={control} name="maxPowerW" label="Max Power (W)" type="number" />
-          <div className="flex gap-2 pt-2">
-            <Button type="submit" disabled={updateMutation.isPending}>
-              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => navigate({ to: '/device-models/$modelId', params: { modelId } })}
-            >
+    <form onSubmit={handleSubmit(onSubmit)}>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Pencil className="h-5 w-5" />
+            Edit device model
+          </CardTitle>
+          <CardDescription>
+            Changing the manufacturer or model also changes the slug bridges use as the device type.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <DeviceModelFields control={control} manufacturer={model.manufacturer} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={backToModel}>
               Cancel
             </Button>
+            <FormSubmitButton pending={isPending}>Save Changes</FormSubmitButton>
           </div>
-        </form>
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+    </form>
   );
 }

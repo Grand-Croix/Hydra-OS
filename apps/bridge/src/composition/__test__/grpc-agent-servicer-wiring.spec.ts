@@ -143,6 +143,7 @@ interface InMemoryAgentTokenCache {
   delete(key: string): Promise<number>;
   secretSet(key: string, value: string): Promise<unknown>;
   secretGet(key: string): Promise<string | null>;
+  secretGetDel(key: string): Promise<string | null>;
   acquireLock(): Promise<string | null>;
   releaseLock(): Promise<boolean>;
 }
@@ -157,6 +158,11 @@ function makeInMemoryAgentTokenCache(): InMemoryAgentTokenCache {
       return 'OK';
     },
     secretGet: async (key: string) => store.get(key) ?? null,
+    secretGetDel: async (key: string) => {
+      const value = store.get(key) ?? null;
+      store.delete(key);
+      return value;
+    },
     acquireLock: async () => 'lock-token',
     releaseLock: async () => true,
   };

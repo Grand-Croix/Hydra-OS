@@ -1,19 +1,128 @@
+import {
+  Activity,
+  ArrowLeftRight,
+  BookmarkCheck,
+  BookOpen,
+  Briefcase,
+  Cable,
+  Cpu,
+  EthernetPort,
+  FlaskConical,
+  Globe,
+  HardDrive,
+  Laptop,
+  Layers,
+  LifeBuoy,
+  MapPin,
+  Network,
+  Paintbrush,
+  Plug,
+  PlugZap,
+  RectangleEllipsis,
+  Rocket,
+  Route as RouteIcon,
+  Router,
+  Rows3,
+  Server,
+  Snowflake,
+  Tag,
+  Warehouse,
+  Waypoints,
+  Zap,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
-import type { NavFlatSection } from '@repo/ui/lib/nav';
+import type { NavLeaf, NavSection } from '@repo/ui/lib/nav';
+import {
+  BGP_GROUP_TABS,
+  CABLE_GROUP_TABS,
+  CIRCUIT_GROUP_TABS,
+  DEVICE_MODEL_GROUP_TABS,
+  IP_GROUP_TABS,
+  PORT_GROUP_TABS,
+  PREFIX_GROUP_TABS,
+  VLAN_GROUP_TABS,
+  ZONE_GROUP_TABS,
+} from './listing-tabs';
 
 export const PINNED_STORAGE_KEY = 'web:pinned-leaves';
 export const RECENT_STORAGE_KEY = 'web:recent-leaves';
 
-export function mergeNavSections(host: NavFlatSection[], plugin: NavFlatSection[]): NavFlatSection[] {
-  const merged = host.map((section) => ({ ...section, items: [...section.items] }));
+const OPERATIONS_SUPPLIER_ITEMS: NavLeaf[] = [
+  { title: 'Servers', url: '/dcim/servers', icon: Laptop },
+  { title: 'Test Runs', url: '/dcim/test-runs', icon: FlaskConical },
+];
+
+const PHYSICAL_INFRASTRUCTURE_ITEMS: NavLeaf[] = [
+  { title: 'Zones', url: '/dcim/zones', icon: Warehouse, tabs: ZONE_GROUP_TABS },
+  { title: 'Bridges', url: '/dcim/bridges', icon: Router },
+  { title: 'Switches', url: '/dcim/switches', icon: Network },
+  { title: 'Routers', url: '/dcim/routers', icon: RouteIcon },
+  { title: 'PDUs', url: '/dcim/pdus', icon: Zap },
+  { title: 'CDUs', url: '/dcim/cdus', icon: Snowflake },
+  { title: 'Patch Panels', url: '/dcim/patch-panels', icon: RectangleEllipsis },
+  { title: 'Rack Brushes', url: '/dcim/rack-brushes', icon: Paintbrush },
+  { title: 'Device Models', url: '/device-models', icon: Cpu, tabs: DEVICE_MODEL_GROUP_TABS },
+  { title: 'Racks', url: '/dcim/racks', icon: Rows3 },
+  { title: 'Interfaces', url: '/dcim/interfaces', icon: EthernetPort },
+  { title: 'Cables', url: '/dcim/cables', icon: Cable, tabs: CABLE_GROUP_TABS },
+  { title: 'Power Outlets', url: '/dcim/power-outlets', icon: PlugZap },
+  { title: 'Ports', url: '/dcim/console-ports', icon: Plug, tabs: PORT_GROUP_TABS },
+  { title: 'Tags', url: '/tags', icon: Tag },
+  { title: 'Rack Roles', url: '/dcim/rack-roles', icon: BookmarkCheck },
+];
+
+const NETWORKING_ITEMS: NavLeaf[] = [
+  { title: 'VRFs', url: '/ipam/vrfs', icon: RouteIcon },
+  { title: 'Prefixes', url: '/ipam/prefixes', icon: Network, tabs: PREFIX_GROUP_TABS },
+  { title: 'VLANs', url: '/ipam/vlans', icon: Layers, tabs: VLAN_GROUP_TABS },
+  { title: 'IPs', url: '/ipam/ip-addresses', icon: MapPin, tabs: IP_GROUP_TABS },
+  { title: 'ASNs', url: '/ipam/asns', icon: Globe },
+  { title: 'Gateways', url: '/ipam/gateways', icon: Waypoints },
+  { title: 'BGP', url: '/bgp/sessions', icon: ArrowLeftRight, tabs: BGP_GROUP_TABS },
+  { title: 'Circuits', url: '/circuits/circuits', icon: Cable, tabs: CIRCUIT_GROUP_TABS },
+];
+
+const RENTALS_ITEMS: NavLeaf[] = [
+  { title: 'Deployments', url: '/deployments', icon: Rocket },
+  { title: 'Servers Available', url: '/inventory/categories', icon: Server },
+];
+
+export interface AppNavOptions {
+  /** Supply-customer orgs are the DC operators; only they see the infrastructure pages. */
+  isSupplier: boolean;
+  docsUrl: string;
+  pluginSections?: NavSection[];
+}
+
+/** Every section is declared in menu order so plugin items land in place; sections left empty are dropped. */
+export function buildAppNav({ isSupplier, docsUrl, pluginSections = [] }: AppNavOptions): NavSection[] {
+  const host: NavSection[] = [
+    { title: 'Operations', icon: Activity, items: isSupplier ? OPERATIONS_SUPPLIER_ITEMS : [] },
+    { title: 'Business', icon: Briefcase, items: [] },
+    { title: 'Physical Infrastructure', icon: HardDrive, items: isSupplier ? PHYSICAL_INFRASTRUCTURE_ITEMS : [] },
+    { title: 'Networking', icon: Globe, items: isSupplier ? NETWORKING_ITEMS : [] },
+    { title: 'My Rentals', icon: Server, items: RENTALS_ITEMS },
+    {
+      title: 'Support & Tools',
+      icon: LifeBuoy,
+      items: [{ title: 'Documentation', url: docsUrl, icon: BookOpen, external: true }],
+    },
+  ];
+  return mergeNavSections(host, pluginSections).filter((section) => section.items.length > 0);
+}
+
+/** Plugin items land at the end of the host section of the same title. */
+export function mergeNavSections(host: NavSection[], plugin: NavSection[]): NavSection[] {
+  const merged = [...host];
   for (const extra of plugin) {
-    const existing = merged.find((section) => section.title.toLowerCase() === extra.title.toLowerCase());
-    if (existing) {
-      existing.items.push(...extra.items);
+    const index = merged.findIndex((section) => section.title.toLowerCase() === extra.title.toLowerCase());
+    const existing = merged[index];
+    if (!existing) {
+      merged.push(extra);
       continue;
     }
-    merged.push({ ...extra, items: [...extra.items] });
+    merged[index] = { ...existing, items: [...existing.items, ...extra.items] };
   }
   return merged;
 }

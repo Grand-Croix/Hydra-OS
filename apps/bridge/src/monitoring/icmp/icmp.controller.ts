@@ -9,6 +9,7 @@ import {
   pingResponseSchema,
 } from '../monitoring.schema';
 
+import { apiDoc } from '../../docs/api-doc.js';
 import {
   ICMP_SERVICE_FACTORY,
   IcmpMonitoringError,
@@ -74,6 +75,21 @@ function serializeBatchResponse(resp: IcmpPingBatchResult): Record<string, unkno
     results: resp.results,
   };
 }
+
+apiDoc({
+  method: 'post',
+  path: '/api/monitoring/ping',
+  summary: 'Ping a device',
+  request: { name: 'PingRequest', schema: pingRequestSchema },
+  responses: { 200: { name: 'PingResponse', schema: pingResponseSchema, description: 'Ping result' } },
+});
+apiDoc({
+  method: 'post',
+  path: '/api/monitoring/ping/batch',
+  summary: 'Ping several devices',
+  request: { name: 'PingBatchRequest', schema: pingBatchRequestSchema },
+  responses: { 200: { name: 'PingBatchResponse', schema: pingBatchResponseSchema, description: 'Ping results' } },
+});
 
 @Controller()
 export class MonitoringIcmpController {

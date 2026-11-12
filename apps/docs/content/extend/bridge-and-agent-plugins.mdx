@@ -16,11 +16,11 @@ Add a `bridgeModule` thunk to your plugin manifest. The Bridge lazy-imports it a
 
 ```typescript
 import { definePlugin } from '@hydrahost/plugin-sdk';
+import { pluginManifest } from './manifest';
 import { BridgeHelloWorldConfigSchema } from './schemas';
 
 export default definePlugin({
-  id: 'bridge-hello-world',
-  version: '0.1.0',
+  ...pluginManifest,
   bridgeModule: () => import('./backend'),
   configSchema: BridgeHelloWorldConfigSchema,
 });

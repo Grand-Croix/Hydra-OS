@@ -115,7 +115,15 @@ describe('FleetPowerService.machines with bare-metal rows', () => {
     const both = makeService({ planes: BOTH, vmNames: ['cpu-1'], nodes: [bmNode({ name: 'metal-1' })] });
 
     await expect(both.machines()).resolves.toEqual([
-      { name: 'cpu-1', kind: 'vm', power: 'on', configured: true, deviceId: simDeviceUuid(0), bmc: null },
+      {
+        name: 'cpu-1',
+        kind: 'vm',
+        power: 'on',
+        configured: true,
+        deviceId: simDeviceUuid(0),
+        bmc: null,
+        seed: 'server',
+      },
       {
         name: 'metal-1',
         kind: 'baremetal',
@@ -375,8 +383,24 @@ describe('FleetPowerService.machines with vm nodes only', () => {
     const svc = makeService({ planes: VM_ONLY, vmNames: ['cpu-1', 'cpu-2'] });
 
     await expect(svc.machines()).resolves.toEqual([
-      { name: 'cpu-1', kind: 'vm', power: 'on', configured: true, deviceId: simDeviceUuid(0), bmc: null },
-      { name: 'cpu-2', kind: 'vm', power: 'unknown', configured: true, deviceId: simDeviceUuid(1), bmc: null },
+      {
+        name: 'cpu-1',
+        kind: 'vm',
+        power: 'on',
+        configured: true,
+        deviceId: simDeviceUuid(0),
+        bmc: null,
+        seed: 'server',
+      },
+      {
+        name: 'cpu-2',
+        kind: 'vm',
+        power: 'unknown',
+        configured: true,
+        deviceId: simDeviceUuid(1),
+        bmc: null,
+        seed: 'server',
+      },
     ]);
     expect(requestMock).not.toHaveBeenCalled();
   });

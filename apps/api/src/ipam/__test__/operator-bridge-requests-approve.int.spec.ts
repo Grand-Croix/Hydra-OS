@@ -1,12 +1,10 @@
 import { PluginMigrator } from '@hydrahost/plugin-runtime';
 import { ConflictException } from '@nestjs/common';
 import { createPrismaClient, type PrismaClient as DatabasePrismaClient } from '@repo/database';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
-import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import path from 'node:path';
-import pg from 'pg';
 import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService } from 'src/common/context/context.service';
@@ -24,8 +22,7 @@ import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const databasePackageDir = path.resolve(__dirname, '../../../../../packages/database');
-const prismaCli = createRequire(path.join(databasePackageDir, 'package.json')).resolve('prisma/build/index.js');
+import { createFreshDatabase, type FreshDatabase } from '../../__test__/fresh-database';
 
 const OPERATOR_BRIDGE_REQUESTS = '@hydrahost/plugin-operator-bridge-requests';
 
@@ -40,7 +37,9 @@ type ProvisionedPrefix = {
 
 type BridgeRequest = {
   id: string;
+  zoneId: string;
   status: string;
+  data: { bridgeCount: number };
   approvedBy: string | null;
   provisionResult: { prefixes: ProvisionedPrefix[] } | null;
 };
@@ -49,6 +48,7 @@ type BridgeRequestsServiceLike = {
   create(input: Record<string, unknown>): Promise<BridgeRequest>;
   approve(id: string, input: { approvedBy: string }): Promise<BridgeRequest>;
   getById(id: string): Promise<BridgeRequest>;
+  updateBridgeRequest(id: string, input: Record<string, unknown>): Promise<BridgeRequest>;
 };
 
 type OperatorBridgeRequestsBackend = {
@@ -75,59 +75,6 @@ const managedPluginPresent = backend !== undefined && manifestModule !== undefin
 
 const PRIMARY_CIDR = '10.99.0.0/24';
 const MANAGEMENT_CIDR = '10.99.1.0/24';
-
-async function isReachable(serverUrl: string): Promise<boolean> {
-  const client = new pg.Client({ connectionString: serverUrl, connectionTimeoutMillis: 2_000 });
-  try {
-    await client.connect();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    await client.end().catch(() => undefined);
-  }
-}
-
-function toServerUrl(raw: string): string {
-  const url = new URL(raw);
-  url.pathname = '/postgres';
-  return url.toString();
-}
-
-async function startDockerPostgres(): Promise<{ serverUrl: string; containerId: string }> {
-  const run = spawnSync(
-    'docker',
-    [
-      'run',
-      '-d',
-      '--rm',
-      '-e',
-      'POSTGRES_PASSWORD=postgres',
-      '-e',
-      'POSTGRES_USER=postgres',
-      '-e',
-      'POSTGRES_DB=postgres',
-      '-p',
-      '0:5432',
-      'postgres:16-alpine',
-    ],
-    { encoding: 'utf8' },
-  );
-  if (run.status !== 0) {
-    throw new Error(`unable to start Docker Postgres for integration test: ${run.stderr || run.error}`);
-  }
-  const containerId = run.stdout.trim();
-  const portOut = execFileSync('docker', ['port', containerId, '5432/tcp'], { encoding: 'utf8' });
-  const port = portOut.split('\n')[0]?.split(':').pop()?.trim();
-  const serverUrl = `postgresql://postgres:postgres@localhost:${port}/postgres`;
-
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    if (await isReachable(serverUrl)) return { serverUrl, containerId };
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
-  spawnSync('docker', ['stop', containerId]);
-  throw new Error('Docker Postgres did not become ready in time');
-}
 
 function buildBridgeRequestsService(prisma: DatabasePrismaClient): BridgeRequestsServiceLike {
   const nestPrisma = prisma as unknown as PrismaClient;
@@ -170,6 +117,8 @@ function buildBridgeRequestsService(prisma: DatabasePrismaClient): BridgeRequest
       { deleteLive: vi.fn().mockResolvedValue(undefined) },
       new LoggerService(contextService),
     ),
+    new TagAssignmentRepository(nestPrisma),
+    createDeviceTelemetrySyncMock(),
     new LoggerService(contextService),
   );
   const ipRangeService = new IpRangeService(
@@ -185,6 +134,7 @@ function buildBridgeRequestsService(prisma: DatabasePrismaClient): BridgeRequest
     ipRangeService,
     new IpamRoleRepository(nestPrisma),
     new EventLogService(new EventLogRepository(nestPrisma), logger as never, contextService),
+    createDeviceTelemetrySyncMock(),
   );
 
   return new backend!.BridgeRequestsService(
@@ -195,9 +145,7 @@ function buildBridgeRequestsService(prisma: DatabasePrismaClient): BridgeRequest
 }
 
 describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests approve → IPAM (integration)', () => {
-  let serverUrl: string;
-  let containerId: string | undefined;
-  let testDbName: string;
+  let database: FreshDatabase | undefined;
   let testDbUrl: string;
   let prisma: DatabasePrismaClient;
   let service: BridgeRequestsServiceLike;
@@ -205,30 +153,8 @@ describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests appr
   let zoneId: string;
 
   beforeAll(async () => {
-    const provided = process.env.E2E_DATABASE_SERVER_URL ?? process.env.DATABASE_URL;
-    if (provided && (await isReachable(toServerUrl(provided)))) {
-      serverUrl = toServerUrl(provided);
-    } else {
-      ({ serverUrl, containerId } = await startDockerPostgres());
-    }
-
-    testDbName = `brokkr_obr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    const admin = new pg.Client({ connectionString: serverUrl });
-    await admin.connect();
-    try {
-      await admin.query(`CREATE DATABASE "${testDbName}"`);
-    } finally {
-      await admin.end();
-    }
-    const dbUrl = new URL(serverUrl);
-    dbUrl.pathname = `/${testDbName}`;
-    testDbUrl = dbUrl.toString();
-
-    execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
-      cwd: databasePackageDir,
-      env: { ...process.env, DATABASE_URL: testDbUrl },
-      stdio: 'pipe',
-    });
+    database = await createFreshDatabase('brokkr_obr');
+    testDbUrl = database.url;
 
     await new PluginMigrator(testDbUrl).applyAll([manifestModule!.operatorBridgeRequestsManifest]);
 
@@ -255,19 +181,7 @@ describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests appr
 
   afterAll(async () => {
     await prisma?.$disconnect().catch(() => undefined);
-
-    const admin = new pg.Client({ connectionString: serverUrl });
-    await admin.connect().catch(() => undefined);
-    try {
-      await admin.query(
-        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
-        [testDbName],
-      );
-      await admin.query(`DROP DATABASE IF EXISTS "${testDbName}"`);
-    } finally {
-      await admin.end().catch(() => undefined);
-    }
-    if (containerId) spawnSync('docker', ['stop', containerId]);
+    await database?.drop();
   }, 60_000);
 
   it('create → approve provisions Prefix / gateway / bridge IpAddress rows', async () => {
@@ -394,5 +308,45 @@ describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests appr
     const after = await service.getById(created.id);
     expect(after.status).toBe('PENDING');
     expect(after.provisionResult).toBeNull();
+  });
+
+  it('edits a zone only pending request, refuses a second pending one, and moves between zones', async () => {
+    const [zoneA, zoneB, zoneC] = await Promise.all(
+      [0, 1, 2].map(() =>
+        prisma.zone.create({ data: { name: `z-${randomUUID().slice(0, 8)}`, organizationId: orgId } }),
+      ),
+    );
+    const payload = (zone: string, bridgeCount: number) => ({
+      zoneId: zone,
+      bridgeType: 'self-hosted',
+      bridgeCount,
+      networkType: 'public',
+      prefixes: [
+        { type: 'public', role: 'primary', prefix: '10.98.0.0/24', gateway: '10.98.0.1' },
+        { type: 'private', role: 'management', prefix: '10.98.1.0/24', gateway: '10.98.1.1' },
+      ],
+    });
+
+    const onA = await service.create({ organizationId: orgId, ...payload(zoneA!.id, 1) });
+    const onB = await service.create({ organizationId: orgId, ...payload(zoneB!.id, 1) });
+
+    const edited = await service.updateBridgeRequest(onA.id, payload(zoneA!.id, 2));
+    expect(edited.status).toBe('PENDING');
+    expect(edited.data.bridgeCount).toBe(2);
+
+    await expect(service.create({ organizationId: orgId, ...payload(zoneA!.id, 1) })).rejects.toThrow(
+      /pending bridge request already exists/,
+    );
+    await expect(service.updateBridgeRequest(onA.id, payload(zoneB!.id, 1))).rejects.toThrow(
+      /pending bridge request already exists/,
+    );
+    expect((await service.getById(onA.id)).zoneId).toBe(zoneA!.id);
+    expect((await service.getById(onB.id)).zoneId).toBe(zoneB!.id);
+
+    const moved = await service.updateBridgeRequest(onA.id, payload(zoneC!.id, 1));
+    expect(moved.zoneId).toBe(zoneC!.id);
+    await expect(service.create({ organizationId: orgId, ...payload(zoneA!.id, 1) })).resolves.toMatchObject({
+      status: 'PENDING',
+    });
   });
 });

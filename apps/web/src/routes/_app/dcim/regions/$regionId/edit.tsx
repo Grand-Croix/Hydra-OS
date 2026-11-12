@@ -3,7 +3,7 @@ import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -26,6 +26,7 @@ export const Route = createFileRoute('/_app/dcim/regions/$regionId/edit')({
 export function EditRegionPage() {
   const { regionId } = Route.useParams();
   const navigate = useNavigate();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { isInstanceOperator, isPending: isCapabilityPending } = useIsInstanceOperator();
 
@@ -96,6 +97,9 @@ export function EditRegionPage() {
         queryClient.invalidateQueries({ queryKey: ['regions'] }),
         queryClient.invalidateQueries({ queryKey: ['region', regionId] }),
       ]);
+      // The Overview, Metadata and breadcrumb read the region loader data, and that match stays mounted from edit
+      // back to the Overview, so its loader does not re-run on its own.
+      await router.invalidate();
       goBack();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Invalid form values');

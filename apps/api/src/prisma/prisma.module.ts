@@ -2,6 +2,7 @@ import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient as DatabaseClient } from '@repo/database';
 import { macAddressExtension } from '@repo/database/extensions/mac-address';
 import type { Queue } from 'bullmq';
 import { DEVICE_STATUS_EFFECTS_QUEUE } from 'src/devices/device-status-effects/device-status-effects.types';
@@ -33,14 +34,13 @@ const DEVICE_EFFECTS_LOGGER_TOKEN = 'LoggerServiceDeviceEffectsExtension';
         logger: LoggerService,
       ) => {
         const connectionString = configService.getOrThrow<string>('DATABASE_URL');
-        const baseClient = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+        // The plain client, not the injectable subclass, so no Nest hook ends the pool while requests and BullMQ
+        // jobs still run: enableGracefulShutdown ends it after app.close().
+        const baseClient = new DatabaseClient({ adapter: new PrismaPg({ connectionString }) });
         const extendedClient = baseClient
           .$extends(macAddressExtension)
           .$extends(createDeviceEffectsExtension({ redisPubSub, statusEffectsQueue, baseClient, logger }));
-        return Object.assign(extendedClient, {
-          onModuleInit: () => baseClient.$connect(),
-          onModuleDestroy: () => baseClient.$disconnect(),
-        });
+        return Object.assign(extendedClient, { onModuleInit: () => baseClient.$connect() });
       },
       inject: [
         ConfigService,

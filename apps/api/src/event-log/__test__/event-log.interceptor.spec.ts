@@ -16,12 +16,12 @@ function buildHarness(
   intents: PermissionIntent[],
   options?: AuditActionOptions,
   request: Record<string, unknown> = {},
-  gated = false,
+  superseded = false,
 ) {
   const recordBestEffort = vi.fn().mockResolvedValue(undefined);
   const contextService = {
     drainIntents: vi.fn().mockReturnValue(intents),
-    hasRecordedIntents: gated,
+    hasSupersededIntents: superseded,
     organizationIdOrUndefined: 'org-1',
     requestId: 'req-1',
     resolveActor: () => ({

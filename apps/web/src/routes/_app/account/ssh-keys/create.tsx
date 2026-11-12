@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router';
+import { Terminal } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
@@ -68,37 +69,30 @@ function CreateSshKeyPage() {
     <Card>
       <form onSubmit={form.handleSubmit(onSubmit)}>
         <CardHeader>
-          <CardTitle>Add SSH Key</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Terminal className="h-5 w-5" />
+            Add SSH Key
+          </CardTitle>
           <CardDescription>
             The key will be associated with your user in your currently selected organization.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="max-w-lg">
-            <FormInput
-              control={form.control}
-              name="name"
-              label="Name"
-              placeholder="Give a name to your key"
-              autoFocus
-            />
-          </div>
-          <div className="max-w-2xl">
-            <FormTextarea
-              control={form.control}
-              name="key"
-              label="Key"
-              placeholder="ssh-ed25519 AAAA... user@host"
-              rows={6}
-              className="font-mono"
-            />
-          </div>
+          <FormInput control={form.control} name="name" label="Name" placeholder="Give a name to your key" autoFocus />
+          <FormTextarea
+            control={form.control}
+            name="key"
+            label="Key"
+            placeholder="ssh-ed25519 AAAA... user@host"
+            rows={6}
+            className="font-mono"
+          />
         </CardContent>
-        <CardFooter className="flex gap-2 border-t px-4 py-4">
-          <FormSubmitButton pending={isPending}>Add SSH Key</FormSubmitButton>
+        <CardFooter className="flex justify-end gap-2 border-t px-4 py-4">
           <Button type="button" variant="outline" onClick={handleCancel} disabled={isPending}>
             Cancel
           </Button>
+          <FormSubmitButton pending={isPending}>Add SSH Key</FormSubmitButton>
         </CardFooter>
       </form>
     </Card>

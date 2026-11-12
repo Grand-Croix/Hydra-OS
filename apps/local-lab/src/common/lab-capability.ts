@@ -57,6 +57,8 @@ export function capabilityAllowed(
   forwardedFor: string | string[] | undefined,
 ): boolean {
   if (principal !== null && capabilityRank(principal.ceiling) >= capabilityRank(required)) return true;
+  // never by address in any mode: a container reaching the lab through a loopback forward is not this host's user
+  if (required === 'host-exec') return false;
   if (labMode() !== 'fronted' && originatedOnThisHost(socketPeerAddr, forwardedFor)) return true;
   return false;
 }

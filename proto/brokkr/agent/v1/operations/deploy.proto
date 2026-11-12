@@ -210,7 +210,7 @@ message DeployCloudInitVars {
 // UEFI fallback config (consumed by grub-mkstandalone, not written to disk).
 //
 // Field mapping (template -> field):
-//   grub.cfg.j2:          gpu_model, pci_realloc_off, serial_ports,
+//   grub.cfg.j2:          gpu_model, pci_realloc_off, serial_ports, ram_params,
 //                         envelope.roce_iommu
 //   fallback-grub.cfg.j2: distro (envelope), arch (envelope) -- no new
 //                         fields needed
@@ -245,27 +245,31 @@ message DeployGrubVars {
   // /etc/default/grub.d/50-cloudimg-settings.cfg to strip ttyS console
   // args. Workaround for devices that fail with serial-console GRUB.
   bool purge_ttys = 5;
+
+  // allowlisted kernel args (@repo/utils ram-params) appended to
+  // GRUB_CMDLINE_LINUX as " key=value".
+  map<string, string> ram_params = 6;
 }
 
 // Inputs for RoCE east-west fabric configuration. The bundled .service
 // and .sh assets live on the agent (no engine needed -- they're static
 // byte payloads). Bridge provides the enable flag and DOCA URL.
 //
-// When enabled=true, agent's cloud-init renderer adds to user-data:
+// When enabled=true, agent's cloud-init renderer emits the
+// etc/cloud/cloud.cfg.d/02-brokkr-roce.cfg fragment with:
 //   write_files:
 //     - /etc/apt/preferences.d/doca-pin (static)
 //     - /etc/systemd/system/hydra-roce-qos.service (bundled)
-//     - /etc/systemd/system/hydra-roce-ecmp.service (bundled)
-//     - /etc/systemd/system/hydra-acs-disable.service (bundled)
-//     - /usr/local/sbin/hydra-roce-ecmp.sh (bundled)
-//   runcmd:
-//     - curl + gpg --dearmor for Mellanox key
-//     - echo "deb [signed-by=...] {doca_repo_url} ./" > sources list
-//     - apt-get update + install mft/dkms/mlnx-tools
-//     - systemctl daemon-reload && systemctl enable --now <units>
+//   runcmd (DOCA repo + install, enable --now of the units). The seed
+//   user-data's runcmd replaces it on the provisioning boot, so it does not
+//   run there.
+// The PCIe ACS-disable and RoCE ECMP units are not part of this fragment:
+// applyRoceChrootConfig installs and enables them (with the ECMP script and
+// networkd drop-in) under DeployDeployOsInput.roce_iommu.
 message DeployRoceVars {
-  // Drives the entire RoCE injection block in user-data. Derived from
-  // Zone.eastWestNetworkType == ROCE.
+  // Drives the RoCE cloud-init fragment above. Derived from
+  // Zone.eastWestNetworkType == ROCE, but the bridge clears it when the DOCA
+  // repo lookup fails (roce_iommu stays set).
   bool enabled = 1;
 
   // Bridge-resolved DOCA APT repository URL for this device's OS + arch.
@@ -571,16 +575,23 @@ message DeployWriteCloudInitFilesOutput {
   repeated string written = 1;
 }
 
-// deploy.applyRoceChrootConfig -- sed-in-chroot fix for nvidia-persistenced on
-// RoCE east-west devices. Only called when deployOS's roce_iommu is true.
+// deploy.applyRoceChrootConfig -- installs and enables the PCIe ACS-disable
+// and RoCE ECMP units (hydra-acs-disable.service and hydra-roce-ecmp.service,
+// each with a multi-user.target.wants symlink), plus the ECMP route script
+// (usr/local/sbin/hydra-roce-ecmp.sh) and the networkd drop-in that keeps its
+// routes (etc/systemd/networkd.conf.d/10-hydra-roce-ecmp.conf,
+// ManageForeignRoutes=no). Then runs the sed-in-chroot fix for
+// nvidia-persistenced on RoCE east-west devices. Only called when deployOS's
+// roce_iommu is true.
 message DeployApplyRoceChrootConfigInput {
   // Runtime constraint: must match ^/(target|mnt)(/.*)?$.
   string target_path = 1;
 }
 
 message DeployApplyRoceChrootConfigOutput {
-  // True iff the edit path completed (or was a no-op because the target file
-  // was absent).
+  // True iff the ACS-disable and ECMP units and their files (incl. the
+  // networkd drop-in) were installed and enabled, and the nvidia-persistenced
+  // edit completed (or was not needed because the unit was absent).
   bool success = 1;
 }
 
@@ -619,7 +630,8 @@ message DeployPowerCycleCleanupOutput {
 //     9. installGrub
 //    10. finalizeEfi
 //    11. writeCloudInitFiles
-//    12. [roce_iommu] applyRoceChrootConfig
+//    12. [roce_iommu] applyRoceChrootConfig (also installs + enables the ACS-disable
+//        and ECMP units, incl. the networkd drop-in)
 //
 //   Post-chroot:
 //    13. powerCycleCleanup
@@ -685,7 +697,8 @@ message DeployDeployOsInput {
   reserved "luks_scripts", "grub", "cloud_init";
 
   // When true, applyRoceChrootConfig is run for nvidia-persistenced
-  // compatibility on RoCE east-west devices. Defaults to false when absent.
+  // compatibility on RoCE east-west devices; it also installs and enables the
+  // PCIe ACS-disable and RoCE ECMP units. Defaults to false when absent.
   // Single source of truth for the RoCE flag across both the in-chroot
   // kernel-modules step and the agent-side grub renderer (which reads it
   // from here rather than duplicating it under DeployGrubVars).

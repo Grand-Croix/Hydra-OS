@@ -1,12 +1,10 @@
+import type { InstanceOperatorCandidate, InstanceOperatorPolicy } from '@hydrahost/plugin-sdk';
+
 export const OPERATOR_POLICY = 'OPERATOR_POLICY';
 
-export interface OperatorCandidateOrg {
-  isInstanceOperator: boolean;
-}
+export type OperatorCandidateOrg = InstanceOperatorCandidate;
 
-export interface OperatorPolicy {
-  isInstanceOperator(org: OperatorCandidateOrg): boolean;
-}
+export type OperatorPolicy = InstanceOperatorPolicy;
 
 export class DesignationOperatorPolicy implements OperatorPolicy {
   isInstanceOperator(org: OperatorCandidateOrg): boolean {

@@ -209,7 +209,7 @@ export class ConfigAtomWriter {
         cause: error,
       });
     }
-    this.logger.log(`Executed MULTI with ${operations.length} operation(s) (zone=${zoneId})`);
+    this.logger.debug(`Executed MULTI with ${operations.length} operation(s) (zone=${zoneId})`);
   }
 
   async readJson<T>(zoneId: string, unprefixedKey: string, valueSchema: z.ZodSchema<T>): Promise<T | null> {
@@ -358,6 +358,20 @@ export class ConfigAtomWriter {
       `Compare-and-deleted ${deleted.data} of ${prefixedKeys.length} atom(s) (first=${prefixedKeys[0]}, value=${expectedValue})`,
     );
     return deleted.data;
+  }
+
+  /** Plain (non-envelope) values in one MGET, in key order; `null` where a key is absent. */
+  async readStrings(zoneId: string, unprefixedKeys: string[]): Promise<Array<string | null>> {
+    if (unprefixedKeys.length === 0) return [];
+    const prefixedKeys = unprefixedKeys.map((k) => this.prefix(zoneId, k));
+    try {
+      return await this.redis.mget(...prefixedKeys);
+    } catch (error) {
+      throw new Error(
+        `Failed to read ${prefixedKeys.length} key(s) (first=${prefixedKeys[0]}): ${getErrorMessage(error)}`,
+        { cause: error },
+      );
+    }
   }
 
   /** Plain SET would be racy — a later-landing writer can carry an EARLIER `written_at`, rolling the atom back in time; STALE propagates so losing writers skip derived side-effects. */

@@ -7,6 +7,7 @@ import { ProcessEnvService } from './process-env.service';
 import { RedeployService } from './redeploy.service';
 import { RenderedConfigService } from './rendered-config.service';
 import { RepoBranchService } from './repo-branch.service';
+import { OsRestartLauncher, RESTART_LAUNCHER } from './restart-launcher';
 import { RosterService } from './roster.service';
 import { ServicesController } from './services.controller';
 import { StackRegistryClient } from './stack-registry-client';
@@ -25,6 +26,7 @@ import { socketProbe, StacksService } from './stacks.service';
     ProcessEnvService,
     RepoBranchService,
     { provide: StackRegistryClient, useFactory: () => new StackRegistryClient() },
+    { provide: RESTART_LAUNCHER, useFactory: () => new OsRestartLauncher() },
     StackRestartService,
     RedeployService,
     {

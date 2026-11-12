@@ -17,6 +17,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrganizationWebhooksController } from '../organization-webhooks.controller';
 import { OrganizationWebhooksService } from '../organization-webhooks.service';
 
+vi.mock('src/webhook/webhook.types', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('src/webhook/webhook.types')>()),
+  assertSafeDeliveryUrl: vi.fn().mockResolvedValue({ address: '93.184.216.34', family: 4 }),
+}));
+
 const connectionString = process.env.DATABASE_URL;
 const ACTOR_PERMS = ['webhook:create', 'webhook:update', 'webhook:delete', 'webhook:read'];
 

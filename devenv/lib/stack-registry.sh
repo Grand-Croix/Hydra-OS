@@ -24,6 +24,21 @@ assert_slot() {
   }
 }
 
+stack_applied_slot() {
+  local verb=$1 stamp slot
+  stamp="${DEVENV_STATE:-}/stack-slot-applied"
+  [ -f "$stamp" ] || {
+    echo "$verb: no applied slot stamp ($stamp) — this checkout owns no slot" >&2
+    return 1
+  }
+  slot=$(cat "$stamp")
+  # an empty/truncated stamp (a failed eval writes nothing through the > redirect) would
+  # otherwise leave the registry entry uncleared — refuse before anything destructive.
+  # errexit is off inside $(...), so the refusal must be an explicit return
+  assert_slot "$slot" || return $?
+  printf '%s' "$slot"
+}
+
 _registry_entry() { printf '%s/stack-%s.json' "$(registry_dir)" "$1"; }
 
 json_get() { python3 -c 'import json,sys; print(json.loads(sys.stdin.read())[sys.argv[1]])' "$1"; }
@@ -61,24 +76,33 @@ _stack_registry_gc_nl() {
   done
 }
 
-# merge patch into the entry and republish atomically (rename within the same dir)
-_stack_registry_update_nl() {
-  local slot=$1 patch=$2 staged
-  assert_slot "$slot" || return $?
+# merge patch into a registry file and republish atomically (rename within the same dir); a null
+# value removes its key
+_registry_merge_nl() { # <file> <json-patch>
+  local staged
   staged="$(registry_dir)/.update.$$"
-  python3 - "$(_registry_entry "$slot")" "$staged" "$patch" <<'EOF'
+  python3 - "$1" "$staged" "$2" <<'EOF'
 import json, sys
-entry_path, staged, patch = sys.argv[1:4]
+path, staged, patch = sys.argv[1:4]
 try:
-    with open(entry_path) as fh:
+    with open(path) as fh:
         data = json.load(fh)
 except (OSError, ValueError):
     data = {}
-data.update(json.loads(patch))
+for key, value in json.loads(patch).items():
+    if value is None:
+        data.pop(key, None)
+    else:
+        data[key] = value
 with open(staged, "w") as fh:
     json.dump(data, fh)
 EOF
-  mv -f "$staged" "$(_registry_entry "$slot")"
+  mv -f "$staged" "$1"
+}
+
+_stack_registry_update_nl() {
+  assert_slot "$1" || return $?
+  _registry_merge_nl "$(_registry_entry "$1")" "$2"
 }
 
 _stack_registry_touch_nl() {
@@ -89,6 +113,35 @@ _stack_registry_touch_nl() {
 
 _stack_registry_mark_down_nl() {
   _stack_registry_update_nl "$1" '{"state": "down"}'
+}
+
+# the cockpit's in-flight recreate (stack-restart-runner.sh), keyed by checkout: a reslot swaps slot entries
+# mid-chain, so a claim on an entry would leave part of the chain unguarded or resurrect a released one
+_restart_claims() { printf '%s/restarts.json' "$(registry_dir)"; }
+
+_stack_registry_restart_begin_nl() { # <checkout> <runner-pid>
+  [ -n "$1" ] || {
+    echo "bad checkout: empty" >&2
+    return 64
+  }
+  case "$2" in '' | *[!0-9]*)
+    echo "bad runner pid: $2" >&2
+    return 64
+    ;;
+  esac
+  _registry_merge_nl "$(_restart_claims)" "$(python3 -c '
+import json, sys, time
+print(json.dumps({sys.argv[1]: {"pid": int(sys.argv[2]), "startedAt": int(time.time())}}))' "$1" "$2")"
+}
+
+_stack_registry_restart_end_nl() { # <checkout> <runner-pid>
+  # a runner the lab abandoned must not release the claim of the runner that replaced it
+  [ "$(_stack_restart_pid_nl "$1")" = "$2" ] || return 0
+  _registry_merge_nl "$(_restart_claims)" "$(python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: None}))' "$1")"
+}
+
+_stack_restart_pid_nl() { # <checkout> → the pid of the runner holding its restart claim, or 0
+  python3 -c 'import json,sys; r=json.load(open(sys.argv[1])).get(sys.argv[2]) or {}; print(r.get("pid") or 0)' "$(_restart_claims)" "$1" 2>/dev/null || echo 0
 }
 
 _stack_registry_release_nl() {
@@ -220,6 +273,53 @@ stack_registry_mark_down() {
   )
 }
 
+stack_registry_restart_begin() {
+  mkdir -p "$(registry_dir)"
+  (
+    acquire_hardlink_lock "$(registry_dir)/.lock"
+    _stack_registry_restart_begin_nl "$1" "$2"
+  )
+}
+
+stack_registry_restart_end() {
+  mkdir -p "$(registry_dir)"
+  (
+    acquire_hardlink_lock "$(registry_dir)/.lock"
+    _stack_registry_restart_end_nl "$1" "$2"
+  )
+}
+
+stack_registry_slot_of() { # <checkout> → its claimed slot; non-zero when it holds none
+  local f
+  for f in "$(registry_dir)"/stack-*.json; do
+    [ -e "$f" ] || continue
+    if [ "$(_entry_json "$f" checkout 2>/dev/null || true)" = "$1" ]; then
+      _entry_json "$f" slot
+      return 0
+    fi
+  done
+  return 1
+}
+
+# A bring-up racing the cockpit's recreate would interleave two down → up chains in one checkout. The
+# wait is bounded like stack-await-down: a runner that outlives it is reported, then proceeded past.
+stack_registry_await_restart() { # <checkout> [timeout-s]
+  local pid limit=${2:-1800} deadline
+  pid=$(_stack_restart_pid_nl "$1")
+  case "$pid" in '' | *[!0-9]*) return 0 ;; esac
+  [ "$pid" != 0 ] && [ "$pid" != "${STACK_RESTART_RUNNER_PID:-}" ] || return 0
+  kill -0 "$pid" 2>/dev/null || return 0
+  echo "→ a control-center stack recreate is in flight for $1 (runner pid $pid) — waiting for it" >&2
+  deadline=$((SECONDS + limit))
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "⚠️  the recreate (pid $pid) is still running after ${limit}s — bringing up anyway" >&2
+      return 0
+    fi
+    sleep 2
+  done
+}
+
 stack_registry_release() {
   mkdir -p "$(registry_dir)"
   (
@@ -280,22 +380,17 @@ if [ "${BASH_SOURCE[0]:-}" = "${0:-}" ]; then
   refresh-pid)
     pid=${2:?usage: refresh-pid <pid> [checkout]}
     checkout=${3:-$PWD}
-    slot=""
-    for f in "$(registry_dir)"/stack-*.json; do
-      [ -e "$f" ] || continue
-      if [ "$(_entry_json "$f" checkout 2>/dev/null || true)" = "$checkout" ]; then
-        slot=$(_entry_json "$f" slot)
-        break
-      fi
-    done
-    [ -n "$slot" ] || {
+    slot=$(stack_registry_slot_of "$checkout") || {
       echo "refresh-pid: no registry entry for $checkout" >&2
       exit 1
     }
     stack_registry_refresh_pid "$slot" "$pid"
     ;;
+  await-restart)
+    stack_registry_await_restart "${2:-$PWD}" "${3:-1800}"
+    ;;
   *)
-    echo "usage: stack-registry.sh {gc|list|claim|touch|mark-down|release|refresh-pid|assert-slot}" >&2
+    echo "usage: stack-registry.sh {gc|list|claim|touch|mark-down|release|refresh-pid|assert-slot|await-restart}" >&2
     exit 64
     ;;
   esac

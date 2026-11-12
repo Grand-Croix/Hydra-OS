@@ -7,7 +7,7 @@ import { type PcProcessConfig, type ProcessComposeClient } from './process-compo
 
 const log = new Logger('planes-drift');
 
-function canonicalJson(v: unknown): string {
+export function canonicalJson(v: unknown): string {
   const isEmptyish = (x: unknown): boolean =>
     x === undefined ||
     x === null ||
@@ -63,6 +63,9 @@ export const EXTENDED_SPEC_FIELDS: ReadonlyArray<[string, keyof PcProcessConfig]
   ['extensions', 'extensions'],
 ];
 
+// the rewritten fields, which only the file the daemon was given can compare
+export const REWRITTEN_SPEC_FIELDS: ReadonlyArray<string> = ['readiness_probe', 'shutdown', 'availability', 'replicas'];
+
 /** True when a rendered spec still describes the process the daemon runs — the task-file hash is
  *  normalized away, exactly as swapDiffSet's own comparison does. */
 export function specMatchesRunning(
@@ -72,6 +75,24 @@ export function specMatchesRunning(
   const desired = normalizeProc(spec.command, spec.environment, spec.dependsOn);
   const live = normalizeProc(info.command ?? '', info.environment ?? [], Object.keys(info.dependsOn ?? {}));
   return desired.command === live.command && desired.env === live.env && desired.deps === live.deps;
+}
+
+/** The keys of two rendered-yaml specs whose values differ, with an empty value equal to an absent one. */
+export function specFieldDiff(submitted: Record<string, unknown>, baseline: Record<string, unknown>): string[] {
+  return [...new Set([...Object.keys(submitted), ...Object.keys(baseline)])].filter(
+    (key) => canonicalJson(submitted[key]) !== canonicalJson(baseline[key]),
+  );
+}
+
+/** True when a rendered spec moved only by the --task-file hash every command shares. */
+export function differsOnlyByTaskFile(rendered: Record<string, unknown>, baseline: Record<string, unknown>): boolean {
+  const { command: renderedCommand, ...renderedRest } = rendered;
+  const { command: baselineCommand, ...baselineRest } = baseline;
+  if (typeof renderedCommand !== 'string' || typeof baselineCommand !== 'string') return false;
+  return (
+    normalizeCommand(renderedCommand) === normalizeCommand(baselineCommand) &&
+    specFieldDiff(renderedRest, baselineRest).length === 0
+  );
 }
 
 function extendedProcDrift(spec: Record<string, unknown>, info: PcProcessConfig): boolean {

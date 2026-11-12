@@ -42,7 +42,8 @@ function DeleteWebhookPage() {
 
   const { mutateAsync: deleteWebhook, isPending: isDeleting } = tsr.deleteWebhook.useMutation();
 
-  const webhookEndpoint = webhookData?.status === 200 ? webhookData.body.endpoint : '';
+  const webhook = webhookData?.status === 200 ? webhookData.body : undefined;
+  const webhookEndpoint = webhook?.endpoint ?? '';
 
   const deleteWebhookSchema = z.object({
     confirmEndpoint: z.string().refine((val) => val === webhookEndpoint, {
@@ -103,6 +104,13 @@ function DeleteWebhookPage() {
             <Skeleton className="h-5 w-48" />
             <Skeleton className="h-10 w-full" />
           </div>
+        ) : !webhook ? (
+          <>
+            <p className="text-muted-foreground py-4 text-sm">Webhook not found.</p>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Close</AlertDialogCancel>
+            </AlertDialogFooter>
+          </>
         ) : (
           <form onSubmit={form.handleSubmit(onSubmit)}>
             <div className="flex flex-col gap-4 py-4">

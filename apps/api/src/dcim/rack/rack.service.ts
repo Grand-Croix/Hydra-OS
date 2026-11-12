@@ -11,6 +11,7 @@ import type {
 import { RackFace, TagObjectType } from '@repo/database';
 import { rackOccupancy } from '@repo/device-domain';
 import { TagAssignmentRepository } from '@repo/tags';
+import { RackRoleRecord } from '../rack-role/rack-role.record';
 import { RackPresenter } from './rack.presenter';
 import { CreateRackInput, RackRecord, UpdateRackInput } from './rack.record';
 
@@ -42,10 +43,12 @@ export class RackService {
   }
 
   async create(input: CreateRackInput): Promise<DcimRack> {
+    await assertRackRoleExists(input.roleId);
     return this.present(await RackRecord.create(input));
   }
 
   async update(id: string, input: UpdateRackInput): Promise<DcimRack> {
+    await assertRackRoleExists(input.roleId);
     return this.present(await RackRecord.updateById(id, input));
   }
 
@@ -70,5 +73,13 @@ export class RackService {
     return records.map((record) =>
       RackPresenter.toResponse(record, tags.get(record.data.id) ?? [], occupancyFor(record.data.id)),
     );
+  }
+}
+
+// Lives here, not on RackRecord: RackRoleRecord counts racks through RackRecord.scopedWhere(),
+// so a record-level import would close a module cycle.
+async function assertRackRoleExists(roleId: string | null | undefined): Promise<void> {
+  if (roleId) {
+    await RackRoleRecord.findByIdOrThrow(roleId);
   }
 }

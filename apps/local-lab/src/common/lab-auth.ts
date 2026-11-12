@@ -5,7 +5,7 @@ import type { Request } from 'express';
 import { getErrorMessage } from '@repo/utils';
 import { AuditStore } from '../ledger/audit-store';
 import { PORTS } from '../ports';
-import { type AuditRequest, auditParams, isSafeMethod } from './audit-row';
+import { auditParams, type AuditRequest, isSafeMethod } from './audit-row';
 import {
   type Capability,
   capabilityAllowed,
@@ -15,7 +15,7 @@ import {
 } from './lab-capability';
 import { auditOriginColumns, currentOrigin } from './lab-context';
 import { effectiveClientAddress, isLoopbackAddress, resolvePrincipal } from './lab-net';
-import { LAB_PUBLIC_ROUTE, LAB_ROUTE, type LabRouteOptions } from './lab-route';
+import { declaredLabRoute, LAB_PUBLIC_ROUTE, type LabRouteOptions } from './lab-route';
 
 export function labBindHost(): string {
   return process.env.LAB_BIND_HOST ?? '127.0.0.1';
@@ -131,9 +131,8 @@ export class LabAuthGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<Request>();
     const peer = req.ip ?? req.socket.remoteAddress;
     const forwardedFor = req.headers['x-forwarded-for'];
-    const route = this.reflector.get<LabRouteOptions | undefined>(LAB_ROUTE, ctx.getHandler());
+    const { options: route, capability: declared } = declaredLabRoute(this.reflector, ctx.getHandler());
     // 'per-run' routes carry only the floor here; their own guard reads the run's requirement
-    const declared = route?.capability ?? 'read';
     const required: Capability = declared === 'per-run' ? 'read' : declared;
     const address = effectiveClientAddress(peer, forwardedFor) ?? 'unknown';
 

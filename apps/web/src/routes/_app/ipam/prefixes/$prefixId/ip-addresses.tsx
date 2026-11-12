@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { IpAddressesCard } from '~/components/ipam/related-cards';
+import { IpAddressTable } from '~/components/ip-addresses/ip-address-table';
 
 export const Route = createFileRoute('/_app/ipam/prefixes/$prefixId/ip-addresses')({
   staticData: { breadcrumb: 'IP addresses' },
@@ -9,10 +9,11 @@ export const Route = createFileRoute('/_app/ipam/prefixes/$prefixId/ip-addresses
 function PrefixIpAddresses() {
   const { prefixId } = Route.useParams();
   return (
-    <IpAddressesCard
+    <IpAddressTable
+      name="prefix-ip-addresses"
       filter={{ prefixId }}
-      description="Address records inside this network, in the same VRF."
       emptyMessage="No IP addresses in this prefix"
+      description="Address records inside this network, in the same VRF."
     />
   );
 }

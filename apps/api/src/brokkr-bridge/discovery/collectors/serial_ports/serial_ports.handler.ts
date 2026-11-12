@@ -13,7 +13,7 @@ export class SerialPortsHandler implements CollectorHandler<SerialPortsInput> {
     const resolved = input.resolved;
     const availablePorts = Object.keys(input.ports ?? {});
 
-    // the recommendation and port fields are omitted, not nulled: a probe that saw none must not overwrite what a seed or an earlier probe recorded
+    // the recommendation, resolved and port fields are omitted, not nulled: a probe that saw none must not overwrite what a seed or an earlier probe recorded
     const solConfig: DeviceSolConfigUpsert = {
       solCapable: sol.sol_capable ?? null,
       solEnabled: sol.sol_enabled ?? null,
@@ -23,10 +23,14 @@ export class SerialPortsHandler implements CollectorHandler<SerialPortsInput> {
       encryptionCapable: sol.encryption_capable ?? null,
       ...(rec.optimal_port !== undefined ? { optimalPort: rec.optimal_port } : {}),
       ...(rec.bmc_channel_mapping !== undefined ? { bmcChannelMapping: rec.bmc_channel_mapping } : {}),
-      resolvedPort: resolved?.port ?? null,
-      resolvedBaud: resolved?.baud ?? null,
-      resolvedSource: resolved?.source ?? null,
-      resolvedConfirmed: resolved?.confirmed ?? null,
+      ...(resolved
+        ? {
+            resolvedPort: resolved.port,
+            resolvedBaud: resolved.baud,
+            resolvedSource: resolved.source,
+            resolvedConfirmed: resolved.confirmed,
+          }
+        : {}),
       ...(availablePorts.length > 0 ? { availablePorts } : {}),
     };
 

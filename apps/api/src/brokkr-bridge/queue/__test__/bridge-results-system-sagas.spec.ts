@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
-import { LifecycleJobRecord, SYSTEM_JOB_SAGAS } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LifecycleJobRecord, SYSTEM_JOB_SAGAS } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -98,6 +99,7 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
   let findByIdUnscoped: ReturnType<typeof vi.spyOn>;
   let deviceFindUnique: Mock;
   let jobFindUnique: Mock;
+  let testRunUpdate: Mock;
   let jobLogWrite: Mock;
   let warn: Mock;
   let error: Mock;
@@ -109,6 +111,7 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
     findByIdUnscoped = vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(deviceJob(DEVICE_UUID));
     deviceFindUnique = vi.fn().mockResolvedValue({ id: DEVICE_UUID });
     jobFindUnique = vi.fn().mockResolvedValue(null);
+    testRunUpdate = vi.fn().mockResolvedValue({});
     jobLogWrite = vi.fn().mockResolvedValue(undefined);
     warn = vi.fn();
     error = vi.fn();
@@ -116,6 +119,10 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         { provide: BridgeResultsConsumer, useClass: TestableConsumer },
         { provide: JobLogWriterService, useValue: { write: jobLogWrite } },
         {
@@ -141,7 +148,7 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
         { provide: ZoneCryptoConfig, useValue: { privateKey: null } },
         { provide: DiscoveryIngressService, useValue: { handleDiscoveryComplete: vi.fn() } },
         { provide: BridgeNetworkScanService, useValue: { storeScanResult: vi.fn() } },
-        { provide: DeviceTestRunsService, useValue: { update: vi.fn() } },
+        { provide: DeviceTestRunsService, useValue: { update: testRunUpdate } },
         { provide: SanitizationReportService, useValue: { createFromStepResult: vi.fn() } },
         {
           provide: QualifyOrchestrationService,
@@ -221,7 +228,13 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
     it('writes the hub job-log line when the device slot carries the plan id, as the bridge echoes it', async () => {
       await consumer.invoke(stepResultJob('enrich_via_pxe', { device_id: PLAN }));
 
-      expect(jobLogWrite).toHaveBeenCalledExactlyOnceWith(ZONE, PLAN, 'info', 'Step collect: running', 'BridgeResultsConsumer');
+      expect(jobLogWrite).toHaveBeenCalledExactlyOnceWith(
+        ZONE,
+        PLAN,
+        'info',
+        'Step collect: running',
+        'BridgeResultsConsumer',
+      );
     });
 
     it('drops the job-log line when the device slot names another zone', async () => {
@@ -359,6 +372,39 @@ describe('BridgeResultsConsumer — system sagas reach the lifecycle engine', ()
       await consumer.invoke(stepResultJob('inventory_collection'));
 
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('allowing without correlation check'), PLAN);
+      expect(applyStepResult).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('gpu_validation results', () => {
+    const data = { skipped: true, reason: 'No usable NVIDIA GPUs', gpu_check: null };
+
+    it('stores the report step result on its test run', async () => {
+      await consumer.invoke(
+        stepResultJob('gpu_validation', {
+          step_name: 'gpu_validation_result',
+          status: 'completed',
+          result: { test_type: 'GpuValidation', test_run_id: 'run-1', test_passed: false, data },
+        }),
+      );
+
+      expect(testRunUpdate).toHaveBeenCalledWith(
+        'run-1',
+        { status: 'Completed', testPassed: false, data },
+        DEVICE_UUID,
+      );
+    });
+
+    it('leaves the test run alone for the other steps of the saga', async () => {
+      await consumer.invoke(
+        stepResultJob('gpu_validation', {
+          step_name: 'run_gpuval',
+          status: 'complete',
+          result: { error: 'gpuval wrote no report.json (exit 3)' },
+        }),
+      );
+
+      expect(testRunUpdate).not.toHaveBeenCalled();
       expect(applyStepResult).toHaveBeenCalledOnce();
     });
   });

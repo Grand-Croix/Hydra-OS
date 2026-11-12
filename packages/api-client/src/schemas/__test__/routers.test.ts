@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ASN_MAX, ASN_MIN, ASN_RANGE_MESSAGE, OptionalAsnInputSchema } from '../asn';
+import { ROLE_DESCRIPTOR_MAX_LENGTH } from '../device-core';
 import { UpdateRouterRequestSchema } from '../routers';
 
 describe('UpdateRouterRequestSchema bgpAsn', () => {
@@ -39,5 +40,41 @@ describe('OptionalAsnInputSchema', () => {
 
   it('trims surrounding whitespace', () => {
     expect(OptionalAsnInputSchema.parse(' 4200000123 ')).toBe('4200000123');
+  });
+});
+
+// Router type has no enum behind it, so the request schema is the only thing keeping a blank or
+// runaway value out of the ROUTER TYPE column.
+describe('UpdateRouterRequestSchema routerType', () => {
+  it('trims a padded router type and keeps free text outside the documented examples', () => {
+    expect(UpdateRouterRequestSchema.parse({ routerType: '  edge  ' }).routerType).toBe('edge');
+    expect(UpdateRouterRequestSchema.parse({ routerType: 'transit-peering' }).routerType).toBe('transit-peering');
+  });
+
+  it('accepts null to clear it, and an omitted field to leave it alone', () => {
+    expect(UpdateRouterRequestSchema.parse({ routerType: null }).routerType).toBeNull();
+    expect(UpdateRouterRequestSchema.parse({}).routerType).toBeUndefined();
+  });
+
+  it.each(['', '   ', '\t\n'])('rejects %j, which would render as a blank column', (routerType) => {
+    const result = UpdateRouterRequestSchema.safeParse({ routerType });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe('Router type cannot be blank');
+  });
+
+  it(`measures the ${ROLE_DESCRIPTOR_MAX_LENGTH}-character cap after trimming, not before`, () => {
+    const paddedAtLimit = `   ${'x'.repeat(ROLE_DESCRIPTOR_MAX_LENGTH)}   `;
+    expect(UpdateRouterRequestSchema.parse({ routerType: paddedAtLimit }).routerType).toBe(
+      'x'.repeat(ROLE_DESCRIPTOR_MAX_LENGTH),
+    );
+  });
+
+  it(`accepts ${ROLE_DESCRIPTOR_MAX_LENGTH} characters and rejects one more`, () => {
+    expect(UpdateRouterRequestSchema.safeParse({ routerType: 'x'.repeat(ROLE_DESCRIPTOR_MAX_LENGTH) }).success).toBe(
+      true,
+    );
+    const result = UpdateRouterRequestSchema.safeParse({ routerType: 'x'.repeat(ROLE_DESCRIPTOR_MAX_LENGTH + 1) });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe(`Router type must be at most ${ROLE_DESCRIPTOR_MAX_LENGTH} characters`);
   });
 });

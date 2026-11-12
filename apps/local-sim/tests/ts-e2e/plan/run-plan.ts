@@ -12,7 +12,7 @@
 import { bootMacFromEnv, dataIpForDevice, explicitDeviceIdFromEnv, pollUntil } from '../helpers';
 import { powerBmIntoDiscovery, selectAnyDevice, selectInventoryDevice, step } from '../lifecycle-helpers';
 import { getStep } from './steps';
-import type { Plan, PlanClients, PlanContext } from './types';
+import type { Plan, PlanClients, PlanContext, PlanStep } from './types';
 
 /** vitest's per-test `skip` (`({ skip }) => ...`). */
 type SkipFn = (note?: string) => void;
@@ -80,13 +80,23 @@ export async function resolveDataIp(clients: PlanClients, deviceId: string): Pro
   return landed.ip;
 }
 
-export async function runPlan(clients: PlanClients, plan: Plan, skip: SkipFn): Promise<void> {
-  // Resolve step ids and validate params up front so a typo or bad param fails before we touch hardware.
-  const resolved = plan.steps.map((ps) => {
+export interface PreparedPlan {
+  name: string;
+  steps: { ps: PlanStep; step: ReturnType<typeof getStep> }[];
+}
+
+export function preparePlan(plan: Plan): PreparedPlan {
+  const steps = plan.steps.map((ps) => {
     const s = getStep(ps.step);
     s.parseParams(ps.params);
     return { ps, step: s };
   });
+  return { name: plan.name, steps };
+}
+
+export async function runPlan(clients: PlanClients, plan: Plan, skip: SkipFn): Promise<void> {
+  // Resolve step ids and validate params up front so a typo or bad param fails before we touch hardware.
+  const prepared = preparePlan(plan);
 
   const selector = plan.select ?? 'inventory';
   const deviceId =
@@ -103,8 +113,12 @@ export async function runPlan(clients: PlanClients, plan: Plan, skip: SkipFn): P
   }
 
   const dataIp = await resolveDataIp(clients, deviceId);
-  const ctx: PlanContext = { ...clients, deviceId, dataIp, scratch: {} };
-  step(`plan '${plan.name}' on device ${deviceId} (${resolved.length} steps)`);
+  await runPreparedPlan({ ...clients, deviceId, dataIp, scratch: {} }, prepared);
+}
+
+export async function runPreparedPlan(ctx: PlanContext, plan: PreparedPlan): Promise<void> {
+  const resolved = plan.steps;
+  step(`plan '${plan.name}' on device ${ctx.deviceId} (${resolved.length} steps)`);
 
   const cleanup = resolved.filter((r) => r.ps.always);
   let failure: unknown = null;

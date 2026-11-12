@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { LifecycleJobRecord } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -52,7 +53,7 @@ describe('BridgeResultsConsumer — teeEnabled reconciliation', () => {
   let consumer: BridgeResultsConsumer;
   let prisma: {
     device: { update: Mock; findUnique: Mock };
-    server: { updateMany: Mock; createMany: Mock };
+    server: { findUnique: Mock; updateMany: Mock; createMany: Mock };
     job: { findUnique: Mock };
     lifecycleJob: { findUnique: Mock };
     operatingSystem: { findUnique: Mock };
@@ -88,6 +89,7 @@ describe('BridgeResultsConsumer — teeEnabled reconciliation', () => {
         findUnique: vi.fn().mockResolvedValue({ id: DEVICE_UUID }),
       },
       server: {
+        findUnique: vi.fn().mockResolvedValue(null),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         createMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
@@ -101,6 +103,10 @@ describe('BridgeResultsConsumer — teeEnabled reconciliation', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         BridgeResultsConsumer,
         { provide: JobLogWriterService, useValue: { write: vi.fn() } },
         {
@@ -267,7 +273,10 @@ describe('BridgeResultsConsumer — teeEnabled reconciliation', () => {
 
       await processResult(makeJobCompletedJob({ saga_name: 'provision', status: 'complete' }));
 
-      expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('phone_home step already recorded'), 'plan-tee-1');
+      expect(logger.log).toHaveBeenCalledWith(
+        expect.stringContaining('phone_home step already recorded'),
+        'plan-tee-1',
+      );
       expect(logger.log).not.toHaveBeenCalledWith(expect.stringContaining('awaiting phone-home'), expect.anything());
     });
   });

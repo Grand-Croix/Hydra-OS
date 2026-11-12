@@ -16,10 +16,22 @@
       "types": "./src/gen/*.ts",
       "import": "./src/gen/*.ts",
       "require": "./src/gen/*.ts"
+    },
+    "./log-markers": {
+      "types": "./src/log-markers.ts",
+      "import": "./src/log-markers.ts",
+      "require": "./src/log-markers.ts"
+    },
+    "./logger": {
+      "types": "./src/logger.ts",
+      "import": "./src/logger.ts",
+      "require": "./src/logger.ts"
     }
   },
   "files": [
-    "src/"
+    "src/",
+    "log-markers/",
+    "logger/"
   ],
   "scripts": {
     "gen": "cd ../.. && buf generate",

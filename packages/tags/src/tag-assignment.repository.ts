@@ -94,9 +94,17 @@ export class TagAssignmentRepository {
     }
   }
 
-  /** Ids of the tags carried by at least one visible object of `objectType`; feeds the list's type filter. */
-  async tagIdsUsedOn(objectType: TagObjectType, visible: Prisma.Sql): Promise<string[]> {
-    return [...(await this.countByTagOn(objectType, visible)).keys()];
+  /** Ids of the tags carried by at least one visible object of any of `objectTypes`; feeds the list's type filter. */
+  async tagIdsUsedOn(objectTypes: readonly TagObjectType[], visibleIds: VisibleIds): Promise<string[]> {
+    if (objectTypes.length === 0) return [];
+    // One UNION branch per type, for the same planner reason as attachCounts.
+    const perType = objectTypes.map(
+      (objectType) => Prisma.sql`
+        SELECT ta."tagId" FROM "TagAssignment" ta
+        WHERE ta."objectType" = ${objectType}::"TagObjectType" AND ta."objectId" IN (${visibleIds(objectType)})`,
+    );
+    const rows = await this.prisma.$queryRaw<Array<{ tagId: string }>>(Prisma.join(perType, ' UNION '));
+    return rows.map((row) => row.tagId);
   }
 
   /** Visible objects of `objectType` carrying each tag, keyed by tag id; feeds the list-page tag filter. */

@@ -43,7 +43,12 @@ const createApiKeyFormSchema = z
       message: `Expiration must be between ${API_KEY_MIN_EXPIRES_IN_DAYS} and ${API_KEY_MAX_EXPIRES_IN_DAYS} whole days`,
       path: ['expiresInDays'],
     },
-  );
+  )
+  // A restricted key with nothing selected used to submit [], which the hub read as "inherit everything".
+  .refine((data) => !data.restrictPermissions || data.permissions.length > 0, {
+    message: 'Select at least one permission or untick Limit',
+    path: ['permissions'],
+  });
 type CreateApiKeyFormValues = z.infer<typeof createApiKeyFormSchema>;
 
 export const Route = createFileRoute('/_app/organizations/api-keys/create')({
@@ -51,7 +56,7 @@ export const Route = createFileRoute('/_app/organizations/api-keys/create')({
   component: CreateApiKeyPage,
 });
 
-function CreateApiKeyPage() {
+export function CreateApiKeyPage() {
   useDocumentTitle('Create API Key');
   const navigate = useNavigate();
   const queryClient = useQueryClient();

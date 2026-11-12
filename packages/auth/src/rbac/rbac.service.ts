@@ -769,7 +769,7 @@ export class RbacService {
     return members.filter((member) => this.roleIsOwnerCapable(member.assignedRole)).length;
   }
 
-  private userIsBanned(user: { banned: boolean | null; banExpires: Date | null }): boolean {
+  userIsBanned(user: { banned: boolean | null; banExpires: Date | null }): boolean {
     return user.banned === true && (!user.banExpires || user.banExpires.getTime() > Date.now());
   }
 

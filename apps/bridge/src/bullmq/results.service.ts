@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
+
 import { Injectable } from '@nestjs/common';
 import type { StepDeadline, StepWarning } from '../saga-framework/saga.types';
 
 import { isRecord } from '@repo/utils';
 
 import { getErrorMessage } from '../common/error-utils';
-import { deviceDiscoveryCollector, deviceDiscoveryPattern } from '../common/redis/redis-keys';
+import { deviceDiscoveryCollector, deviceDiscoveryPattern, resultsWorkData } from '../common/redis/redis-keys';
 import type { ZoneCryptoSnapshot } from '../zone-crypto/zone-crypto.service';
 
 import { getBullmqConfig } from './bullmq.config';
@@ -64,6 +66,8 @@ const REMOVE_OPTS: ResultsQueueAddOptions = {
   removeOnComplete: { count: 0 },
   removeOnFail: { count: 1000 },
 };
+
+const RESULT_OFFLOAD_TTL_SECONDS = 24 * 60 * 60;
 
 function nowSeconds(): number {
   return Date.now() / 1000;
@@ -328,6 +332,26 @@ export class ResultsService {
     }
   }
 
+  // Writes a large result once to {zone}:results:work:data:{ref} and returns the ref id; null =
+  // send inline (offload disabled, under threshold, or the write failed — data is never dropped).
+  private async offloadResultPayload(result: Record<string, unknown>, queueName: string): Promise<string | null> {
+    const minBytes = getBullmqConfig().resultOffloadMinBytes;
+    if (minBytes <= 0) return null;
+    if (JSON.stringify(result).length < minBytes) return null;
+    const redis = await this.redisProvider.getResultsRedis();
+    if (redis === null) return null;
+    const refId = randomUUID();
+    const blob = JSON.stringify(this.seal({ result }, queueName, refId));
+    try {
+      await redis.set(resultsWorkData(refId), blob, RESULT_OFFLOAD_TTL_SECONDS);
+    } catch (exc) {
+      await this.redisProvider.resetSharedOpsStateOnConnectionError(exc);
+      await this.logger.warning(`Result offload write failed, sending inline: ${getErrorMessage(exc)}`);
+      return null;
+    }
+    return refId;
+  }
+
   async enqueueResult(args: {
     planId: string;
     stepName: string;
@@ -352,6 +376,13 @@ export class ResultsService {
     }
 
     try {
+      let result = args.result ?? null;
+      let resultRef: string | null = null;
+      if (result !== null) {
+        resultRef = await this.offloadResultPayload(result, queue.name);
+        if (resultRef !== null) result = null;
+      }
+
       const payload = buildResultPayload({
         plan_id: args.planId,
         step_name: args.stepName,
@@ -361,7 +392,8 @@ export class ResultsService {
         zone_prefix: this.getZonePrefix(),
         event_type: args.eventType,
         action_type: args.actionType,
-        result: args.result,
+        result,
+        result_ref: resultRef,
         error: args.error,
         attempt: args.attempt,
         deadline: args.deadline,

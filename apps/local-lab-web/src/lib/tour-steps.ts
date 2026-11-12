@@ -44,7 +44,7 @@ export const ORIENTATION_STEPS: TourStep[] = [
     route: OVERVIEW,
     element: '[data-tour="overview-hero"]',
     title: 'Is the stack up?',
-    description: `The hero strip walks the control plane's bring-up stages left to right, so one glance tells you how far the stack got. Below it sit the ${term('fleet', 'fleet')}, recent activity, and — once this machine runs more than one stack — a ${term('stack-slot', 'stacks')} panel. Full detail in ${term('overview', 'the Overview entry')}.`,
+    description: `The hero strip walks the control plane's bring-up stages left to right, so one glance tells you how far the stack got. Below it sit the ${term('fleet', 'fleet')}, recent activity, and the ${term('stack-slot', 'Stack slots')} panel. Full detail in ${term('overview', 'the Overview entry')}.`,
     side: 'bottom',
     align: 'start',
   },
@@ -413,7 +413,7 @@ export const OPS_STEPS: TourStep[] = [
   {
     route: OVERVIEW,
     title: 'One machine, several stacks',
-    description: `Each checkout claims a ${term('stack-slot', 'slot')}, and the slot derives its whole port block, subnet and state directory — so a second checkout comes up beside this one with no edits at all. A <b>Stacks</b> panel appears on this page once a second stack is registered. On a single-stack machine it stays hidden, which is why ${term('multi-stack', 'the how-to')} exists.`,
+    description: `Each checkout claims a ${term('stack-slot', 'slot')}, and the slot derives its whole port block, subnet and state directory — so a second checkout comes up beside this one with no edits at all. The <b>Stack slots</b> panel on this page lists every slot claimed on this host; on a single-stack machine it reads "only this slot is claimed". ${term('multi-stack', 'The how-to')} covers bringing up a second one.`,
   },
   {
     route: ZONES,

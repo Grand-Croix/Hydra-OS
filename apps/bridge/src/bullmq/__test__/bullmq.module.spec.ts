@@ -130,6 +130,7 @@ describe('BullmqModule.forRoot wiring', () => {
       zonePriv: zone.priv,
       zonePub: zone.pub,
       hubPub: hub.pub,
+      bridgeLocalRoot: Buffer.alloc(32, 9),
       enrolledAt: 1_730_000_000_000,
     };
     zoneCrypto.set(snapshot);

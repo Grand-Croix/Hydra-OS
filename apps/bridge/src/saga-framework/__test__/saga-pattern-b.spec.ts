@@ -354,6 +354,34 @@ describe('Pattern B: external cancellation', () => {
       ),
     ).toBe(false);
   });
+
+  it('a hub cancel that writes only the plan status mid-step stops the saga after that step', async () => {
+    const initial = makePlan([makeStep('step_a'), makeStep('step_b'), makeStep('step_c')]);
+    const invocations: string[] = [];
+    const notifications: NotificationEvent[] = [];
+    const { manager, plans } = makeInMemoryPlanManager(initial, []);
+    const execute = async (context: SagaContext): Promise<unknown> => {
+      invocations.push(context.stepName);
+      if (context.stepName === 'step_a') {
+        const current = plans.get(context.planId);
+        if (current) plans.set(context.planId, { ...current, status: JobStatus.CANCELLED, completed_at: 50 });
+      }
+      return { ok: true };
+    };
+    const saga: SagaDef = {
+      name: 'hub-cancel-mid-step',
+      steps: ['step_a', 'step_b', 'step_c'].map((name) => ({ name, operation: name, execute })),
+    };
+    const runner = new SagaRunnerService(manager, makeNotificationRecorder(notifications), silentLogger);
+
+    const result = await runner.execute(saga, { planId: initial.plan_id, payload: {} });
+
+    expect(invocations).toEqual(['step_a']);
+    expect(result?.status).toBe(JobStatus.CANCELLED);
+    expect(result?.completed_at).toBe(50);
+    expect(result?.steps.map((s) => s.status)).toEqual([JobStatus.COMPLETED, JobStatus.PENDING, JobStatus.PENDING]);
+    expect(notifications.some((n) => n.step_name === '__plan__' && n.status === JobStatus.COMPLETED)).toBe(false);
+  });
 });
 
 describe('Pattern B: lock loss and crash recovery', () => {

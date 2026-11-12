@@ -1,8 +1,22 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppLink, BareMetalNode, FleetConfig, FleetNodeEffective, Machine, VerifyFinding } from '@/contract';
+import { ConfigDraftProvider } from '@/lib/config-draft';
+
+import type {
+  AppLink,
+  ApplyPlan,
+  BareMetalNode,
+  FleetConfig,
+  FleetNodeEffective,
+  FleetPending,
+  Machine,
+  StackOp,
+  VerifyFinding,
+} from '@/contract';
 
 const { lab } = vi.hoisted(() => ({
   lab: {
@@ -10,7 +24,7 @@ const { lab } = vi.hoisted(() => ({
     cfg: undefined as { status: number; body: unknown } | undefined,
     plan: undefined as { status: number; body: unknown } | undefined,
     put: undefined as { body: unknown } | undefined,
-    putOpts: undefined as { onSuccess?: (r: { body: unknown }) => void } | undefined,
+    putOpts: undefined as { onSuccess?: (r: { body: unknown }) => void; onError?: (e: unknown) => void } | undefined,
     previewBody: undefined as unknown,
     previewOpts: undefined as { onError?: (e: unknown) => void } | undefined,
     previewPending: false,
@@ -23,6 +37,12 @@ const { lab } = vi.hoisted(() => ({
     startBody: undefined as unknown,
     run: undefined as { status: number; body: unknown } | undefined,
     readinessRefetches: 0,
+    tree: undefined as { status: number; body: unknown } | undefined,
+    livePlan: undefined as { status: number; body: unknown } | undefined,
+    previewResets: 0,
+    runOps: [] as string[],
+    runnerBusy: false,
+    laneBusy: null as string | null,
   },
 }));
 
@@ -38,7 +58,9 @@ vi.mock('@/lib/api', () => ({
     listHostNics: {
       useQuery: () => ({ data: { status: 200, body: [{ name: 'eth9', ipv4: '198.51.100.31/24', up: true }] } }),
     },
-    listStackRuns: { useQuery: () => ({ data: { status: 200, body: [] }, refetch: () => Promise.resolve() }) },
+    getFleetApplyPlan: {
+      useQuery: (opts: { enabled?: boolean }) => ({ data: opts.enabled ? lab.livePlan : undefined }),
+    },
     getRun: {
       useQuery: (opts: { enabled?: boolean }) => ({
         data: opts.enabled ? lab.run : undefined,
@@ -60,6 +82,9 @@ vi.mock('@/lib/api', () => ({
       useMutation: () => ({
         isPending: lab.previewPending,
         data: lab.plan,
+        reset: () => {
+          lab.previewResets += 1;
+        },
         mutate: (v: { body: unknown }, opts?: { onError?: (e: unknown) => void }) => {
           lab.previewBody = v.body;
           lab.previewOpts = opts;
@@ -69,12 +94,20 @@ vi.mock('@/lib/api', () => ({
     startStackRun: {
       useMutation: () => ({
         isPending: false,
-        mutate: (v: { body: unknown }, opts?: { onSuccess?: (r: { body: { runId: string } }) => void }) => {
+        mutateAsync: (v: { body: unknown }) => {
           lab.startBody = v.body;
-          opts?.onSuccess?.({ body: { runId: 'run-1' } });
+          return Promise.resolve({ status: 200, body: { runId: 'run-1' } });
         },
       }),
     },
+    listStackOps: { useQuery: () => ({ data: { status: 200, body: STACK_OPS } }) },
+    getSudoStatus: {
+      useQuery: () => ({
+        data: { status: 200, body: { available: true } },
+        refetch: () => Promise.resolve({ data: { status: 200, body: { available: true } } }),
+      }),
+    },
+    cacheSudo: { useMutation: () => ({ isPending: false, mutate: () => {} }) },
     baremetalPower: { useMutation: () => ({ isPending: false, mutate: () => {} }) },
     listMachines: {
       useQuery: (opts: { enabled?: boolean }) => {
@@ -101,6 +134,8 @@ vi.mock('@/lib/api', () => ({
       }),
     },
     listAppLinks: { useQuery: () => ({ data: { status: 200, body: lab.appLinks } }) },
+    putStackConfig: { useMutation: () => ({ isPending: false, mutate: () => {} }) },
+    getConfigTree: { useQuery: () => ({ data: lab.tree, refetch: () => Promise.resolve() }) },
   },
 }));
 
@@ -117,8 +152,16 @@ vi.mock('@/lib/toast', () => ({
     info: () => {},
   }),
 }));
-vi.mock('@/lib/apply-run', () => ({
-  useApplyPending: () => ({ apply: () => Promise.resolve(), launchRun: () => {}, isPending: false }),
+vi.mock('@/lib/use-apply-confirm', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/use-apply-confirm')>()),
+  useApplyConfirm: () => ({
+    confirmApply: () => Promise.resolve({ proceed: true, allowDataLoss: false }),
+    prompt: () => Promise.resolve(false),
+  }),
+}));
+vi.mock('@/lib/use-log-stream', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/use-log-stream')>()),
+  useLogStream: () => ({ open: () => {}, logHtml: '', logRef: { current: null } }),
 }));
 vi.mock('@/lib/pending', () => ({ saveToastMessage: () => 'saved' }));
 vi.mock('@/components/config/section-rail', () => ({
@@ -126,9 +169,48 @@ vi.mock('@/components/config/section-rail', () => ({
   scrollToSection: () => {},
 }));
 vi.mock('@/components/manifest-viewer', () => ({ ManifestViewer: () => null }));
-vi.mock('@/components/pending-banner', () => ({ PendingBanner: () => null }));
+vi.mock('@/lib/apply-context', () => ({
+  useApplyRunner: () => ({
+    runOp: (opId: string) => {
+      lab.runOps.push(opId);
+    },
+    busy: lab.runnerBusy,
+    conflict: () => lab.laneBusy,
+  }),
+}));
 
 import { ConfigFleetPage } from './fleet-page';
+
+const Providers = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>
+    <ConfigDraftProvider>{children}</ConfigDraftProvider>
+  </QueryClientProvider>
+);
+
+const STACK_OPS: StackOp[] = [
+  {
+    id: 'fleet-rebuild',
+    label: 'Fleet rebuild',
+    task: 'nuke + seed + up',
+    description: 'd',
+    section: 'fleet',
+    group: 'destructive',
+    destructive: true,
+    needsSudo: true,
+    lanes: ['fleet'],
+  },
+  {
+    id: 'baremetal-uplink-prefix',
+    label: 'Configure uplink prefix in hub',
+    task: 'uplink',
+    description: 'd',
+    section: 'fleet',
+    group: 'bringup',
+    destructive: false,
+    needsSudo: false,
+    lanes: ['fleet'],
+  },
+];
 
 function fleetConfig(): FleetConfig {
   return {
@@ -190,12 +272,12 @@ function nodeCard(name: string): HTMLElement {
 
 function openVmFleet(nodes: FleetNodeEffective[]): void {
   lab.cfg = { status: 200, body: { ...fleetConfig(), nodes } };
-  render(<ConfigFleetPage />);
+  render(<ConfigFleetPage />, { wrapper: Providers });
 }
 
 function openFleet(over: Partial<FleetConfig> = {}, nodes: FleetNodeEffective[] = []): void {
   lab.cfg = { status: 200, body: { ...fleetConfig(), nodes, ...over } };
-  render(<ConfigFleetPage />);
+  render(<ConfigFleetPage />, { wrapper: Providers });
 }
 
 const savedBody = (): Record<string, unknown> => {
@@ -207,7 +289,7 @@ const savedBody = (): Record<string, unknown> => {
 
 function openBareMetal(): ReturnType<typeof render> {
   lab.cfg = { status: 200, body: fleetConfig() };
-  return render(<ConfigFleetPage />);
+  return render(<ConfigFleetPage />, { wrapper: Providers });
 }
 
 function bareMetalNode(name: string): BareMetalNode {
@@ -228,6 +310,7 @@ function serverRefetch(view: ReturnType<typeof render>): void {
 
 beforeEach(() => {
   lab.cfg = undefined;
+  lab.tree = { status: 200, body: { seeded: true, entries: [] } };
   lab.plan = undefined;
   lab.put = undefined;
   lab.putOpts = undefined;
@@ -243,7 +326,28 @@ beforeEach(() => {
   lab.startBody = undefined;
   lab.run = undefined;
   lab.readinessRefetches = 0;
+  lab.livePlan = undefined;
+  lab.previewResets = 0;
+  lab.runOps = [];
+  lab.runnerBusy = false;
+  lab.laneBusy = null;
   vi.spyOn(window, 'confirm').mockReturnValue(true);
+});
+
+describe('ConfigFleetPage — the apply bar', () => {
+  it('blocks saving when the config model says the devenv eval seed failed', () => {
+    lab.tree = { status: 200, body: { seeded: false, entries: [] } };
+
+    openFleet();
+
+    expect(screen.getByText(/Saving is blocked/)).toBeTruthy();
+  });
+
+  it('says nothing about the seed while it succeeded', () => {
+    openFleet();
+
+    expect(screen.queryByText(/Saving is blocked/)).toBeNull();
+  });
 });
 
 describe('ConfigFleetPage — both planes on one page', () => {
@@ -443,6 +547,41 @@ describe('ConfigFleetPage — the network section', () => {
     expect(savedBody().network).toMatchObject({ domain: 'lab.local' });
   });
 
+  const cidrRefusal = 'network.cidr: 999.1.1.1/24 is not an IPv4 CIDR';
+
+  function refuseCidr(from: string, to: string, message: string): void {
+    fireEvent.change(screen.getByDisplayValue(from), { target: { value: to } });
+    fireEvent.click(screen.getByText('Save config'));
+    act(() => lab.putOpts?.onError?.({ status: 400, body: { error: message } }));
+  }
+
+  it('drops the save error once the field it names is edited', () => {
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+    refuseCidr('192.168.200.0/24', '999.1.1.1/24', cidrRefusal);
+    expect(screen.getByText(cidrRefusal)).toBeTruthy();
+
+    fireEvent.change(screen.getByDisplayValue('999.1.1.1/24'), { target: { value: '192.168.233.0/24' } });
+
+    expect(screen.queryByText(cidrRefusal)).toBeNull();
+  });
+
+  it('keeps the save error while the form still holds the refused body', () => {
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+    refuseCidr('192.168.200.0/24', '999.1.1.1/24', cidrRefusal);
+
+    expect(screen.getByText(cidrRefusal)).toBeTruthy();
+  });
+
+  it('shows the next refusal in place of the old one', () => {
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+    refuseCidr('192.168.200.0/24', '999.1.1.1/24', cidrRefusal);
+
+    refuseCidr('999.1.1.1/24', '192.168.300.0/24', 'network.cidr: 192.168.300.0/24 is not an IPv4 CIDR');
+
+    expect(screen.queryByText(cidrRefusal)).toBeNull();
+    expect(screen.getByText('network.cidr: 192.168.300.0/24 is not an IPv4 CIDR')).toBeTruthy();
+  });
+
   it('disables rendered netplan on a multi-zone fleet and names the reason', () => {
     openFleet({}, [vmNode('cpu-1', 'sim-zone'), vmNode('gpu-1', 'edge')]);
 
@@ -507,51 +646,127 @@ describe('ConfigFleetPage — removed nodes', () => {
   });
 });
 
+const fleetPending = (over: Partial<FleetPending> = {}): FleetPending => ({
+  inSync: false,
+  severity: 'hot-appliable',
+  desiredDigest: 'desired-1',
+  appliedDigest: 'applied-1',
+  appliedAt: 100,
+  summary: { added: 0, removed: 0, changed: 1, unchanged: 0 },
+  nodes: { added: [], removed: [], changed: [] },
+  network: { changed: false, fields: [] },
+  note: null,
+  ...over,
+});
+
+const diskPlan = (): ApplyPlan => ({
+  fallbackFullRebuild: false,
+  reason: null,
+  dataLoss: true,
+  etaSec: 120,
+  items: [
+    { name: 'cpu-1', action: 'node-disk', reason: 'disk_gb changed', fields: ['disk_gb'], etaSec: 10, dataLoss: true },
+  ],
+});
+
+const editDomain = (value: string) => fireEvent.change(screen.getByLabelText('domain'), { target: { value } });
+const clickPreview = () => fireEvent.click(screen.getByRole('button', { name: 'Preview apply cost' }));
+
 describe('ConfigFleetPage — the pre-save cost', () => {
   it('states nothing about cost until a draft is classified', () => {
+    lab.plan = { status: 200, body: diskPlan() };
     openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
 
-    expect(screen.queryByText(/applying costs about/)).toBeNull();
+    expect(screen.queryByText(/this draft:/)).toBeNull();
   });
 
-  it('shows the total once the plan arrives', () => {
-    lab.plan = {
+  it('the preview button is disabled until the form is dirty', () => {
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+    const button = screen.getByRole('button', { name: 'Preview apply cost' });
+
+    expect(button).toHaveProperty('disabled', true);
+    expect(button.getAttribute('title')).toMatch(/edit the form first/);
+
+    editDomain('lab.local');
+
+    expect(button).toHaveProperty('disabled', false);
+    expect(button.getAttribute('title')).toMatch(/classify this draft/);
+  });
+
+  it('a preview shows its cost with a this draft: prefix and the plan items', () => {
+    lab.plan = { status: 200, body: diskPlan() };
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+
+    editDomain('lab.local');
+    clickPreview();
+
+    expect(screen.getByText(/this draft: about 2m and wipes a disk/)).toBeTruthy();
+    expect(screen.getByText('If you save this draft, applying it does:')).toBeTruthy();
+    expect(screen.getByText('disk_gb changed')).toBeTruthy();
+    expect(screen.getByText(/node-disk/)).toBeTruthy();
+    expect(lab.previewBody).toMatchObject({ network: { domain: 'lab.local' } });
+  });
+
+  it('editing the form after a preview hides the stale cost and chips', () => {
+    lab.plan = { status: 200, body: diskPlan() };
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+
+    editDomain('lab.local');
+    clickPreview();
+    editDomain('lab2.local');
+
+    expect(screen.queryByText(/this draft:/)).toBeNull();
+    expect(screen.queryByText(/wipes this disk/)).toBeNull();
+  });
+
+  it('a save resets the preview so the bar shows no cost', () => {
+    lab.plan = { status: 200, body: diskPlan() };
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+
+    editDomain('lab.local');
+    clickPreview();
+    fireEvent.click(screen.getByText('Save config'));
+    act(() => lab.putOpts?.onSuccess?.({ body: { ok: true, rejected: [], pending: null } }));
+
+    expect(lab.previewResets).toBe(1);
+    expect(screen.queryByText(/this draft:/)).toBeNull();
+  });
+
+  it('an appliedDigest change invalidates the preview', () => {
+    lab.plan = { status: 200, body: diskPlan() };
+    lab.cfg = {
       status: 200,
-      body: { fallbackFullRebuild: false, reason: null, dataLoss: false, etaSec: 120, items: [] },
+      body: { ...fleetConfig(), nodes: [vmNode('cpu-1', 'sim-zone')], pending: fleetPending() },
     };
-    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+    const view = render(<ConfigFleetPage />, { wrapper: Providers });
 
-    expect(screen.getByText(/applying costs about 2m/)).toBeTruthy();
-  });
+    editDomain('lab.local');
+    clickPreview();
+    expect(screen.getByText(/this draft:/)).toBeTruthy();
 
-  it('puts the per-node verdict on the card the plan names', () => {
-    lab.plan = {
+    lab.cfg = {
       status: 200,
       body: {
-        fallbackFullRebuild: false,
-        reason: null,
-        dataLoss: true,
-        etaSec: 10,
-        items: [
-          {
-            name: 'cpu-1',
-            action: 'node-disk',
-            reason: 'disk_gb changed',
-            fields: ['disk_gb'],
-            etaSec: 10,
-            dataLoss: true,
-          },
-        ],
+        ...fleetConfig(),
+        nodes: [vmNode('cpu-1', 'sim-zone')],
+        pending: fleetPending({ appliedDigest: 'applied-2' }),
       },
     };
-    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+    view.rerender(<ConfigFleetPage />);
+
+    expect(screen.queryByText(/this draft:/)).toBeNull();
+  });
+
+  it('after save the node chips read the live apply plan', () => {
+    lab.livePlan = { status: 200, body: diskPlan() };
+    openFleet({ pending: fleetPending() }, [vmNode('cpu-1', 'sim-zone')]);
 
     expect(screen.getByText(/node-disk/)).toBeTruthy();
     expect(screen.getByText(/wipes this disk/)).toBeTruthy();
   });
 
   it('says nothing on a node the plan reports as a noop', () => {
-    lab.plan = {
+    lab.livePlan = {
       status: 200,
       body: {
         fallbackFullRebuild: false,
@@ -561,9 +776,36 @@ describe('ConfigFleetPage — the pre-save cost', () => {
         items: [{ name: 'cpu-1', action: 'noop', reason: 'unchanged', fields: [], etaSec: 0, dataLoss: false }],
       },
     };
-    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+    openFleet({ pending: fleetPending() }, [vmNode('cpu-1', 'sim-zone')]);
 
     expect(screen.queryByText(/applying:/)).toBeNull();
+  });
+
+  it('the network chip hides a noop verdict', () => {
+    lab.livePlan = {
+      status: 200,
+      body: {
+        fallbackFullRebuild: false,
+        reason: null,
+        dataLoss: false,
+        etaSec: 0,
+        items: [{ name: 'network', action: 'noop', reason: 'unchanged', fields: [], etaSec: 0, dataLoss: false }],
+      },
+    };
+    openFleet({ pending: fleetPending() }, [vmNode('cpu-1', 'sim-zone')]);
+
+    expect(screen.queryByText(/applying: noop/)).toBeNull();
+  });
+
+  it('the draft preview states that bare-metal and BMC-default edits are not classified', () => {
+    lab.plan = { status: 200, body: diskPlan() };
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+
+    editDomain('lab.local');
+    clickPreview();
+
+    expect(screen.getByText(/Bare-metal roster and BMC-default edits are not classified here/)).toBeTruthy();
+    expect(screen.getByText(/the fleet row in the apply panel decides the op/)).toBeTruthy();
   });
 });
 
@@ -614,7 +856,7 @@ describe('ConfigFleetPage — a fleet-config refetch while the operator edits', 
 
   it('still hydrates from the server before any edit', () => {
     lab.cfg = { status: 200, body: fleetConfig() };
-    render(<ConfigFleetPage />);
+    render(<ConfigFleetPage />, { wrapper: Providers });
 
     expect(screen.getByText('Uplink NIC')).toBeTruthy();
   });
@@ -624,23 +866,7 @@ describe('ConfigFleetPage — the baked iPXE chain URL', () => {
   function openBaked(bakedChainUrl: string | null): void {
     openFleet({ baremetal: { nics: ['eth9'], arch: 'amd64', nodes: [] }, bakedChainUrl });
   }
-
-  it('says no bake has run at all, and names the remedy', () => {
-    openBaked(null);
-
-    expect(screen.getByText(/no iPXE bake yet/)).toBeTruthy();
-    expect(screen.getByText(/Build then iPXE/)).toBeTruthy();
-  });
-
-  it('shows the baked URL with no warning once it matches the selected NIC', () => {
-    openBaked('http://198.51.100.31:8080/boot.ipxe');
-
-    expect(screen.getByText(/baked chain URL: http:\/\/198\.51\.100\.31:8080\/boot\.ipxe/)).toBeTruthy();
-    expect(screen.queryByText(/no iPXE bake yet/)).toBeNull();
-    expect(screen.queryByText(/stale/)).toBeNull();
-  });
-
-  it('calls the bake stale when the server says so, not by its own comparison', () => {
+  function openStale(): void {
     openFleet({
       baremetal: { nics: ['eth9'], arch: 'amd64', nodes: [] },
       bakedChainUrl: 'http://198.51.100.9:8080',
@@ -656,9 +882,37 @@ describe('ConfigFleetPage — the baked iPXE chain URL', () => {
         note: 'the iPXE bake names http://198.51.100.9:8080, but this stack serves http://198.51.100.31:8080',
       },
     });
+  }
 
-    expect(screen.getByText(/stale — re-bake via Build → iPXE/)).toBeTruthy();
+  it('says no bake has run at all, and names the remedy', () => {
+    openBaked(null);
+
+    expect(screen.getByText(/no iPXE bake yet/)).toBeTruthy();
+    expect(screen.getByText(/A fleet apply bakes it/)).toBeTruthy();
+  });
+
+  it('shows the baked URL with no warning once it matches the selected NIC', () => {
+    openBaked('http://198.51.100.31:8080/boot.ipxe');
+
+    expect(screen.getByText(/baked chain URL: http:\/\/198\.51\.100\.31:8080\/boot\.ipxe/)).toBeTruthy();
     expect(screen.queryByText(/no iPXE bake yet/)).toBeNull();
+    expect(screen.queryByText(/stale/)).toBeNull();
+  });
+
+  it('calls the bake stale when the server says so, not by its own comparison', () => {
+    openStale();
+
+    expect(screen.getByText(/stale — a fleet apply re-bakes it/)).toBeTruthy();
+    expect(screen.queryByText(/no iPXE bake yet/)).toBeNull();
+  });
+
+  it('names the fleet apply, not a Build page, as the bake remedy', () => {
+    openBaked(null);
+    expect(screen.queryByText(/Build → iPXE|Run Build/)).toBeNull();
+    cleanup();
+
+    openStale();
+    expect(screen.queryByText(/Build → iPXE|Run Build/)).toBeNull();
   });
 
   it('shows no stale chip for a bake the server considers current, whatever its host', () => {
@@ -726,7 +980,7 @@ describe('ConfigFleetPage — bare-metal node status', () => {
     lab.machines = [bmMachine('rack-7')];
     openSavedNode();
 
-    expect(screen.getByText('Bake iPXE for this uplink (Build → iPXE)')).toBeTruthy();
+    expect(screen.getByText('Bake iPXE for this uplink — a fleet apply bakes it')).toBeTruthy();
   });
 
   it('links the prefix step into the hub prefix editor through the hub-web app link', () => {
@@ -785,8 +1039,91 @@ describe('ConfigFleetPage — bare-metal node status', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Configure in hub' }));
     });
 
-    expect(lab.startBody).toEqual({ opId: 'baremetal-uplink-prefix' });
+    await vi.waitFor(() =>
+      expect(lab.startBody).toEqual({
+        opId: 'baremetal-uplink-prefix',
+        allowDataLoss: false,
+        force: false,
+        confirmDestructive: false,
+      }),
+    );
     await vi.waitFor(() => expect(lab.readinessRefetches).toBe(1));
+  });
+});
+
+const resetButton = () => screen.getByRole('button', { name: 'Rebuild fleet ⚠' });
+
+describe('ConfigFleetPage — the Advanced fleet reset', () => {
+  it('the Advanced disclosure runs fleet-rebuild through the shared apply runner', () => {
+    openFleet();
+
+    expect(screen.getByText('Advanced: reset the fleet').closest('details')).toBeTruthy();
+    fireEvent.click(resetButton());
+
+    expect(lab.runOps).toEqual(['fleet-rebuild']);
+    expect(lab.startBody).toBeUndefined();
+  });
+
+  it('Advanced Rebuild fleet is disabled while dirty / on planes-change / while a fleet-lane op runs, with a title naming why', () => {
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+    fireEvent.change(screen.getByLabelText('domain'), { target: { value: 'lab.local' } });
+    expect([resetButton().hasAttribute('disabled'), resetButton().getAttribute('title')]).toEqual([true, 'save first']);
+    cleanup();
+
+    openFleet({ pending: fleetPending({ severity: 'planes-change' }) });
+    expect([resetButton().hasAttribute('disabled'), resetButton().getAttribute('title')]).toEqual([
+      true,
+      'apply the pending fleet plane change first',
+    ]);
+    cleanup();
+
+    lab.laneBusy = 'fleet-apply';
+    openFleet();
+    expect([resetButton().hasAttribute('disabled'), resetButton().getAttribute('title')]).toEqual([
+      true,
+      'fleet-apply is running',
+    ]);
+  });
+
+  it('the reset copy names the skipped iPXE re-bake and bare-metal steps', () => {
+    openFleet();
+
+    expect(screen.getByText(/It skips the iPXE re-bake and the bare-metal steps/)).toBeTruthy();
+    expect(screen.getByText(/It ignores the apply plan/)).toBeTruthy();
+  });
+
+  it('the page no longer renders a pending banner or a Rebuild fleet button outside Advanced', () => {
+    openFleet({ pending: fleetPending() });
+
+    expect(screen.queryByText(/not yet applied/)).toBeNull();
+    const rebuilds = screen.getAllByRole('button', { name: /Rebuild fleet/ });
+    expect(rebuilds).toHaveLength(1);
+    expect(rebuilds[0].closest('details')).toBeTruthy();
+  });
+
+  it("the help copy points at the apply panel's fleet row", () => {
+    openFleet();
+
+    expect(screen.getByText(/The fleet row in the apply panel at the top of \/config applies it\./)).toBeTruthy();
+  });
+
+  it('the applies on Rebuild hints are unchanged', () => {
+    openFleet({}, [vmNode('cpu-1', 'sim-zone')]);
+
+    expect(screen.getByLabelText('Default VM BMC username').getAttribute('title')).toBe(
+      'Default IPMI/Redfish username — applies on Rebuild / re-seed.',
+    );
+    expect(screen.getByLabelText('Default VM BMC password').getAttribute('title')).toBe(
+      'Default IPMI/Redfish password — applies on Rebuild / re-seed.',
+    );
+    expect(screen.getByText('applies on Rebuild')).toBeTruthy();
+    expect(screen.getByLabelText('VM zone').getAttribute('title')).toBe(
+      'Zone this VM belongs to (Hub Zone.name). Changing it is an identity change, so Save → Rebuild nukes and rebuilds every VM, not just this one',
+    );
+    expect(screen.getByTitle('Remove this VM from the fleet (applies on Save → Rebuild)')).toBeTruthy();
+    expect(
+      screen.getByTitle(/Static BMC-plane IP .* Applies on Rebuild \(ipmi_sim and sushy rebind to it\)/),
+    ).toBeTruthy();
   });
 });
 
@@ -800,7 +1137,8 @@ describe('ConfigFleetPage — the fleet editor names the file it writes', () => 
   it('surfaces a toast when the draft classification is refused', () => {
     openVmFleet([vmNode('cpu-1', 'sim-zone')]);
 
-    fireEvent.click(screen.getByRole('button', { name: /cost of this change/i }));
+    editDomain('lab.local');
+    clickPreview();
     lab.previewOpts?.onError?.(new Error('boom'));
 
     expect(lab.toastErrors.join(' ')).toMatch(/could not classify this draft/i);
@@ -809,6 +1147,7 @@ describe('ConfigFleetPage — the fleet editor names the file it writes', () => 
   it('refuses a second classification while one is still in flight, and says so', () => {
     lab.previewPending = true;
     openVmFleet([vmNode('cpu-1', 'sim-zone')]);
+    editDomain('lab.local');
 
     const button = screen.getByTitle(/classify this draft/i);
     expect(button).toHaveProperty('disabled', true);
@@ -834,7 +1173,7 @@ describe('ConfigFleetPage — a node card states its zone cost and can be linked
 
 describe('ConfigFleetPage — the overlay it names is the one it writes', () => {
   it('names stack.local.nix, not the retired fleet.local.yml', () => {
-    render(<ConfigFleetPage />);
+    render(<ConfigFleetPage />, { wrapper: Providers });
 
     expect(screen.getByText(/stack\.local\.nix/)).toBeTruthy();
     expect(screen.queryByText(/fleet\.local\.yml/)).toBeNull();

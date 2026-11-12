@@ -4,13 +4,10 @@ import { z } from 'zod';
 
 export const sshKeyFormSchema = z.object({
   name: CreateSshKeyRequestSchema.shape.name,
-  key: z
-    .string()
-    .min(1, 'SSH key is required')
-    .superRefine((key, ctx) => {
-      const parsed = parseSshPublicKey(key);
-      if ('problem' in parsed) ctx.addIssue({ code: z.ZodIssueCode.custom, message: parsed.problem });
-    }),
+  key: CreateSshKeyRequestSchema.shape.key.min(1, 'SSH key is required').superRefine((key, ctx) => {
+    const parsed = parseSshPublicKey(key);
+    if ('problem' in parsed) ctx.addIssue({ code: z.ZodIssueCode.custom, message: parsed.problem });
+  }),
 });
 
 export type SshKeyFormData = z.infer<typeof sshKeyFormSchema>;

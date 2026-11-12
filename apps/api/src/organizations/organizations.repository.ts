@@ -1,4 +1,4 @@
-import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { Prisma, TenantType } from '@repo/database';
 import { SUPPLY_TENANCY_POLICY, type SupplyTenancyPolicy } from 'src/common/authz/supply-tenancy-policy';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -14,21 +14,31 @@ export class OrganizationsRepository {
     @Inject(SUPPLY_TENANCY_POLICY) private readonly supplyTenancy: SupplyTenancyPolicy,
   ) {}
 
-  async createOrganization(data: { name: string; tenantType: TenantType }) {
-    if (data.tenantType !== TenantType.SupplyCustomer) {
-      return this.prisma.organization.create({ data });
-    }
-    const limit = this.supplyTenancy.maxSupplyTenants();
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('supply_tenant_create'))`;
-      const existing = await tx.organization.count({
-        where: { deletedAt: null, tenantType: TenantType.SupplyCustomer },
-      });
-      if (existing >= limit) {
-        throw new ForbiddenException('This instance has reached its supply-organization limit.');
+  /** Creates an organization; rejects with a ConflictException if a live organization already has this name, ignoring case. */
+  createOrganization(data: { name: string; tenantType: TenantType }, tx?: Prisma.TransactionClient) {
+    const run = async (tx: Prisma.TransactionClient) => {
+      // No unique index backs Organization.name, so creates are serialised here to keep two
+      // same-name requests from both passing the check.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('organization_create'))`;
+      // Raw because Prisma renders mode: 'insensitive' equality as ILIKE, which reads % and _ as wildcards.
+      const clashes = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM "Organization" WHERE lower(name) = lower(${data.name}) AND "deletedAt" IS NULL LIMIT 1
+      `;
+      if (clashes.length > 0) {
+        throw new ConflictException('An organization with this name already exists');
+      }
+      if (data.tenantType === TenantType.SupplyCustomer) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('supply_tenant_create'))`;
+        const existing = await tx.organization.count({
+          where: { deletedAt: null, tenantType: TenantType.SupplyCustomer },
+        });
+        if (existing >= this.supplyTenancy.maxSupplyTenants()) {
+          throw new ForbiddenException('This instance has reached its supply-organization limit.');
+        }
       }
       return tx.organization.create({ data });
-    });
+    };
+    return tx ? run(tx) : this.prisma.$transaction(run);
   }
 
   updateOrganization(id: string, data: Prisma.OrganizationUpdateInput, tx?: Prisma.TransactionClient) {

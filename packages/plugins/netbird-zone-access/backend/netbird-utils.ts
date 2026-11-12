@@ -18,13 +18,34 @@ export function findSharedGroupId(groups: NetbirdGroup[], name: string): string 
   return match.id;
 }
 
+/** Resolves a comma-separated group name list; names absent from NetBird come back in `missing`. */
+export function findSharedGroupIds(groups: NetbirdGroup[], names: string): { ids: string[]; missing: string[] } {
+  const wanted = [
+    ...new Set(
+      names
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const ids: string[] = [];
+  const missing: string[] = [];
+  for (const name of wanted) {
+    const match = groups.find((g) => g.name === name);
+    if (match) ids.push(match.id);
+    else missing.push(name);
+  }
+  if (ids.length === 0) throw new Error(`No shared NetBird group found for '${names}'`);
+  return { ids, missing };
+}
+
 type ObjectRef = string | { id: string };
 
 export function refIds(refs: ObjectRef[] | null | undefined): string[] {
   return (refs ?? []).map((ref) => (typeof ref === 'string' ? ref : ref.id)).sort();
 }
 
-function sameIds(live: ObjectRef[] | null | undefined, desired: string[]): boolean {
+export function sameIds(live: ObjectRef[] | null | undefined, desired: string[]): boolean {
   return refIds(live).join(',') === [...desired].sort().join(',');
 }
 

@@ -102,10 +102,7 @@ List commands share these flags. Individual commands vary in which flags they ho
 
 The filter grammar is `field:op:value|field:op:value` with operators `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, and `contains`. Repeating the same field with `eq` OR-combines the values. Different fields AND together. Unknown fields are silently dropped.
 
-<Note>
-  `brokkr inventory` accepts only the `eq` operator. Repeating a field there overwrites the value instead of
-  OR-combining, so the last value wins.
-</Note>
+<Note>`brokkr inventory` accepts only the `eq` operator.</Note>
 
 ```bash
 # (zone dc1 OR dc2) AND type managed

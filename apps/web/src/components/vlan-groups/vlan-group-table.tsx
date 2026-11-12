@@ -69,7 +69,7 @@ export function VlanGroupsTable({ blankSlate }: { blankSlate?: ReactNode }) {
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
   const hasFilters = Boolean(table.search) || table.activeFilters.length > 0;
-  const isBlankSlate = blankSlate && !isLoading && !isFetching && rows.length === 0 && !hasFilters;
+  const isBlankSlate = blankSlate && !isLoading && !isFetching && meta?.totalItems === 0 && !hasFilters;
 
   return (
     <>

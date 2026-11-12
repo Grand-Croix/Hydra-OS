@@ -1,21 +1,34 @@
 import { useState } from 'react';
 
-import { streamPaths, type ApplyAction } from '@/contract';
+import { streamPaths, type ApplyAction, type ApplyPlan, type FleetPending } from '@/contract';
 import { applyRows, type ApplyRow } from '@/features/config/apply-model';
 import { tsr } from '@/lib/api';
-import { useConfigDirty } from '@/lib/config-dirty';
+import { useConfigDraft } from '@/lib/config-draft';
 import { errorMessage, thrownBodyError } from '@/lib/errors';
-import { useLogStream } from '@/lib/use-log-stream';
-import { useOps } from '@/lib/use-ops';
+import { useFleetLane } from '@/lib/use-fleet-lane';
+import { useLaunchOp } from '@/lib/use-launch-op';
 import { usePoll } from '@/lib/use-poll';
-import { useRunTracker } from '@/lib/use-run-tracker';
+import { useRunTracker, type RunEnd } from '@/lib/use-run-tracker';
 
 const PENDING_POLL_MS = 5000;
+
+const LIVE_PLAN_SEVERITIES: ReadonlySet<FleetPending['severity']> = new Set(['hot-appliable', 'needs-full-rebuild']);
+
+/** The engine's plan for the saved drift, keyed on both digests so a save or an apply refetches it. A
+ *  failed read answers null, and callers fall back to the coarse severity. */
+export function useLiveFleetPlan(fleet: FleetPending | null): ApplyPlan | null {
+  const planQ = tsr.getFleetApplyPlan.useQuery({
+    queryKey: ['fleet-apply-plan', fleet?.desiredDigest, fleet?.appliedDigest],
+    // a degraded pending has no desired digest, and the route throws on the render that degraded it
+    enabled: fleet != null && !fleet.inSync && fleet.desiredDigest !== '' && LIVE_PLAN_SEVERITIES.has(fleet.severity),
+  });
+  return planQ.data?.status === 200 ? planQ.data.body : null;
+}
 
 /** One dispatcher for every config apply. The action comes from APPLY_ACTION, so the UI cannot offer a
  *  run that does not clear the row it sits on. */
 export function useApply() {
-  const dirtyDomain = useConfigDirty();
+  const { dirtyDomain } = useConfigDraft();
   const pending = tsr.getStackPending.useQuery({
     queryKey: ['stack-pending'],
     refetchInterval: usePoll(PENDING_POLL_MS),
@@ -24,35 +37,39 @@ export function useApply() {
     queryKey: ['fleet-config'],
     refetchInterval: usePoll(PENDING_POLL_MS),
   });
+  const fleet = (fleetCfg.data?.status === 200 ? fleetCfg.data.body.pending : null) ?? null;
+  const plan = useLiveFleetPlan(fleet);
+  const lane = useFleetLane(fleet);
   const reloadSvc = tsr.reloadService.useMutation();
   const redeploy = tsr.redeployStack.useMutation();
-  const stream = useLogStream();
   const [applyingOf, setApplyingOf] = useState<string | null>(null);
+  const [finished, setFinished] = useState<RunEnd | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const launcher = useLaunchOp({ onError: (msg) => setError(msg) });
+  const stream = launcher.stream;
 
   const tracker = useRunTracker({
     // the detach path passes the run before the API dies, so hold busy until the app reconnects.
     holdOnTerminal: stream.logText.includes('the control-center API is going down now'),
-    onTerminal: () => {
+    onTerminal: (status) => {
+      setFinished(status);
       void pending.refetch();
       void fleetCfg.refetch();
     },
   });
 
-  const started = (label: string) => (runId: string) => {
+  const tracking = (label: string, runId: string) => {
     setError(null);
+    setFinished(null);
     setApplyingOf(label);
     tracker.track(runId);
+  };
+  const started = (label: string) => (runId: string) => {
+    tracking(label, runId);
     stream.open(streamPaths.run(runId));
   };
   const failed = (what: string) => (err: unknown) =>
     setError(thrownBodyError(err) ?? errorMessage(err) ?? `${what} failed to start`);
-
-  const ops = useOps(
-    'stack',
-    (opId, runId) => started(opId)(runId),
-    (msg) => setError(msg),
-  );
 
   const readError =
     pending.error != null
@@ -62,10 +79,9 @@ export function useApply() {
         : null;
 
   const body = pending.data?.status === 200 ? pending.data.body : null;
-  const fleet = fleetCfg.data?.status === 200 ? fleetCfg.data.body.pending : null;
-  const rows = applyRows({ pending: body, fleet, dirtyDomain });
+  const rows = applyRows({ pending: body, fleet, plan, dirtyDomain });
 
-  const busy = tracker.active || reloadSvc.isPending || redeploy.isPending || ops.isPending;
+  const busy = tracker.active || reloadSvc.isPending || redeploy.isPending || launcher.busy;
 
   const dispatch = (action: ApplyAction) => {
     if (action.kind === 'reload') {
@@ -82,31 +98,51 @@ export function useApply() {
       );
       return;
     }
-    const op = ops.allOps.find((o) => o.id === action.opId);
-    // the catalog is the authority on destructive and sudo, so an op it does not list is not launched
-    // blind — APPLY_ACTION names an id, and only listStackOps says what running it costs.
-    if (!op) {
-      setError(`the op registry does not list '${action.opId}', so it cannot be launched from here`);
-      return;
-    }
-    ops.onOpClick(op);
+    // the launcher opens the run's log on this stream itself
+    void launcher.launch(action.opId).then((runId) => {
+      if (runId !== null) tracking(action.opId, runId);
+    });
   };
 
+  const dismiss = () => {
+    setApplyingOf(null);
+    setFinished(null);
+  };
+
+  // the server answers 409 for a run that shares a lane with a running op; reloads and redeploys hold no lane
+  const rowConflict = (row: ApplyRow): string | null =>
+    row.action?.kind === 'stack-op' ? lane.conflict(row.action.opId) : null;
+
   const run = (row: ApplyRow) => {
-    if (row.action === null || row.blockedBy !== null || busy) return;
+    if (row.action === null || row.blockedBy !== null || busy || rowConflict(row) !== null) return;
     dispatch(row.action);
+  };
+
+  /** Start a registry op that no row offers, through the same gate, launcher and tracker as a row. */
+  const runOp = (opId: string) => {
+    if (busy || lane.conflict(opId) !== null) return;
+    dispatch({ kind: 'stack-op', opId });
   };
 
   return {
     rows,
     run,
+    runOp,
     busy,
+    conflict: lane.conflict,
+    rowConflict,
+    fleet,
+    dirtyDomain,
+    failedApply: lane.failedApply,
+    plan,
     applyingOf,
+    finished,
+    dismiss,
     error,
     readError,
     seeded: body === null ? null : body.seeded,
-    gate: ops.gate,
-    hostTokenDialog: ops.hostTokenDialog,
+    gate: launcher.gate,
+    hostTokenDialog: launcher.hostTokenDialog,
     stream,
   };
 }

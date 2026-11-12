@@ -19,7 +19,10 @@ const require = __brokkrCreateRequire(import.meta.url);`;
 const docsContent = await readFile('LLM_CLI_REFERENCE.md', 'utf-8');
 const { version } = JSON.parse(await readFile('package.json', 'utf-8'));
 
-const OUT_DIR = 'npm-package';
+// `--dist` overwrites tsc's package.json `bin` targets: unbundled, they import @repo/utils' raw .ts, which plain Node
+// cannot run. It omits the npm-release defines so a local build keeps defaulting to the `local` environment.
+const DIST = process.argv.includes('--dist');
+const OUT_DIR = DIST ? 'dist' : 'npm-package';
 
 // Bundling breaks ink/react (WASM layout engine, dynamic devtools) and the MCP SDK (complex subpath exports) — leave them external.
 // @hydrahost/admin-cli is proprietary and must never ship in the public bundle.
@@ -38,8 +41,7 @@ const SHARED_OPTIONS = {
   plugins: [stripShebangPlugin],
   banner: { js: BANNER },
   define: {
-    'process.env.NODE_ENV': '"production"',
-    'process.env.BROKKR_DEFAULT_ENV': '"brokkr"',
+    ...(DIST ? {} : { 'process.env.NODE_ENV': '"production"', 'process.env.BROKKR_DEFAULT_ENV': '"brokkr"' }),
     BROWSER_DOCS_CONTENT: JSON.stringify(docsContent),
     BROKKR_CLI_VERSION: JSON.stringify(version),
   },
@@ -63,6 +65,6 @@ await Promise.all([
 await chmod(path.join(OUT_DIR, 'index.js'), 0o755);
 await chmod(path.join(OUT_DIR, 'mcp', 'index.js'), 0o755);
 
-await copyFile('postinstall.mjs', path.join(OUT_DIR, 'postinstall.mjs'));
+if (!DIST) await copyFile('postinstall.mjs', path.join(OUT_DIR, 'postinstall.mjs'));
 
 console.log(`Node bundle built: ${OUT_DIR}/index.js, ${OUT_DIR}/mcp/index.js`);

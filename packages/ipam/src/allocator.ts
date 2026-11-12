@@ -17,6 +17,8 @@ export interface AllocateIpParams {
   interfaceId?: string | null;
   natInsideId?: string | null;
   dnsName?: string | null;
+  /** Count live rows in every VRF (and NULL-vrf rows) as used — for prefixes whose space is globally unique. */
+  consumeAcrossVrfs?: boolean;
 }
 
 export interface AllocatedIp {
@@ -31,8 +33,11 @@ interface PrefixRow {
   vrfId: string | null;
 }
 
+/** Advisory-lock key every IP allocator in one prefix must hold, so concurrent allocators never pick the same host. */
+export const ipamAllocateIpLockKey = (prefixId: string) => `ipam-allocate-ip:${prefixId}`;
+
 export async function allocateIpInPrefix(tx: IpamTxClient, params: AllocateIpParams): Promise<AllocatedIp> {
-  await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `ipam-allocate-ip:${params.prefixId}`);
+  await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', ipamAllocateIpLockKey(params.prefixId));
 
   const prefixRows = await tx.$queryRawUnsafe<PrefixRow[]>(
     'SELECT prefix::text AS prefix, status, "vrfId" AS "vrfId" ' +
@@ -48,9 +53,9 @@ export async function allocateIpInPrefix(tx: IpamTxClient, params: AllocateIpPar
   // <<= not <<: rows stored with the subnet's mask (10.0.1.2/24) must count as used or they'd be re-allocated
   const ipRows = await tx.$queryRawUnsafe<{ address: string }[]>(
     'SELECT address::text AS address FROM "IpAddress" ' +
-      'WHERE address <<= $1::cidr AND "deletedAt" IS NULL AND "vrfId" IS NOT DISTINCT FROM $2',
-    prefixRow.prefix,
-    prefixRow.vrfId,
+      'WHERE address <<= $1::cidr AND "deletedAt" IS NULL' +
+      (params.consumeAcrossVrfs ? '' : ' AND "vrfId" IS NOT DISTINCT FROM $2'),
+    ...(params.consumeAcrossVrfs ? [prefixRow.prefix] : [prefixRow.prefix, prefixRow.vrfId]),
   );
 
   const prefix = new Prefix({

@@ -1,9 +1,9 @@
-import { BillingFrequency, DeviceStatus } from '@repo/database/enums';
+import { BillingFrequency } from '@repo/database/enums';
 import { z } from 'zod';
 import { BooleanQueryParamSchema, IpxeBootUrlSchema } from './common';
 import { SelectableContractTypeSchema } from './contract-type';
 import { availableLayersFields } from './customizations';
-import { DevicePrimaryIpsSchema } from './device-primary-ips';
+import { DeviceCoreSchema, DeviceListFiltersSchema } from './device-core';
 import { InterfaceSchema } from './interface';
 import { IpxeBuildTargetSchema } from './ipam';
 import { PaginationQuerySchema } from './pagination';
@@ -29,11 +29,6 @@ const DeviceRoleSchema = z.preprocess((val) => {
   if (typeof val !== 'string') return val;
   return DeviceRoleValues.find((role) => role.toLowerCase() === val.toLowerCase()) ?? val;
 }, z.enum(DeviceRoleValues));
-
-const DeviceStatusSchema = z.preprocess((val) => {
-  if (typeof val !== 'string') return val;
-  return (Object.values(DeviceStatus) as string[]).find((s) => s.toLowerCase() === val.toLowerCase()) ?? val;
-}, zodEnumFromPrisma(DeviceStatus));
 
 const statusSchema = z.object({
   value: z.string().describe('Machine-readable status identifier'),
@@ -88,6 +83,13 @@ const listingSchema = z.object({
 const networkingSchema = z.object({
   downloadSpeed: z.number().nullable().optional().describe('Network download speed in Mbps'),
   ipv4: z.string().nullable().optional().describe('Primary IPv4 address'),
+  privateIpv4: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      'Private (NAT inside) IPv4 address. Set only for NAT-classified devices with an IPv4 on a data interface, where `ipv4` carries the public (NAT outside) address. Null otherwise: for a non-NAT-classified device `ipv4` carries the interface address as-is; for a NAT device with no data-interface IPv4, `ipv4` is empty too',
+    ),
   ipv6: z.string().nullable().optional().describe('Primary IPv6 address'),
   mac: z.string().nullable().optional().describe('Primary network interface MAC address'),
   uploadSpeed: z.number().nullable().optional().describe('Network upload speed in Mbps'),
@@ -233,6 +235,16 @@ const reservationInviteDataSchema = z.object({
     .describe('Required notice period in hours before interrupting the reservation'),
 });
 
+/** Open = brokkr-support fail/warn reports on the server's active deployment that support has not marked completed. */
+export const DiagnosticLogsStateSchema = z
+  .object({
+    level: z.enum(['fail', 'warn']).describe('Worst verdict among the open brokkr-support reports'),
+    reviewed: z.boolean().describe('Whether support has viewed every open report'),
+  })
+  .describe('Open (not completed) fail/warn brokkr-support reports on a server active deployment');
+
+export type DiagnosticLogsState = z.infer<typeof DiagnosticLogsStateSchema>;
+
 export const ServerSchema = z.object({
   id: z.string().describe('Unique device identifier'),
   name: z.string().describe('Device name'),
@@ -245,7 +257,7 @@ export const ServerSchema = z.object({
   dcim: dcimInfoSchema.describe('DCIM metadata'),
   listing: listingSchema.describe('Marketplace listing and pricing information'),
   networking: networkingSchema.describe('Network configuration and addresses'),
-  ...DevicePrimaryIpsSchema.shape,
+  ...DeviceCoreSchema.omit({ status: true }).shape,
   interfaces: z.array(InterfaceSchema).describe('Network interfaces attached to the server'),
   specs: specsSchema.describe('Hardware specifications'),
   tenant: tenantSchema.describe('Tenant organization that owns the device'),
@@ -270,7 +282,12 @@ export const ServerSchema = z.object({
     .boolean()
     .nullable()
     .describe(
-      'Result of the latest GPU burn-in test: true when it passed, false when it failed or did not complete, null when no test has run. Bridge health lives on the health routes.',
+      'Result of the latest GPU validation, or of the latest GPU burn-in for a device never validated: true when it passed, false when it failed or did not complete, null when no test has run. Bridge health lives on the health routes.',
+    ),
+  diagnosticLogs: DiagnosticLogsStateSchema.nullable()
+    .optional()
+    .describe(
+      'Open (not completed) fail/warn brokkr-support reports on the active deployment, or null when none. Present on server list rows only.',
     ),
   createdAt: z.string().describe('When the device record was created (ISO-8601)'),
   updatedAt: z.string().describe('When the device record was last updated (ISO-8601)'),
@@ -294,12 +311,24 @@ export const ServerFilterOptionsSchema = z.object({
   memorySizes: z
     .array(z.number())
     .describe('Distinct total RAM sizes in GB present across the fleet, for the memory filter dropdown.'),
+  deviceStatuses: z
+    .array(z.string())
+    .describe(
+      'Fleet Stage filter options: a leading `All` sentinel (clears the default ACTIVE filter) followed by Device.status values (Planned/Staged/Active/Maintenance).',
+    ),
   statuses: z
     .array(z.string())
-    .describe('Distinct device status enum values (filter tokens, not display labels) present across the fleet.'),
+    .describe(
+      'Status filter options: distinct displayed status labels (e.g. Inventory, Queued, Provisioned) for the Status column, including active-deployment remaps.',
+    ),
   healthStates: z
     .array(z.string())
     .describe('Available health-state filter labels ("Healthy" / "Unhealthy") shown in the dropdown.'),
+  diagnosticLogStates: z
+    .array(z.string())
+    .describe(
+      'Available diagnostic-log filter labels: "Unreviewed" (open reports support has not viewed), "Reviewed" (viewed, not yet completed) and "Completed" (support closed at least one report).',
+    ),
 });
 
 export type ServerFilterOptions = z.infer<typeof ServerFilterOptionsSchema>;
@@ -310,13 +339,16 @@ export const ServerFilterOptionsQuerySchema = z.object({
 
 export type ServerFilterOptionsQuery = z.infer<typeof ServerFilterOptionsQuerySchema>;
 
-export const ServersQuerySchema = PaginationQuerySchema.extend({
+export const ServersQuerySchema = PaginationQuerySchema.merge(DeviceListFiltersSchema).extend({
   role: DeviceRoleSchema.optional().describe(
     'Filter devices by role. Accepts any DeviceRole value case-insensitively (e.g. "baremetal", "Baremetal", "BAREMETAL").',
   ),
-  status: DeviceStatusSchema.optional().describe(
-    'Filter devices by lifecycle status. Accepts any DeviceStatus value case-insensitively (PLANNED, STAGED, ACTIVE, MAINTENANCE).',
-  ),
+  status: z
+    .string()
+    .optional()
+    .describe(
+      'Filter by displayed Status label (e.g. Inventory, Queued, Provisioned). Matches the Status column and Status advanced filter; distinct from Fleet Stage (`deviceStatus` / Device.status).',
+    ),
   decommissioned: BooleanQueryParamSchema.optional().describe(
     'When true, return decommissioned (soft-deleted) hosts instead of live ones. Post-MTI, a decommissioned host is a soft-deleted Server (deletedAt set), so this flips the listing from live devices to tombstoned ones.',
   ),
@@ -362,14 +394,45 @@ export const UpdateListingRequestSchema = z
 
 export type UpdateListingRequest = z.infer<typeof UpdateListingRequestSchema>;
 
+const BIDI_CONTROLS: readonly string[] = ['\u202E', '\u202D', '\u200E', '\u200F'];
+
+// Removed in this order by the hub's anti-spoofing sanitizer; the order is load-bearing (`&am/p;` strips to '').
+export const NICKNAME_DISALLOWED_PATTERNS = [
+  /[<>"'/\\]/g,
+  /&(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);/g,
+  new RegExp(`[${BIDI_CONTROLS.join('')}]`, 'g'),
+] as const;
+
+const visible = (match: string) =>
+  BIDI_CONTROLS.includes(match) ? `U+${match.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : match;
+
+export const ServerNicknameSchema = z
+  .string()
+  .trim()
+  .max(255, 'Nickname must be at most 255 characters')
+  .superRefine((value, ctx) => {
+    const found = NICKNAME_DISALLOWED_PATTERNS.flatMap((pattern) => [...value.matchAll(pattern)])
+      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+      .map((match) => visible(match[0]));
+    if (found.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Nickname contains characters that are not allowed: ${[...new Set(found)].join(' ')}`,
+      });
+    }
+  });
+
+const NICKNAME_RULES =
+  'Trimmed; empty clears it. At most 255 characters; < > " \' / \\, HTML entities and bidi control characters are rejected.';
+
 export const UpdateNicknameRequestSchema = z.object({
-  nickname: z.string().describe('New nickname to assign to the device'),
+  nickname: ServerNicknameSchema.describe(`New nickname to assign to the device. ${NICKNAME_RULES}`),
 });
 
 export type UpdateNicknameRequest = z.infer<typeof UpdateNicknameRequestSchema>;
 
 export const UpdateServerInfoRequestSchema = z.object({
-  nickname: z.string().optional().describe('New nickname for the device'),
+  nickname: ServerNicknameSchema.optional().describe(`New nickname for the device. ${NICKNAME_RULES}`),
   ecoMode: z.boolean().optional().describe('Whether to enable eco mode (power-saving when idle)'),
   ipxeBuildTarget: IpxeBuildTargetSchema.nullable()
     .optional()
@@ -482,6 +545,23 @@ export const CollectInventoryResponseSchema = z.object({
 });
 
 export type CollectInventoryResponse = z.infer<typeof CollectInventoryResponseSchema>;
+
+export const PowerServerRequestSchema = z.object({
+  action: z
+    .enum(['on', 'off', 'cycle'])
+    .describe('Power action for the device: "on" powers up, "off" shuts down, "cycle" performs a hard reset'),
+});
+
+export type PowerServerRequest = z.infer<typeof PowerServerRequestSchema>;
+
+export const PowerServerResponseSchema = z.object({
+  jobId: z
+    .string()
+    .uuid()
+    .describe(
+      'Identifier of the lifecycle job created by this power action; correlate it with the job history endpoint',
+    ),
+});
 
 export const ReservationBaremetalInviteSchema = z.object({
   buyerEmail: z.string().optional().describe('Email of the buyer who accepted the reservation'),

@@ -225,6 +225,17 @@ describe('DeviceTokensService', () => {
     });
   });
 
+  it('rejects a pending token without recording use', async () => {
+    findUnique.mockResolvedValue({ ...activeToken, status: DeviceTokenStatus.PENDING });
+
+    await expect(
+      service.verifyPlaintextToken({ plaintext: PLAINTEXT, allowedContexts: [DeviceTokenContext.DEPLOYMENT_OS] }),
+    ).rejects.toThrow(UnauthorizedException);
+
+    expect(redisSet).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
   it('audits used-after-expiry attempts', async () => {
     findUnique.mockResolvedValue({ ...activeToken, expiresAt: new Date(Date.now() - 60_000) });
 

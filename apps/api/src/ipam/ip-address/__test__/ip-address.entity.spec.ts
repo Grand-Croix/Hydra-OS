@@ -13,6 +13,7 @@ function makeIpAddress(overrides?: Partial<IpAddress>): IpAddress {
     assignedObjectType: null,
     assignedObjectId: null,
     interfaceId: null,
+    natInsideId: null,
     createdAt: new Date('2025-01-01T00:00:00.000Z'),
     updatedAt: new Date('2025-01-01T00:00:00.000Z'),
     deletedAt: null,

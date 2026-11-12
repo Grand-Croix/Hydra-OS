@@ -1,0 +1,208 @@
+{
+  "version": "result-publisher-keys-v1",
+  "comment": "Cross-language test-vector corpus for the per-work_id Redis key builders in bridge/servicers/result_publisher.py (_join, _result_key, _progress_key, _partial_key, _dispatch_meta_key) plus the cached _result_channel. These keys form the agent→bridge result writeback surface; _dispatch_meta_key in particular is read by agent_service._verify_work_id_owned_by_caller, so a renamed suffix is a silent ACL-shaped break. Both runtimes must produce byte-identical key strings for every (builder, zone_prefix, work_id) tuple below.",
+  "suffixes": {
+    "RESULT_KEY_SUFFIX": "work:result:",
+    "PROGRESS_KEY_SUFFIX": "work:progress:",
+    "PARTIAL_KEY_SUFFIX": "work:partial:",
+    "DISPATCH_META_KEY_SUFFIX": "work:dispatch:",
+    "RESULT_CHANNEL_SUFFIX": "work:result:channel"
+  },
+  "builders": {
+    "join": "if zone_prefix: f'{zone_prefix}:{suffix}'  else  suffix",
+    "result_key": "_join(zone_prefix, f'work:result:{work_id}')",
+    "progress_key": "_join(zone_prefix, f'work:progress:{work_id}')",
+    "partial_key": "_join(zone_prefix, f'work:partial:{work_id}')",
+    "dispatch_meta_key": "_join(zone_prefix, f'work:dispatch:{work_id}')",
+    "result_channel": "_join(zone_prefix, 'work:result:channel')"
+  },
+  "cross_runtime_note": "Python `if zone_prefix:` and JS `if (zonePrefix)` agree on empty-string falsiness, so the bare-suffix branch is byte-equivalent. Zone prefixes here include path-shaped values like '9/57/16' (real stg zone) — they are NOT URL-encoded; the join is plain f-string concatenation. work_ids are opaque strings (the Python type is `str`); no padding or normalization happens at this layer.",
+  "vectors": [
+    {
+      "type": "join",
+      "name": "join_empty_prefix_returns_bare_suffix",
+      "args": {
+        "zone_prefix": "",
+        "suffix": "work:result:abc"
+      },
+      "expected": "work:result:abc"
+    },
+    {
+      "type": "join",
+      "name": "join_empty_prefix_empty_suffix",
+      "args": {
+        "zone_prefix": "",
+        "suffix": ""
+      },
+      "expected": ""
+    },
+    {
+      "type": "join",
+      "name": "join_zone_path_prefix",
+      "args": {
+        "zone_prefix": "9/57/16",
+        "suffix": "work:result:wid-1"
+      },
+      "expected": "9/57/16:work:result:wid-1"
+    },
+    {
+      "type": "join",
+      "name": "join_single_char_prefix",
+      "args": {
+        "zone_prefix": "z",
+        "suffix": "work:dispatch:w"
+      },
+      "expected": "z:work:dispatch:w"
+    },
+    {
+      "type": "result_key",
+      "name": "result_key_empty_prefix_simple_wid",
+      "args": {
+        "zone_prefix": "",
+        "work_id": "wid-1"
+      },
+      "expected": "work:result:wid-1"
+    },
+    {
+      "type": "result_key",
+      "name": "result_key_stg_zone_uuid_wid",
+      "args": {
+        "zone_prefix": "9/57/16",
+        "work_id": "550e8400-e29b-41d4-a716-446655440000"
+      },
+      "expected": "9/57/16:work:result:550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "type": "result_key",
+      "name": "result_key_dev_zone_simple_wid",
+      "args": {
+        "zone_prefix": "1/76/14",
+        "work_id": "wid-fast"
+      },
+      "expected": "1/76/14:work:result:wid-fast"
+    },
+    {
+      "type": "result_key",
+      "name": "result_key_dash_prefix_wid_with_dots",
+      "args": {
+        "zone_prefix": "zone-dev",
+        "work_id": "deploy.os.v1.42"
+      },
+      "expected": "zone-dev:work:result:deploy.os.v1.42"
+    },
+    {
+      "type": "progress_key",
+      "name": "progress_key_empty_prefix_simple_wid",
+      "args": {
+        "zone_prefix": "",
+        "work_id": "wid-2"
+      },
+      "expected": "work:progress:wid-2"
+    },
+    {
+      "type": "progress_key",
+      "name": "progress_key_stg_zone_uuid_wid",
+      "args": {
+        "zone_prefix": "9/57/16",
+        "work_id": "550e8400-e29b-41d4-a716-446655440000"
+      },
+      "expected": "9/57/16:work:progress:550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "type": "progress_key",
+      "name": "progress_key_dash_prefix_wid_with_colons",
+      "args": {
+        "zone_prefix": "zone-dev",
+        "work_id": "op:ipmi:power-on:42"
+      },
+      "expected": "zone-dev:work:progress:op:ipmi:power-on:42"
+    },
+    {
+      "type": "partial_key",
+      "name": "partial_key_empty_prefix_simple_wid",
+      "args": {
+        "zone_prefix": "",
+        "work_id": "wid-3"
+      },
+      "expected": "work:partial:wid-3"
+    },
+    {
+      "type": "partial_key",
+      "name": "partial_key_stg_zone_uuid_wid",
+      "args": {
+        "zone_prefix": "9/57/16",
+        "work_id": "550e8400-e29b-41d4-a716-446655440000"
+      },
+      "expected": "9/57/16:work:partial:550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "type": "partial_key",
+      "name": "partial_key_dev_zone_collector_wid",
+      "args": {
+        "zone_prefix": "1/76/14",
+        "work_id": "collect.inventory.dev-99"
+      },
+      "expected": "1/76/14:work:partial:collect.inventory.dev-99"
+    },
+    {
+      "type": "dispatch_meta_key",
+      "name": "dispatch_meta_key_empty_prefix_simple_wid",
+      "args": {
+        "zone_prefix": "",
+        "work_id": "wid-4"
+      },
+      "expected": "work:dispatch:wid-4"
+    },
+    {
+      "type": "dispatch_meta_key",
+      "name": "dispatch_meta_key_stg_zone_uuid_wid",
+      "args": {
+        "zone_prefix": "9/57/16",
+        "work_id": "550e8400-e29b-41d4-a716-446655440000"
+      },
+      "expected": "9/57/16:work:dispatch:550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "type": "dispatch_meta_key",
+      "name": "dispatch_meta_key_dev_zone_wid",
+      "args": {
+        "zone_prefix": "1/76/14",
+        "work_id": "wid-dispatch"
+      },
+      "expected": "1/76/14:work:dispatch:wid-dispatch"
+    },
+    {
+      "type": "dispatch_meta_key",
+      "name": "dispatch_meta_key_dash_prefix_short_wid",
+      "args": {
+        "zone_prefix": "zone-dev",
+        "work_id": "w"
+      },
+      "expected": "zone-dev:work:dispatch:w"
+    },
+    {
+      "type": "result_channel",
+      "name": "result_channel_empty_prefix",
+      "args": {
+        "zone_prefix": ""
+      },
+      "expected": "work:result:channel"
+    },
+    {
+      "type": "result_channel",
+      "name": "result_channel_stg_zone",
+      "args": {
+        "zone_prefix": "9/57/16"
+      },
+      "expected": "9/57/16:work:result:channel"
+    },
+    {
+      "type": "result_channel",
+      "name": "result_channel_dash_prefix",
+      "args": {
+        "zone_prefix": "zone-dev"
+      },
+      "expected": "zone-dev:work:result:channel"
+    }
+  ]
+}

@@ -1,9 +1,23 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { rawPage } from '@repo/active-record';
 import { IpAddress, IpAddressListQuery } from '@repo/api-client';
-import { ADDRESS_IN_RANGE, Prisma } from '@repo/database';
+import { ADDRESS_IN_RANGE, Prisma, TagObjectType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
-import { primaryIpReassignError, releasePrimaryIpSlots } from '@repo/device-domain';
+import {
+  IP_ADDRESS_READ_FROM,
+  IP_ADDRESS_READ_SELECT,
+  IP_ADDRESS_RELATION_ALIASES,
+  ipAddressListFrom,
+  ipAddressReferences,
+  natInsideError,
+  primaryIpReassignError,
+  releasePrimaryIpSlots,
+  toIpAddressRead,
+  type IpAddressReadRow,
+  type IpAddressReadWithoutTags,
+  type IpAddressReferences,
+} from '@repo/device-domain';
+import { taggedObjectIds } from '@repo/tags';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { BaseIpamRepository, type IpamQueryExecutor } from '../shared/base-ipam.repository';
@@ -47,7 +61,7 @@ export class IpAddressRepository extends BaseIpamRepository {
     }
   }
 
-  async listIpAddresses(query: IpAddressListQuery): Promise<PaginatedResult<IpAddress>> {
+  async listIpAddresses(query: IpAddressListQuery): Promise<PaginatedResult<IpAddressReadWithoutTags>> {
     const scope = [Prisma.sql`ip."organizationId" = ${this.contextService.organizationId}`];
     if (!query.includeArchived) scope.push(Prisma.sql`ip."deletedAt" IS NULL`);
     if (query.prefix) {
@@ -68,32 +82,50 @@ export class IpAddressRepository extends BaseIpamRepository {
           AND ip.address <<= p.prefix
       )`);
     }
+    if (query.zoneId) scope.push(Prisma.sql`d."zoneId" = ${query.zoneId}`);
+    if (query.deviceId) scope.push(Prisma.sql`d.id = ${query.deviceId}`);
+    if (query.interfaceId) scope.push(Prisma.sql`ip."interfaceId" = ${query.interfaceId}`);
+    if (query.natInsideId) scope.push(Prisma.sql`ip."natInsideId" = ${query.natInsideId}`);
+    if (query.tagId?.length) {
+      scope.push(Prisma.sql`ip.id IN (${taggedObjectIds(TagObjectType.IP_ADDRESS, query.tagId)})`);
+    }
 
-    return rawPage<IpAddressRow, IpAddress>(
+    return rawPage<IpAddressReadRow, IpAddressReadWithoutTags>(
       this.prisma,
       {
-        select: Prisma.sql`
-          SELECT
-            ip.id,
-            ip.address::text AS address,
-            ip.status,
-            ip."dnsName",
-            ip."organizationId",
-            ip."vrfId",
-            ip."assignedObjectType",
-            ip."assignedObjectId",
-            ip."interfaceId",
-            ip."createdAt",
-            ip."updatedAt",
-            ip."deletedAt"`,
-        from: Prisma.sql`FROM "IpAddress" ip`,
+        select: IP_ADDRESS_READ_SELECT,
+        from: ipAddressListFrom(query.filters),
         alias: 'ip',
         scope,
+        relationAliases: IP_ADDRESS_RELATION_ALIASES,
       },
       query,
       ipAddressPaginationConfig,
-      (row) => this.toIpAddress(row),
+      toIpAddressRead,
     );
+  }
+
+  async findReadById(id: string): Promise<IpAddressReadWithoutTags> {
+    const rows = await this.queryRaw<IpAddressReadRow[]>`
+      ${IP_ADDRESS_READ_SELECT} ${IP_ADDRESS_READ_FROM}
+      WHERE ip.id = ${id}
+        AND ip."organizationId" = ${this.contextService.organizationId}
+        AND ip."deletedAt" IS NULL
+      LIMIT 1
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException('IP address not found');
+    }
+    return toIpAddressRead(rows[0]);
+  }
+
+  async findReferences(ip: IpAddress): Promise<IpAddressReferences> {
+    return ipAddressReferences(this.prisma, ip);
+  }
+
+  async assertNatInsideValid(id: string | null, natInsideId: string): Promise<void> {
+    const error = await natInsideError(this.prisma, id, natInsideId, this.contextService.organizationId);
+    if (error) throw new BadRequestException(error);
   }
 
   async normalizeAddress(input: string): Promise<string> {
@@ -161,6 +193,26 @@ export class IpAddressRepository extends BaseIpamRepository {
     });
   }
 
+  /** VRF cascade: runs each live address the VRF holds through the single-archive path, under the same IP lock. */
+  async archiveInVrf(
+    vrfId: string,
+    executor: IpamQueryExecutor,
+  ): Promise<{ archived: IpAddress[]; releasedDeviceIds: string[] }> {
+    const archived: IpAddress[] = [];
+    for (const before of await this.ipAddressesInVrf(vrfId, executor)) {
+      await this.lockIpamIp(executor, before.organizationId, before.id);
+      await this.ensureNotInUseAsVrrpVip(before.id, executor);
+      const entity = IpAddressEntity.restore(before);
+      entity.archive();
+      archived.push(await this.save(entity, before, executor));
+    }
+    const releasedDeviceIds = await releasePrimaryIpSlots(
+      { $queryRaw: executor.queryRaw },
+      archived.map((ip) => ip.id),
+    );
+    return { archived, releasedDeviceIds };
+  }
+
   async primaryIpReassignError(id: string, current: string | null, next: string | null | undefined) {
     return primaryIpReassignError(this.prisma, id, current, next);
   }
@@ -182,6 +234,7 @@ export class IpAddressRepository extends BaseIpamRepository {
           "assignedObjectType",
           "assignedObjectId",
           "interfaceId",
+          "natInsideId",
           "createdAt",
           "updatedAt"
         )
@@ -195,6 +248,7 @@ export class IpAddressRepository extends BaseIpamRepository {
           ${entity.state.assignedObjectType}::"AssignedObjectType",
           ${entity.state.assignedObjectId},
           ${entity.state.interfaceId},
+          ${entity.state.natInsideId},
           now(),
           now()
         )
@@ -208,6 +262,7 @@ export class IpAddressRepository extends BaseIpamRepository {
           "assignedObjectType",
           "assignedObjectId",
           "interfaceId",
+          "natInsideId",
           "createdAt",
           "updatedAt",
           "deletedAt"
@@ -235,6 +290,7 @@ export class IpAddressRepository extends BaseIpamRepository {
           ip."assignedObjectType",
           ip."assignedObjectId",
           ip."interfaceId",
+          ip."natInsideId",
           ip."createdAt",
           ip."updatedAt",
           ip."deletedAt"
@@ -280,6 +336,11 @@ export class IpAddressRepository extends BaseIpamRepository {
           THEN ${entity.state.assignedObjectId}
           ELSE ip."assignedObjectId"
         END,
+        "natInsideId" = CASE
+          WHEN ${entity.changes.natInsideId}
+          THEN ${entity.state.natInsideId}
+          ELSE ip."natInsideId"
+        END,
         "updatedAt" = now()
       WHERE ip.id = ${entity.state.id}
         AND ip."organizationId" = ${this.contextService.organizationId}
@@ -294,6 +355,7 @@ export class IpAddressRepository extends BaseIpamRepository {
         ip."assignedObjectType",
         ip."assignedObjectId",
         ip."interfaceId",
+        ip."natInsideId",
         ip."createdAt",
         ip."updatedAt",
         ip."deletedAt"

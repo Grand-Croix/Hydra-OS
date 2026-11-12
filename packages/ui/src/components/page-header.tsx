@@ -5,7 +5,7 @@ interface PageHeaderProps {
   as?: 'h1' | 'h2' | 'h3';
   title: React.ReactNode;
   description?: React.ReactNode;
-  /** Id chip, badges and `Key: value` facts; laid out as one wrapping row. */
+  /** Badges, chips and `Key: value` facts; laid out as one wrapping row. Never the record id. */
   meta?: React.ReactNode;
   /** Detail pages only: the tag editor, on its own line under `meta`. */
   tags?: React.ReactNode;

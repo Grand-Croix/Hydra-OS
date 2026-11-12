@@ -1,0 +1,9 @@
+{
+  "name": "hydraos-operator-plugins-fixture",
+  "private": true,
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@fixture/plugin-root-cjs": "file:./plugin-root-cjs",
+    "@fixture/plugin-root-esm": "file:./plugin-root-esm"
+  }
+}

@@ -5,7 +5,7 @@ import { withEnv } from '../../__test__/env-guard.js';
 withEnv('BROKKR_ZONE_ID', '11111111-2222-3333-4444-555555555555');
 
 import { bmcCredentials, type BmcCredentials } from '../../common/bmc.types';
-import type { BmcSecretSource, OpenedBmcSecret } from '../../monitoring/common/bmc-credentials-lookup.service';
+import type { DeviceSecretSource, OpenedBmcSecret } from '../../monitoring/common/bmc-credentials-lookup.service';
 import {
   DeviceCredentialResolver,
   configureDeviceCredentialResolver,
@@ -13,26 +13,19 @@ import {
   resetDeviceCredentialResolverForTests,
 } from '../../monitoring/common/device-credential-resolver.service';
 import { resetBmcCacheForTests } from '../bmc-cache-holder';
-import { resetBmcSecretSourceForTests, setBmcSecretSource } from '../bmc-secret-source-holder';
 import {
   buildDeviceCredentialResolverFactory,
   type DeviceCredentialResolverCache,
 } from '../device-cred-resolver-factory';
+import { resetDeviceSecretSourceForTests, setDeviceSecretSource } from '../device-secret-source-holder';
 import { buildStartupArgs } from '../startup-args';
 
 class FakeDataCache implements DeviceCredentialResolverCache {
   constructor(private readonly strings: Map<string, string> = new Map()) {}
 
   seedDeviceData(deviceId: string, bmcIp: string): void {
-    const blob = {
-      interfaces: [
-        {
-          mgmt_only: true,
-          ip_addresses: [{ address: `${bmcIp}/24` }],
-        },
-      ],
-    };
-    this.strings.set(`device:${deviceId}:data`, JSON.stringify(blob));
+    const blob = { bmc_ip: bmcIp };
+    this.strings.set(`device:${deviceId}:telemetry`, JSON.stringify(blob));
   }
 
   async scan(): Promise<string[]> {
@@ -44,15 +37,19 @@ class FakeDataCache implements DeviceCredentialResolverCache {
   }
 }
 
-function secretSource(secrets: { [deviceId: string]: OpenedBmcSecret | null }): BmcSecretSource {
-  return { getBmcSecret: vi.fn(async (deviceId: string) => secrets[deviceId] ?? null) };
+function secretSource(secrets: { [deviceId: string]: OpenedBmcSecret | null }): DeviceSecretSource {
+  return {
+    getBmcSecret: vi.fn(async (deviceId: string) => secrets[deviceId] ?? null),
+    getSnmpV3Secret: vi.fn(async () => null),
+    getSnmpV2cCommunity: vi.fn(async () => null),
+  };
 }
 
 describe('buildDeviceCredentialResolverFactory (wiring)', () => {
   afterEach(() => {
     resetDeviceCredentialResolverForTests();
     resetBmcCacheForTests();
-    resetBmcSecretSourceForTests();
+    resetDeviceSecretSourceForTests();
   });
 
   it('with cacheFactory: returns BmcCredentials combining the atom secret and the data-atom bmc_ip', async () => {
@@ -112,7 +109,7 @@ describe('buildDeviceCredentialResolverFactory (wiring)', () => {
   it('with orchestrator on: the secret source defaults to the bind-before-use holder', async () => {
     const cache = new FakeDataCache();
     cache.seedDeviceData('device-7', '10.0.0.7');
-    setBmcSecretSource(secretSource({ 'device-7': { username: 'root', password: 'pw' } }));
+    setDeviceSecretSource(secretSource({ 'device-7': { username: 'root', password: 'pw' } }));
 
     const builder = buildDeviceCredentialResolverFactory({ cacheFactory: () => cache });
     configureDeviceCredentialResolver(builder);

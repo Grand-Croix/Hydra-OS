@@ -26,7 +26,9 @@ export const DeviceBootReadinessSchema = z.object({
     .string()
     .uuid()
     .nullable()
-    .describe('Prefix evaluated: the one that contains the data IP, else the zone PRIMARY prefix; null when none'),
+    .describe(
+      'Prefix evaluated: the one that contains the data IP, else the zone PRIMARY prefix, which a device with no data MAC still gets; null when none',
+    ),
   prefixSelection: z.enum(['containing', 'primary', 'none']).describe('How the prefix was chosen'),
   pxeMac: z.string().nullable().describe('Data MAC passed to the checks'),
   pxeInterface: z
@@ -38,7 +40,11 @@ export const DeviceBootReadinessSchema = z.object({
   findings: z.array(BootReadinessFindingSchema).describe('Every check that did not pass, sorted by code'),
   evaluated: z
     .object({
-      hubPrefix: z.boolean().describe('False when no prefix could be selected'),
+      hubPrefix: z
+        .boolean()
+        .describe(
+          'False when the prefix DHCP checks did not run: no prefix was selected or the device has no data MAC',
+        ),
       bootTrail: z.boolean().describe('False when the bridge Redis was unreadable'),
       bootedWithoutDhcp: z
         .boolean()

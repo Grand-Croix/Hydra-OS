@@ -12,12 +12,12 @@
 # center drive the fleet over the same process-compose REST it uses for hub/spoke (start/stop/
 # restart the `fleet` process).
 #
-# DAG: hub-api healthy → sim:seed → (spoke + libvirt:up) → fleet:init → fleet. The spoke edge below
-# does NOT wait for health — cmd_init polls the spoke itself; see the `after` note.
+# DAG: hub-api healthy → sim:seed → (spoke + libvirt:up) → fleet:init → fleet. The spoke's own
+# `after` (spoke.nix) carries the seed edge; the one below does NOT wait for health — see its note.
 # fleet.autoStart=false (modules/overrides.nix) leaves `fleet` defined-but-`disabled`, so
 # `devenv up` stops at the control plane and the fleet starts on demand (control center /
-# `process-compose … process start fleet`); sim:seed + fleet:init only fire when the fleet does (the
-# control plane comes up unseeded, same as a bare pre-fleet `devenv up`).
+# `process-compose … process start fleet`); fleet:init fires only when the fleet does, while sim:seed
+# sits in the spoke's closure, so the control plane seeds itself with or without the fleet.
 #
 # `python -m local.*` needs sim/scripts on PYTHONPATH — enterShell sets that for the
 # interactive shell, but pc tasks/processes don't source it, so each sets it explicitly.
@@ -77,12 +77,18 @@ lib.mkIf (!config.remoteInfra.enable) {
 
     "sim:seed" = {
       description = "generator-driven sim Hub seed (devices / OS catalog / zone / listing). Waits for the admin org, then applies SQL. Idempotent.";
-      after = [ "devenv:processes:hub-api" ];
+      # --supervisor=external strips process-type tasks, so the hub-api entry alone does not order
+      # this after hub:migrate; sql-seed:notify does, and keeps the seed off the notify trigger DDL.
+      after = [
+        "devenv:processes:hub-api"
+        "sql-seed:notify"
+      ];
       exec = ''
         export PYTHONPATH="${pythonPath}''${PYTHONPATH:+:$PYTHONPATH}"
         . "${root}/devenv/lib/with-task-log.sh"
         begin_task_log "sim:seed"
         ${bootstrapFleetYaml}
+        ${lib.concatMapStringsSep "\n" (e: "export ${e}") fleetEndpointEnv}
         bash ${simDir}/scripts/tasks/sql-seed-run.sh
       '';
     };

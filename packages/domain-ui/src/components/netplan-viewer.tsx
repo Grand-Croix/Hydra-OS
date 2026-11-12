@@ -14,6 +14,7 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { useCopyToClipboard } from '@repo/ui/hooks/use-copy-to-clipboard';
 import { isRecord, unwrapErrorMessage } from '@repo/utils';
 import { Check, Clipboard, TriangleAlert } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 export interface NetplanViewerProps {
   phase: NetplanPhase;
@@ -21,6 +22,8 @@ export interface NetplanViewerProps {
   isLoading: boolean;
   error?: unknown;
   onPhaseChange: (phase: NetplanPhase) => void;
+  /** Extra header controls rendered next to the phase picker; the main web passes none. */
+  action?: ReactNode;
 }
 
 interface ErrorPresentation {
@@ -73,7 +76,12 @@ function ErrorState({ error }: { error: unknown }) {
   );
 }
 
-export function NetplanViewer({ phase, yaml, isLoading, error, onPhaseChange }: NetplanViewerProps) {
+const PHASE_OPTIONS: { value: NetplanPhase; label: string }[] = [
+  { value: 'live', label: 'Live / rescue' },
+  { value: 'deploy', label: 'Deploy / target OS' },
+];
+
+export function NetplanViewer({ phase, yaml, isLoading, error, onPhaseChange, action }: NetplanViewerProps) {
   const { copy, copied } = useCopyToClipboard();
 
   const handlePhaseChange = (value: string) => onPhaseChange(value as NetplanPhase);
@@ -84,14 +92,18 @@ export function NetplanViewer({ phase, yaml, isLoading, error, onPhaseChange }: 
         <CardTitle>Netplan</CardTitle>
         <CardDescription>Rendered network configuration for the selected boot phase.</CardDescription>
         <CardAction className="flex items-end gap-2">
+          {action}
           <SelectWrapper label="Phase" className="w-44">
             <Select value={phase} onValueChange={handlePhaseChange} disabled={isLoading}>
               <SelectTrigger aria-label="Netplan phase">
-                <SelectValue />
+                <SelectValue>{PHASE_OPTIONS.find((option) => option.value === phase)?.label}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="live">Live / rescue</SelectItem>
-                <SelectItem value="deploy">Deploy / target OS</SelectItem>
+                {PHASE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </SelectWrapper>

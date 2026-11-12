@@ -17,12 +17,12 @@ export function runWithJobId<T>(jobId: string, fn: () => T): T {
 }
 
 export function setJobIdInCurrentContext(jobId: string): void {
+  // Only propagate within an existing runWithJobId scope. enterWith() on a bare context would pin
+  // the id into the ambient async flow and leak it into unrelated later log calls.
   const store = storage.getStore();
   if (store) {
     store.jobId = jobId;
-    return;
   }
-  storage.enterWith({ jobId });
 }
 
 export function shouldPropagateJobId(jobId: string): boolean {

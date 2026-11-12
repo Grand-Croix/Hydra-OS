@@ -1,5 +1,7 @@
 import { Module, type OnModuleInit } from '@nestjs/common';
 
+import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
+import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
 import { CollectionModule } from '../collection/collection.module';
 import { CollectHardwareStep } from '../collection/steps/collect-hardware.step';
 import { WaitForBrokkrLiveStep } from '../collection/steps/wait-for-brokkr-live.step';
@@ -23,7 +25,7 @@ import { buildDeprovisionSaga } from './deprovision.workflow';
 import { EfiCleanupStep } from './steps/efi-cleanup.step';
 
 @Module({
-  imports: [OobModule, CollectionModule, LifecycleDeployModule],
+  imports: [OobModule, BrokkrLiveModule, CollectionModule, LifecycleDeployModule],
   providers: [
     {
       provide: EfiCleanupStep,
@@ -43,6 +45,7 @@ import { EfiCleanupStep } from './steps/efi-cleanup.step';
 })
 export class DeprovisionModule implements OnModuleInit {
   constructor(
+    private readonly brokkrLiveCheck: BrokkrLiveCheckStep,
     private readonly disableOsBoot: DisableOsBootStep,
     private readonly ensureSolEnabled: EnsureSolEnabledStep,
     private readonly solActivation: SolActivationStep,
@@ -61,6 +64,7 @@ export class DeprovisionModule implements OnModuleInit {
   onModuleInit(): void {
     registerSagaDef(
       buildDeprovisionSaga({
+        brokkrLiveCheck: this.brokkrLiveCheck,
         disableOsBoot: this.disableOsBoot,
         ensureSolEnabled: this.ensureSolEnabled,
         solActivation: this.solActivation,

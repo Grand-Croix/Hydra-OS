@@ -1,4 +1,4 @@
-import { DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
+import { DeviceSecretKind, DeviceSecretPurpose, ZoneSecretPurpose } from '@repo/database';
 import { z } from 'zod';
 
 // Sealed auth-DH ciphertext, never plaintext (the hub writes it; only the zone's bridge can open it); fields mirror `SealedSecretEnvelope` so the bridge re-derives byte-identical AAD, and `.strict()` makes contract drift fail closed.
@@ -12,10 +12,13 @@ export const DeviceSecretAtomSchema = z
       .string()
       .uuid()
       .describe('ZoneEnrollment.id whose zone_pub sealed the blob; the bridge selects the matching zone_priv with it.'),
-    deviceId: z.string().uuid().describe('Device the credential belongs to; bound into the AAD.'),
+    deviceId: z
+      .string()
+      .regex(/^(zone-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+      .describe('Device the credential belongs to, or zone-<zoneId> for a zone SNMP default; bound into the AAD.'),
     purpose: z
-      .nativeEnum(DeviceSecretPurpose)
-      .describe('What the credential authenticates to (e.g. BMC); bound into the AAD.'),
+      .union([z.nativeEnum(DeviceSecretPurpose), z.nativeEnum(ZoneSecretPurpose)])
+      .describe('What the credential authenticates to (e.g. BMC, or a zone SNMP default); bound into the AAD.'),
     kind: z
       .nativeEnum(DeviceSecretKind)
       .describe('Decrypted shape of the sealed plaintext (e.g. USER = {user,pass}); bound into the AAD.'),

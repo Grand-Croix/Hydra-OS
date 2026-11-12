@@ -72,6 +72,12 @@ export const {
 
 export const DeviceRoleSchema = zodEnumFromPrisma(DeviceRole).describe('Device role');
 
+export const DeviceRoleCountSchema = z.object({
+  role: DeviceRoleSchema.nullable().describe('Device role, or null for devices without one'),
+  count: z.number().int().describe('Live devices with this role'),
+});
+export type DeviceRoleCount = z.infer<typeof DeviceRoleCountSchema>;
+
 export const DeviceRoleSummarySchema = DeviceSummarySchema.extend({
   role: DeviceRoleSchema.nullable().describe('Device role, picks the role-specific detail page'),
 });
@@ -80,6 +86,11 @@ export const TagSummarySchema = z
   .object({
     id: z.string().uuid().describe('Tag UUID'),
     name: z.string().describe('Tag display name'),
+    slug: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('URL-safe slug derived from the name; null for tags created without one, absent from older hubs'),
     color: z.string().nullable().describe('Tag color as hex, with or without the leading #; null when unset'),
   })
   .strict();

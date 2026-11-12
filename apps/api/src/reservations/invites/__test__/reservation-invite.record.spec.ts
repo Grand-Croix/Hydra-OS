@@ -1,14 +1,15 @@
-import { BadRequestException, HttpException } from '@nestjs/common';
+import { ConflictException, HttpException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ACTIVE_INVITE_MESSAGE,
   InvalidExpirationDateException,
   ReservationInviteNotActiveException,
   ReservationInviteRecord,
+  UNHEALTHY_SERVER_MESSAGE,
 } from '../reservation-invite.record';
 
 describe('ReservationInviteRecord', () => {
-
   const mockDelegate = {
     findMany: vi.fn(),
     findFirst: vi.fn(),
@@ -127,25 +128,24 @@ describe('ReservationInviteRecord', () => {
     });
   });
 
-  describe('findActiveByIdOrThrowUnscoped', () => {
-    it('returns an active record without applying the supplier-scope filter', async () => {
+  describe('findByIdOrThrowUnscoped', () => {
+    it('returns the record without applying the supplier-scope filter', async () => {
       mockDelegate.findUnique.mockResolvedValue(baseInvite);
 
-      const record = await ReservationInviteRecord.findActiveByIdOrThrowUnscoped('invite-1');
+      const record = await ReservationInviteRecord.findByIdOrThrowUnscoped('invite-1');
       expect(record.data.id).toBe('invite-1');
       expect(mockDelegate.findUnique).toHaveBeenCalledWith({ where: { id: 'invite-1' } });
     });
 
     it('throws HttpException(404) when the invite does not exist', async () => {
       mockDelegate.findUnique.mockResolvedValue(null);
-      await expect(ReservationInviteRecord.findActiveByIdOrThrowUnscoped('missing')).rejects.toThrow(HttpException);
+      await expect(ReservationInviteRecord.findByIdOrThrowUnscoped('missing')).rejects.toThrow(HttpException);
     });
 
-    it('throws BadRequestException when the invite exists but is not active', async () => {
+    it('returns an inactive record so the caller can scope-check before the active check', async () => {
       mockDelegate.findUnique.mockResolvedValue({ ...baseInvite, dateAccepted: new Date() });
-      await expect(ReservationInviteRecord.findActiveByIdOrThrowUnscoped('invite-1')).rejects.toThrow(
-        BadRequestException,
-      );
+      const record = await ReservationInviteRecord.findByIdOrThrowUnscoped('invite-1');
+      expect(record.isActive).toBe(false);
     });
   });
 
@@ -194,9 +194,132 @@ describe('ReservationInviteRecord', () => {
         } as unknown as Parameters<typeof ReservationInviteRecord.createInviteWithDeviceLinks>[0]),
       ).rejects.toThrow(InvalidExpirationDateException);
     });
+
+    describe('in the transaction', () => {
+      const tx = {
+        reservationInvite: mockDelegate,
+        serversInReservationInvite: { findFirst: vi.fn() },
+        $executeRaw: vi.fn(),
+        $queryRaw: vi.fn(),
+      };
+      const dto = {
+        inviteeEmail: 'buyer@example.com',
+        inviterEmail: 'sales@supplier.com',
+        dateExpires: new Date('2099-01-01'),
+        price: 1,
+        billingFrequency: 'WEEKLY',
+        organizationId: supplierOrgId,
+        deviceIds: ['device-1'],
+      } as unknown as Parameters<typeof ReservationInviteRecord.createInviteWithDeviceLinks>[0];
+
+      beforeEach(() => {
+        ActiveRecordRegistry.configureForTest(
+          {
+            reservationInvite: mockDelegate,
+            server: { findMany: vi.fn().mockResolvedValue([{ id: 'server-1', deviceId: 'device-1' }]) },
+            $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+          },
+          () => ({ organizationId: supplierOrgId, permissions: new Set<string>() }),
+        );
+        tx.serversInReservationInvite.findFirst.mockResolvedValue(null);
+        tx.$queryRaw.mockResolvedValue([]);
+      });
+
+      it('refuses a server whose latest burn-in failed', async () => {
+        tx.$queryRaw.mockResolvedValue([{ deviceId: 'device-1', testPassed: false }]);
+
+        await expect(ReservationInviteRecord.createInviteWithDeviceLinks(dto)).rejects.toThrow(
+          new ConflictException(UNHEALTHY_SERVER_MESSAGE),
+        );
+        expect(mockDelegate.create).not.toHaveBeenCalled();
+      });
+
+      it('refuses a server another invite claimed, after taking its lock', async () => {
+        tx.serversInReservationInvite.findFirst.mockResolvedValue({ serverId: 'server-1' });
+
+        await expect(ReservationInviteRecord.createInviteWithDeviceLinks(dto)).rejects.toThrow(
+          new ConflictException(ACTIVE_INVITE_MESSAGE),
+        );
+        expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+        expect(mockDelegate.create).not.toHaveBeenCalled();
+      });
+
+      it('creates the invite for a healthy server with no active invite', async () => {
+        tx.$queryRaw.mockResolvedValue([{ deviceId: 'device-1', testPassed: true }]);
+        mockDelegate.create.mockResolvedValue({ id: 'invite-1' });
+
+        await expect(ReservationInviteRecord.createInviteWithDeviceLinks(dto)).resolves.toEqual({ id: 'invite-1' });
+      });
+    });
   });
 
   describe('applyEditWithDeviceLinks', () => {
+    describe('in the transaction', () => {
+      const tx = {
+        reservationInvite: mockDelegate,
+        serversInReservationInvite: { findFirst: vi.fn(), findMany: vi.fn() },
+        $executeRaw: vi.fn(),
+        $queryRaw: vi.fn(),
+      };
+      const dto = {
+        dateExpires: new Date('2099-01-01'),
+        price: 1,
+        billingFrequency: 'WEEKLY',
+        deviceIds: ['device-1', 'device-2'],
+      } as unknown as Parameters<typeof ReservationInviteRecord.applyEditWithDeviceLinks>[1];
+
+      beforeEach(() => {
+        ActiveRecordRegistry.configureForTest(
+          {
+            reservationInvite: mockDelegate,
+            server: {
+              findMany: vi.fn().mockResolvedValue([
+                { id: 'server-1', deviceId: 'device-1' },
+                { id: 'server-2', deviceId: 'device-2' },
+              ]),
+            },
+            $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+          },
+          () => ({ organizationId: supplierOrgId, permissions: new Set<string>() }),
+        );
+        mockDelegate.findUnique.mockResolvedValue(baseInvite);
+        tx.serversInReservationInvite.findFirst.mockResolvedValue(null);
+        tx.serversInReservationInvite.findMany.mockResolvedValue([{ serverId: 'server-1' }]);
+        tx.$queryRaw.mockResolvedValue([]);
+      });
+
+      it('refuses moving the invite onto a server another invite claimed, ignoring itself', async () => {
+        tx.serversInReservationInvite.findFirst.mockResolvedValue({ serverId: 'server-2' });
+
+        await expect(ReservationInviteRecord.applyEditWithDeviceLinks('invite-1', dto)).rejects.toThrow(
+          new ConflictException(ACTIVE_INVITE_MESSAGE),
+        );
+        expect(tx.serversInReservationInvite.findFirst.mock.calls[0]?.[0]).toMatchObject({
+          where: { reservationInvite: { id: { not: 'invite-1' } } },
+        });
+        expect(mockDelegate.update).not.toHaveBeenCalled();
+      });
+
+      it('refuses adding a server whose latest burn-in failed', async () => {
+        tx.$queryRaw.mockResolvedValue([{ deviceId: 'device-2', testPassed: false }]);
+
+        await expect(ReservationInviteRecord.applyEditWithDeviceLinks('invite-1', dto)).rejects.toThrow(
+          new ConflictException(UNHEALTHY_SERVER_MESSAGE),
+        );
+        expect(tx.$queryRaw.mock.calls[0]).toContainEqual(['device-2']);
+      });
+
+      it('keeps editing an invite whose already-linked server later failed its burn-in', async () => {
+        tx.serversInReservationInvite.findMany.mockResolvedValue([{ serverId: 'server-1' }, { serverId: 'server-2' }]);
+        mockDelegate.update.mockResolvedValue({ id: 'invite-1' });
+
+        await expect(ReservationInviteRecord.applyEditWithDeviceLinks('invite-1', dto)).resolves.toEqual({
+          id: 'invite-1',
+        });
+        expect(tx.$queryRaw).not.toHaveBeenCalled();
+      });
+    });
+
     it('throws InvalidExpirationDateException when dateExpires is in the past', async () => {
       await expect(
         ReservationInviteRecord.applyEditWithDeviceLinks('invite-1', {

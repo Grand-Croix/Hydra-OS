@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { PhoneHomeCreds } from '../deploy.js';
+import { GrubVars, PhoneHomeCreds } from '../deploy.js';
 
 describe('PhoneHomeCreds.endpoint', () => {
   const token = 'tok-abc';
@@ -30,6 +30,21 @@ describe('PhoneHomeCreds.endpoint', () => {
   it('rejects non-URL values and non-http(s) schemes', () => {
     for (const endpoint of ['', 'not-a-url', 'ftp://hub.example', 'file:///etc/passwd', 'javascript:alert(1)']) {
       expect(parse(endpoint)).toBe(false);
+    }
+  });
+});
+
+describe('GrubVars.ram_params', () => {
+  const parse = (ram_params: unknown) => GrubVars.safeParse({ ram_params }).success;
+
+  it('accepts an allowlisted mem limit and an absent value', () => {
+    expect(parse({ mem: '1248G' })).toBe(true);
+    expect(parse(undefined)).toBe(true);
+  });
+
+  it('rejects keys and values that would put arbitrary text on the kernel cmdline', () => {
+    for (const ram_params of [{ init: '/bin/sh' }, { mem: '1248G init=/bin/sh' }, { mem: '1248G"' }]) {
+      expect(parse(ram_params)).toBe(false);
     }
   });
 });

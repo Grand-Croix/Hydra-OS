@@ -18,7 +18,6 @@ const PREFIX_ROW = {
   gatewayIpId: null,
   vrrpVipId: null,
   prefixRoleId: null,
-  enableVlanTag: false,
   bondParameters: null,
   createdAt: new Date('2026-01-01T00:00:00Z'),
   updatedAt: new Date('2026-01-01T00:00:00Z'),
@@ -46,7 +45,7 @@ describe('masked ip containment queries', () => {
     const routeRows = (sql: string): unknown[] => {
       if (sql.includes('AS "poolCapacity"')) return [UTILIZATION_ROW];
       if (sql.includes('AS contained')) return [{ contained: true }];
-      if (sql.includes('SELECT network(')) return [{ normalized: '10.0.1.0/24' }];
+      if (sql.includes('AS normalized')) return [{ normalized: '10.0.1.0/24' }];
       if (sql.includes('FROM "IpAddress" ip') && sql.includes('WHERE ip.id = ?')) return [GATEWAY_IP_ROW];
       if (sql.includes('FROM "Prefix" p') && sql.includes('WHERE p.id = ?') && sql.includes('LIMIT 1')) {
         return [PREFIX_ROW];

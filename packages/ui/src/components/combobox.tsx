@@ -92,6 +92,22 @@ function Combobox({
   const [open, setOpen] = React.useState(false);
   const listRef = React.useRef<HTMLDivElement>(null);
   const hasValue = value != null && value !== '';
+  const selectedOption = hasValue
+    ? options.find((option) => option.value.toLowerCase() === value.toLowerCase())
+    : undefined;
+
+  // Server-side search replaces `options` with a filtered result that can exclude the selection;
+  // remember the last label seen for the value so the trigger keeps it instead of the placeholder.
+  const [knownSelection, setKnownSelection] = React.useState<{ value: string; label: string }>();
+  if (
+    selectedOption &&
+    (knownSelection?.value !== selectedOption.value || knownSelection.label !== selectedOption.label)
+  ) {
+    setKnownSelection({ value: selectedOption.value, label: selectedOption.label });
+  }
+  const triggerLabel =
+    selectedOption?.label ??
+    (hasValue && knownSelection?.value.toLowerCase() === value.toLowerCase() ? knownSelection.label : placeholder);
 
   // cmdk bug (issues #389/#374): list scrolls to a stale item on search change — defer past cmdk's scrollSelectedIntoView, then snap to top.
   const handleSearchChange = React.useCallback(
@@ -127,11 +143,7 @@ function Combobox({
           )}
           disabled={disabled}
         >
-          <span>
-            {hasValue
-              ? (options.find((option) => option.value.toLowerCase() === value.toLowerCase())?.label ?? placeholder)
-              : placeholder}
-          </span>
+          <span>{triggerLabel}</span>
           {!hideIcon && <ChevronDown className="text-text-muted h-4 w-4" />}
           <span className="border-text-muted group-focus:border-accent group-aria-invalid:border-status-offline pointer-events-none absolute -top-px -left-px h-2 w-2 border-t border-l group-disabled:opacity-50" />
           <span className="border-text-muted group-focus:border-accent group-aria-invalid:border-status-offline pointer-events-none absolute -top-px -right-px h-2 w-2 border-t border-r group-disabled:opacity-50" />

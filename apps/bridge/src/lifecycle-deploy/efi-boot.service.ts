@@ -158,8 +158,10 @@ export class EfiBootService {
       this.bootOrder = response.boot_order;
       const entriesRemoved = response.entries_removed;
 
-      if (!hasValue(this.bootCurrent) || !hasValue(this.bootOrder)) {
-        await this.logger.warning('Missing boot current or boot order information', {
+      // A missing boot_current is not a no-op: the agent then treats every listed entry as
+      // non-current and prunes it. Only an absent boot order makes the step do nothing.
+      if (!hasValue(this.bootOrder)) {
+        await this.logger.warning('Firmware reported no boot order; EFI prune was a no-op', {
           jobId: this.jobId,
         });
       }

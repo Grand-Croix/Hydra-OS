@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { AnsiLogPane, SectionHeading } from '@/components/console';
 import { TimelinePanel } from '@/components/timeline-panel';
+import { IconButton } from '@/components/ui/icon-button';
 import {
   downloadPaths,
   type ResultStatus,
@@ -14,7 +15,9 @@ import {
   type TestResultStep,
 } from '@/contract';
 import { tsr } from '@/lib/api';
+import { errorMessage } from '@/lib/errors';
 import { fetchLabText } from '@/lib/fetch-lab-text';
+import { useToast } from '@/lib/toast';
 import { useTestRuns } from '@/lib/use-test-runs';
 
 const STATUS_COLOR: Record<ResultStatus | Run['status'], string> = {
@@ -43,10 +46,12 @@ function fmtTime(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function ResultsPage() {
+export function ResultsPage() {
   const runs = useTestRuns();
   const runList = runs.data?.status === 200 ? runs.data.body : [];
   const purge = tsr.purgeTestRuns.useMutation();
+  const toast = useToast();
+  const purgeFailed = (err: unknown) => toast.error(`purge failed — ${errorMessage(err) ?? 'request failed'}`);
   const [selected, setSelected] = useState<string | null>(null);
   const [att, setAtt] = useState<{ name: string; html: string } | null>(null);
 
@@ -95,10 +100,13 @@ function ResultsPage() {
                   purge.mutate(
                     { body: {} },
                     {
-                      onSuccess: () => {
+                      onSuccess: (res) => {
                         setSelected(null);
                         void runs.refetch();
+                        const n = res.body.skipped.length;
+                        if (n > 0) toast.info(`${n} run${n === 1 ? '' : 's'} still running, not purged`);
                       },
+                      onError: purgeFailed,
                     },
                   );
                 }}
@@ -116,9 +124,11 @@ function ResultsPage() {
               <div className="min-w-0 flex-1">
                 <RunRow run={r} active={r.runId === selected} onClick={() => setSelected(r.runId)} />
               </div>
-              <button
+              <IconButton
+                label={`Purge ${r.label}`}
                 title="Purge this run"
-                onClick={() =>
+                onClick={() => {
+                  if (!confirm(`Purge run ${r.label}?`)) return;
                   purge.mutate(
                     { body: { runId: r.runId } },
                     {
@@ -128,13 +138,14 @@ function ResultsPage() {
                         }
                         void runs.refetch();
                       },
+                      onError: purgeFailed,
                     },
-                  )
-                }
-                className="text-status-offline/50 hover:text-status-offline px-1 text-xs"
+                  );
+                }}
+                className="text-status-offline/50 hover:text-status-offline"
               >
                 ✕
-              </button>
+              </IconButton>
             </div>
           ))}
         </div>

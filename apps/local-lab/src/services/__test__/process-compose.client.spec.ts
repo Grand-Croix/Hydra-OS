@@ -6,7 +6,12 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PcProcess } from '../process-compose.client';
-import { CONTROL_TIMEOUT_MS, POLL_TIMEOUT_MS, ProcessComposeClient } from '../process-compose.client';
+import {
+  CONTROL_TIMEOUT_MS,
+  parseProjectUpdate,
+  POLL_TIMEOUT_MS,
+  ProcessComposeClient,
+} from '../process-compose.client';
 
 const { spawnMock, requestMock } = vi.hoisted(() => ({ spawnMock: vi.fn(), requestMock: vi.fn() }));
 vi.mock('node:child_process', async (importOriginal) => ({
@@ -89,6 +94,27 @@ describe('ProcessComposeClient.processInfo — W3 drift-guard read', () => {
     await client.processInfo('zone a/spoke');
 
     expect(getJson).toHaveBeenCalledWith('/process/info/zone%20a%2Fspoke', expect.anything());
+  });
+});
+
+describe('ProcessComposeClient.projectConfigFiles', () => {
+  it('reads the config files the daemon was started with from project state', async () => {
+    const client = new ProcessComposeClient();
+    const getJson = vi.spyOn(jsonSpyTarget(client), 'getJson').mockResolvedValue({
+      fileNames: ['/nix/store/x-process-compose.yaml'],
+      upTime: 72686443233958,
+      version: 'v1.110.0',
+    });
+
+    await expect(client.projectConfigFiles()).resolves.toEqual(['/nix/store/x-process-compose.yaml']);
+    expect(getJson).toHaveBeenCalledWith('/project/state', expect.anything());
+  });
+
+  it('reports no files when project state carries none', async () => {
+    const client = new ProcessComposeClient();
+    vi.spyOn(jsonSpyTarget(client), 'getJson').mockResolvedValue({ version: 'v1.110.0' });
+
+    await expect(client.projectConfigFiles()).resolves.toEqual([]);
   });
 });
 
@@ -477,10 +503,33 @@ describe('ProcessComposeClient.restartAndWait', () => {
 });
 
 describe('ProcessComposeClient.ensureRunning', () => {
-  it('still attempts a start when the stop never settles', async () => {
+  it.each(['Running', 'Pending', 'Launching', 'Restarting'])('leaves a %s process alone', async (status) => {
     const client = new ProcessComposeClient();
-    vi.spyOn(client, 'listAll').mockResolvedValue([]);
-    vi.spyOn(client, 'stopAndWait').mockResolvedValue(false);
+    vi.spyOn(client, 'listAll').mockResolvedValue([{ name: 'fleet', status, is_ready: 'Not Ready' }]);
+    const stop = vi.spyOn(client, 'stopAndWait').mockResolvedValue(true);
+    const start = vi.spyOn(client, 'start').mockResolvedValue();
+
+    await client.ensureRunning('fleet');
+
+    expect(stop).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('starts a process that is not running, without stopping anything first', async () => {
+    const client = new ProcessComposeClient();
+    vi.spyOn(client, 'listAll').mockResolvedValue([{ name: 'fleet', status: 'Completed', exit_code: -1 }]);
+    const stop = vi.spyOn(client, 'stopAndWait').mockResolvedValue(true);
+    const start = vi.spyOn(client, 'start').mockResolvedValue();
+
+    await client.ensureRunning('fleet');
+
+    expect(stop).not.toHaveBeenCalled();
+    expect(start).toHaveBeenCalledWith('fleet');
+  });
+
+  it('still attempts a start when the process list cannot be read', async () => {
+    const client = new ProcessComposeClient();
+    vi.spyOn(client, 'listAll').mockRejectedValue(new Error('socket gone'));
     const start = vi.spyOn(client, 'start').mockResolvedValue();
 
     await client.ensureRunning('fleet');
@@ -491,10 +540,51 @@ describe('ProcessComposeClient.ensureRunning', () => {
   it('swallows a failing start rather than throwing at the caller', async () => {
     const client = new ProcessComposeClient();
     vi.spyOn(client, 'listAll').mockResolvedValue([]);
-    vi.spyOn(client, 'stopAndWait').mockResolvedValue(false);
     vi.spyOn(client, 'start').mockRejectedValue(new Error('pc 404'));
 
     await expect(client.ensureRunning('fleet')).resolves.toBeUndefined();
+  });
+});
+
+describe('parseProjectUpdate', () => {
+  it('reads the verbose status table into what was updated, added and removed', () => {
+    const stdout = [
+      '  PROCESS    STATUS',
+      '↺ lab        updated',
+      '▲ spoke-2    added',
+      '▼ hub-old    removed',
+      '',
+    ].join('\n');
+
+    expect(parseProjectUpdate(stdout)).toEqual({ updated: ['lab'], added: ['spoke-2'], removed: ['hub-old'] });
+  });
+
+  it('reads an update that touched nothing as empty', () => {
+    expect(parseProjectUpdate('No processes were updated\n')).toEqual({ updated: [], added: [], removed: [] });
+  });
+
+  it('fails on a process the daemon could not update', () => {
+    expect(() => parseProjectUpdate('✘ hub-api    error\n')).toThrow(/could not update hub-api/);
+  });
+});
+
+describe('ProcessComposeClient.projectUpdate', () => {
+  withStubSocket();
+  beforeEach(() => spawnMock.mockReset());
+
+  it('asks for the verbose table and returns what it names', async () => {
+    const child = fakeChild();
+    spawnMock.mockReturnValue(child);
+    const client = new ProcessComposeClient();
+
+    const p = client.projectUpdate('/cfg/pc.yaml');
+    child.stdout.emit('data', Buffer.from('  PROCESS  STATUS\n↺ hub-api  updated\n'));
+    child.emit('close', 0, null);
+
+    await expect(p).resolves.toEqual({ updated: ['hub-api'], added: [], removed: [] });
+    expect(spawnMock.mock.calls[0][1]).toEqual(
+      expect.arrayContaining(['project', 'update', '-v', '-f', '/cfg/pc.yaml']),
+    );
   });
 });
 

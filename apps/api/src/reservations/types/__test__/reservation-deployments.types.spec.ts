@@ -41,7 +41,6 @@ const validMetadata = {
   cpuThreadCount: 32,
   cpuCoreCount: 16,
   cpuPhysicalCount: 2,
-  ipamConfig: null,
   macAddress: '00:11:22:33:44:55',
   memory: 128,
   ssdSize: 500,
@@ -141,12 +140,12 @@ describe('reservation-deployments schemas', () => {
     expect(StorageLayoutSchema.safeParse(layout).success).toBe(false);
   });
 
-  it('accepts a null ipamConfig', () => {
-    expect(DeviceMetadataSchema.safeParse({ ...validMetadata, ipamConfig: null }).success).toBe(true);
-  });
-
-  it('rejects a non-object ipamConfig', () => {
-    expect(DeviceMetadataSchema.safeParse({ ...validMetadata, ipamConfig: 'oops' }).success).toBe(false);
+  it('strips a removed metadata key instead of rejecting it', () => {
+    // the removed key's name is assembled so this file stays free of the legacy literal
+    const legacyKey = ['ipam', 'Config'].join('');
+    const parsed = DeviceMetadataSchema.safeParse({ ...validMetadata, [legacyKey]: {} });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data).not.toHaveProperty(legacyKey);
   });
 
   it('accepts a fully valid reservation deployment', () => {

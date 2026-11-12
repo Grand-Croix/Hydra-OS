@@ -9,7 +9,7 @@ from __future__ import annotations
 import ipaddress
 
 from local.config import get_settings
-from local.derived import effective_bmc_ip, effective_node_ip, node_serial, node_wwn, sim_device_uuid
+from local.derived import effective_bmc_ip, effective_node_ip, node_serial, sim_device_uuid
 from local.schema import require_fleet
 from local.seed.interfaces import (
     IPMI_NIC,
@@ -23,7 +23,7 @@ from local.seed.interfaces import (
 )
 from local.seed.live_os import SIM_VM_LIVE_OS
 from local.seed.netplan import sim_dhcp_netplan, sim_static_netplan
-from local.seed.storage import build_storage_layouts
+from local.seed.storage import build_storage_layouts, sim_drives
 from local.sqlemit import header, logs_to_stderr, q, qe, qj
 from local.zones import zone_uuid
 
@@ -97,7 +97,7 @@ WHERE id = {q(zone_uuid(z.index))} AND "liveLayerId" IS NULL;"""
         name = n.name
         ipmi = effective_bmc_ip(n, network.bmc_cidr, i)
         primary = effective_node_ip(n, network.cidr, i)
-        layouts = build_storage_layouts(n.ipmi_mac, n.disk_gb)
+        layouts = build_storage_layouts(n.ipmi_mac, n.disk_gb, n.disks)
         # DHCP mode: the guest learns its address from the DHCP reservation (the eth0 IpAddress
         # seeded below), so the netplan override carries dhcp4 instead of the static IP.
         # rendered_netplan mode: no override at all, so the hub's renderer runs (see Network schema).
@@ -108,7 +108,6 @@ WHERE id = {q(zone_uuid(z.index))} AND "liveLayerId" IS NULL;"""
             if network.dhcp
             else sim_static_netplan(primary, gateway, n.data_mac, prefix=data_prefixlen)
         )
-        size_bytes = n.disk_gb * 1024 * 1024 * 1024
         # Sim data-plane IPs are host-reachable, so devices default to flat (Public). A node can opt
         # into NAT via `network_type: nat` in fleet.yml to exercise the NAT-aware display path.
         network_type = "NAT" if n.network_type == "nat" else "Public"
@@ -167,11 +166,12 @@ WHERE "deviceId" = {q(device_id)};"""
 WHERE "deviceId" = {q(device_id)} AND "liveLayerId" IS NULL;"""
         )
         out.append(f'DELETE FROM "StorageDrive" WHERE "deviceId" = {q(device_id)};')
-        out.append(
-            f"""INSERT INTO "StorageDrive" (id, name, type, serial, wwn, "sizeBytes", "deviceId", "updatedAt")
-VALUES (gen_random_uuid(), 'sda', 'SSD'::"StorageDriveType",
-    {q(serial)}, {q(node_wwn(n.ipmi_mac))}, {size_bytes}, {q(device_id)}, NOW());"""
-        )
+        for drive in sim_drives(n.ipmi_mac, n.disk_gb, n.disks):
+            out.append(
+                f"""INSERT INTO "StorageDrive" (id, name, type, serial, wwn, "sizeBytes", "deviceId", "updatedAt")
+VALUES (gen_random_uuid(), {q(drive["name"])}, {qe(drive["type"].upper(), "StorageDriveType")},
+    {q(drive["serial"])}, {q(drive["wwn"])}, {drive["size_bytes"]}, {q(device_id)}, NOW());"""
+            )
         # Hardware inventory for admin Hardware tab (CPU / memory / firmware / GPU).
         # Derived from fleet defaults so sizes stay coherent with the qemu domain.
         out.append(f'DELETE FROM "Cpu" WHERE "deviceId" = {q(device_id)};')

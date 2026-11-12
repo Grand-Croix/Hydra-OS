@@ -13,6 +13,10 @@ describe('writableFor', () => {
     expect(writableFor('stackCounts.hub', true)).toBe(false);
   });
 
+  it('refuses fleet.autoStart, which no writer owns', () => {
+    expect(writableFor('fleet.autoStart', true)).toBe(false);
+  });
+
   it('otherwise follows the catalog', () => {
     expect(writableFor('zoneCrypto.bridgeAtRestKey', true)).toBe(true);
     expect(writableFor('ports.grafana', false)).toBe(false);
@@ -42,6 +46,10 @@ describe('unclassifiedWritableKnobs', () => {
         { path: 'polyrepo.hub.path', editable: false },
       ]),
     ).toEqual([]);
+  });
+
+  it('ignores fleet.autoStart, which no save can reach', () => {
+    expect(unclassifiedWritableKnobs([{ path: 'fleet.autoStart', editable: true }])).toEqual([]);
   });
 
   it('follows writableFor rather than editable, so the slot is judged as the writer sees it', () => {

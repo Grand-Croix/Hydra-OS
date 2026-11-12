@@ -521,10 +521,10 @@ function isSuspendNavRoute(pathname: string): boolean {
   return pathname.startsWith('/wiki') || pathname.startsWith('/getting-started');
 }
 
-/** First-visit auto-launch — skip wiki/guide pages so a new-tab wiki link isn't
- *  yanked back to /stack by the orientation tour's first step. */
+/** First-visit auto-launch runs only on the orientation tour's first route ('/'), so a first-visit
+ *  deep link keeps its URL instead of being yanked back by the tour's first step. */
 export function shouldAutoLaunchTour(pathname: string): boolean {
-  return !hasSeenTour() && !isSuspendNavRoute(pathname);
+  return !hasSeenTour() && pathname === ORIENTATION_STEPS[0]?.route;
 }
 
 export function consumePendingResume({ navigate }: { navigate: TourNavigate }): boolean {

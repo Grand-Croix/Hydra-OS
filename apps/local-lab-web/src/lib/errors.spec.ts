@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { bodyError, errorMessage, isClientErrorResponse, thrownBodyError } from './errors';
+import { bodyError, errorMessage, isClientErrorResponse, retryServerErrors, thrownBodyError } from './errors';
 
 describe('bodyError', () => {
   it('extracts a string error from a body', () => {
@@ -57,6 +57,18 @@ describe('isClientErrorResponse', () => {
     expect(isClientErrorResponse({ body: { error: 'no status' } })).toBe(false);
     expect(isClientErrorResponse(null)).toBe(false);
     expect(isClientErrorResponse('404')).toBe(false);
+  });
+});
+
+describe('retryServerErrors', () => {
+  it('retries a 5xx or a network error up to three times', () => {
+    for (const error of [{ status: 500, body: {} }, new Error('offline')]) {
+      expect([0, 1, 2, 3].map((count) => retryServerErrors(count, error))).toEqual([true, true, true, false]);
+    }
+  });
+
+  it('never retries a 4xx', () => {
+    expect(retryServerErrors(0, { status: 400, body: { error: 'bad' } })).toBe(false);
   });
 });
 

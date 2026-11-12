@@ -69,7 +69,7 @@ That block is separate from the JSON payload, which stays the last block and sta
 
 To confirm which stack answers, call `lab_list_stacks` (every slot registered on the host with its owning checkout) or read `selfSlot` and `labTarget` from `lab_get_status`. `labTarget` reports the slot this server decided on and the reason (`registry`, `tool`, `env-slot`, `env-url`, `explicit`), so `labTarget.slot` disagreeing with `selfSlot` means the target is stale. `selfSlot` is `null` when the serving slot could not be read — the stacks route is loopback-only, so a remote lab refuses it.
 
-**Token limitation.** Tokens come from this session's environment, not from the targeted checkout. Loopback is trusted unconditionally, so a same-host target works without any token set. A lab reached off loopback needs both: `LAB_API_TOKEN` for ordinary routes, and `LAB_HOST_TOKEN` for the two `host-exec` tools (`lab_pg_query`, `lab_fleet_exec`) — the api token cannot reach those, whoever issued it.
+**Token limitation.** Tokens come from this session's environment, not from the targeted checkout. Loopback is trusted for ordinary routes, so a same-host target needs no `LAB_API_TOKEN`. The two `host-exec` tools (`lab_pg_query`, `lab_fleet_exec`) need `LAB_HOST_TOKEN` from every address, loopback included, and the api token cannot reach them, whoever issued it. A lab reached off loopback needs both tokens.
 
 ## Configuration
 

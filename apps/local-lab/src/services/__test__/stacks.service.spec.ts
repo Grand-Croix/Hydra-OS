@@ -72,6 +72,7 @@ describe('StacksService', () => {
       pcDaemonPid: 0,
       ports: { lab: 21002, labWeb: 21005, hubApi: { base: 21100, step: 2 }, hubWeb: 21003 },
     });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
     const svc = new StacksService(new StackRegistryClient(dir), liveProbe(12, 14));
     const [s] = (await svc.listStacks()).stacks;
     expect(s).toEqual({

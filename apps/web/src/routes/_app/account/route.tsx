@@ -1,28 +1,29 @@
-import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router';
+import { createFileRoute, Outlet } from '@tanstack/react-router';
 
-import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tabs';
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import type { NavTab } from '@repo/ui/lib/nav';
 
-const tabs = [
-  { name: 'User Profile', href: '/account/profile' },
-  { name: 'SSH Keys', href: '/account/ssh-keys' },
-  { name: 'Theme', href: '/account/theme' },
+const ACCOUNT_TABS: NavTab[] = [
+  { title: 'User Profile', url: '/account/profile' },
+  { title: 'SSH Keys', url: '/account/ssh-keys' },
+  { title: 'Theme', url: '/account/theme' },
 ];
 
 export const Route = createFileRoute('/_app/account')({
-  staticData: { breadcrumb: 'Account Settings', description: 'Manage your profile, SSH keys, and preferences' },
+  staticData: { breadcrumb: 'Account Settings' },
   component: AccountSettingsLayout,
 });
 
 function AccountSettingsLayout() {
   useDocumentTitle('Account Settings');
-  const location = useLocation();
-
-  const activeTab = tabs.find((tab) => location.pathname === tab.href || location.pathname.startsWith(tab.href + '/'));
 
   return (
     <div className="space-y-6">
-      <ResponsiveNavTabs tabs={tabs} activeValue={activeTab?.href ?? tabs[0].href} />
+      <PageHeader title="Account Settings" description="Your profile, SSH keys and theme.">
+        <ListingTabs tabs={ACCOUNT_TABS} />
+      </PageHeader>
       <Outlet />
     </div>
   );

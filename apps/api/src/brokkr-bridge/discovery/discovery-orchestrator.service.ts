@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { randomUUID } from 'node:crypto';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -26,6 +27,7 @@ export class DiscoveryOrchestratorService {
     private readonly events: DiscoveryEventsService,
     private readonly recorder: DiscoveryRunIssueRecorder,
     @Logger(DiscoveryOrchestratorService.name) private readonly logger: LoggerService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
   async runDiscovery(input: {
@@ -229,6 +231,7 @@ export class DiscoveryOrchestratorService {
       const applyResult = await applyMutations(this.prisma, device.id, buffered, this.logger, {
         resolveInterfaceName,
       });
+      this.deviceTelemetrySync.markDirty([device.id]);
       for (const clash of applyResult.interfaceMacClashes) {
         await this.recorder.record({
           runId,

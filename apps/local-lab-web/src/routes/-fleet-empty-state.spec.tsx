@@ -67,13 +67,10 @@ vi.mock('@/lib/use-ops', () => ({
     isPending: false,
     gate: null,
     hostTokenDialog: null,
+    launch: vi.fn(),
     onOpClick: vi.fn(),
   }),
 }));
-vi.mock('@/lib/apply-run', () => ({
-  useApplyPending: () => ({ apply: vi.fn(), isPending: false, hostTokenDialog: null }),
-}));
-vi.mock('@/lib/use-apply-confirm', () => ({ useApplyConfirm: () => ({ confirmApply: vi.fn() }) }));
 vi.mock('@/lib/use-host-token', () => ({ useHostToken: () => ({ dialog: null }) }));
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ ok: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 vi.mock('@/lib/use-poll', () => ({ usePoll: () => false as const }));
@@ -171,12 +168,12 @@ describe('planeCopy', () => {
   it('names both planes when both rosters carry rows', () => {
     const copy = planeCopy(BOTH);
     expect(copy.hardware).toBe(
-      'The simulated hardware (libvirt VMs + vbmc + sushy). Real machines PXE-booted from this stack (DHCP proxy + BMC power over Redfish).',
+      'The simulated hardware (libvirt VMs + ipmi_sim + sushy). Real machines PXE-booted from this stack (DHCP proxy + BMC power over Redfish).',
     );
   });
 
   it('names one plane when only one roster carries rows', () => {
-    expect(planeCopy(VM_ONLY).hardware).toBe('The simulated hardware (libvirt VMs + vbmc + sushy).');
+    expect(planeCopy(VM_ONLY).hardware).toBe('The simulated hardware (libvirt VMs + ipmi_sim + sushy).');
     expect(planeCopy(BM_ONLY).hardware).toBe(
       'Real machines PXE-booted from this stack (DHCP proxy + BMC power over Redfish).',
     );
@@ -187,19 +184,21 @@ describe('planeCopy', () => {
 describe('Fleet page subtitle', () => {
   it('describes the libvirt simulation when only the vm plane is on', () => {
     show(VM_ONLY);
-    expect(screen.getByText(/The simulated hardware \(libvirt VMs \+ vbmc \+ sushy\)/)).toBeDefined();
+    expect(screen.getByText(/The simulated hardware \(libvirt VMs \+ ipmi_sim \+ sushy\)/)).toBeDefined();
     expect(screen.queryByText(/Real machines PXE-booted/)).toBeNull();
   });
 
   it('describes the pxe boot path when only the bare-metal plane is on', () => {
     show(BM_ONLY);
     expect(screen.getByText(/Real machines PXE-booted from this stack/)).toBeDefined();
-    expect(screen.queryByText(/libvirt VMs \+ vbmc \+ sushy/)).toBeNull();
+    expect(screen.queryByText(/libvirt VMs \+ ipmi_sim \+ sushy/)).toBeNull();
   });
 
   it('describes both when both planes are on', () => {
     show(BOTH);
-    expect(screen.getByText(/libvirt VMs \+ vbmc \+ sushy.*Real machines PXE-booted from this stack/)).toBeDefined();
+    expect(
+      screen.getByText(/libvirt VMs \+ ipmi_sim \+ sushy.*Real machines PXE-booted from this stack/),
+    ).toBeDefined();
   });
 });
 

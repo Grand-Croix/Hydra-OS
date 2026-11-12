@@ -1,15 +1,18 @@
-import type { BgpSession, BgpSessionListQuery } from '@repo/api-client';
+import { BgpSessionStatusSchema, type BgpSession, type BgpSessionListQuery } from '@repo/api-client';
 import { BgpSessionStatusBadge } from '@repo/domain-ui/components/bgp-badges';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
+import { enumFilter, numberFilter, textFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { Card, CardContent } from '@repo/ui/components/card';
+import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
 import { keepPreviousData } from '@tanstack/react-query';
 import { useMemo, type ReactNode } from 'react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
-import { AddressChip, AsnChip, DeviceChip, SummaryChip } from '~/components/summary-chips';
+import { usePeerGroupFilter, useZoneFilter } from '~/components/filter-fields';
+import { AddressChip, AsnChip, CircuitChip, DeviceChip, SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 
 const SESSION_COLUMNS: ServerColumnDef<BgpSession>[] = [
@@ -90,6 +93,13 @@ const SESSION_COLUMNS: ServerColumnDef<BgpSession>[] = [
     cell: ({ row }) => <SummaryChip kind="prefixList" summary={row.original.prefixListOut} />,
   },
   {
+    id: 'circuit',
+    header: 'Circuit',
+    size: 200,
+    defaultHidden: true,
+    cell: ({ row }) => <CircuitChip summary={row.original.circuit} />,
+  },
+  {
     id: 'organization',
     header: 'Organization',
     size: 180,
@@ -98,22 +108,39 @@ const SESSION_COLUMNS: ServerColumnDef<BgpSession>[] = [
   },
 ];
 
+function useSessionFilterFields(hide: string | undefined): FilterFieldConfig[] {
+  const zone = useZoneFilter();
+  const peerGroup = usePeerGroupFilter({ enabled: hide !== 'peerGroup' });
+  return useMemo(
+    () =>
+      [
+        textFilter('device', 'Device'),
+        zone,
+        numberFilter('localAsn', 'Local ASN'),
+        numberFilter('remoteAsn', 'Remote ASN'),
+        peerGroup,
+        textFilter('circuit', 'Circuit'),
+        enumFilter('status', 'Status', BgpSessionStatusSchema.options),
+      ].filter((field) => field.field !== hide),
+    [zone, peerGroup, hide],
+  );
+}
+
 type SessionFilter = Pick<
   BgpSessionListQuery,
-  'deviceId' | 'zoneId' | 'asnId' | 'peerGroupId' | 'prefixListId' | 'status'
+  'deviceId' | 'zoneId' | 'asnId' | 'addressId' | 'peerGroupId' | 'prefixListId' | 'circuitId' | 'status'
 >;
 
 interface SessionsTableProps {
   /** Column-visibility storage key; one per host page. */
   name: string;
   filter?: SessionFilter;
-  /** Column the host page already stands for, dropped from the table. */
+  /** Column the host page already stands for, dropped from the table and its filter pills. */
   hide?: string;
   /** Host-specific trailing columns; pass a memoized array so the table keeps its column state. */
   extraColumns?: ServerColumnDef<BgpSession>[];
   /** `CardHeader` for tab hosts; the list page leaves the table as the card's only content. */
   header?: ReactNode;
-  toolbar?: ReactNode;
   /** Replaces the card when the unfiltered list is empty. */
   blankSlate?: ReactNode;
   emptyMessage?: string;
@@ -125,7 +152,6 @@ export function SessionsTable({
   hide,
   extraColumns,
   header,
-  toolbar,
   blankSlate,
   emptyMessage = 'No BGP sessions found',
 }: SessionsTableProps) {
@@ -133,7 +159,8 @@ export function SessionsTable({
     () => [...SESSION_COLUMNS.filter((column) => column.id !== hide), ...(extraColumns ?? [])],
     [hide, extraColumns],
   );
-  const table = useServerTable<BgpSession>({ name, columns });
+  const filterFields = useSessionFilterFields(hide);
+  const table = useServerTable<BgpSession>({ name, columns, filterFields });
 
   const { data, isPending, isLoading, isFetching } = tsr.listBgpSessions.useQuery({
     queryKey: ['bgp-sessions', filter, table.query],
@@ -143,7 +170,13 @@ export function SessionsTable({
 
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
-  const isBlankSlate = blankSlate && !isLoading && !isFetching && rows.length === 0 && !table.search;
+  const isBlankSlate =
+    blankSlate &&
+    !isLoading &&
+    !isFetching &&
+    meta?.totalItems === 0 &&
+    !table.search &&
+    table.activeFilters.length === 0;
 
   return (
     <>
@@ -163,7 +196,6 @@ export function SessionsTable({
               searchLabel="Search BGP sessions"
               searchableFields={['Name', 'Description']}
               emptyMessage={emptyMessage}
-              toolbar={toolbar}
               onRowClick={(row) => table.openPanel(row.id)}
             />
           </CardContent>

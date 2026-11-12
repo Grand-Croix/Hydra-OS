@@ -60,7 +60,8 @@ export class IpRangeEntity {
   }
 
   static restore(ipRange: IpRangeState): IpRangeEntity {
-    return new IpRangeEntity(ipRange, false);
+    // Clone: applyUpdate mutates in place; aliasing would corrupt the caller's changelog "before" snapshot.
+    return new IpRangeEntity({ ...ipRange }, false);
   }
 
   get state(): IpRangeState {

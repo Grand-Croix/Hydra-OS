@@ -228,11 +228,11 @@ Important: the CLI **does not run inside the CheerpX Linux VM**. The VM is only 
  │  │                             │        │  dist/brokkr-browser.mjs│  │
  │  │ $ brokkr deployments        │        │  (@repo/cli/browser)    │  │
  │  │     │                       │        │        ▲                │  │
- │  │     │ bash wrapper prints:  │        │        │ runBrokkrCommand│  │
- │  │     │ \x00BROKKR_CMD:       │   ①    │        │   (args, write) │  │
- │  │     │   {"args":[...]}\x00  ├────────┼────────┘                │  │
- │  │     ▼ (stdout marker)       │        │        │                │  │
- │  └──────────────┬──────────────┘        │        │ write(chunk)   │  │
+ │  │     │ wrapper writes tty:   │        │        │ runBrokkrCommand│  │
+ │  │     │ \x00BROKKR_CMD:       │   ①    │        │   (args, io)    │  │
+ │  │     │   {"args64":..}\x00   ├────────┼────────┘                │  │
+ │  │     ▼ (/dev/tty marker)     │        │        │                │  │
+ │  └──────────────┬──────────────┘        │        │ io.stdout/err  │  │
  │                 │                       │        ▼                │  │
  │                 │  (keystrokes) ②       │   output streamed back  │  │
  │                 └───────────────────────┼──── to VM terminal ─────┤  │
@@ -248,8 +248,8 @@ Important: the CLI **does not run inside the CheerpX Linux VM**. The VM is only 
 
 Flow:
 
-1. **VM → browser (BROKKR_CMD).** The VM has a bash wrapper at `/brokkr/brokkr` that, when invoked, prints a null-delimited `BROKKR_CMD` marker containing the argv. `useLinuxVM` in `packages/ui/src/components/bottom-bar/` intercepts it and calls `runBrokkrCommand(args, write, opts)` — which executes the ESM-bundled CLI directly in the web app's JS context.
-2. **Browser → VM (output).** Everything the CLI writes goes back to the VM terminal via the `write` callback.
+1. **VM → browser (BROKKR_CMD).** The VM has a bash wrapper at `/brokkr/brokkr` that, when invoked, writes a null-delimited `BROKKR_CMD` marker to `/dev/tty` (never to stdout) holding a result id, the argv and whether its stdout and stderr are terminals. `useLinuxVM` in `packages/plugins/webvm-terminal/frontend/` intercepts it and calls `runBrokkrCommand(args, io, opts)` — which executes the ESM-bundled CLI directly in the web app's JS context.
+2. **Browser → VM (output).** A stream that is a terminal goes straight to the VM terminal as the CLI writes it; a redirected or piped stream is captured. When the command ends, the browser writes `<id>.out`, `<id>.err` and then `<id>.rc` to the `/brokkr` DataDevice; the wrapper, which waits for `<id>.rc`, copies them to its own stdout and stderr and exits with that status. So `brokkr docs > file`, `| grep` and `$?` behave as for any other command.
 3. **CLI → API.** Because `BROKKR_BRIDGE=1` is baked into the bundle, `getConnectionMode()` returns `'bridge'`, and `createBridgeClient()` is used. The esbuild swap resolves `bridgeApiFetcher` to `bridge-transport.browser.ts`, which calls `fetch()` with `credentials: 'include'` — the browser's existing Better Auth session cookie authenticates the request.
 
 ### The browser bundle
@@ -267,11 +267,14 @@ Output is exported as `@repo/cli/browser` (`package.json` exports map → `dist/
 ### `runBrokkrCommand`
 
 ```ts
-runBrokkrCommand(args: string[], write: (str: string) => void, opts?: { cols?: number; rows?: number })
-  → { done: Promise<void>; sendInput: (data: string) => void; kill: () => void }
+runBrokkrCommand(
+  args: string[],
+  io: { stdout: (str: string) => void; stderr: (str: string) => void },
+  opts?: { cols?: number; rows?: number; stdoutIsTTY?: boolean; stderrIsTTY?: boolean },
+) → { done: Promise<number>; sendInput: (data: string) => void; kill: () => void }
 ```
 
-The web terminal feeds keystrokes through `sendInput`, consumes output via `write`, and can kill long-running commands (TUI or otherwise). Internally the bundle monkey-patches `process.stdout/stderr/stdin` and intercepts `process.exit` so errors don't kill the host page.
+`done` resolves with the exit status. The web terminal feeds keystrokes through `sendInput`, consumes output via `io`, and can kill long-running commands (TUI or otherwise). Internally the bundle monkey-patches `process.stdout/stderr/stdin` and intercepts `process.exit` so errors don't kill the host page.
 
 ### The other bridge protocol (BROKKR_REQ)
 

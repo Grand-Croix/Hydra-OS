@@ -7,6 +7,7 @@ import { definePanel } from '@repo/ui/components/entity-panel';
 import { linkOptions } from '@tanstack/react-router';
 import { Info, Tag } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
+import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
 import { useVrf } from './use-vrf';
 
@@ -35,9 +36,13 @@ export const vrfPanel = definePanel<Vrf>(entityIcon('vrf'), {
     </>
   ),
   actions: (vrf) => (
-    <ButtonLink variant="outline" to="/ipam/vrfs/$vrfId/edit" params={{ vrfId: vrf.id }}>
-      Edit
-    </ButtonLink>
+    <PermittedAction resource="ipam" action="update">
+      {(pending) => (
+        <ButtonLink disabled={pending} variant="outline" to="/ipam/vrfs/$vrfId/edit" params={{ vrfId: vrf.id }}>
+          Edit
+        </ButtonLink>
+      )}
+    </PermittedAction>
   ),
   fullPage: (vrf) => linkOptions({ to: '/ipam/vrfs/$vrfId', params: { vrfId: vrf.id } }),
 });

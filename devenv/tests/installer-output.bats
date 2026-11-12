@@ -53,7 +53,9 @@ stub_key() {
     elapsed $((now - 247))
   '
   [ "$status" -eq 0 ]
-  [ "$output" = "4m07s" ]
+  # elapsed()'s own `date +%s` snapshot can land a clock tick after this one under load,
+  # pushing 247s to 248s, so a loaded CI runner flakes on an exact "4m07s" match.
+  [[ "$output" == "4m07s" || "$output" == "4m08s" ]]
 }
 
 @test "file_mtime returns an epoch for an existing file" {
@@ -238,10 +240,10 @@ exit 1'
 
 @test "to_ssh_url rewrites an https remote to the scp spelling" {
   run env BROKKR_INSTALL_LIB=1 sh -c '
-    . ./install.sh; to_ssh_url "https://github.com/Hydra-Host/Brokkr.git"
+    . ./install.sh; to_ssh_url "https://github.com/Hydra-Host/Hydra-OS.git"
   '
   [ "$status" -eq 0 ]
-  [ "$output" = "git@github.com:Hydra-Host/Brokkr.git" ]
+  [ "$output" = "git@github.com:Hydra-Host/Hydra-OS.git" ]
 }
 
 @test "to_ssh_url strips embedded userinfo" {
@@ -279,7 +281,7 @@ exit 1'
     . ./install.sh; REPO_URL="$DEFAULT_REPO_URL"; resolve_ssh_url; echo "$REPO_URL"
   '
   [ "$status" -eq 0 ]
-  [ "$output" = "git@github.com:Hydra-Host/Brokkr.git" ]
+  [ "$output" = "git@github.com:Hydra-Host/Hydra-OS.git" ]
 }
 
 @test "resolve_ssh_url refuses an explicitly supplied https remote" {
@@ -843,11 +845,11 @@ main --yes --stop-after deps --dir $BATS_TEST_TMPDIR/target"
   '
   [ "$status" -eq 1 ]
   [[ "$output" == *"no 'origin' remote"* ]]
-  [[ "$output" == *"remote add origin https://github.com/Hydra-Host/Brokkr.git"* ]]
+  [[ "$output" == *"remote add origin https://github.com/Hydra-Host/Hydra-OS.git"* ]]
 }
 
 @test "classify_target adopts a checkout whose origin matches in the other spelling" {
-  fixture_repo "$BATS_TEST_TMPDIR/checkout" git@github.com:Hydra-Host/Brokkr.git
+  fixture_repo "$BATS_TEST_TMPDIR/checkout" git@github.com:Hydra-Host/Hydra-OS.git
   run env BROKKR_INSTALL_LIB=1 BROKKR_NO_LOG=1 TDIR="$BATS_TEST_TMPDIR/checkout" sh -c '
     . ./install.sh
     TARGET_DIR="$TDIR"
@@ -856,7 +858,20 @@ main --yes --stop-after deps --dir $BATS_TEST_TMPDIR/target"
     printf "state=%s origin=%s\n" "$TARGET_STATE" "$TARGET_ORIGIN"
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"state=adopt origin=git@github.com:Hydra-Host/Brokkr.git"* ]]
+  [[ "$output" == *"state=adopt origin=git@github.com:Hydra-Host/Hydra-OS.git"* ]]
+}
+
+@test "classify_target adopts a checkout cloned under the pre-rename Brokkr name" {
+  fixture_repo "$BATS_TEST_TMPDIR/checkout" https://github.com/Hydra-Host/Brokkr.git
+  run env BROKKR_INSTALL_LIB=1 BROKKR_NO_LOG=1 TDIR="$BATS_TEST_TMPDIR/checkout" sh -c '
+    . ./install.sh
+    TARGET_DIR="$TDIR"
+    REPO_URL="$DEFAULT_REPO_URL"
+    classify_target
+    printf "state=%s origin=%s\n" "$TARGET_STATE" "$TARGET_ORIGIN"
+  '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"state=adopt origin=https://github.com/Hydra-Host/Brokkr.git"* ]]
 }
 
 @test "classify_target refuses a checkout that tracks another repository" {
@@ -891,13 +906,13 @@ main --yes --stop-after deps --dir $BATS_TEST_TMPDIR/target"
     . ./install.sh
     TARGET_DIR=/example/boss
     TARGET_STATE=adopt
-    TARGET_ORIGIN=git@github.com:Hydra-Host/Brokkr.git
+    TARGET_ORIGIN=git@github.com:Hydra-Host/Hydra-OS.git
     REPO_URL="$DEFAULT_REPO_URL"
     HOST_OS=macos
     print_plan
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"adopt      : /example/boss (tracks git@github.com:Hydra-Host/Brokkr.git)"* ]]
+  [[ "$output" == *"adopt      : /example/boss (tracks git@github.com:Hydra-Host/Hydra-OS.git)"* ]]
   [[ "$output" != *"clone into"* ]]
 }
 

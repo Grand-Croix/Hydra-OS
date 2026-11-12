@@ -53,7 +53,7 @@ describe('RouterRecord', () => {
       powerStatus: RouterPowerStatus.On,
     },
     supplier: { id: orgId, name: 'Acme Supply' },
-    zone: { id: 'zone-1', name: 'PHX1', region: null },
+    zone: { id: 'zone-1', name: 'PHX1', uuidSuffix: 'abcde', region: null },
     deviceModel: null,
     rackAssignment: null,
     _count: {
@@ -67,11 +67,15 @@ describe('RouterRecord', () => {
     },
   };
 
+  const executeRaw = vi.fn();
+  const transaction = vi.fn();
+  const client = { device: mockDelegate, $executeRaw: executeRaw, $transaction: transaction };
   const configure = (permissions: Set<string>) =>
-    ActiveRecordRegistry.configureForTest({ device: mockDelegate }, () => ({ organizationId: orgId, permissions }));
+    ActiveRecordRegistry.configureForTest(client, () => ({ organizationId: orgId, permissions }));
 
   beforeEach(() => {
     vi.resetAllMocks();
+    transaction.mockImplementation((fn: (tx: typeof client) => Promise<unknown>) => fn(client));
     configure(devicePerms);
   });
 
@@ -136,6 +140,19 @@ describe('RouterRecord', () => {
       expect(call.data.status).toBe(DeviceStatus.MAINTENANCE);
       expect(call.data.deletedAt).toBeInstanceOf(Date);
       expect(call.where).toMatchObject({ id: deviceId, supplierId: orgId, role: DeviceRole.Router });
+    });
+
+    it('soft-deletes its cables after the device stamp, in the same transaction, so the far ports free up', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullRouter);
+      mockDelegate.update.mockResolvedValue({ ...fullRouter, deletedAt: new Date() });
+
+      await RouterRecord.decommissionByDeviceId(deviceId);
+
+      const [[sql, ports]] = executeRaw.mock.calls;
+      expect(sql.join('')).toContain('UPDATE "Cable"');
+      expect(ports.values).toContainEqual([deviceId]);
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(executeRaw.mock.invocationCallOrder[0]).toBeGreaterThan(mockDelegate.update.mock.invocationCallOrder[0]);
     });
 
     it('rejects when the caller lacks device:delete', async () => {

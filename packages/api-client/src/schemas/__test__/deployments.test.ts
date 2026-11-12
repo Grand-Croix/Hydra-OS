@@ -10,6 +10,7 @@ import {
 import { ProvisionRequestSchema as InventoryProvisionRequestSchema } from '../inventory';
 import { LifecycleJobEventsResponseSchema, type LifecycleJobSummary } from '../jobs';
 import { provisionCommonFields, provisionDiskLayoutSchema } from '../provision';
+import { ErrorResponseSchema } from '../responses';
 
 const VALID_LAYOUT = {
   config: 'direct',
@@ -185,6 +186,19 @@ describe('deployment action response schemas', () => {
     expect(deploymentsRoutes.powerCycleDeployment.responses[200]).toBe(DeploymentActionResponseSchema);
     expect(deploymentsRoutes.powerControlDeployment.responses[200]).toBe(DeploymentActionResponseSchema);
     expect(deploymentsRoutes.deprovisionDeployment.responses[200]).toBe(DeploymentActionResponseSchema);
+  });
+
+  it('every lifecycle-job-producing route declares 409 for a request refused while a bridge saga still holds the device', () => {
+    for (const route of [
+      deploymentsRoutes.reprovisionDeployment,
+      deploymentsRoutes.rebootDeployment,
+      deploymentsRoutes.powerCycleDeployment,
+      deploymentsRoutes.powerControlDeployment,
+      deploymentsRoutes.deprovisionDeployment,
+    ]) {
+      expect(route.responses[409].safeParse({ statusCode: 409, message: 'still being processed' }).success).toBe(true);
+    }
+    expect(deploymentsRoutes.deprovisionDeployment.responses[409]).toBe(ErrorResponseSchema);
   });
 });
 

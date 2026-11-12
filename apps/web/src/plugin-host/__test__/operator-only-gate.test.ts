@@ -4,7 +4,13 @@ const state = vi.hoisted(() => ({ isInstanceOperator: false, enabled: ['operator
 
 vi.mock('@repo/api-client', () => ({
   createApiClient: () => ({
-    getEnabledPlugins: async () => ({ status: 200, body: { pluginIds: state.enabled } }),
+    getEnabledPlugins: async () => ({
+      status: 200,
+      body: {
+        pluginIds: state.enabled,
+        frontendKinds: Object.fromEntries(state.enabled.map((id) => [id, 'bundled'])),
+      },
+    }),
     getPluginHostContext: async () => ({ status: 200, body: { isInstanceOperator: state.isInstanceOperator } }),
   }),
 }));
@@ -134,16 +140,12 @@ describe('loadPluginRegistry operatorOnly gate', () => {
     consoleError.mockRestore();
   });
 
-  it('registers inventory-device-provision only when managed-edition is enabled', async () => {
+  it('registers inventory-device-provision from any enabled contributor', async () => {
     state.enabled = ['hubspot-leads'];
-    const withoutManaged = await loadPluginRegistry(noCorePath);
-    expect(withoutManaged.slots.has('inventory-device-provision')).toBe(false);
-    expect(withoutManaged.slots.get('inventory-item-cta')?.map(({ pluginId }) => pluginId)).toEqual(['hubspot-leads']);
-
-    state.enabled = ['hubspot-leads', 'managed-edition'];
-    const withManaged = await loadPluginRegistry(noCorePath);
-    expect(withManaged.slots.get('inventory-device-provision')?.map(({ pluginId }) => pluginId)).toEqual([
+    const registry = await loadPluginRegistry(noCorePath);
+    expect(registry.slots.get('inventory-device-provision')?.map(({ pluginId }) => pluginId)).toEqual([
       'hubspot-leads',
     ]);
+    expect(registry.slots.get('inventory-item-cta')?.map(({ pluginId }) => pluginId)).toEqual(['hubspot-leads']);
   });
 });

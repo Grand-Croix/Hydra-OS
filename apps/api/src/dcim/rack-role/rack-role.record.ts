@@ -1,8 +1,10 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { createActiveRecord } from '@repo/active-record';
+import { SLUG_MESSAGE, SLUG_PATTERN } from '@repo/api-client';
 import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
 import { z } from 'zod';
+import { RackRecord } from '../rack/rack.record';
 import { rackRolePaginationConfig } from './rack-role.pagination';
 
 const RackRoleP = z.object({
@@ -11,9 +13,14 @@ const RackRoleP = z.object({
   slug: z.string(),
   color: z.string().nullable(),
   description: z.string().nullable(),
+  _count: z.object({ racks: z.number() }).optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
+
+function rackRoleInclude() {
+  return { _count: { select: { racks: { where: RackRecord.scopedWhere() } } } };
+}
 
 export interface CreateRackRoleInput {
   name: string;
@@ -34,7 +41,9 @@ export class RackRoleRecord extends createActiveRecord(RackRoleP, 'dcimRackRole'
 }) {
   static async listPaginated(query: PaginationQuery): Promise<PaginatedResult<RackRoleRecord>> {
     this.requireAction('read');
-    const result = await paginateQuery<z.infer<typeof RackRoleP>>(this._delegate(), query, rackRolePaginationConfig);
+    const result = await paginateQuery<z.infer<typeof RackRoleP>>(this._delegate(), query, rackRolePaginationConfig, {
+      include: rackRoleInclude(),
+    });
     return {
       ...result,
       data: result.data.map((row) => this.fromRow(row)),
@@ -43,7 +52,7 @@ export class RackRoleRecord extends createActiveRecord(RackRoleP, 'dcimRackRole'
 
   static async findByIdOrThrow(id: string): Promise<RackRoleRecord> {
     this.requireAction('read');
-    const record = await this.findById(id);
+    const record = await this.findOne({ where: { id }, include: rackRoleInclude() });
     if (!record) {
       throw new NotFoundException('Rack role not found');
     }
@@ -74,10 +83,14 @@ export class RackRoleRecord extends createActiveRecord(RackRoleP, 'dcimRackRole'
     }
 
     if (input.slug !== undefined) {
+      // Only a changed slug must be kebab-case, so a role with a legacy slug stays editable.
+      if (input.slug !== existing.slug.trim() && !SLUG_PATTERN.test(input.slug)) {
+        throw new BadRequestException(SLUG_MESSAGE);
+      }
       await this.ensureSlugUnique(input.slug, id);
     }
 
-    const updated = await delegate.update({ where: { id }, data: input });
+    const updated = await delegate.update({ where: { id }, data: input, include: rackRoleInclude() });
     return new this(updated, 'persisted');
   }
 

@@ -8,10 +8,6 @@ export function setDhcpStandbyHealthGetter(value: StandbyHealthGetter | null): v
   getter = value;
 }
 
-export function clearDhcpStandbyHealthGetter(): void {
-  getter = null;
-}
-
 export function getDhcpStandbyHealth(): DhcpStandbyHealth | null {
   return getter?.() ?? null;
 }

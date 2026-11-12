@@ -57,7 +57,44 @@ class ThrowingController {
       throw new NotFoundException("unknown node 'nope'");
     });
   }
+
+  @TsRestHandler(contract.putFleetConfig)
+  putFleetConfig() {
+    return tsRestHandler(contract.putFleetConfig, async () => {
+      throw new Error('a refused body never reaches the handler');
+    });
+  }
 }
+
+const vmNode = (name: string) => ({
+  name,
+  zone: 'sim-zone',
+  ipmi_mac: '52:54:00:bc:00:01',
+  data_mac: '52:54:00:da:00:01',
+  cpus: null,
+  memory_mb: null,
+  disk_gb: null,
+  arch: null,
+  disks: [],
+  passthrough: [],
+  nics: [],
+  data_mtu: null,
+  network_type: null,
+  ip: null,
+  bmc_ip: null,
+  bmc: null,
+  console_port: null,
+});
+
+const putFleet = (base: string, names: string[]) =>
+  fetch(`${base}/api/fleet/config`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      nodes: names.map(vmNode),
+      baremetal: { nics: [], arch: 'amd64', bmcDefaults: { username: '', password: '' }, nodes: [] },
+    }),
+  });
 
 @Module({
   controllers: [ThrowingController],
@@ -108,11 +145,32 @@ describe('LabExceptionFilter', () => {
     errSpy.mockRestore();
   });
 
-  it('passes ts-rest request-validation payloads through untouched', async () => {
+  it('keeps the ts-rest request-validation payload and names the failing field in error', async () => {
     const res = await fetch(`${base}/api/fleet/machines/nope/console-log?tail_bytes=abc`);
     expect(res.status).toBe(400);
     const body: unknown = await res.json();
-    expect(body).toHaveProperty('queryResult');
-    expect(body).not.toHaveProperty('error');
+    expect(body).toHaveProperty('queryResult.issues');
+    expect(body).toHaveProperty('paramsResult', null);
+    expect(body).toHaveProperty('headersResult', null);
+    expect(body).toHaveProperty('bodyResult', null);
+    expect(body).toHaveProperty('error', expect.stringMatching(/^tail_bytes: \S/));
+  });
+
+  it('refuses a bad vm name on the fleet save with a 400 whose error names the field', async () => {
+    const res = await putFleet(base, ['cpu 1']);
+    expect(res.status).toBe(400);
+    const body: unknown = await res.json();
+    expect(body).toHaveProperty('bodyResult.issues');
+    expect(body).toHaveProperty('error', expect.stringMatching(/^nodes\.0\.name: must match /));
+  });
+
+  it('lists the first three refusals and counts the rest', async () => {
+    const res = await putFleet(base, ['a 0', 'a 1', 'a 2', 'a 3', 'a 4']);
+    expect(res.status).toBe(400);
+    const body: unknown = await res.json();
+    expect(body).toHaveProperty(
+      'error',
+      expect.stringMatching(/^nodes\.0\.name: [^;]+; nodes\.1\.name: [^;]+; nodes\.2\.name: [^;]+ \(\+2 more\)$/),
+    );
   });
 });

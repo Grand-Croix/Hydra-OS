@@ -1,11 +1,11 @@
 import type { ProviderNetwork } from '@repo/api-client';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { SummaryRow } from '@repo/ui/components/detail-section';
-import { MetadataCard } from '@repo/ui/components/metadata-card';
 import { getRouteApi } from '@tanstack/react-router';
 import { FileText, Pencil } from 'lucide-react';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 import { CircuitsTable } from '../../-circuits-table';
 
@@ -23,16 +23,18 @@ export function ProviderNetworkOverview() {
   const network: ProviderNetwork | undefined = data?.status === 200 ? data.body : undefined;
   if (!network) return null;
   const editAction = (
-    <ButtonLink
-      variant="ghost"
-      size="sm"
-      className="h-7 px-2"
-      to="/circuits/provider-networks/$networkId/edit"
-      params={{ networkId: network.id }}
-    >
-      <Pencil className="mr-1 h-3 w-3" />
-      Edit
-    </ButtonLink>
+    <OperatorOnly>
+      <ButtonLink
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2"
+        to="/circuits/provider-networks/$networkId/edit"
+        params={{ networkId: network.id }}
+      >
+        <Pencil className="mr-1 h-3 w-3" />
+        Edit
+      </ButtonLink>
+    </OperatorOnly>
   );
 
   return (
@@ -51,7 +53,6 @@ export function ProviderNetworkOverview() {
         </FactCard>
       </div>
       <CircuitsTable filter={{ providerNetworkId: network.id }} />
-      <MetadataCard id={network.id} createdAt={network.createdAt} updatedAt={network.updatedAt} />
     </div>
   );
 }

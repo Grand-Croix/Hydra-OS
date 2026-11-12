@@ -73,6 +73,10 @@ describe('breached password screening', () => {
     await expect(hashAt('/sign-up/email', BREACHED)).rejects.toThrow(/known data breach/);
   });
 
+  it('rejects a breached password on sign-up completion', async () => {
+    await expect(hashAt('/sign-up/complete', BREACHED)).rejects.toThrow(/known data breach/);
+  });
+
   it('rejects a breached password on password change', async () => {
     await expect(hashAt('/change-password', BREACHED)).rejects.toThrow(/known data breach/);
   });

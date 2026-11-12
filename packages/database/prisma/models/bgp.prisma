@@ -85,6 +85,9 @@ model BgpSession {
   prefixListOut   PrefixList? @relation("prefixListOut", fields: [prefixListOutId], references: [id])
   prefixListOutId String?
 
+  circuit   Circuit? @relation(fields: [circuitId], references: [id], onDelete: SetNull)
+  circuitId String?
+
   organization   Organization? @relation(fields: [organizationId], references: [id])
   organizationId String?
 
@@ -94,5 +97,6 @@ model BgpSession {
   @@unique([organizationId, name])
   @@index([deviceId])
   @@index([peerGroupId])
+  @@index([circuitId])
   @@index([organizationId])
 }

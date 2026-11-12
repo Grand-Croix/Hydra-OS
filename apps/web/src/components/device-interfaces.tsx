@@ -16,20 +16,27 @@ import { Input } from '@repo/ui/components/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { Switch } from '@repo/ui/components/switch';
+import { isFromRowControl } from '@repo/ui/components/table';
+import { useCopyToClipboard } from '@repo/ui/hooks/use-copy-to-clipboard';
 import { cn } from '@repo/ui/utils';
 import { pickDataInterface, unwrapErrorMessage } from '@repo/utils';
 import { useQueryClient } from '@tanstack/react-query';
+import { useRouter } from '@tanstack/react-router';
 import { Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { CableCell, FarEndCell } from '~/components/connection-card';
 import { EmptyCell } from '~/components/empty-cell';
+import { EntityPanel } from '~/components/entity-panel';
 import { AddIpPopover } from '~/components/interfaces/add-ip-form';
 import { SetPrimaryIpsDialog } from '~/components/interfaces/set-primary-ips-dialog';
 import { SummaryChip } from '~/components/summary-chips';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
+import { hostHttpsUrl } from '~/lib/ip-utils';
 import {
   type Draft,
   type NewRow,
@@ -91,6 +98,7 @@ interface DeviceInterfacesProps {
 }
 
 export function DeviceInterfaces({ deviceId, description, emptyDescription }: DeviceInterfacesProps) {
+  const panel = useUrlPanel();
   const { data, isPending } = tsr.listDeviceInterfaces.useQuery({
     queryKey: interfacesQueryKey(deviceId),
     queryData: { params: { deviceId } },
@@ -134,10 +142,23 @@ export function DeviceInterfaces({ deviceId, description, emptyDescription }: De
         deviceId={deviceId}
         description={description}
         emptyDescription={emptyDescription}
+        onOpen={panel.openPanel}
       />
       {ibInterfaces.length > 0 && (
-        <InterfaceTable variant="infiniband" interfaces={ibInterfaces} allInterfaces={interfaces} deviceId={deviceId} />
+        <InterfaceTable
+          variant="infiniband"
+          interfaces={ibInterfaces}
+          allInterfaces={interfaces}
+          deviceId={deviceId}
+          onOpen={panel.openPanel}
+        />
       )}
+      <EntityPanel
+        kind="interface"
+        id={panel.panelId}
+        onClose={panel.closePanel}
+        onStep={(delta) => panel.stepPanel([...ethInterfaces, ...ibInterfaces], delta)}
+      />
     </div>
   );
 }
@@ -149,6 +170,7 @@ function InterfaceTable({
   deviceId,
   description,
   emptyDescription,
+  onOpen,
 }: {
   variant: 'ethernet' | 'infiniband';
   interfaces: DcimInterface[];
@@ -156,6 +178,7 @@ function InterfaceTable({
   deviceId: string;
   description?: string;
   emptyDescription?: string;
+  onOpen: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
   const { can } = usePermissions();
@@ -347,8 +370,14 @@ function InterfaceTable({
                     key={iface.id}
                     className={cn(
                       'border-border-dim border-b align-middle last:border-b-0',
+                      !editing && 'hover:bg-muted/50 cursor-pointer',
                       marked && 'text-muted-foreground line-through opacity-60',
                     )}
+                    onClick={(e) => {
+                      // Portalled popovers and dialogs bubble React clicks through the row without being inside it.
+                      if (editing || isFromRowControl(e.target)) return;
+                      if (e.target instanceof Node && e.currentTarget.contains(e.target)) onOpen(iface.id);
+                    }}
                   >
                     <td className="py-2 pr-4">
                       {editing ? (
@@ -708,6 +737,8 @@ function IpCell({
   canUnassign: boolean;
 }) {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const { copy } = useCopyToClipboard();
   const [unassignError, setUnassignError] = useState<string | null>(null);
   const unassignMutation = tsr.updateIpAddress.useMutation();
 
@@ -743,7 +774,32 @@ function IpCell({
   return (
     <div className="flex flex-wrap items-center gap-1">
       {ips.map((ip) => (
-        <Badge key={ip.id} variant="outline" className="gap-1 font-mono text-xs">
+        <Badge
+          key={ip.id}
+          variant="outline"
+          className="gap-1 font-mono text-xs"
+          onClick={(e) => {
+            if (editing) return;
+            e.stopPropagation();
+            // the second click of a double-click belongs to onDoubleClick
+            if (e.detail > 1) return;
+            if (e.ctrlKey || e.metaKey) {
+              window.open(hostHttpsUrl(ip.address), '_blank', 'noopener,noreferrer');
+              return;
+            }
+            void copy(ip.address).then((ok) => {
+              if (ok) toast.success(`Copied ${ip.address}`);
+            });
+          }}
+          onDoubleClick={() => {
+            if (editing) return;
+            const { href } = router.buildLocation({
+              to: '/ipam/ip-addresses/$ipAddressId',
+              params: { ipAddressId: ip.id },
+            });
+            window.open(href, '_blank', 'noopener,noreferrer');
+          }}
+        >
           {ip.address}
           {editing && canUnassign && (
             <button

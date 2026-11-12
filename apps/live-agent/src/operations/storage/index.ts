@@ -1,6 +1,7 @@
 import { registerCurtinApplier } from './curtin';
 import { registerDiskDiscoverer } from './discover';
 import { registerGptClearer } from './gpt';
+import { registerPrepareScratch } from './prepare-scratch';
 import { registerPrepareStorage } from './prepare-storage';
 import { registerPreservedDetector } from './preserved';
 import { registerRaidDetector } from './raid';
@@ -31,4 +32,5 @@ export function registerStorageOperations(): void {
 
   registerWipeDisks();
   registerPrepareStorage();
+  registerPrepareScratch();
 }

@@ -59,7 +59,7 @@ export const vlanGroupsRoutes = c.router({
     method: 'DELETE',
     path: '/ipam/vlan-groups/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Delete VLAN group',
     description: 'Deletes a VLAN group by its UUID.',

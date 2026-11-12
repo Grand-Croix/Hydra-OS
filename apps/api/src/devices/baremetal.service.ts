@@ -1,8 +1,10 @@
-import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { ActiveRecordRegistry } from '@repo/active-record';
 import {
   type CommissionServerRequest,
   type IpxeBuildTarget,
+  type PowerServerRequest,
   type ProvisionServerRequest,
   type ServerFilterOptions,
   type ServersQuery,
@@ -10,21 +12,34 @@ import {
   type UpdateServerInfoRequest,
 } from '@repo/api-client';
 import {
+  DeviceRole,
   DeviceSecretActorType,
   DeviceSecretKind,
   DeviceSecretPurpose,
+  DeviceStatus,
   DeviceTokenRevocationReason,
   JobType,
+  ServerLifecycleStatus,
   WebhookEventType,
 } from '@repo/database';
-import { ServerSpecHelper } from '@repo/device-domain';
 import {
-  buildCustomizationCatalog,
-  emptyCustomizationCatalog,
-  resolveZoneBuildId,
-  type CustomizationCatalog,
-} from '@repo/layers';
-import { mibSizesToGib, normalizeArchForArtifact, provisionContractTypeWriteRejection } from '@repo/utils';
+  DIAGNOSTIC_LOGS_FILTER_VALUES,
+  loadDeviceCoreExtras,
+  loadDiagnosticLogStates,
+  serverPowerStatusToLegacy,
+  ServerSpecHelper,
+} from '@repo/device-domain';
+import { resolveZoneBuildId } from '@repo/layers';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { TagAssignmentRepository } from '@repo/tags';
+import {
+  capitalizeFirstLetter,
+  mapStatusToDeploymentStatus,
+  mibSizesToGib,
+  normalizeArchForArtifact,
+  provisionContractTypeWriteRejection,
+  TRANSITIONAL_POWER_STATUSES,
+} from '@repo/utils';
 import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
 import { requireLiveLayerId } from 'src/brokkr-bridge/device-record/live-os.reader';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
@@ -38,7 +53,8 @@ import { ensureError, getErrorMessage } from 'src/common/error-utils';
 import { softDeleteDeviceNetworkAndSecrets } from 'src/common/ipam/soft-delete-device-network';
 import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
-import { BaremetalRecord } from 'src/devices/baremetal.record';
+import { BaremetalRecord, DEVICE_STATUS_ALL_OPTION } from 'src/devices/baremetal.record';
+import { loadCustomizationCatalog } from 'src/devices/device-customization-catalog';
 import { InventoryService } from 'src/inventory/inventory.service';
 import { LifecycleService } from 'src/lifecycle/lifecycle.service';
 import { LoggerService } from 'src/logger/logger.service';
@@ -67,34 +83,31 @@ export class BaremetalService {
     private readonly dhcpPublisher: DhcpConfigPublisherService,
     private readonly liveOsRepublisher: LiveOsRepublisher,
     private readonly deviceTokensService: DeviceTokensService,
+    private readonly tagAssignments: TagAssignmentRepository,
     @Logger(BaremetalService.name) private readonly logger: LoggerService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
   async getBaremetalServerById(id: string) {
-    const record = await BaremetalRecord.findByDeviceId(id, { includeDeleted: true });
+    const record = await BaremetalRecord.findDetailByDeviceId(id);
     if (!record) {
       throw new NotFoundException('Server not found');
     }
-    const hw = ServerSpecHelper.hardwareSummary(record.data);
-    let catalog: CustomizationCatalog;
-    try {
-      const buildId = await resolveZoneBuildId(this.prisma, record.data.zoneId, { Exception: ConflictException });
-      catalog = await buildCustomizationCatalog(
-        hw.gpuModel,
-        ServerSpecHelper.teeCapable(record.data),
-        hw.architecture,
-        {
-          onComponentError: (error) =>
-            this.logger.error(`Failed to hydrate customization components for device ${id}: ${getErrorMessage(error)}`),
-          buildId: buildId ?? undefined,
-        },
-      );
-    } catch (error) {
-      if (error instanceof HttpException) throw error;
-      this.logger.error(`Failed to hydrate customization catalog for device ${id}: ${getErrorMessage(error)}`);
-      catalog = emptyCustomizationCatalog();
-    }
-    return BaremetalPresenter.toResponse(record.data, catalog);
+    const [catalog, extras] = await Promise.all([
+      loadCustomizationCatalog(this.prisma, record.data, this.logger, `device ${id}`),
+      this.coreExtras([id]),
+    ]);
+    return BaremetalPresenter.toResponse(record.data, extras(id), catalog);
+  }
+
+  private coreExtras(deviceIds: string[]) {
+    return loadDeviceCoreExtras(ActiveRecordRegistry.client, this.tagAssignments, deviceIds);
+  }
+
+  private async present(record: BaremetalRecord) {
+    await BaremetalRecord.hydrate([record.data]);
+    const extras = await this.coreExtras([record.data.id]);
+    return BaremetalPresenter.toResponse(record.data, extras(record.data.id));
   }
 
   private async resolveDevice(deviceUuid: string): Promise<BaremetalRecord> {
@@ -117,7 +130,16 @@ export class BaremetalService {
 
   async getBaremetalServersPaginated(query: ServersQuery) {
     const result = await BaremetalRecord.findPaginated(query, { decommissioned: query.decommissioned ?? false });
-    const devices = result.data.map((aggregate) => BaremetalPresenter.toResponse(aggregate));
+    const [extras, logStates] = await Promise.all([
+      this.coreExtras(result.data.map((aggregate) => aggregate.id)),
+      loadDiagnosticLogStates(
+        result.data.map((aggregate) => aggregate.id),
+        this.contextService.organizationId,
+      ),
+    ]);
+    const devices = result.data.map((aggregate) =>
+      BaremetalPresenter.toResponse(aggregate, extras(aggregate.id), undefined, logStates.get(aggregate.id) ?? null),
+    );
     return { data: devices, meta: result.meta };
   }
 
@@ -132,12 +154,27 @@ export class BaremetalService {
     const sorted = (xs: string[]) => [...xs].sort((a, b) => a.localeCompare(b));
     const sortedNumbers = (xs: number[]) => [...xs].sort((a, b) => a - b);
 
+    // Status options come from statusTuples, derived like admin servers so the dropdown matches the Status column.
+    const statuses = new Set<string>();
+    for (const tuple of raw.statusTuples) {
+      const label = deriveStatusLabel(tuple);
+      if (label) statuses.add(label);
+    }
+
     return {
       gpuCounts: sortedNumbers(raw.gpuCounts),
       gpuModels: sorted(raw.gpuModels),
       memorySizes: sortedNumbers(mibSizesToGib(raw.memorySizes)),
-      statuses: sorted(raw.statuses),
+      // Fleet Stage (Device.status) — enum-derived so the dropdown can't drift
+      // from the schema. Leading `All` clears the list's default ACTIVE filter.
+      deviceStatuses: [
+        DEVICE_STATUS_ALL_OPTION,
+        ...Object.values(DeviceStatus).map((v) => capitalizeFirstLetter(v.toLowerCase())),
+      ],
+      statuses: sorted([...statuses]),
+      // No 'Unknown': a device with no completed health run reads null, and the health filter has no null bucket.
       healthStates: ['Healthy', 'Unhealthy'],
+      diagnosticLogStates: [...DIAGNOSTIC_LOGS_FILTER_VALUES],
     };
   }
 
@@ -178,6 +215,46 @@ export class BaremetalService {
     return this.bridgeInventoryCollectionService.startInventoryCollection(deviceId, zoneId);
   }
 
+  async powerServer(deviceId: string, action: PowerServerRequest['action']): Promise<{ jobId: string }> {
+    this.contextService.requirePermission('device', 'power-control');
+    const { record } = await this.findDeviceWithRequiredZone(deviceId);
+    const { lifecycleStatus, powerStatus, deployments } = record.data.server;
+
+    // a queued deployment leaves the server in inventory, and only the deployment routes enforce its lock
+    const activeDeployment = ServerSpecHelper.activeDeployment(deployments);
+    if (activeDeployment) {
+      throw new BadRequestException(
+        `Device power control is unavailable while deployment ${activeDeployment.id} is active; use the deployment power controls instead`,
+      );
+    }
+    if (lifecycleStatus !== ServerLifecycleStatus.INVENTORY) {
+      throw new BadRequestException(
+        'Device power control is only available for inventory servers; use the deployment power controls instead',
+      );
+    }
+    // same guard as the deployment power routes: the lifecycle layer refuses only while a device-lock saga is live in the bridge queue
+    if (TRANSITIONAL_POWER_STATUSES.includes(serverPowerStatusToLegacy(powerStatus) ?? '')) {
+      throw new BadRequestException('Cannot issue power commands: a power state transition is already in progress');
+    }
+
+    const audit = this.contextService.buildAuditPayload();
+    this.logger.log(
+      `Power ${action} requested for server ${deviceId} | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
+    );
+
+    const request = {
+      deviceId,
+      userId: this.contextService.userId,
+      organizationId: this.contextService.organizationId,
+      source: this.contextService.requestSource,
+    };
+    const job =
+      action === 'cycle'
+        ? await this.lifecycleService.requestReboot(request)
+        : await this.lifecycleService.requestPowerControl({ operation: action, ...request });
+    return { jobId: job.data.id };
+  }
+
   async updateListing(deviceUuid: string, updateFields: UpdateListingRequest) {
     const record = await BaremetalRecord.findByDeviceIdOrThrow(deviceUuid);
     record.updateListing(updateFields);
@@ -190,29 +267,27 @@ export class BaremetalService {
 
     await this.inventoryService.tryTriggerListingEvent(WebhookEventType.DEVICE_LISTING_UPDATED, record.data.id);
 
-    return BaremetalPresenter.toResponse(record.data);
+    return this.present(record);
   }
 
   async updateNickname(deviceUuid: string, nickname: string) {
     const record = await this.resolveDevice(deviceUuid);
     record.updateNickname(nickname);
     await record.save();
-    return BaremetalPresenter.toResponse(record.data);
+    return this.present(record);
   }
 
   async updateServerToDecommissioned(deviceUuid: string) {
     BaremetalRecord.requireAction('decommission');
     const aggregate = await this.resolveAggregate(deviceUuid);
-    const activeDeployment = ServerSpecHelper.activeDeployment(aggregate.server?.deployments ?? []);
 
     try {
-      if (activeDeployment) {
-        throw new BadRequestException('Cannot decommission device with an active rental. Please end the rental first.');
-      }
+      BaremetalService.assertDecommissionable(aggregate);
 
       const now = new Date();
       await this.prisma.$transaction(async (tx) => {
         const record = await BaremetalRecord.findByDeviceIdOrThrow(aggregate.id, { tx });
+        BaremetalService.assertDecommissionable(record.data);
         record.decommission();
         await record.save({ tx });
 
@@ -225,6 +300,7 @@ export class BaremetalService {
           now,
         );
       });
+      this.deviceTelemetrySync.markDirty([aggregate.id]);
 
       const decommissionNote = `Device ${aggregate.id} decommissioned`;
       try {
@@ -266,6 +342,17 @@ export class BaremetalService {
     } catch (error) {
       this.logger.error(`Failed to update device ${deviceUuid} to decommissioned:`, (error as Error).stack);
       throw error;
+    }
+  }
+
+  private static assertDecommissionable(device: DeviceAggregate): void {
+    if (ServerSpecHelper.activeDeployment(device.server?.deployments ?? [])) {
+      throw new BadRequestException('Cannot decommission device with an active rental. Please end the rental first.');
+    }
+    if (ServerSpecHelper.activeReservationInvite(device.server?.serversInReservationInvite ?? [])) {
+      throw new BadRequestException(
+        'Cannot decommission device with an active reservation invite. Please delete the invite first.',
+      );
     }
   }
 
@@ -398,4 +485,17 @@ export class BaremetalService {
       isInterruptible: false,
     });
   }
+}
+
+// Displayed Status label for filter options; mirrors ServerSpecHelper.status so dropdowns match the Status column.
+function deriveStatusLabel(tuple: {
+  rawStatus: string | null;
+  deviceRole: DeviceRole | null;
+  hasActiveDeployment: boolean;
+}): string {
+  const raw = tuple.rawStatus ?? '';
+  if (tuple.hasActiveDeployment) {
+    return capitalizeFirstLetter(mapStatusToDeploymentStatus(raw));
+  }
+  return capitalizeFirstLetter(raw);
 }

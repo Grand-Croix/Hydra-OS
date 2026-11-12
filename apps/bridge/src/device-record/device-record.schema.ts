@@ -14,6 +14,7 @@ export const deviceRecordSchema = z.object({
   netplan: z.string().nullish(),
   serial_port_recommended: z.string().nullish(),
   serial_baud_recommended: z.number().int().nullish(),
+  purge_ttys: z.boolean().default(false),
   location_network_type: z.string().nullish(),
   is_vpc: z.boolean().default(false),
   last_job_id: z.string().nullish(),

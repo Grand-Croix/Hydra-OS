@@ -16,6 +16,6 @@ export async function countConnectedPatchPortCables(
       SELECT id, 'REAR_PORT'::"CableTerminationType" AS type FROM "RearPort" WHERE "deviceId" = ${deviceId}
     ) p
     JOIN "CableTermination" t ON t."terminationType" = p.type AND t."terminationId" = p.id
-    JOIN "Cable" c ON c.id = t."cableId" AND c.status = 'CONNECTED'`;
+    JOIN "Cable" c ON c.id = t."cableId" AND c.status = 'CONNECTED' AND c."deletedAt" IS NULL`;
   return Number(row?.cables ?? 0);
 }

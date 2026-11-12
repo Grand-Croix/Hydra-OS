@@ -1,10 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ServerLifecycleStatus } from '@repo/database';
 import { LayerRecord } from '@repo/layers';
+import { LIFECYCLE_LIVE_BOOT_SLUG } from '@repo/utils';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
 import { rescueSshKeys } from 'src/common/redis/redis-keys';
+import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { DeviceRecordPublisher } from '../device-record/device-record-publisher.service';
@@ -60,6 +62,73 @@ export class LifecyclePreparationService {
     }
 
     this.logger.log(`Device ${deviceId} prepared for provisioning`, jobId);
+  }
+
+  async readServerLifecycle(deviceId: string): Promise<ServerLifecycleStatus | null> {
+    const server = await this.prisma.server.findUnique({ where: { deviceId }, select: { lifecycleStatus: true } });
+    return server?.lifecycleStatus ?? null;
+  }
+
+  async readActiveRescueLayerId(deviceId: string): Promise<string | null> {
+    const deployment = await this.prisma.deployment.findFirst({
+      where: { server: { deviceId }, endDate: null },
+      orderBy: { startDate: 'desc' },
+      select: { rescueLayerId: true },
+    });
+    return deployment?.rescueLayerId ?? null;
+  }
+
+  /** Undoes prepareForProvision's status and boot-target writes for a provision that failed before its saga was
+   * enqueued: no saga result will ever move the server off PROVISIONING. Never throws, so it cannot mask the
+   * provision's own error. */
+  async revertProvisionPreparation(
+    deviceId: string,
+    jobId: string,
+    priorStatus: ServerLifecycleStatus | null,
+    priorRescueLayerId: string | null,
+  ): Promise<void> {
+    if (!priorStatus || priorStatus === ServerLifecycleStatus.PROVISIONING) {
+      return;
+    }
+    try {
+      // Guarded on this job's stamp: a lifecycle job started since owns the status.
+      const { count } = await withTransitionCause({ jobId, revert: true }, () =>
+        this.prisma.server.updateMany({
+          where: {
+            deviceId,
+            lifecycleStatus: ServerLifecycleStatus.PROVISIONING,
+            device: { lastJobId: jobId, deletedAt: null },
+          },
+          data: { lifecycleStatus: priorStatus },
+        }),
+      );
+      if (count === 0) {
+        return;
+      }
+      // Only while it is still the target prepareForProvision set: a newer one is not ours.
+      await this.prisma.deployment.updateMany({
+        where: { server: { deviceId }, endDate: null, rescueLayer: { slug: LIFECYCLE_LIVE_BOOT_SLUG } },
+        data: { rescueLayerId: priorRescueLayerId },
+      });
+
+      try {
+        const result = await this.deviceRecordPublisher.writeForDevice(deviceId, { requestId: jobId });
+        DeviceRecordPublisher.warnIfPublishSkipped(this.logger, result, 'revertProvisionPreparation', deviceId, jobId);
+      } catch (error) {
+        this.logger.warn(
+          `Failed to republish device_record for revertProvisionPreparation of ${deviceId}: ${getErrorMessage(error)}`,
+          jobId,
+        );
+      }
+
+      this.logger.log(`Device ${deviceId} lifecycle restored to ${priorStatus} after a failed provision`, jobId);
+    } catch (error) {
+      this.logger.error(
+        `Failed to restore the lifecycle of device ${deviceId} after a failed provision: ${getErrorMessage(error)}`,
+        undefined,
+        jobId,
+      );
+    }
   }
 
   async prepareForDeprovision(deviceId: string, jobId: string): Promise<void> {

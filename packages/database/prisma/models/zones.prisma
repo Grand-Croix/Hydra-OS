@@ -56,6 +56,9 @@ model Zone {
   // Only meaningful when eastWestNetworkType is INFINIBAND.
   infinibandPartitionManager ZoneInfinibandPartitionManager?
 
+  // Whether this zone has a Brokkr-run InfiniBand UFM. Independent of infinibandPartitionManager, which names the P_Key writer.
+  ufmEnabled Boolean @default(false)
+
   // Used by the commissioning saga to pick the iPXE artefact bridges serve.
   ipxeBuildTarget  String?
   ipxeBuildVersion String?
@@ -99,6 +102,9 @@ model Zone {
   dhcpDeclineBackoffSeconds Int @default(600)
   vrrpGarpCount             Int @default(5)
 
+  // Free-form note shown beneath the zone's contact directory (admin).
+  contactNotes String?
+
   // Optional colocation this zone sits in — carries facility-level contacts.
   // SetNull, never Cascade: deleting a colocation must not orphan zone rows.
   colocationId String?
@@ -120,14 +126,17 @@ model Zone {
   // Phase 3 FK migration reverse relations
   zoneRequests        ZoneRequest[]
   zoneStatuses        ZoneStatus[]
+  monitoring          ZoneMonitoring[]
   bridgeHeartbeats    BridgeHeartbeat[]
   bridgeFacts         BridgeFacts[]
   clusters            Cluster[]
+  stacks              Stack[]
   circuitTerminations CircuitTermination[]
   registrationTokens  ZoneRegistrationToken[] // S1 enrollment tokens minted for this zone
   enrollment          ZoneEnrollment? // S1 current enrollment (zone_pub on hub side)
   redisCredential     ZoneRedisCredential? // opt-in per-zone Redis ACL credential (hash only)
   bridgeSetup         ZoneBridgeSetup? // per-zone bridge credentials/static secrets/zone facts
+  zoneSecrets         ZoneSecret[] // operator-entered zone credentials sealed to this zone
   dnsDomains          DnsDomain[]
 
   @@index([organizationId])

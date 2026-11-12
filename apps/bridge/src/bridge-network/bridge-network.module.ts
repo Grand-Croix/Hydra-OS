@@ -1,7 +1,6 @@
 import { DynamicModule, Global, Module, Provider } from '@nestjs/common';
 
 import { getRequestClientIp } from '../common/middleware/client-ip.context';
-import { RedisService } from '../common/redis/redis.service';
 import { getApplicationConfig } from '../core/application.config';
 
 import { createDefaultActiveBridgeIpsProvider } from './active-bridge-ips-provider';
@@ -9,13 +8,10 @@ import {
   type AppConfigProvider,
   type BridgeIpResolutionDeps,
   BridgeIpResolutionService,
-  type ResolutionCache,
 } from './bridge-ip-resolution.service';
 import { NetplanAtomService } from './netplan-atom.service';
 import { netplanAddressExtractor } from './netplan-extract-addresses';
 import { type ActiveBridgeIpsProvider, NetplanToKernelParamsService } from './netplan-to-kernel-params.service';
-
-export const DEFAULT_INTERFACE_CACHE_TTL_SECONDS = 300;
 
 export const ACTIVE_BRIDGE_IPS_PROVIDER = Symbol('ActiveBridgeIpsProvider');
 export const NETPLAN_KERNEL_PARAMS_FACTORY = Symbol('NetplanKernelParamsFactory');
@@ -34,19 +30,13 @@ export function appConfigProviderFromEnv(): AppConfigProvider {
 function buildResolutionProvider(options: BridgeNetworkModuleOptions): Provider {
   return {
     provide: BridgeIpResolutionService,
-    useFactory: (redis: RedisService) => {
-      const overrides = options.resolution ?? {};
-      const cache: ResolutionCache | null = overrides.cache !== undefined ? overrides.cache : redis;
-      return new BridgeIpResolutionService({
+    useFactory: () =>
+      new BridgeIpResolutionService({
         netplanAddressExtractor,
         appConfig: appConfigProviderFromEnv(),
-        cache,
-        interfaceCacheTtlSeconds: DEFAULT_INTERFACE_CACHE_TTL_SECONDS,
         requestClientIpProvider: getRequestClientIp,
-        ...overrides,
-      });
-    },
-    inject: [RedisService],
+        ...options.resolution,
+      }),
   };
 }
 
@@ -72,7 +62,7 @@ const netplanKernelParamsFactoryProvider: Provider = {
   inject: [ACTIVE_BRIDGE_IPS_PROVIDER],
 };
 
-// @Global: one cached BridgeIpResolutionService for all injectors; local providers would shadow it with uncached duplicates.
+// @Global: one BridgeIpResolutionService for all injectors; local providers would shadow it with duplicates.
 @Global()
 @Module({
   providers: [

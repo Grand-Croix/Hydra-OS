@@ -4,6 +4,8 @@ const MISC_LAYERS = Object.values(LAYER_SLUGS.misc);
 const ALL_DRIVERS = Object.values(LAYER_SLUGS.drivers);
 const ALL_CUDA = Object.values(LAYER_SLUGS.cuda);
 const ALL_PYTORCH = Object.values(LAYER_SLUGS.pytorch);
+// not GPU-keyed: orchestrator control-plane/head and storage nodes are often CPU-only or an unrecognized model
+const ORCHESTRATOR_LAYERS = Object.values(LAYER_SLUGS.orchestrators);
 
 const TEE_GPU_PATTERN = /\b(h100|h200|b200|b300)\b/i;
 const TEE_GPU_RTX_PRO_SERVER = /rtx\s+pro\s+6000\s+blackwell\s+server\s+edition/i;
@@ -25,7 +27,7 @@ const UNIVERSAL_GPU_TAGS = [
 ];
 
 export function hardwareEligibleLayerSlugs(gpuModel: string | null, teeCapable: boolean): string[] {
-  return [...baseSlugs(gpuModel), ...teeSetupSlugs(gpuModel, teeCapable)];
+  return [...baseSlugs(gpuModel), ...teeSetupSlugs(gpuModel, teeCapable), ...ORCHESTRATOR_LAYERS];
 }
 
 function baseSlugs(gpuModel: string | null): string[] {

@@ -1,33 +1,20 @@
 import { isPluginSagaName, type PluginSagaName } from '@hydrahost/plugin-sdk';
-import { LifecycleJobEventWarningSchema } from '@repo/api-client';
+import {
+  BRIDGE_TIMESTAMP_UNIT,
+  CORE_SAGA_NAMES,
+  type CoreSagaName,
+  type JobResultEnvelope,
+  type TeeConfigStepResult,
+} from '@repo/hub-bridge-protocol';
 import { z } from 'zod';
 
-export const sagaNames = [
-  'benchmarks',
-  'inference_benchmarks',
-  'provision',
-  'deprovision',
-  'commission',
-  'redfish',
-  'network_scan',
-  'enrich_via_pxe',
-  'inventory_collection',
-  'ipxe_build',
-  'sync',
-  'reboot',
-  'power_on',
-  'power_off',
-  'power_status',
-  'device_health_check',
-  'bmc_reset',
-  'secret_reveal',
-] as const;
+export { GPU_VALIDATION_RESULT_STEP } from '@repo/bridge-agent-protocol';
 
-export type SagaName = (typeof sagaNames)[number];
+export type SagaName = CoreSagaName;
 
 export type BridgeSagaName = SagaName | PluginSagaName;
 
-export const sagaNameSchema = z.enum(sagaNames);
+export const sagaNameSchema = z.enum(CORE_SAGA_NAMES);
 
 export const pluginSagaNameSchema = z.custom<PluginSagaName>(
   (value) => typeof value === 'string' && isPluginSagaName(value),
@@ -58,8 +45,6 @@ export function isResultJobName(name: string): name is ResultJobName {
 
 /** Bridges stamp results with `Date.now() / 1000` — epoch SECONDS, carried over from the Python
  *  bridge's `time.time()`. `new Date()` takes milliseconds, so the unit must be converted here. */
-const BRIDGE_TIMESTAMP_UNIT = 'Epoch seconds (not milliseconds) — the bridge sends Date.now() / 1000';
-
 export function bridgeTimestampToDate(seconds: number): Date {
   return new Date(seconds * 1000);
 }
@@ -73,44 +58,19 @@ export const sagaJobDataSchema = z.object({
 
 export type SagaJobData = z.infer<typeof sagaJobDataSchema>;
 
-export const jobResultDataSchema = z.object({
-  plan_id: z.string(),
-  step_name: z.string(),
-  operation: z
-    .string()
-    .nullable()
-    .optional()
-    .describe('Label the bridge declared on the step; absent from bridges that predate it'),
-  status: z.string(),
-  device_id: z.string(),
-  zone_prefix: z.string(),
-  event_type: z.enum(['stage_changed', 'job_failed', 'job_completed', 'job_blocked']),
-  action_type: z.string(),
-  result: z.record(z.unknown()).nullable().optional(),
-  error: z.object({ message: z.string() }).nullable().optional(),
-  attempt: z.number().default(0),
-  deadline_at_ms: z
-    .number()
-    .int()
-    .nullable()
-    .optional()
-    .describe('Epoch milliseconds by which a running wait step must finish; absent from bridges that predate it'),
-  budget_ms: z
-    .number()
-    .int()
-    .nullable()
-    .optional()
-    .describe(
-      'Milliseconds the bridge budgeted for the step when it published deadline_at_ms; absent from bridges that predate it',
-    ),
-  warning: LifecycleJobEventWarningSchema.nullable()
-    .optional()
-    .describe('Non-fatal finding the bridge attached to the step; absent from bridges that predate it'),
-  metadata: z.record(z.unknown()).nullable().optional(),
-  timestamp: z.number().describe(BRIDGE_TIMESTAMP_UNIT),
+export const offloadedResultBlobSchema = z.object({
+  result: z.record(z.unknown()),
 });
 
-export type JobResultData = z.infer<typeof jobResultDataSchema>;
+const jobBlockedResultSchema = z.object({
+  holder_saga_name: z.string().nullable().optional().describe('Saga holding the device lock the blocked job waits on'),
+});
+
+export function jobBlockedDetail(result: JobResultEnvelope['result']): string {
+  const parsed = jobBlockedResultSchema.safeParse(result ?? {});
+  const holder = parsed.success ? parsed.data.holder_saga_name : null;
+  return holder ? `waiting for device lock held by ${holder}` : 'waiting for device lock';
+}
 
 export const jobCompletedDataSchema = z.object({
   plan_id: z.string(),
@@ -137,6 +97,7 @@ export const deviceHealthDataSchema = z.object({
   bmc_creds_valid: z.boolean().nullable().optional(),
   powered_on: z.boolean().nullable().optional(),
   brokkr_live_running: z.boolean().nullable().optional(),
+  pxe_link_clean: z.boolean().nullable().optional(),
 });
 
 export const phoneHomeDataSchema = z.object({
@@ -146,20 +107,11 @@ export const phoneHomeDataSchema = z.object({
   timestamp: z.number().describe(BRIDGE_TIMESTAMP_UNIT),
 });
 
-export const benchmarkStepResultSchema = z.object({
+export const testRunStepResultSchema = z.object({
   test_run_id: z.string(),
   test_passed: z.boolean(),
   data: z.record(z.unknown()),
 });
-
-export const teeConfigStepResultSchema = z.object({
-  action: z.enum(['enabled', 'disabled']).optional(),
-  success: z.boolean().optional(),
-  skipped: z.boolean().optional(),
-  reason: z.string().optional(),
-});
-
-export type TeeConfigStepResult = z.infer<typeof teeConfigStepResultSchema>;
 
 // only a verified state is an observation: an unverified enable or a bare skip writes nothing, and a
 // failed disable throws on the bridge, so `disabled` always reports the real state

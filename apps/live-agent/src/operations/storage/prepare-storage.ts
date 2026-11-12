@@ -1,4 +1,4 @@
-import type { OperationInput, OperationName, OperationOutput } from '@repo/bridge-agent-protocol';
+import type { DeviceOperationName, OperationInput, OperationOutput } from '@repo/bridge-agent-protocol';
 import { mkdir } from 'node:fs/promises';
 
 import { callHandler } from '../../dispatch/call-handler';
@@ -8,7 +8,7 @@ import { assertTargetPathSafe } from '../deploy/target-path';
 export function registerPrepareStorage(): void {
   registerOperation('storage.prepareStorage', async ({ disk_layouts, target_path, curtin_yaml }, ctx) => {
     assertTargetPathSafe(target_path);
-    const call = <N extends OperationName>(op: N, input: OperationInput<N>): Promise<OperationOutput<N>> =>
+    const call = <N extends DeviceOperationName>(op: N, input: OperationInput<N>): Promise<OperationOutput<N>> =>
       callHandler(op, input, ctx);
 
     const arch = await call('system.getArchitecture', {});

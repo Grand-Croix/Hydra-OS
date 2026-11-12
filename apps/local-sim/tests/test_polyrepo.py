@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from local import fleet as fleet_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 POLYREPO_NIX = REPO_ROOT / "devenv" / "modules" / "polyrepo.nix"
@@ -75,6 +76,19 @@ def test_task_up_stops_at_the_relogin_checkpoint_without_failing():
     assert 'exit "$rc"' in block, "a real bring-up failure must still propagate"
 
 
+def test_task_up_banner_only_on_ready():
+    helper = _read(REPO_ROOT / "devenv" / "lib" / "stack-readiness.sh")
+    assert "STACK_NOT_READY_RC=75" in helper, "the Taskfile literal 75 must match the helper's code"
+    tf = _read(TASKFILE)
+    block = tf[tf.index("stack-up || rc=$?") :]
+    not_ready = block.index('"$rc" = 75')
+    banner = block.index("✓ Stack reconciled.")
+    assert not_ready < banner, "a not-ready stack must stop before the ready banner"
+    between = block[not_ready:banner]
+    assert "not ready" in between
+    assert 'exit "$rc"' in between, "a not-ready stack must exit with the not-ready code"
+
+
 def test_stack_up_claims_slot_before_eval():
     nix = _read(DEVENV_NIX)
     assert "stack.slot.nix" in nix, "devenv.nix must conditionally import the claim pin"
@@ -136,6 +150,15 @@ def test_group_probe_stays_in_parity_with_the_installer():
     for form in ('id -nG "$', "id -nG "):
         assert form in installer, f"install.sh lost the {form!r} form of the two-way group probe"
         assert form in check, f"host-access-check.sh lost the {form!r} form of the two-way group probe"
+
+
+def test_libvirt_socket_list_stays_in_parity_across_the_probes():
+    expansion = "${BROKK_LIBVIRT_SOCKETS:-" + fleet_mod._LIBVIRT_SOCKETS_DEFAULT + "}"
+    for script in (
+        REPO_ROOT / "apps" / "local-sim" / "scripts" / "tasks" / "stack-libvirt-up.sh",
+        REPO_ROOT / "devenv" / "scripts" / "host-access-check.sh",
+    ):
+        assert expansion in _read(script), f"{script.name} lists other libvirt sockets than fleet.py"
 
 
 def test_taskfile_wires_sudo_teardown():

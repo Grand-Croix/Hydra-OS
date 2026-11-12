@@ -4,6 +4,7 @@ import type { Client } from '@connectrpc/connect';
 
 import type { AgentService } from '../../gen/brokkr/agent/v1/agent_pb';
 import { type BufferedEntry, setLevel, setLogSink } from '../../logger';
+import { CredentialHolder, type AgentCredential } from '../credential';
 import { hashDeviceId } from '../hash';
 import type { TransportPool } from '../pool';
 import { TokenRenewer } from '../token-renewer';
@@ -12,7 +13,7 @@ type AgentServiceClient = Client<typeof AgentService>;
 
 function makeFakePool(
   addresses: string[],
-  renew: (address: string) => Promise<{ newExpiresInS: number }>,
+  renew: (address: string) => Promise<{ newExpiresInS: number; credential?: AgentCredential }>,
 ): { pool: TransportPool; calls: string[] } {
   const calls: string[] = [];
   const pool: TransportPool = {
@@ -59,7 +60,7 @@ describe('TokenRenewer', () => {
     const expectedStart = addresses[hashDeviceId(deviceId) % addresses.length]!;
     const { pool, calls } = makeFakePool(addresses, async () => ({ newExpiresInS: 3600 }));
 
-    const renewer = new TokenRenewer({ deviceId, pool, intervalMs: 1000 });
+    const renewer = new TokenRenewer({ deviceId, pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
     await renewOnce(renewer);
 
     expect(calls).toEqual([expectedStart]);
@@ -88,7 +89,7 @@ describe('TokenRenewer', () => {
       return { newExpiresInS: 3600 };
     });
 
-    const renewer = new TokenRenewer({ deviceId, pool, intervalMs: 1000 });
+    const renewer = new TokenRenewer({ deviceId, pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
     await renewOnce(renewer);
 
     expect(calls).toEqual([firstAddr, wrappedAddr]);
@@ -103,7 +104,7 @@ describe('TokenRenewer', () => {
       throw new Error('bridge down');
     });
 
-    const renewer = new TokenRenewer({ deviceId: 'all-fail-device', pool, intervalMs: 1000 });
+    const renewer = new TokenRenewer({ deviceId: 'all-fail-device', pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
     await renewOnce(renewer);
 
     expect(calls).toHaveLength(addresses.length);
@@ -117,7 +118,7 @@ describe('TokenRenewer', () => {
   it('is a no-op (debug) when the pool has no live sessions', async () => {
     const { pool, calls } = makeFakePool([], async () => ({ newExpiresInS: 3600 }));
 
-    const renewer = new TokenRenewer({ deviceId: 'empty-device', pool, intervalMs: 1000 });
+    const renewer = new TokenRenewer({ deviceId: 'empty-device', pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
     await renewOnce(renewer);
 
     expect(calls).toEqual([]);
@@ -130,7 +131,7 @@ describe('TokenRenewer', () => {
 
   it('stop() prevents any further scheduled ticks', async () => {
     const { pool, calls } = makeFakePool(['bridge-a:443'], async () => ({ newExpiresInS: 3600 }));
-    const renewer = new TokenRenewer({ deviceId: 'stop-device', pool, intervalMs: 1000 });
+    const renewer = new TokenRenewer({ deviceId: 'stop-device', pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
 
     renewer.start();
     renewer.stop();
@@ -142,7 +143,7 @@ describe('TokenRenewer', () => {
   it('reschedules even when renewOnce throws', async () => {
     let ticks = 0;
     const { pool } = makeFakePool(['bridge-a:443'], async () => ({ newExpiresInS: 3600 }));
-    const renewer = new TokenRenewer({ deviceId: 'throw-device', pool, intervalMs: 1000 });
+    const renewer = new TokenRenewer({ deviceId: 'throw-device', pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
 
     vi.spyOn(renewer as unknown as { renewOnce(): Promise<void> }, 'renewOnce').mockImplementation(async () => {
       ticks++;
@@ -157,5 +158,63 @@ describe('TokenRenewer', () => {
 
     renewer.stop();
     expect(captured.some((e) => e.log_level === 'warn' && e.message.includes('token renew tick threw'))).toBe(true);
+  });
+
+  it('applies a credential carried by the ack to the shared holder and persists it', async () => {
+    const credential = { token: 'rotated-token', expiresInS: 86_400 };
+    const { pool } = makeFakePool(['bridge-a:443'], async () => ({ newExpiresInS: 86_400, credential }));
+    const sink = vi.fn(async (_c: AgentCredential) => undefined);
+    const credentials = new CredentialHolder('old-token');
+    credentials.persistTo(sink);
+
+    await renewOnce(new TokenRenewer({ deviceId: 'rotate-device', pool, intervalMs: 1000, credentials }));
+
+    expect(credentials.current()).toBe('rotated-token');
+    expect(sink).toHaveBeenCalledOnce();
+    expect(sink).toHaveBeenCalledWith(credential);
+    expect(captured.some((e) => e.message.includes('rotated-token'))).toBe(false);
+  });
+
+  it('keeps the current token when the ack carries no credential', async () => {
+    const { pool } = makeFakePool(['bridge-a:443'], async () => ({ newExpiresInS: 3600 }));
+    const sink = vi.fn(async (_c: AgentCredential) => undefined);
+    const credentials = new CredentialHolder('kept-token');
+    credentials.persistTo(sink);
+
+    await renewOnce(new TokenRenewer({ deviceId: 'plain-device', pool, intervalMs: 1000, credentials }));
+
+    expect(credentials.current()).toBe('kept-token');
+    expect(sink).not.toHaveBeenCalled();
+  });
+
+  it('ignores a credential with an empty token', async () => {
+    const { pool } = makeFakePool(['bridge-a:443'], async () => ({
+      newExpiresInS: 3600,
+      credential: { token: '', expiresInS: 0 },
+    }));
+    const credentials = new CredentialHolder('kept-token');
+
+    await renewOnce(new TokenRenewer({ deviceId: 'empty-cred-device', pool, intervalMs: 1000, credentials }));
+
+    expect(credentials.current()).toBe('kept-token');
+  });
+
+  it('uses the new credential and logs an error when persisting it fails', async () => {
+    const { pool, calls } = makeFakePool(['bridge-a:443', 'bridge-b:443'], async () => ({
+      newExpiresInS: 60,
+      credential: { token: 'rotated-token', expiresInS: 60 },
+    }));
+    const credentials = new CredentialHolder('old-token');
+    credentials.persistTo(async () => {
+      throw new Error('read-only fs');
+    });
+
+    await renewOnce(new TokenRenewer({ deviceId: 'persist-fail-device', pool, intervalMs: 1000, credentials }));
+
+    expect(credentials.current()).toBe('rotated-token');
+    expect(calls).toHaveLength(1);
+    expect(
+      captured.some((e) => e.log_level === 'error' && e.message.includes('failed to persist the new agent credential')),
+    ).toBe(true);
   });
 });

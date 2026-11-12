@@ -120,8 +120,8 @@ describe('destructive saga step-name sequences', () => {
       'wait_for_dhcp_offer',
       'wait_for_ipxe_chain',
       'wait_for_brokkr_live',
-      'disable_os_boot',
       'tee_config',
+      'disable_os_boot',
       'wait_for_agent_session',
       'resolve_deploy_target',
       'wipe_disks',
@@ -138,6 +138,12 @@ describe('destructive saga step-name sequences', () => {
       'sol_activation',
       'provision_complete',
     ]);
+  });
+
+  it('provision applies TEE BIOS changes before adjusting boot options so the boot override cannot block them', () => {
+    const names = stepNames(PROVISION_SAGA);
+
+    expect(names.indexOf('tee_config')).toBeLessThan(names.indexOf('disable_os_boot'));
   });
 
   it('retries the custom iPXE boot marker at the same step', () => {
@@ -206,6 +212,7 @@ describe('destructive saga step-name sequences', () => {
 
   it('deprovision saga has the expected ordered step sequence', () => {
     expect(stepNames(DEPROVISION_SAGA)).toEqual([
+      'brokkr_live_check',
       'disable_os_boot',
       'ensure_sol_enabled',
       'sol_activation',

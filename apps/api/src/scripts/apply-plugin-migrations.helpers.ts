@@ -21,14 +21,3 @@ export function readPluginList(loaded: unknown): ReadonlyArray<{ plugin: PluginM
   if (isRecord(loaded) && isEntryList(loaded.default)) return loaded.default;
   throw new Error('plugins-config did not export a plugin list');
 }
-
-export function resolvePluginsFileOverride(input: {
-  configuredPath: string;
-  cwdHasFile: boolean;
-  rootHasFile: boolean;
-  rootFile: string;
-}): string | undefined {
-  if (input.configuredPath.trim() !== '') return undefined;
-  if (input.cwdHasFile || !input.rootHasFile) return undefined;
-  return input.rootFile;
-}

@@ -14,12 +14,14 @@ import { OrganizationsModule } from 'src/organizations/organizations.module';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { ProvisionModule } from 'src/provision/provision.module';
 import { ReservationsModule } from 'src/reservations/reservations.module';
+import { TagModule } from 'src/tags/tag.module';
 import { UsersModule } from 'src/users/users.module';
 import { BaremetalController } from './baremetal.controller';
 import { BaremetalService } from './baremetal.service';
 import { DeviceContextModule } from './device-context/device-context.module';
 import { DeviceNotificationsRepository } from './device-notifications/device-notifications.repository';
 import { DeviceNotificationsService } from './device-notifications/device-notifications.service';
+import { FirewallModule } from './firewall/module';
 import { NetplanModule } from './netplan/netplan.module';
 
 @Module({
@@ -36,15 +38,17 @@ import { NetplanModule } from './netplan/netplan.module';
     forwardRef(() => OrganizationsModule),
     forwardRef(() => BrokkrBridgeModule),
     DhcpConfigModule,
+    TagModule,
     CloudInitTemplatesModule,
     DeviceContextModule,
     NetplanModule,
+    FirewallModule,
     EmailModule,
     DeviceSecretModule,
     DeviceTokensModule,
   ],
   controllers: [BaremetalController],
   providers: [DeviceNotificationsService, DeviceNotificationsRepository, BaremetalService],
-  exports: [DeviceNotificationsService, BaremetalService, DeviceContextModule, NetplanModule],
+  exports: [DeviceNotificationsService, BaremetalService, DeviceContextModule, NetplanModule, FirewallModule],
 })
 export class DevicesModule {}

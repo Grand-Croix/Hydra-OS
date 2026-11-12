@@ -6,6 +6,7 @@ import { formatShortDateTime } from '@repo/utils';
 import { linkOptions } from '@tanstack/react-router';
 import { Clock, Info } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
+import { PermittedAction } from '~/components/permitted-action';
 import { tsr } from '~/lib/api';
 
 function useIpamRole(id: string) {
@@ -39,9 +40,13 @@ export const ipamRolePanel = definePanel<IpamPrefixVlanRole>(entityIcon('ipamRol
     </>
   ),
   actions: (role) => (
-    <ButtonLink variant="outline" to="/ipam/roles/$roleId/edit" params={{ roleId: role.id }}>
-      Edit
-    </ButtonLink>
+    <PermittedAction resource="ipam" action="update">
+      {(pending) => (
+        <ButtonLink disabled={pending} variant="outline" to="/ipam/roles/$roleId/edit" params={{ roleId: role.id }}>
+          Edit
+        </ButtonLink>
+      )}
+    </PermittedAction>
   ),
   fullPage: (role) => linkOptions({ to: '/ipam/roles/$roleId', params: { roleId: role.id } }),
 });

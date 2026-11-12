@@ -13,6 +13,11 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _STACK_OVERLAY = REPO_ROOT / "stack.local.nix"
+# Every gitignored overlay devenv evaluates: a render sees only the committed topology plus what the
+# test writes, or a rig's or operator's local settings (spoke.watch, disabled nodes) leak into it.
+_HOST_OVERLAYS = tuple(
+    REPO_ROOT / name for name in ("devenv.local.nix", "stack.local.nix", "env.local.nix", "stack.slot.nix")
+)
 
 _STORE_HASH_RE = re.compile(r"/nix/store/[a-z0-9]{32}-")
 _RUNTIME_DIR_RE = re.compile(r"/run/user/\d+/devenv-[0-9a-f]+")
@@ -23,6 +28,8 @@ _FLEET_SOURCE_RE = re.compile(r"^(LOCAL_FLEET_SOURCE=)(/nix/store/[a-z0-9]{32}-\
 # The devenv CLI is the operator's install, not a repo pin, so a frozen version makes this suite
 # pass or fail by whoever runs it. Toolchain the nixpkgs pin DOES own (bash) stays pinned.
 _DEVENV_TASKS_RE = re.compile(r"(rust_devenv-tasks-)[0-9][0-9.]*")
+# Set only on a Linux host, so a snapshot keeps it out to stay host-neutral; spoke-cap.bats pins it.
+_LINUX_ONLY_ENV = ("BRIDGE_NODE_BIN=",)
 
 
 def render_pc_config() -> dict:
@@ -46,21 +53,24 @@ def render_pc_config() -> dict:
 
 
 @contextlib.contextmanager
-def with_overlay(overlay_nix: str | None) -> Iterator[None]:
-    had = _STACK_OVERLAY.exists()
-    prior = _STACK_OVERLAY.read_text() if had else None
+def isolated_overlays(written: dict[Path, str]) -> Iterator[None]:
+    """Moves the host's overlays aside (rename keeps their mode), writes `written`, and restores."""
+    aside = {f: f.with_name(f"{f.name}.pytest-aside") for f in _HOST_OVERLAYS if f.exists()}
+    for f, a in aside.items():
+        f.rename(a)
     try:
-        if overlay_nix is None:
-            if had:
-                _STACK_OVERLAY.unlink()
-        else:
-            _STACK_OVERLAY.write_text(overlay_nix)
+        for f, text in written.items():
+            f.write_text(text)
         yield
     finally:
-        if prior is not None:
-            _STACK_OVERLAY.write_text(prior)
-        elif _STACK_OVERLAY.exists():
-            _STACK_OVERLAY.unlink()
+        for f in (*_HOST_OVERLAYS, *written):
+            f.unlink(missing_ok=True)
+        for f, a in aside.items():
+            a.rename(f)
+
+
+def with_overlay(overlay_nix: str | None) -> contextlib.AbstractContextManager[None]:
+    return isolated_overlays({} if overlay_nix is None else {_STACK_OVERLAY: overlay_nix})
 
 
 def render_under_overlay(overlay_nix: str | None) -> dict:
@@ -121,7 +131,7 @@ def normalize_str(s: str) -> str:
 
 
 def normalize_env_list(env: list[str]) -> list[str]:
-    return sorted(normalize_str(e) for e in env)
+    return sorted(normalize_str(e) for e in env if not e.startswith(_LINUX_ONLY_ENV))
 
 
 _EXTENDED_FIELDS = (

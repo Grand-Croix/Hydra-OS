@@ -10,6 +10,7 @@ import { extractStaticAddresses } from '../bridge-network/netplan-extract-addres
 import { NIL_DEVICE_ID } from '../common/redis/redis-keys.js';
 import { getLeaderConfig } from '../leader-election/leader-election.config.js';
 import { traceRelayEnabled } from '../telemetry/trace-relay-gate.js';
+import { AGENT_BOOTSTRAP_TOKEN_PATH } from './agent-bootstrap-appendix.js';
 import { CommonInitrdUtils, InitrdBuildError } from './common-utils.js';
 import { getInitrdConfig, getZoneId } from './initrd.config.js';
 import { createSshKeyService } from './ssh-key.service.js';
@@ -43,6 +44,7 @@ export interface BrokkrDiscoveryInitrdDeps {
   getAllBridgeHostnames(jobId: string): Promise<string[]>;
   getBridgeRegistrySnapshot(jobId: string): Promise<BridgeRegistrySnapshot>;
   agentTokens: AgentTokenMinter;
+  agentBootstrap?: boolean;
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -318,6 +320,9 @@ export class BrokkrDiscoveryInitrdService {
     // a renter with root could read the token and speak for the device to the bridge, so their image gets none
     if (rescueKeys !== null) {
       logInfo(`Leaving the agent token out of the rescue image for device ${deviceId}`, { jobId: this.jobId });
+    } else if (this.deps.agentBootstrap === true) {
+      // the built image is cached in Redis and on disk, so it carries no token; each GET appends a fresh one
+      templateVars['agent_bootstrap_token_file'] = AGENT_BOOTSTRAP_TOKEN_PATH;
     } else if (deviceId === NIL_DEVICE_ID) {
       const rawMac = deviceData && 'mac' in deviceData ? deviceData['mac'] : '';
       if (typeof rawMac !== 'string') {
@@ -340,7 +345,7 @@ export class BrokkrDiscoveryInitrdService {
 
   private async renderAllTemplates(initrdDir: string, templateVars: Record<string, unknown>): Promise<void> {
     let templateFiles = await findTemplateFiles(initrdDir);
-    if (templateVars['agent_token'] === undefined) {
+    if (templateVars['agent_token'] === undefined && templateVars['agent_bootstrap_token_file'] === undefined) {
       const agentConfig = join(initrdDir, AGENT_CONFIG_TEMPLATE);
       templateFiles = templateFiles.filter((file) => file !== agentConfig);
       await rm(agentConfig, { force: true });

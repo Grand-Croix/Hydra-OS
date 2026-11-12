@@ -1,5 +1,9 @@
 enum InterfaceType {
+  ETHERNET_10M
+  ETHERNET_100M
   ETHERNET_1G
+  ETHERNET_2_5G
+  ETHERNET_5G
   ETHERNET_10G
   ETHERNET_25G
   ETHERNET_40G
@@ -39,8 +43,6 @@ model Interface {
   mgmtOnly      Boolean        @default(false)
   // Operator-set flag — true = treat cable as present even without live LLDP/link signal.
   markConnected Boolean        @default(false)
-  // the switch port untags VLAN traffic, so netplan renders VLAN-prefix IPs on the interface itself
-  untagged      Boolean        @default(false)
   mode          InterfaceMode?
   description   String?
 

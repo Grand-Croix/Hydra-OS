@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JsonRecord, RedfishHttpResponse, RedfishRequestParams } from '../vendor/base/base.js';
 import { logger, RedfishDevice } from '../vendor/base/base.js';
 import { RedfishBootHandler } from '../vendor/base/boot.js';
+import { resolveVendorProfile } from '../vendor/base/registry.js';
 
 interface FetchCall {
   method: string;
@@ -124,6 +125,59 @@ describe('reliableBoot dispatch', () => {
     await h.handler.reliableBoot();
 
     expect(reboot).not.toHaveBeenCalled();
+  });
+});
+
+describe('ami rome2d32gm-2t reliable boot', () => {
+  it('stages uefi-only, ipv4-only pxe and the onboard lan uefi pxe rom', async () => {
+    const h = buildHarness('ami', 'bmc', 'rome2d32gm-2t');
+    const setBios = vi.spyOn(h.handler, 'setBiosParam').mockResolvedValue(true);
+
+    await h.handler.setBootPxe();
+
+    expect(setBios.mock.calls).toEqual([
+      ['CSM006', 'CSM006UEFIonly'],
+      ['NWSK000', 'NWSK000Enabled'],
+      ['NWSK001', 'NWSK001Enabled'],
+      ['NWSK002', 'NWSK002Disabled'],
+      ['SLOTOPROM000', 'SLOTOPROM000OnboardLANUEFIPXE'],
+    ]);
+  });
+
+  it('leaves other ami boards alone since attribute codes are per-board', async () => {
+    const h = buildHarness('ami', 'bmc', 'romed8-2t');
+    const setBios = vi.spyOn(h.handler, 'setBiosParam').mockResolvedValue(true);
+
+    await h.handler.reliableBoot();
+
+    expect(setBios).not.toHaveBeenCalled();
+    expect(h.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+  });
+
+  it('reboots until staged settings are live so the pxe rom exists before the ipmi pxe boot', async () => {
+    const h = buildHarness('ami', 'bmc', 'rome2d32gm-2t');
+    h.device.biosParams = { SLOTOPROM000: 'SLOTOPROM000Disabled' };
+    h.device.biosPendingParams = { SLOTOPROM000: 'SLOTOPROM000OnboardLANUEFIPXE' };
+    const live = { SLOTOPROM000: 'SLOTOPROM000OnboardLANUEFIPXE' };
+    h.queue({});
+    h.queue({ Attributes: live });
+    h.queue({ Attributes: live });
+
+    await resolveVendorProfile(h.device.tag()).preBootTweaks(h.handler);
+
+    expect(h.calls[0]).toMatchObject({ method: 'POST', endpoint: h.device.rebootEndpoint });
+    expect(h.device.biosParams).toEqual(live);
+  });
+
+  it('skips the reboot when the SD object only echoes the live settings', async () => {
+    const h = buildHarness('ami', 'bmc', 'rome2d32gm-2t');
+    h.device.rebootNeeded = true;
+    h.device.biosParams = { SLOTOPROM000: 'SLOTOPROM000OnboardLANUEFIPXE' };
+    h.device.biosPendingParams = { SLOTOPROM000: 'SLOTOPROM000OnboardLANUEFIPXE' };
+
+    await resolveVendorProfile(h.device.tag()).preBootTweaks(h.handler);
+
+    expect(h.calls).toEqual([]);
   });
 });
 

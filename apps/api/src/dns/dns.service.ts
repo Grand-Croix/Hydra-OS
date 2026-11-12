@@ -11,10 +11,14 @@ import { Prisma } from '@repo/database';
 import { DnsRecordsPublisherService } from 'src/brokkr-bridge/dns/dns-records-publisher.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
+import { conflictOnUniqueViolation } from 'src/common/errors/unique-violation';
 import { requireZoneOwnership } from 'src/common/zone-ownership';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { z } from 'zod';
+
+const DOMAIN_TAKEN = 'A domain with this name already exists in this zone';
+const RECORD_TAKEN = 'A record with this name, type, and value already exists';
 
 const DNS_DOMAIN_SELECT = {
   id: true,
@@ -75,40 +79,38 @@ export class DnsService {
   async createDomain(zoneId: string, dto: CreateDnsDomain) {
     this.contextService.requirePermission('zone', 'update');
     await this.requireZone(zoneId);
-    try {
-      const domain = await this.prisma.dnsDomain.create({
-        data: {
-          // FQDN trailing dots are valid input but never appear in parsed queries — store the
-          // canonical dot-less form or authoritative lookups on the bridge can never match.
-          name: dto.name.replace(/\.$/, ''),
-          type: dto.type,
-          zoneId,
-        },
-        select: DNS_DOMAIN_SELECT,
-      });
-      await this.publisher.republishForZone(zoneId);
-      return domain;
-    } catch (error) {
-      throwIfUniqueViolation(error, 'A domain with this name already exists in this zone');
-      throw error;
-    }
+    const domain = await conflictOnUniqueViolation(
+      () =>
+        this.prisma.dnsDomain.create({
+          data: {
+            // FQDN trailing dots are valid input but never appear in parsed queries — store the
+            // canonical dot-less form or authoritative lookups on the bridge can never match.
+            name: dto.name.replace(/\.$/, ''),
+            type: dto.type,
+            zoneId,
+          },
+          select: DNS_DOMAIN_SELECT,
+        }),
+      DOMAIN_TAKEN,
+    );
+    await this.publisher.republishForZone(zoneId);
+    return domain;
   }
 
   async updateDomain(zoneId: string, domainId: string, dto: UpdateDnsDomain) {
     this.contextService.requirePermission('zone', 'update');
     const domain = await this.getDomain(zoneId, domainId);
-    try {
-      const updated = await this.prisma.dnsDomain.update({
-        where: { id: domain.id },
-        data: { name: dto.name.replace(/\.$/, '') },
-        select: DNS_DOMAIN_SELECT,
-      });
-      await this.publisher.republishForZone(zoneId);
-      return updated;
-    } catch (error) {
-      throwIfUniqueViolation(error, 'A domain with this name already exists in this zone');
-      throw error;
-    }
+    const updated = await conflictOnUniqueViolation(
+      () =>
+        this.prisma.dnsDomain.update({
+          where: { id: domain.id },
+          data: { name: dto.name.replace(/\.$/, '') },
+          select: DNS_DOMAIN_SELECT,
+        }),
+      DOMAIN_TAKEN,
+    );
+    await this.publisher.republishForZone(zoneId);
+    return updated;
   }
 
   async deleteDomain(zoneId: string, domainId: string) {
@@ -167,40 +169,39 @@ export class DnsService {
     // A live AUTO twin is not a conflict: creating the same record manually pins it MANUAL
     // (derivation yields to MANUAL on name+type). Only a live MANUAL duplicate rejects.
     if (existing && !existing.deletedAt && existing.source === 'MANUAL') {
-      throw new ConflictException('A record with this name, type, and value already exists');
+      throw new ConflictException(RECORD_TAKEN);
     }
 
-    try {
-      const record = existing
-        ? await this.prisma.dnsRecord.update({
-            where: { id: existing.id },
-            data: {
-              deletedAt: null,
-              ttlOverride: dto.ttlOverride ?? null,
-              source: 'MANUAL',
-              deviceId: null,
-              ipAddressId: null,
-            },
-            select: DNS_RECORD_SELECT,
-          })
-        : await this.prisma.dnsRecord.create({
-            data: {
-              domainId,
-              name: dto.name,
-              type: dto.type,
-              value: dto.value,
-              ttlOverride: dto.ttlOverride ?? null,
-              source: 'MANUAL',
-            },
-            select: DNS_RECORD_SELECT,
-          });
+    const record = await conflictOnUniqueViolation(
+      () =>
+        existing
+          ? this.prisma.dnsRecord.update({
+              where: { id: existing.id },
+              data: {
+                deletedAt: null,
+                ttlOverride: dto.ttlOverride ?? null,
+                source: 'MANUAL',
+                deviceId: null,
+                ipAddressId: null,
+              },
+              select: DNS_RECORD_SELECT,
+            })
+          : this.prisma.dnsRecord.create({
+              data: {
+                domainId,
+                name: dto.name,
+                type: dto.type,
+                value: dto.value,
+                ttlOverride: dto.ttlOverride ?? null,
+                source: 'MANUAL',
+              },
+              select: DNS_RECORD_SELECT,
+            }),
+      RECORD_TAKEN,
+    );
 
-      await this.publisher.republishForZone(zoneId);
-      return { ...record, deviceRole: null };
-    } catch (error) {
-      throwIfUniqueViolation(error, 'A record with this name, type, and value already exists');
-      throw error;
-    }
+    await this.publisher.republishForZone(zoneId);
+    return { ...record, deviceRole: null };
   }
 
   async updateRecord(zoneId: string, domainId: string, recordId: string, dto: UpdateDnsRecord) {
@@ -214,22 +215,21 @@ export class DnsService {
       const value = dto.value;
       runRefinement((ctx) => validateDnsRecordValue(record.type, value, ctx));
     }
-    try {
-      const updated = await this.prisma.dnsRecord.update({
-        where: { id: record.id },
-        data: {
-          ...(dto.name !== undefined ? { name: dto.name } : {}),
-          ...(dto.value !== undefined ? { value: dto.value } : {}),
-          ...(dto.ttlOverride !== undefined ? { ttlOverride: dto.ttlOverride } : {}),
-        },
-        select: DNS_RECORD_SELECT,
-      });
-      await this.publisher.republishForZone(zoneId);
-      return { ...updated, deviceRole: null };
-    } catch (error) {
-      throwIfUniqueViolation(error, 'A record with this name, type, and value already exists');
-      throw error;
-    }
+    const updated = await conflictOnUniqueViolation(
+      () =>
+        this.prisma.dnsRecord.update({
+          where: { id: record.id },
+          data: {
+            ...(dto.name !== undefined ? { name: dto.name } : {}),
+            ...(dto.value !== undefined ? { value: dto.value } : {}),
+            ...(dto.ttlOverride !== undefined ? { ttlOverride: dto.ttlOverride } : {}),
+          },
+          select: DNS_RECORD_SELECT,
+        }),
+      RECORD_TAKEN,
+    );
+    await this.publisher.republishForZone(zoneId);
+    return { ...updated, deviceRole: null };
   }
 
   async deleteRecord(zoneId: string, domainId: string, recordId: string) {
@@ -263,12 +263,6 @@ export class DnsService {
 
   private async requireZone(zoneId: string) {
     return requireZoneOwnership(this.prisma, zoneId, this.contextService.organizationId);
-  }
-}
-
-function throwIfUniqueViolation(error: unknown, message: string): void {
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-    throw new ConflictException(message);
   }
 }
 

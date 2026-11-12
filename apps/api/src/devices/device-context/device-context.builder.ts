@@ -1,12 +1,13 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@repo/database';
+import { deviceOwningOrganizationId } from '../../common/zone-ownership';
+import { loadZonePrefixByIp } from '../../ipam/shared/zone-prefix-by-ip';
 import { PrismaClient } from '../../prisma/prisma.client';
 import {
   deviceContextGatewayInclude,
   deviceContextInclude,
   deviceContextPrefixInclude,
   deviceContextTagAssignmentInclude,
-  type BridgeDeviceIp,
   type DeviceContext,
   type DeviceWithRelations,
   type L3RouteIp,
@@ -14,11 +15,16 @@ import {
   type RawPrefixWithRelations,
 } from './device-context.types';
 
+type RawDevice = Prisma.DeviceGetPayload<{ include: typeof deviceContextInclude }>;
+
 @Injectable()
 export class DeviceContextBuilder {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async build(deviceId: string): Promise<DeviceContext> {
+  /** @param opts.orgAgnosticPrefixes firewall renderer: resolve prefixes and l3 routes by zone-scoped CIDR containment
+   * instead of the supplier org, and reject a zoneless device. Leaves gateways, vlans, vrfs, vrfPrefixes,
+   * bridgeDeviceIps and cabledInterfaceIds empty, so netplan renderers must not use this mode. */
+  async build(deviceId: string, opts: { orgAgnosticPrefixes?: boolean } = {}): Promise<DeviceContext> {
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId },
       include: deviceContextInclude,
@@ -27,26 +33,8 @@ export class DeviceContextBuilder {
       throw new NotFoundException(`Device ${deviceId} not found`);
     }
 
-    // VRFs the device's own IPs sit in. VPC routing resolves against these
-    // (customer VRFs), which the supplier-scoped IPAM below cannot see.
-    const ipVrfIds = [
-      ...new Set(
-        device.interfaces.flatMap((i) => i.ipAddresses.map((ip) => ip.vrfId).filter((id): id is string => id !== null)),
-      ),
-    ];
-
-    const [rawIpam, rawVrfIpam] = await Promise.all([this.loadOrgIpam(device.supplierId), this.loadVrfIpam(ipVrfIds)]);
-
-    const [rawPrefixByIpId, l3RouteIps, bridgeDeviceIps, tagAssignments, cabledInterfaceIds] = await Promise.all([
-      this.resolvePrefixByIp(device, rawIpam.prefixes),
-      this.loadL3RouteIps(device.supplierId),
-      this.loadBridgeDeviceIps(device.supplierId),
-      // Second batch because PREFIX-scoped assignments need the prefix ids the first batch resolves.
-      this.loadTagAssignments(device, [
-        ...new Set([...rawIpam.prefixes.map((p) => p.id), ...rawVrfIpam.prefixes.map((p) => p.id)]),
-      ]),
-      this.loadCabledInterfaceIds(device.interfaces.map((i) => i.id)),
-    ]);
+    const { rawIpam, rawVrfIpam, rawPrefixByIpId, l3RouteIps, tagAssignments, cabledInterfaceIds } =
+      opts.orgAgnosticPrefixes ? await this.loadContainmentIpam(device) : await this.loadOrgScopedIpam(device);
 
     const allPrefixIds = [
       ...rawIpam.prefixes.map((p) => p.id),
@@ -86,7 +74,6 @@ export class DeviceContextBuilder {
       vlans: rawIpam.vlans,
       vrfs: rawIpam.vrfs,
       l3RouteIps,
-      bridgeDeviceIps,
       // Fresh objects, not enriched in place like the sets above: nothing else
       // holds a reference, so the cidr merge is a typed map, not an assertion.
       vrfPrefixes: withPrefixCidr(rawVrfIpam.prefixes, prefixCidrs),
@@ -97,13 +84,100 @@ export class DeviceContextBuilder {
     return { device: enrichedDevice, ipam, tagAssignments, prefixByIpId, cabledInterfaceIds };
   }
 
+  private async loadOrgScopedIpam(device: RawDevice) {
+    // VRFs the device's own IPs sit in. VPC routing resolves against these
+    // (customer VRFs), which the supplier-scoped IPAM below cannot see.
+    const ipVrfIds = [
+      ...new Set(
+        device.interfaces.flatMap((i) => i.ipAddresses.map((ip) => ip.vrfId).filter((id): id is string => id !== null)),
+      ),
+    ];
+
+    const organizationId = deviceOwningOrganizationId(device);
+    const [rawIpam, rawVrfIpam] = await Promise.all([this.loadOrgIpam(organizationId), this.loadVrfIpam(ipVrfIds)]);
+
+    const [rawPrefixByIpId, l3RouteIps, tagAssignments, cabledInterfaceIds] = await Promise.all([
+      this.resolvePrefixByIp({ organizationId, interfaces: device.interfaces }, rawIpam.prefixes),
+      this.loadL3RouteIps(organizationId),
+      // Second batch because PREFIX-scoped assignments need the prefix ids the first batch resolves.
+      this.loadTagAssignments(device, [
+        ...new Set([...rawIpam.prefixes.map((p) => p.id), ...rawVrfIpam.prefixes.map((p) => p.id)]),
+      ]),
+      this.loadCabledInterfaceIds(device.interfaces.map((i) => i.id)),
+    ]);
+
+    return { rawIpam, rawVrfIpam, rawPrefixByIpId, l3RouteIps, tagAssignments, cabledInterfaceIds };
+  }
+
+  /** Firewall path: each IP's most-specific containing prefix plus the L3-routed prefixes behind them, scoped by
+   * zone since private CIDRs repeat across an org's zones. Non-prefix IPAM stays empty. */
+  private async loadContainmentIpam(device: RawDevice) {
+    // a zoneless device would resolve no prefixes and render a firewall with no bridge subnets
+    if (!device.zoneId) {
+      throw new BadRequestException(
+        'Device has no zone; a device must belong to a zone to render its firewall ruleset.',
+      );
+    }
+    const zoneId = device.zoneId;
+    const ipIds = device.interfaces.flatMap((i) => i.ipAddresses.map((ip) => ip.id));
+
+    // no gateway preference (a netplan concern): the firewall wants the prefix whose role classifies the IP
+    const prefixByIp = await loadZonePrefixByIp(this.prisma, zoneId, ipIds);
+    const attachedPrefixIds = [...new Set([...prefixByIp.values()].map((p) => p.id))];
+
+    const l3RouteIps =
+      attachedPrefixIds.length > 0
+        ? await this.queryL3RouteIps(
+            Prisma.sql`p."zoneId" = ${zoneId} AND p.id IN (${Prisma.join(attachedPrefixIds)})`,
+            Prisma.sql`TRUE`,
+          )
+        : [];
+
+    const routingCidrs = [...new Set(l3RouteIps.map((r) => r.routingPrefix))];
+    const routedRows =
+      routingCidrs.length > 0
+        ? await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT id FROM "Prefix"
+            WHERE "deletedAt" IS NULL AND "zoneId" = ${zoneId} AND prefix::text IN (${Prisma.join(routingCidrs)})
+          `)
+        : [];
+
+    const allPrefixIds = [...new Set([...attachedPrefixIds, ...routedRows.map((r) => r.id)])];
+    const prefixes =
+      allPrefixIds.length > 0
+        ? await this.prisma.prefix.findMany({
+            where: { id: { in: allPrefixIds } },
+            include: deviceContextPrefixInclude,
+          })
+        : [];
+
+    const prefixById = new Map(prefixes.map((p) => [p.id, p]));
+    const rawPrefixByIpId: Record<string, (typeof prefixes)[number] | null> = Object.fromEntries(
+      ipIds.map((id) => [id, null]),
+    );
+    for (const [ipId, p] of prefixByIp) rawPrefixByIpId[ipId] = prefixById.get(p.id) ?? null;
+
+    const tagAssignments = await this.loadTagAssignments(device, allPrefixIds);
+
+    const rawIpam: Awaited<ReturnType<DeviceContextBuilder['loadOrgIpam']>> = {
+      prefixes,
+      gateways: [],
+      vlans: [],
+      vrfs: [],
+    };
+    const rawVrfIpam: Awaited<ReturnType<DeviceContextBuilder['loadVrfIpam']>> = { prefixes: [] };
+    const cabledInterfaceIds: string[] = [];
+
+    return { rawIpam, rawVrfIpam, rawPrefixByIpId, l3RouteIps, tagAssignments, cabledInterfaceIds };
+  }
+
   private async resolvePrefixByIp<P extends { id: string }>(
-    device: { supplierId: string | null; interfaces: Array<{ ipAddresses: Array<{ id: string }> }> },
+    device: { organizationId: string | null; interfaces: Array<{ ipAddresses: Array<{ id: string }> }> },
     prefixes: P[],
   ): Promise<Record<string, P | null>> {
     const ipIds = device.interfaces.flatMap((i) => i.ipAddresses.map((ip) => ip.id));
     const result: Record<string, P | null> = Object.fromEntries(ipIds.map((id) => [id, null]));
-    if (ipIds.length === 0 || !device.supplierId) return result;
+    if (ipIds.length === 0 || !device.organizationId) return result;
 
     const rows = await this.prisma.$queryRaw<Array<{ ip_id: string; prefix_id: string }>>(Prisma.sql`
       SELECT DISTINCT ON (ip.id)
@@ -111,7 +185,7 @@ export class DeviceContextBuilder {
         p.id AS prefix_id
       FROM "IpAddress" ip
       JOIN "Prefix" p
-        ON p."organizationId" = ${device.supplierId}
+        ON p."organizationId" = ${device.organizationId}
         AND p."deletedAt" IS NULL
         AND family(p.prefix) = 4
         AND p.prefix >>= ip.address::inet
@@ -163,7 +237,7 @@ export class DeviceContextBuilder {
       where: {
         terminationType: 'INTERFACE',
         terminationId: { in: interfaceIds },
-        cable: { status: 'CONNECTED' },
+        cable: { status: 'CONNECTED', deletedAt: null },
       },
       select: { terminationId: true },
     });
@@ -172,15 +246,26 @@ export class DeviceContextBuilder {
 
   private async loadL3RouteIps(organizationId: string | null): Promise<L3RouteIp[]> {
     if (!organizationId) return [];
+    return this.queryL3RouteIps(
+      Prisma.sql`p."organizationId" = ${organizationId}`,
+      Prisma.sql`ip."organizationId" = ${organizationId}`,
+    );
+  }
+
+  /** `l3-route`-tagged IPs with a routing prefix, each paired with its most-specific containing prefix in scope. */
+  private async queryL3RouteIps(prefixScope: Prisma.Sql, ipScope: Prisma.Sql): Promise<L3RouteIp[]> {
     const rows = await this.prisma.$queryRaw<
       Array<{ id: string; address: string; routing_prefix: string; containing_prefix_id: string }>
     >(Prisma.sql`
       SELECT DISTINCT ON (ip.id)
         ip.id,
         host(ip.address) AS address,
-        ip."routingPrefix"::text AS routing_prefix,
+        rp.prefix::text AS routing_prefix,
         p.id AS containing_prefix_id
       FROM "IpAddress" ip
+      JOIN "Prefix" rp
+        ON rp.id = ip."routingPrefixId"
+        AND rp."deletedAt" IS NULL
       JOIN "TagAssignment" ta
         ON ta."objectType" = 'IP_ADDRESS'
         AND ta."objectId" = ip.id
@@ -188,13 +273,12 @@ export class DeviceContextBuilder {
         ON t.id = ta."tagId"
         AND t.slug = 'l3-route'
       JOIN "Prefix" p
-        ON p."organizationId" = ${organizationId}
+        ON ${prefixScope}
         AND p."deletedAt" IS NULL
         AND family(p.prefix) = 4
         AND p.prefix >>= ip.address
-      WHERE ip."organizationId" = ${organizationId}
+      WHERE ${ipScope}
         AND ip."deletedAt" IS NULL
-        AND ip."routingPrefix" IS NOT NULL
         AND family(ip.address) = 4
       ORDER BY ip.id, masklen(p.prefix) DESC
     `);
@@ -202,40 +286,6 @@ export class DeviceContextBuilder {
       id: r.id,
       address: r.address,
       routingPrefix: r.routing_prefix,
-      containingPrefixId: r.containing_prefix_id,
-    }));
-  }
-
-  private async loadBridgeDeviceIps(organizationId: string | null): Promise<BridgeDeviceIp[]> {
-    if (!organizationId) return [];
-    const rows = await this.prisma.$queryRaw<Array<{ id: string; address: string; containing_prefix_id: string }>>(
-      Prisma.sql`
-        SELECT DISTINCT ON (ip.id)
-          ip.id,
-          host(ip.address) AS address,
-          p.id AS containing_prefix_id
-        FROM "IpAddress" ip
-        JOIN "Interface" iface
-          ON iface.id = ip."interfaceId"
-          AND iface."deletedAt" IS NULL
-        JOIN "Device" d
-          ON d.id = iface."deviceId"
-          AND d.role = 'Bridge'
-          AND d."supplierId" = ${organizationId}
-        JOIN "Prefix" p
-          ON p."organizationId" = ${organizationId}
-          AND p."deletedAt" IS NULL
-          AND family(p.prefix) = 4
-          AND p.prefix >>= ip.address
-        WHERE ip."organizationId" = ${organizationId}
-          AND ip."deletedAt" IS NULL
-          AND family(ip.address) = 4
-        ORDER BY ip.id, masklen(p.prefix) DESC
-      `,
-    );
-    return rows.map((r) => ({
-      id: r.id,
-      address: r.address,
       containingPrefixId: r.containing_prefix_id,
     }));
   }
@@ -274,7 +324,12 @@ export class DeviceContextBuilder {
   private async fetchIpRoutingPrefixes(ipIds: string[]): Promise<Map<string, string | null>> {
     if (ipIds.length === 0) return new Map();
     const rows = await this.prisma.$queryRaw<Array<{ id: string; routing_prefix: string | null }>>(
-      Prisma.sql`SELECT id, "routingPrefix"::text AS routing_prefix FROM "IpAddress" WHERE id IN (${Prisma.join(ipIds)})`,
+      Prisma.sql`
+        SELECT ip.id, rp.prefix::text AS routing_prefix
+        FROM "IpAddress" ip
+        LEFT JOIN "Prefix" rp ON rp.id = ip."routingPrefixId" AND rp."deletedAt" IS NULL
+        WHERE ip.id IN (${Prisma.join(ipIds)})
+      `,
     );
     return new Map(rows.map((r) => [r.id, r.routing_prefix]));
   }

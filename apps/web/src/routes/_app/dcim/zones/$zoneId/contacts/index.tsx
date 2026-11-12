@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from '@repo/ui/components/dropdown-menu';
 import { formatPhoneNumber } from '@repo/utils';
+import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/zones/$zoneId/contacts/')({
@@ -71,10 +72,12 @@ const contactColumns: ServerColumnDef<ZoneContact>[] = [
 
 function ContactActions({ contact }: { contact: ZoneContact }) {
   const params = Route.useParams();
+  const { can } = usePermissions();
+  if (!can('zone', 'update')) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+        <Button variant="ghost" size="sm" className="h-8 w-8 p-0" aria-label={`Actions for ${contact.name}`}>
           <MoreHorizontal className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
@@ -111,6 +114,7 @@ function ContactActions({ contact }: { contact: ZoneContact }) {
 
 function ZoneContactsPage() {
   const { zoneId } = Route.useParams();
+  const { can } = usePermissions();
   const table = useServerTable<ZoneContact>({ name: 'zone-contacts', columns: contactColumns });
 
   const { data, isPending, isFetching } = tsr.getZoneContacts.useQuery({
@@ -132,12 +136,14 @@ function ZoneContactsPage() {
           </CardTitle>
           <CardDescription>Manage contact information for this zone.</CardDescription>
         </div>
-        <Button className="flex items-center gap-2" asChild>
-          <Link to="/dcim/zones/$zoneId/contacts/create" params={{ zoneId }}>
-            <Plus className="h-4 w-4" />
-            Create Contact
-          </Link>
-        </Button>
+        {can('zone', 'update') && (
+          <Button className="flex items-center gap-2" asChild>
+            <Link to="/dcim/zones/$zoneId/contacts/create" params={{ zoneId }}>
+              <Plus className="h-4 w-4" />
+              Create Contact
+            </Link>
+          </Button>
+        )}
       </CardHeader>
       <CardContent>
         <ServerDataTable

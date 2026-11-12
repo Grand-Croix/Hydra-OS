@@ -9,7 +9,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Timezone dropdown bound via `control`. A thin wrapper over `FormSelect` whose options come from `Intl.supportedValuesOf("timeZone")` (exported as `TIMEZONE_OPTIONS`), so the list matches the runtime ICU data. The form value is an IANA zone id like `"America/Sao_Paulo"`. `label` defaults to "Timezone".',
+          'Timezone dropdown bound via `control`. A thin wrapper over `FormSelect` whose options come from `Intl.supportedValuesOf("timeZone")` plus `UTC`, `Etc/UTC`, `GMT` and `Etc/GMT`, which that list omits (exported as `TIMEZONE_OPTIONS`). The form value is an IANA zone id like `"America/Sao_Paulo"`. `label` defaults to "Timezone".',
       },
     },
   },

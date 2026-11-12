@@ -1,6 +1,8 @@
 import { Test } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { DeviceRole, DeviceStatus, PduPowerStatus, Prisma } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -45,7 +47,7 @@ describe('PduService.powerUtilization', () => {
     updatedAt: new Date(),
     pdu: { id: 'pdu-1', outletCount: 24, ratedAmperage: 30, voltageType: '208V', powerStatus: PduPowerStatus.On },
     supplier: null,
-    zone: { id: 'zone-1', name: 'PHX1', region: null },
+    zone: { id: 'zone-1', name: 'PHX1', uuidSuffix: 'abcde', region: null },
     deviceModel: null,
     rackAssignment: null,
     _count: {
@@ -68,7 +70,14 @@ describe('PduService.powerUtilization', () => {
       permissions: new Set(['device:read']),
     }));
     const module = await Test.createTestingModule({
-      providers: [PduService, { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn() } }],
+      providers: [
+        PduService,
+        { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn() } },
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
+      ],
     }).compile();
     service = module.get(PduService);
   });

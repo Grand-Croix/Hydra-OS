@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, getRouteApi, useRouter } from '@tanstack/react-router';
 import { DollarSign, Settings2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
@@ -15,7 +15,9 @@ import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { AccessDeniedCard } from '~/components/access-denied-card';
 import { DecommissionedServerOverlay } from '~/components/decommissioned-server-overlay';
+import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { BRAND_NAME } from '~/lib/branding';
 import { ipxeTargetOptions } from '~/lib/enum-options';
@@ -44,16 +46,27 @@ function ServerSettingsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
+  const { can, isLoading } = usePermissions();
+
   useDocumentTitle('Settings');
+
+  if (isLoading) return null;
+  const canUpdate = can('device', 'update');
+  const canDecommission = can('device', 'delete');
+  if (!canUpdate && !canDecommission) {
+    return <AccessDeniedCard message="You don't have permission to edit this server's settings." />;
+  }
 
   return (
     <div className="relative space-y-4">
       <DecommissionedServerOverlay deletedAt={device.deletedAt} />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <ServerInfoCard device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
-        <MonetizationCard device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
-      </div>
-      <DecommissionSection device={device} />
+      {canUpdate && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <ServerInfoCard device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
+          <MonetizationCard device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
+        </div>
+      )}
+      {canDecommission && <DecommissionSection device={device} />}
     </div>
   );
 }
@@ -71,6 +84,7 @@ function ServerInfoCard({
 }) {
   const [ecoMode, setEcoMode] = useState(device.ecoMode);
   const [originalEcoMode] = useState(device.ecoMode);
+  const ecoModeId = useId();
 
   const zoneLiveOs = tsr.getZoneLiveOs.useQuery({
     queryKey: ['zone', device.zoneId, 'live-os'],
@@ -170,9 +184,9 @@ function ServerInfoCard({
             />
           </div>
           <div className="flex items-start gap-3">
-            <Switch checked={ecoMode} onCheckedChange={setEcoMode} />
+            <Switch id={ecoModeId} checked={ecoMode} onCheckedChange={setEcoMode} />
             <div className="space-y-1">
-              <Label>Eco Mode</Label>
+              <Label htmlFor={ecoModeId}>Eco Mode</Label>
               <p className="text-muted-foreground text-sm">
                 Machines with unrented status (Inventory) are automatically powered off to save energy.
               </p>

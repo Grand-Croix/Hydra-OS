@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { DcimPortTypeSchema } from '@repo/api-client';
+import { DcimPortTypeSchema, DcimRearPortNameSchema } from '@repo/api-client';
 import { PORT_TYPE_OPTIONS } from '@repo/domain-ui/components/port-types';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
@@ -15,7 +15,7 @@ import { DeviceCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const createSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: DcimRearPortNameSchema,
   type: DcimPortTypeSchema,
   positions: z.coerce.number().int().min(1, 'Positions must be at least 1'),
   description: z.string(),

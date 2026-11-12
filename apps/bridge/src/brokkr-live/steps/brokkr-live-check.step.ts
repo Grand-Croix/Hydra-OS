@@ -3,6 +3,8 @@ import { getErrorMessage } from '../../common/error-utils';
 
 import type { SagaContext } from '../../saga-framework/saga.types';
 
+export { BROKKR_LIVE_CHECK_OPERATION, BROKKR_LIVE_CHECK_STEP } from '@repo/utils';
+
 interface BrokkrLiveServiceLike {
   testDeviceConnectivity(deviceId: string): Promise<{ connected: boolean }>;
 }

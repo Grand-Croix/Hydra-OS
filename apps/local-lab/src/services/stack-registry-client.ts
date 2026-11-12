@@ -71,6 +71,11 @@ export class StackRegistryClient {
     return entries.sort((a, b) => a.slot - b.slot);
   }
 
+  /** The slot `checkout` holds, or null when it holds none. */
+  slotOf(checkout: string): number | null {
+    return this.list().find((e) => e.checkout === checkout)?.slot ?? null;
+  }
+
   /** The checkout owning `slot`, or null when free/held only by a stale entry. Stale mirrors the registry's
    *  own GC rule (checkout gone, or recorded pid + socket both dead); a pid-0 entry is the pre-supervisor window. */
   async ownerOfSlot(slot: number): Promise<string | null> {

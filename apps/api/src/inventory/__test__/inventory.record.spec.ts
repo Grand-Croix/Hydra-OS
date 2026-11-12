@@ -75,6 +75,16 @@ describe('InventoryRecord', () => {
       expect(args.include.server).toBeDefined();
     });
 
+    it('findById with includeDeleted drops the soft-delete pin but keeps the role discriminator', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullRow);
+
+      await InventoryRecord.findById('device-1', { includeDeleted: true });
+
+      const [args] = mockDelegate.findFirst.mock.calls[0];
+      expect(args.where).toMatchObject({ id: 'device-1', role: DeviceRole.Server });
+      expect(args.where).not.toHaveProperty('deletedAt');
+    });
+
     it('findListings filters on the LIVE server.isListed (not the frozen Device column) under the pins', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
 
@@ -90,13 +100,21 @@ describe('InventoryRecord', () => {
       expect(args.where.OR).toBeUndefined();
     });
 
-    it('findListings keeps null-supplier devices while excluding hidden suppliers', async () => {
+    it('findListings excludes supplier-less devices even when excluding hidden suppliers', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
 
+      await InventoryRecord.findListings();
+
+      const [noExclusionArgs] = mockDelegate.findMany.mock.calls[0];
+      expect(noExclusionArgs.where.supplierId).toEqual({ not: null });
+
+      mockDelegate.findMany.mockClear();
+      mockDelegate.findMany.mockResolvedValue([]);
       await InventoryRecord.findListings(undefined, undefined, ['supplier-hidden']);
 
       const [args] = mockDelegate.findMany.mock.calls[0];
-      expect(args.where.OR).toEqual([{ supplierId: null }, { supplierId: { notIn: ['supplier-hidden'] } }]);
+      expect(args.where.OR).toBeUndefined();
+      expect(args.where.supplierId).toEqual({ notIn: ['supplier-hidden'] });
     });
   });
 
@@ -152,6 +170,7 @@ describe('InventoryRecord', () => {
       expect(sql).toContain('"InterruptibleClaim"');
       expect(sql).toContain('dep."endDate" IS NULL');
       expect(sql).not.toContain('ContractTerm');
+      expect(sql).not.toContain('count(*) FROM "Gpu"');
     });
 
     it('listedSupplierIds selects distinct listed supplier ids', async () => {
@@ -228,8 +247,8 @@ describe('InventoryRecord', () => {
     });
   });
 
-  describe('attachLatestGpuBurnInRuns hydration', () => {
-    it('attaches the latest completed GpuBurnIn run onto the aggregate', async () => {
+  describe('attachLatestHealthRuns hydration', () => {
+    it('attaches the latest completed health run onto the aggregate', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullRow);
       const run = { id: 'run-1', deviceId: 'device-1' };
       queryRawMock.mockResolvedValue([run]);
@@ -248,7 +267,7 @@ describe('InventoryRecord', () => {
       expect(aggregate?.deviceTestRuns).toEqual([]);
     });
 
-    it('queries with DISTINCT ON + ORDER BY to pick the latest completed run per device', async () => {
+    it('picks the latest GPU validation per device, then the latest burn-in', async () => {
       mockDelegate.findFirst.mockResolvedValue(fullRow);
       queryRawMock.mockResolvedValue([]);
 
@@ -257,8 +276,9 @@ describe('InventoryRecord', () => {
       const sqlParts = queryRawMock.mock.calls[0][0] as string[];
       const sql = sqlParts.join(' ');
       expect(sql).toContain('DISTINCT ON ("deviceId")');
-      expect(sql).toContain('ORDER BY "deviceId", "endTime" DESC');
+      expect(sql).toMatch(/ORDER BY "deviceId", \("type" = .*\) DESC, "endTime" DESC/);
       expect(sql).toContain('"DeviceTestRun"');
+      expect(queryRawMock.mock.calls[0].slice(1, 4)).toEqual(['GpuValidation', 'GpuBurnIn', 'Completed']);
     });
   });
 });

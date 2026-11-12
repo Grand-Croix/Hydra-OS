@@ -287,6 +287,10 @@ export class DeviceTokensService {
       throw new UnauthorizedException('Device token has been revoked');
     }
 
+    if (token.status !== DeviceTokenStatus.ACTIVE) {
+      throw new UnauthorizedException('Device token is not active');
+    }
+
     if (token.expiresAt && token.expiresAt.getTime() <= Date.now()) {
       this.logger.warn(`expired device token used context=${token.context}`);
       await this.createAuditEvent(this.prisma, token.id, DeviceTokenAuditEventType.USED_AFTER_EXPIRY, {

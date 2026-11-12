@@ -25,6 +25,12 @@ interface RouteEntry {
   iface: string;
 }
 
+// route -n prints "-" in the numeric columns of a REJECT route; the contract types them as integers.
+function toInt(value: string | undefined): number {
+  const n = Number.parseInt(value ?? '', 10);
+  return Number.isNaN(n) ? 0 : n;
+}
+
 function parseRouteN(output: string): RouteEntry[] {
   const lines = output.trim().split('\n');
   const dataLines = lines.slice(2);
@@ -43,9 +49,9 @@ function parseRouteN(output: string): RouteEntry[] {
       genmask: genmask ?? '',
       flags: flags ?? '',
       flags_pretty: [...(flags ?? '')].map((c) => FLAG_NAMES[c] ?? c),
-      metric: Number.parseInt(metric ?? '0', 10),
-      ref: Number.parseInt(ref ?? '0', 10),
-      use: Number.parseInt(use ?? '0', 10),
+      metric: toInt(metric),
+      ref: toInt(ref),
+      use: toInt(use),
       iface: ifaceParts.join(' '),
     });
   }

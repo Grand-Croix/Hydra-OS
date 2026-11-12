@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { handleTourKeydown, isEditableEventTarget, reportMissingAnchor } from './tour';
+import {
+  handleTourKeydown,
+  isEditableEventTarget,
+  reportMissingAnchor,
+  shouldAutoLaunchTour,
+  TOUR_SEEN_KEY,
+} from './tour';
 
 describe('isEditableEventTarget', () => {
   const dispatchFrom = (el: EventTarget): EventTarget | null => {
@@ -118,5 +124,25 @@ describe('reportMissingAnchor', () => {
     reportMissingAnchor(0, undefined, '/');
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
+  });
+});
+
+describe('shouldAutoLaunchTour', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('auto-launches only on the overview, never on a first-visit deep link', () => {
+    expect(shouldAutoLaunchTour('/')).toBe(true);
+    expect(shouldAutoLaunchTour('/config/advanced')).toBe(false);
+    expect(shouldAutoLaunchTour('/wiki/overview')).toBe(false);
+
+    localStorage.setItem(TOUR_SEEN_KEY, '1');
+
+    expect(shouldAutoLaunchTour('/')).toBe(false);
   });
 });

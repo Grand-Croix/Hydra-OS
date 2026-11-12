@@ -56,7 +56,8 @@ export class SnmpClient {
           session.get(oids, (error, varbinds) => {
             try {
               if (error) {
-                reject(new SnmpError(error.message));
+                // cause keeps net-snmp's error name and code, which tell a USM rejection from a timeout
+                reject(new SnmpError(error.message, { cause: error }));
                 return;
               }
               resolve((varbinds ?? []).map((vb) => decodeVarbind(vb)));

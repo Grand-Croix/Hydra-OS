@@ -5,6 +5,8 @@ import {
   DeviceSecretKind,
   DeviceSecretPurpose,
 } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { Buffer } from 'node:buffer';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
@@ -31,10 +33,14 @@ describe('BridgeResultsConsumer — secret.revealed audit', () => {
   let auditRecord: Mock;
   let redisSet: Mock;
   let findFirst: Mock;
+  let isZoneEnrolled: Mock;
+  let openBridgeToHub: Mock;
 
   beforeEach(async () => {
     auditRecord = vi.fn().mockResolvedValue(undefined);
     redisSet = vi.fn().mockResolvedValue('OK');
+    isZoneEnrolled = vi.fn().mockResolvedValue(false);
+    openBridgeToHub = vi.fn();
     findFirst = vi.fn().mockResolvedValue({
       purpose: DeviceSecretPurpose.BMC,
       kind: DeviceSecretKind.USER,
@@ -43,11 +49,15 @@ describe('BridgeResultsConsumer — secret.revealed audit', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         { provide: BridgeResultsConsumer, useClass: TestableConsumer },
         { provide: JobLogWriterService, useValue: { write: vi.fn() } },
         {
           provide: SealedEnvelopeService,
-          useValue: { isZoneEnrolled: vi.fn().mockResolvedValue(false), openBridgeToHub: vi.fn() },
+          useValue: { isZoneEnrolled, openBridgeToHub },
         },
         {
           provide: PrismaClient,
@@ -117,6 +127,54 @@ describe('BridgeResultsConsumer — secret.revealed audit', () => {
       version: 4,
       requestId: 'req-7',
       actor: { type: DeviceSecretActorType.BRIDGE, id: 'zone-9' },
+    });
+  });
+
+  describe('zone-secret replies', () => {
+    const ZONE = '00000000-0000-0000-0000-111111111111';
+    const zoneReply = (zonePrefix: string | undefined, senderZoneId = ZONE): ProcessableJob => {
+      openBridgeToHub.mockResolvedValue({
+        zoneId: senderZoneId,
+        plaintext: Buffer.from(
+          JSON.stringify({
+            ...(zonePrefix ? { zone_prefix: zonePrefix } : {}),
+            request_id: 'req-z',
+            device_id: `zone-${ZONE}`,
+            secret: { community: 'zbx' },
+          }),
+        ),
+      });
+      return { id: 'z1', name: 'secret.revealed', data: { envelope_v: 1 } };
+    };
+
+    it('stashes an enrolled zone’s own reply and records a zone-scoped BRIDGE REVEAL_DELIVERED', async () => {
+      isZoneEnrolled.mockResolvedValue(true);
+      findFirst.mockResolvedValue({ zoneSecretPurpose: 'SNMP_DEFAULT', kind: DeviceSecretKind.USER, version: 2 });
+
+      await consumer.invoke(zoneReply(ZONE));
+
+      expect(redisSet).toHaveBeenCalledOnce();
+      expect(redisSet.mock.calls[0][0]).toBe(`device-secret:reveal:zone-${ZONE}:req-z`);
+      expect(auditRecord.mock.calls[0][0]).toMatchObject({
+        zoneId: ZONE,
+        event: DeviceSecretAuditEventType.REVEAL_DELIVERED,
+        zoneSecretPurpose: 'SNMP_DEFAULT',
+        version: 2,
+        actor: { type: DeviceSecretActorType.BRIDGE, id: ZONE },
+      });
+    });
+
+    it.each([
+      ['a reply with no zone_prefix', undefined, true],
+      ['another enrolled zone’s sealed reply naming itself', '00000000-0000-0000-0000-222222222222', true],
+      ['a reply for an unenrolled zone', ZONE, false],
+    ])('drops %s, stashing and auditing nothing', async (_label, zonePrefix, enrolled) => {
+      isZoneEnrolled.mockResolvedValue(enrolled);
+
+      await consumer.invoke(zoneReply(zonePrefix, zonePrefix ?? ZONE));
+
+      expect(redisSet).not.toHaveBeenCalled();
+      expect(auditRecord).not.toHaveBeenCalled();
     });
   });
 });

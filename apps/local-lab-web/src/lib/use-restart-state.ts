@@ -1,8 +1,10 @@
 import { RESTART_STALE_AFTER_MS, type RestartState, type RestartStatus } from '@repo/local-lab-contract';
-import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import { tsr } from '@/lib/api';
+import { apiIsDown } from '@/lib/use-poll';
 
 export const RESTART_POLL_INTERVAL_MS = 3000;
 export const RECREATE_FLAG_KEY = 'brokkr.lab.recreating';
@@ -126,10 +128,21 @@ export function useApiHealth() {
     setStamp(peekRecreating());
   }, [isError, state]);
 
-  return {
-    banner: restartBanner({ state, isError, stamp, now: Date.now() }),
-    link: connectionState(isError, state !== null),
-  };
+  const banner = restartBanner({ state, isError, stamp, now: Date.now() });
+  const link = connectionState(isError, state !== null);
+  return { banner, link, apiDown: apiIsDown(banner, link) };
 }
 
 export type ApiHealthView = ReturnType<typeof useApiHealth>;
+
+/** Queries that failed during the outage sit in error with no poll to clear them, so the reconnect edge refetches them once. */
+export function useRefetchErroredOnReconnect(link: ConnectionState): void {
+  const client = useQueryClient();
+  const previous = useRef(link);
+  useEffect(() => {
+    if (previous.current === 'offline' && link === 'online') {
+      void client.invalidateQueries({ predicate: (query) => query.state.status === 'error' });
+    }
+    previous.current = link;
+  }, [client, link]);
+}

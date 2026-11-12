@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DeviceTokenRevocationReason } from '@repo/database';
+import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { BridgeDeprovisionService } from 'src/brokkr-bridge/lifecycle/deprovision.service';
 import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
@@ -22,18 +23,22 @@ describe('DeprovisionOperation', () => {
       .fn()
       .mockImplementation(async (_args: unknown, action: (tx: unknown) => Promise<unknown>) => action({ tx: true })),
   };
+  const deviceContext = { resolve: vi.fn() };
+  const ipmiError = new BadRequestException('Device device-1 has no IPv4 IPMI address on its management interface');
 
   let operation: DeprovisionOperation;
 
   beforeEach(async () => {
     vi.restoreAllMocks();
     vi.clearAllMocks();
+    deviceContext.resolve.mockReset().mockResolvedValue({});
     const moduleRef = await Test.createTestingModule({
       providers: [
         DeprovisionOperation,
         { provide: LifecyclePreparationService, useValue: lifecyclePrep },
         { provide: BridgeDeprovisionService, useValue: bridgeDeprovision },
         { provide: DeviceTokensService, useValue: deviceTokens },
+        { provide: DeviceContextService, useValue: deviceContext },
       ],
     }).compile();
     operation = moduleRef.get(DeprovisionOperation);
@@ -51,6 +56,26 @@ describe('DeprovisionOperation', () => {
     it('throws when there is no active deployment', async () => {
       vi.spyOn(DeploymentRecord, 'findAggregateUnscoped').mockResolvedValue(null);
       await expect(operation.assembleContext('device-1', 'org-1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('rejects a device whose bridge dispatch context does not resolve, before any write', async () => {
+      vi.spyOn(DeploymentRecord, 'findAggregateUnscoped').mockResolvedValue({
+        id: 'dep-1',
+      } as Awaited<ReturnType<FindAggregate>>);
+      deviceContext.resolve.mockRejectedValueOnce(ipmiError);
+
+      await expect(operation.assembleContext('device-1', 'org-1')).rejects.toBe(ipmiError);
+      expect(deviceContext.resolve).toHaveBeenCalledWith('device-1');
+      expect(lifecyclePrep.prepareForDeprovision).not.toHaveBeenCalled();
+      expect(bridgeDeprovision.deprovisionDevice).not.toHaveBeenCalled();
+    });
+
+    it('keeps the no-active-deployment 404 ahead of the dispatch-context check', async () => {
+      vi.spyOn(DeploymentRecord, 'findAggregateUnscoped').mockResolvedValue(null);
+      deviceContext.resolve.mockRejectedValue(ipmiError);
+
+      await expect(operation.assembleContext('device-1', 'org-1')).rejects.toBeInstanceOf(NotFoundException);
+      expect(deviceContext.resolve).not.toHaveBeenCalled();
     });
   });
 

@@ -1,7 +1,7 @@
 import { APPLY_CLASS_RANK, type ApplyClass } from './schemas/stack';
 
 /** Longest prefix wins, so `stack.slot` beats the bare `stack` namespace and `fleet.zones` beats
- *  `fleet.`. A knob no save can reach carries no cost and stays null. */
+ *  `fleet.`. The roster is `fleet.zones` itself; a path under it is one zone's index. */
 const RULES: { prefix: string; applyClass: ApplyClass }[] = [
   { prefix: 'ports.', applyClass: 'rebind-recreate' },
   { prefix: 'lan.', applyClass: 'rebind-recreate' },
@@ -12,14 +12,17 @@ const RULES: { prefix: string; applyClass: ApplyClass }[] = [
   { prefix: 'identity.', applyClass: 'datastore-reset' },
   { prefix: 'identity.redis.', applyClass: 'redeploy' },
   { prefix: 'identity.mailpit.', applyClass: 'redeploy' },
+  { prefix: 'fleet.network.', applyClass: 'fleet-net' },
   { prefix: 'fleet.', applyClass: 'fleet-op' },
-  { prefix: 'fleet.zones', applyClass: 'zone-apply' },
+  { prefix: 'fleet.zones', applyClass: 'zone-roster' },
+  { prefix: 'fleet.zones.', applyClass: 'zone-seed' },
   { prefix: 'osLayerCache.', applyClass: 'rebind-recreate' },
   { prefix: 'stackCounts.', applyClass: 'inert' },
   { prefix: 'stack.slot', applyClass: 'reslot' },
   { prefix: 'telemetry.enable', applyClass: 'auto' },
   { prefix: 'spoke.watch', applyClass: 'redeploy' },
   { prefix: 'stack.fleetNodeCount', applyClass: 'fleet-op' },
+  { prefix: 'stack.docs.', applyClass: 'rebind-recreate' },
   { prefix: 'redisAcl.', applyClass: 'redeploy' },
   { prefix: 'vrrpSim.', applyClass: 'redeploy' },
 ];

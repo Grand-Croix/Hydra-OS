@@ -1,8 +1,12 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
-import type { PaginationQuery } from '@repo/api-client';
+import { PAGINATION_MAX_PAGE, PAGINATION_MAX_PAGE_SIZE } from '@repo/api-client';
+
+import type { PaginationMeta, PaginationQuery } from '@repo/api-client';
 import type { SortingState } from '@tanstack/react-table';
+
+import type { NavigateWithSearch } from './router-types';
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -11,10 +15,15 @@ interface UsePaginationOptions {
   sortFieldMap?: Record<string, string>;
 }
 
-function parseSearchFromLocation(search: Record<string, unknown>, defaultPageSize: number) {
+function boundedInt(value: unknown, max: number, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= max ? parsed : fallback;
+}
+
+export function parseSearchFromLocation(search: Record<string, unknown>, defaultPageSize: number) {
   return {
-    page: Number(search.page) || 1,
-    pageSize: Number(search.pageSize) || defaultPageSize,
+    page: boundedInt(search.page, PAGINATION_MAX_PAGE, 1),
+    pageSize: boundedInt(search.pageSize, PAGINATION_MAX_PAGE_SIZE, defaultPageSize),
     search: typeof search.search === 'string' ? search.search : '',
     sort: typeof search.sort === 'string' ? search.sort : undefined,
   };
@@ -42,11 +51,6 @@ function invertMap(map: Record<string, string>): Record<string, string> {
   }
   return result;
 }
-
-type NavigateWithSearch = (opts: {
-  search: (prev: Record<string, unknown>) => Record<string, unknown>;
-  replace?: boolean;
-}) => Promise<void> | void;
 
 export function usePagination({ defaultPageSize = DEFAULT_PAGE_SIZE, sortFieldMap = {} }: UsePaginationOptions = {}) {
   const navigateWithSearch = useNavigate() as NavigateWithSearch;
@@ -130,4 +134,26 @@ export function usePagination({ defaultPageSize = DEFAULT_PAGE_SIZE, sortFieldMa
     query,
     updateSearch,
   };
+}
+
+interface UsePageClampOptions {
+  meta: PaginationMeta | undefined;
+  isPending: boolean;
+  setPage: (page: number) => void;
+}
+
+export function pageClampTarget(meta: PaginationMeta | undefined, isPending: boolean): number | null {
+  if (isPending || !meta || meta.totalPages < 1) return null;
+  return meta.page > meta.totalPages ? meta.totalPages : null;
+}
+
+export function usePageClamp({ meta, isPending, setPage }: UsePageClampOptions) {
+  const target = pageClampTarget(meta, isPending);
+
+  const setPageRef = useRef(setPage);
+  setPageRef.current = setPage;
+
+  useEffect(() => {
+    if (target !== null) setPageRef.current(target);
+  }, [target]);
 }

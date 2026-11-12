@@ -1,6 +1,6 @@
 import type { TagFilterOption } from '@repo/api-client';
 import { TagFilter } from '@repo/ui/components/tag-filter';
-import type { UpdateSearch } from './url-filter';
+import type { UpdateSearch } from '../filter-fields';
 
 // An org tag and a global tag may share a name; pickers and chips mark the global one.
 export function tagOptionLabel(tag: { name: string; organizationId: string | null }): string {

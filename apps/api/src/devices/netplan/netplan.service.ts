@@ -4,12 +4,12 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { DeviceContextBuilder } from '../device-context/device-context.builder';
-import { renderNetplanYaml } from './netplan-consolidated';
+import { renderNetworkPlan } from './network-plan';
 
 export type NetplanPhase = 'live' | 'deploy';
 
-/** Resolution order: an operator `netplanOverride` wins outright, else `renderNetplanYaml` picks a
- * render family. `phase` selects in-rescue/discovery (`live`) vs post-provision target OS (`deploy`). */
+/** Resolution order: an operator `netplanOverride` wins outright, else `renderNetworkPlan` renders from the
+ * device context. `phase` selects in-rescue/discovery (`live`) vs post-provision target OS (`deploy`). */
 @Injectable()
 export class NetplanService {
   constructor(
@@ -41,23 +41,19 @@ export class NetplanService {
     return this.renderForDevice(deviceId, phase);
   }
 
-  async renderForDevice(deviceId: string, phase: NetplanPhase = 'live'): Promise<string> {
+  /** `ignoreOverride` is for the admin compare view only; every path the spoke consumes leaves it off. */
+  async renderForDevice(deviceId: string, phase: NetplanPhase = 'live', ignoreOverride = false): Promise<string> {
     const ctx = await this.contextBuilder.build(deviceId);
     this.logger.debug(`Rendering ${phase} netplan for device ${deviceId}`);
 
     const netplanOverride = ctx.device.server?.netplanOverride ?? ctx.device.netplanOverride;
-    if (netplanOverride && netplanOverride.trim().length > 0) {
+    if (!ignoreOverride && netplanOverride && netplanOverride.trim().length > 0) {
       return netplanOverride;
     }
 
     let yaml: string;
     try {
-      yaml = renderNetplanYaml(ctx, {
-        phase,
-        onFallback: (reason) => this.logger.warn(reason),
-        onPin: (reason) => this.logger.warn(reason),
-        onDrop: (reason) => this.logger.warn(reason),
-      });
+      yaml = renderNetworkPlan(ctx, phase);
     } catch (error) {
       throw new UnprocessableEntityException(`Unable to render ${phase} netplan for device ${deviceId}`, {
         cause: error,

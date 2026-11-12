@@ -4,6 +4,7 @@ import { KEY_SIZE } from './auth-dh.types';
 
 export interface ZoneCryptoSnapshot {
   zonePriv: Buffer;
+  bridgeLocalRoot: Buffer;
   zonePub: Buffer;
   hubPub: Buffer;
   enrolledAt: number;
@@ -37,6 +38,7 @@ export function decodeHexKey(name: string, value: unknown, expectedLength: numbe
 
 export function zoneCryptoToCacheBlob(state: ZoneCryptoSnapshot): Buffer {
   const payload = {
+    bridge_local_root: state.bridgeLocalRoot.toString('hex'),
     enrolled_at: state.enrolledAt,
     hub_pub: state.hubPub.toString('hex'),
     zone_priv: state.zonePriv.toString('hex'),
@@ -58,13 +60,14 @@ export function zoneCryptoFromCacheBlob(blob: Buffer): ZoneCryptoSnapshot {
   }
   const obj = parsed as Record<string, unknown>;
   const zonePriv = decodeHexKey('zone_priv', obj.zone_priv, KEY_SIZE);
+  const bridgeLocalRoot = decodeHexKey('bridge_local_root', obj.bridge_local_root, KEY_SIZE);
   const zonePub = decodeHexKey('zone_pub', obj.zone_pub, KEY_SIZE);
   const hubPub = decodeHexKey('hub_pub', obj.hub_pub, KEY_SIZE);
   const enrolledAt = obj.enrolled_at;
   if (typeof enrolledAt === 'boolean' || typeof enrolledAt !== 'number' || !Number.isInteger(enrolledAt)) {
     throw new Error(`zone_crypto.enrolled_at must be int (Unix millis), got ${typeName(enrolledAt)}`);
   }
-  return { zonePriv, zonePub, hubPub, enrolledAt };
+  return { zonePriv, bridgeLocalRoot, zonePub, hubPub, enrolledAt };
 }
 
 // The bootstrap runs BEFORE the Nest container exists, so it writes to this module-level singleton; the injectable service delegates so both paths see the same state.

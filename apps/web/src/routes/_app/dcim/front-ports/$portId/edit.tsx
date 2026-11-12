@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { DcimPortTypeSchema } from '@repo/api-client';
+import { DcimFrontPortNameSchema, DcimPortTypeSchema } from '@repo/api-client';
 import { PORT_TYPE_OPTIONS } from '@repo/domain-ui/components/port-types';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { tsr } from '~/lib/api';
 
 const editSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: DcimFrontPortNameSchema,
   type: DcimPortTypeSchema,
   rearPortPosition: z.coerce.number().int().min(1, 'Rear port position is required'),
   description: z.string(),

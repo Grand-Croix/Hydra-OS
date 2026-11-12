@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 const DEFAULT_KEY = '__default__';
 
 export function useCopyToClipboard(timeoutMs = 2000): {
-  copy: (value: string, key?: string) => Promise<void>;
+  copy: (value: string, key?: string) => Promise<boolean>;
   copied: boolean;
   copiedKey: string | null;
   reset: () => void;
@@ -33,11 +33,12 @@ export function useCopyToClipboard(timeoutMs = 2000): {
       } catch (error) {
         console.error('Clipboard write failed:', error);
         toast.error('Failed to copy to clipboard');
-        return;
+        return false;
       }
       clearPending();
       setCopiedKey(key);
       timeoutRef.current = setTimeout(() => setCopiedKey(null), timeoutMs);
+      return true;
     },
     [clearPending, timeoutMs],
   );

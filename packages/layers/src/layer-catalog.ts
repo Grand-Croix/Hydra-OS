@@ -31,4 +31,8 @@ export const LAYER_SLUGS = {
   tee: {
     TEE_SETUP: 'tee-setup',
   },
+  // Cluster orchestrators (rke2 today; Slurm, Nomad, Docker Swarm, kubeadm, etc. later)
+  orchestrators: {
+    RKE2_1_36: 'rke2-1.36',
+  },
 } as const;

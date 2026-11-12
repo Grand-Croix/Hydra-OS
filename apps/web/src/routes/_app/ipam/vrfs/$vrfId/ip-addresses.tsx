@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { IpAddressesCard } from '~/components/ipam/related-cards';
+import { IpAddressTable } from '~/components/ip-addresses/ip-address-table';
 
 export const Route = createFileRoute('/_app/ipam/vrfs/$vrfId/ip-addresses')({
   staticData: { breadcrumb: 'IP addresses' },
@@ -9,10 +9,12 @@ export const Route = createFileRoute('/_app/ipam/vrfs/$vrfId/ip-addresses')({
 function VrfIpAddresses() {
   const { vrfId } = Route.useParams();
   return (
-    <IpAddressesCard
+    <IpAddressTable
+      name="vrf-ip-addresses"
       filter={{ vrfId }}
-      description="Addresses unique within this VRF; the same address may exist in another one."
+      hide="vrf"
       emptyMessage="No IP addresses in this VRF"
+      description="Addresses unique within this VRF; the same address may exist in another one."
     />
   );
 }

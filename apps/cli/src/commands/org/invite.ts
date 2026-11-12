@@ -25,7 +25,7 @@ Examples:
   brokkr org invite user@example.com --role-id <id> --json`,
     )
     .action(async (emailArg: string | undefined, flags: { roleId?: string; json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('invitation:create');
       let email = emailArg;
       let roleId = flags.roleId;
       const client = getAuthenticatedClient();

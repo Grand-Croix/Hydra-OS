@@ -1,7 +1,9 @@
 // Docs manifest — derives the docs experience (sidebar, ordering, prev/next, cards) from apps/docs/content frontmatter.
 // Authoring contract (frontmatter fields, adding pages/sections): apps/docs/STYLE.md.
 import { BRAND_NAME } from '@/lib/branding';
+import { DEFAULT_DOC_ORDER } from '@/lib/doc-order';
 import type { ComponentType } from 'react';
+import { pluginDocPages, pluginDocSections } from 'virtual:plugin-docs';
 
 export interface DocFrontmatter {
   title: string;
@@ -19,6 +21,8 @@ export interface DocEntry {
   order: number;
   /** Content-relative source path (e.g. "network/ipam.mdx") — slugs can diverge from file paths. */
   file: string;
+  /** Contributed by an enabled plugin, so it has no source link in the core repo. */
+  plugin?: true;
   load: () => Promise<{ default: ComponentType<Record<string, unknown>> }>;
 }
 
@@ -69,7 +73,15 @@ function defaultSlug(path: string): string {
   return relPath(path).replace(/\.mdx$/, '');
 }
 
-const sectionRank = new Map(SECTIONS.map((s, i) => [s.key, i]));
+// Each enabled plugin's pages form a section of their own, right after "Extend".
+const extendAt = SECTIONS.findIndex((s) => s.key === 'extend') + 1;
+const ALL_SECTIONS: typeof SECTIONS = [
+  ...SECTIONS.slice(0, extendAt),
+  ...pluginDocSections,
+  ...SECTIONS.slice(extendAt),
+];
+
+const sectionRank = new Map(ALL_SECTIONS.map((s, i) => [s.key, i]));
 
 // Frontmatter is static YAML, so brand tokens arrive as literal "{BRAND_NAME}"
 // text (unlike the MDX body, where they're real JSX expressions). Substitute here.
@@ -77,32 +89,39 @@ function brand(s: string): string {
   return s.split('{BRAND_NAME}').join(BRAND_NAME);
 }
 
-const allDocs: DocEntry[] = Object.entries(metas)
-  .map(([path, fm]) => ({
-    slug: fm.slug ?? defaultSlug(path),
-    title: brand(fm.title),
-    description: brand(fm.description ?? ''),
-    section: fm.section,
-    order: fm.order ?? 999,
-    file: relPath(path),
-    load: modules[path],
-  }))
-  .sort(
-    (a, b) =>
-      (sectionRank.get(a.section) ?? 99) - (sectionRank.get(b.section) ?? 99) ||
-      a.order - b.order ||
-      a.title.localeCompare(b.title),
-  );
+const corePages: DocEntry[] = Object.entries(metas).map(([path, fm]) => ({
+  slug: fm.slug ?? defaultSlug(path),
+  title: brand(fm.title),
+  description: brand(fm.description ?? ''),
+  section: fm.section,
+  order: fm.order ?? DEFAULT_DOC_ORDER,
+  file: relPath(path),
+  load: modules[path],
+}));
+
+const pluginPages: DocEntry[] = pluginDocPages.map((page) => ({
+  ...page,
+  title: brand(page.title),
+  description: brand(page.description),
+  plugin: true,
+}));
+
+const allDocs: DocEntry[] = [...corePages, ...pluginPages].sort(
+  (a, b) =>
+    (sectionRank.get(a.section) ?? 99) - (sectionRank.get(b.section) ?? 99) ||
+    a.order - b.order ||
+    a.title.localeCompare(b.title),
+);
 
 export const docsBySlug: ReadonlyMap<string, DocEntry> = new Map(allDocs.map((d) => [d.slug, d]));
 
 /** Visible sidebar sections with their pages (empty and hidden sections omitted). */
-export const docsSidebar: DocSection[] = SECTIONS.filter((s) => !s.hidden)
+export const docsSidebar: DocSection[] = ALL_SECTIONS.filter((s) => !s.hidden)
   .map((s) => ({ key: s.key, label: s.label, items: allDocs.filter((d) => d.section === s.key) }))
   .filter((s) => s.items.length > 0);
 
 export function sectionLabel(key: string): string {
-  return SECTIONS.find((s) => s.key === key)?.label ?? key;
+  return ALL_SECTIONS.find((s) => s.key === key)?.label ?? key;
 }
 
 let searchIndexPromise: Promise<ReadonlyMap<string, string>> | null = null;
@@ -117,10 +136,11 @@ export function loadSearchIndex(): Promise<ReadonlyMap<string, string>> {
 
 // "Edit on GitHub" link base — override for forks or self-hosted mirrors.
 const DOCS_EDIT_BASE =
-  import.meta.env.VITE_DOCS_EDIT_BASE?.trim() || 'https://github.com/Hydra-Host/Brokkr/blob/master/apps/docs/content/';
+  import.meta.env.VITE_DOCS_EDIT_BASE?.trim() ||
+  'https://github.com/Hydra-Host/Hydra-OS/blob/master/apps/docs/content/';
 
-export function docEditUrl(doc: DocEntry): string {
-  return `${DOCS_EDIT_BASE}${doc.file}`;
+export function docEditUrl(doc: DocEntry): string | null {
+  return doc.plugin ? null : `${DOCS_EDIT_BASE}${doc.file}`;
 }
 
 /** Linear reading order across visible sections — drives Previous/Next. */

@@ -1,5 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { ServerPowerStatus } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +23,10 @@ describe('lifecycle dispatch operations', () => {
     vi.clearAllMocks();
     const moduleRef = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         RebootOperation,
         PowerControlOperation,
         { provide: BridgePowerControlService, useValue: bridge },

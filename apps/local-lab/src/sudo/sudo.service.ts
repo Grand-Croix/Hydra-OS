@@ -77,13 +77,13 @@ export class SudoService {
    *  installed policy must still authorise this checkout's helper or the next root call fails. */
   async preflight(): Promise<SudoPreflight> {
     // drift first: a cached ticket makes `available()` pass over a policy that authorises nothing,
-    // and its generic answer would send the operator to the Sudo card, which only hides that
+    // and its generic answer would hide that
     const drift = sudoersDrift({ helperBin: simPrivBin(), installed: installedDropIns() });
     if (drift) return { ok: false, reason: `${drift}, so the next root call would fail — ${SETUP_HINT}.` };
     if (!(await this.available()))
       return {
         ok: false,
-        reason: `sudo -n is unavailable — this op reaches root from a child with no tty, which cannot answer a password prompt. Cache sudo via the Sudo card, or ${SETUP_HINT}.`,
+        reason: `sudo -n is unavailable — this op reaches root from a child with no tty, which cannot answer a password prompt. To fix it, ${SETUP_HINT}.`,
       };
     return { ok: true };
   }

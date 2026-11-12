@@ -3,6 +3,7 @@ from __future__ import annotations
 import fnmatch
 import json
 
+import pytest
 import yaml
 from local import device_atoms as da
 from local.derived import sim_device_uuid
@@ -125,6 +126,20 @@ def test_malformed_pointers_array_falls_back_to_a_lookup_sweep():
     assert r.evals == [(mine, DEV3)]
 
 
+def test_withdraw_limited_to_netplan_suffixes_keeps_the_record_and_pointers():
+    pointer = f"{Z0}:device:lookup:mac:52-54-00-da-00-03"
+    r = _FakeRedis({**_atoms(Z0, DEV3, pointers=["device:lookup:mac:52-54-00-da-00-03"]), pointer: DEV3})
+
+    counts = da.withdraw_device_atoms(r, Z0, DEV3, suffixes=da.NETPLAN_SUFFIXES)
+
+    assert da.NETPLAN_SUFFIXES == ("config:netplan:live", "config:netplan:deploy")
+    assert counts == {"pointers_deleted": 0, "atoms_deleted": 2}
+    assert r.evals == []
+    assert r.data[pointer] == DEV3
+    assert f"{Z0}:device:{DEV3}:device_record" in r.data
+    assert f"{Z0}:device:{DEV3}:config:netplan:live" not in r.data
+
+
 def test_withdraw_is_idempotent_on_an_empty_keyspace():
     r = _FakeRedis()
 
@@ -209,3 +224,43 @@ def test_lookup_sweep_compares_bytes_replies_as_text():
     assert r.data == {theirs: DEV1}
     assert counts["pointers_deleted"] == 1
     assert r.evals == [(mine, DEV3)]
+
+
+def _netplan_atom(*addresses: str) -> str:
+    ethernets = {"eth0": {"addresses": list(addresses), "nameservers": {"addresses": ["1.1.1.1"]}}}
+    netplan = yaml.safe_dump({"network": {"version": 2, "ethernets": ethernets}})
+    return json.dumps({"status": "ok", "value": {"yaml": netplan}, "written_at": 1, "request_id": None})
+
+
+@pytest.mark.parametrize(
+    ("atom", "stale"),
+    [
+        (_netplan_atom("192.168.200.10/24"), False),
+        (_netplan_atom(), False),
+        (_netplan_atom("10.10.0.10/24"), True),
+        (_netplan_atom("192.168.200.10/24", "10.10.0.10/24"), True),
+        (json.dumps({"status": "failed", "reason": "x", "written_at": 1, "request_id": None}), True),
+        ("network: {version: 2}", True),
+        (json.dumps({"status": "ok", "value": {"yaml": "network: [eth0]"}}), True),
+        (json.dumps({"status": "ok", "value": {"yaml": "network: {ethernets: {eth0: {addresses: [10]}}}"}}), True),
+    ],
+    ids=["inside", "dhcp", "outside", "mixed", "failed", "raw-yaml", "no-mapping", "non-string-address"],
+)
+def test_stale_netplan_suffixes_judges_each_atom_against_the_desired_cidr(atom, stale):
+    r = _BytesFakeRedis({f"{Z0}:device:{DEV1}:config:netplan:live": atom})
+
+    suffixes = da.stale_netplan_suffixes(r, Z0, DEV1, "192.168.200.0/24")
+
+    assert suffixes == (("config:netplan:live",) if stale else ())
+
+
+def test_stale_netplan_suffixes_names_only_the_phase_outside_the_cidr():
+    r = _FakeRedis(
+        {
+            f"{Z0}:device:{DEV1}:config:netplan:live": _netplan_atom("192.168.200.10/24"),
+            f"{Z0}:device:{DEV1}:config:netplan:deploy": _netplan_atom("10.10.0.10/24"),
+        }
+    )
+
+    assert da.stale_netplan_suffixes(r, Z0, DEV1, "192.168.200.0/24") == ("config:netplan:deploy",)
+    assert da.stale_netplan_suffixes(r, Z0, DEV2, "192.168.200.0/24") == ()

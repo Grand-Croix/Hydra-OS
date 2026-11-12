@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const created = vi.hoisted(() => ({ terminals: 0 }));
 
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
+    constructor() {
+      created.terminals += 1;
+    }
     cols = 80;
     rows = 24;
     buffer = { active: { length: 0, getLine: () => null } };
@@ -40,7 +45,7 @@ vi.mock('@/components/console', () => ({ ConsoleControls: () => null }));
 import { WS_TOKEN_PROTOCOL } from '@/contract';
 import { setHostToken, setLabApiToken } from '@/lib/lab-token';
 
-import { Xterm } from './terminal';
+import { VmConsole, Xterm } from './terminal';
 
 const opened: { url: string; protocols: string | string[] | undefined }[] = [];
 
@@ -61,6 +66,7 @@ class FakeSocket {
 describe('Xterm transport', () => {
   beforeEach(() => {
     opened.length = 0;
+    created.terminals = 0;
     const store = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (k: string) => store.get(k) ?? null,
@@ -127,5 +133,36 @@ describe('Xterm transport', () => {
     const view = render(<Xterm path="/api/fleet/shell?node=cpu-1" />);
 
     expect(() => view.unmount()).not.toThrow();
+  });
+
+  it('keeps the live console and its socket across a fullscreen round trip', () => {
+    setLabApiToken('pasted');
+    render(<VmConsole node="cpu-1" onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Live' }));
+    const terminals = created.terminals;
+    expect(opened).toHaveLength(1);
+
+    fireEvent.click(screen.getByTitle('Fullscreen'));
+    expect(screen.getByRole('dialog', { name: 'cpu-1 console' })).toBeTruthy();
+    fireEvent.click(screen.getByTitle('Exit fullscreen'));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(opened).toHaveLength(1);
+    expect(created.terminals).toBe(terminals);
+  });
+
+  it('leaves fullscreen on Escape and keeps focus on the toggle', () => {
+    setLabApiToken('pasted');
+    render(<VmConsole node="cpu-1" onClose={() => {}} />);
+    const toggle = screen.getByTitle('Fullscreen');
+    toggle.focus();
+    fireEvent.click(toggle);
+    const dialog = screen.getByRole('dialog', { name: 'cpu-1 console' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTitle('Fullscreen'));
   });
 });

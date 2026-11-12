@@ -25,10 +25,10 @@ export const DELIVERY_STATUSES = ['PENDING', 'SUCCESS', 'FAILED', 'RETRYING'] as
 export const DeliveryStatusSchema = z.enum(DELIVERY_STATUSES).describe('Delivery state as the hub recorded it');
 export type DeliveryStatus = z.infer<typeof DeliveryStatusSchema>;
 
-export const DEVICE_TOKEN_STATUSES = ['ACTIVE', 'REVOKED'] as const;
+export const DEVICE_TOKEN_STATUSES = ['ACTIVE', 'REVOKED', 'PENDING'] as const;
 export const DeviceTokenStatusSchema = z
   .enum(DEVICE_TOKEN_STATUSES)
-  .describe('Whether the token can still authenticate');
+  .describe('Whether the token can authenticate: ACTIVE yes, PENDING not yet, REVOKED no');
 export type DeviceTokenStatus = z.infer<typeof DeviceTokenStatusSchema>;
 
 export const WebhookDeliveryRowSchema = z.object({

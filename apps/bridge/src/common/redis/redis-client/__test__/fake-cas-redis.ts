@@ -136,6 +136,17 @@ export class FakeCasRedis implements RedisDriver {
       }
       return existing.value === token ? 1 : 0;
     }
+    // Fixed-window counter: INCR, expire only when the counter starts at 1 (no TTL refresh).
+    // Must match before 'expire': RATE_LIMIT_WINDOW_LUA also calls redis.call("expire",...).
+    if (script.includes('incr')) {
+      const entry = this.live(key);
+      if (!entry) {
+        this.store.set(key, { value: '1', expiresAt: this.now + Number(args[0]) });
+        return 1;
+      }
+      entry.value = String(Number(entry.value) + 1);
+      return Number(entry.value);
+    }
     if (script.includes('expire')) {
       const entry = this.live(key);
       if (entry && entry.value === token) {
@@ -143,6 +154,12 @@ export class FakeCasRedis implements RedisDriver {
         return 1;
       }
       return 0;
+    }
+    if (script.startsWith('local v=')) {
+      const entry = this.live(key);
+      if (!entry) return null;
+      this.store.delete(key);
+      return entry.value;
     }
     if (script.includes('del')) {
       const entry = this.live(key);

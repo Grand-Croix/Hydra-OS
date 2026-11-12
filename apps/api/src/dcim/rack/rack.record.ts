@@ -7,15 +7,14 @@ import type {
   RackSummary,
   UnrackedDeviceCount,
 } from '@repo/api-client';
-import { RackFace, RackStatus, TagObjectType } from '@repo/database';
+import { RackFace, RackStatus, TagObjectType, type Prisma, type PrismaClient } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
-import { rackableDevices, rackElevation, unrackedDeviceCounts, type RackGeometry } from '@repo/device-domain';
+import { lockRack, rackableDevices, rackElevation, unrackedDeviceCounts, type RackGeometry } from '@repo/device-domain';
 import { deleteObjectTagAssignments, taggedWhereClause } from '@repo/tags';
 import { conflictOnUniqueViolation } from 'src/common/errors/unique-violation';
 import { NameSummaryRowSchema, nameSummarySelect, rackSummary } from 'src/common/summary-select';
 import { z } from 'zod';
-import { RackRoleRecord } from '../rack-role/rack-role.record';
 import { rackPaginationConfig } from './rack.pagination';
 
 const MAX_RACK_UNITS = 1000;
@@ -119,10 +118,7 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
       throw new BadRequestException('No active organization in request context');
     }
     await assertParentZoneReachable(input.zoneId, ctx.organizationId);
-    await Promise.all([
-      this.ensureNameUnique(input.zoneId, input.name),
-      input.roleId && RackRoleRecord.findByIdOrThrow(input.roleId),
-    ]);
+    await this.ensureNameUnique(input.zoneId, input.name);
     const heightU = input.heightU ?? 42;
     const startingUnit = input.startingUnit ?? 1;
     this.validateHeightU(heightU);
@@ -157,33 +153,45 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
     this.requireAction('update');
     const existing = await this.findByIdOrThrow(id);
 
-    await Promise.all([
-      input.name !== undefined && this.ensureNameUnique(existing.data.zoneId, input.name, id),
-      input.roleId && RackRoleRecord.findByIdOrThrow(input.roleId),
-    ]);
+    if (input.name !== undefined) {
+      await this.ensureNameUnique(existing.data.zoneId, input.name, id);
+    }
 
     const effectiveHeightU = input.heightU !== undefined ? input.heightU : existing.data.heightU;
     const effectiveStartingUnit = input.startingUnit !== undefined ? input.startingUnit : existing.data.startingUnit;
     this.validateHeightU(effectiveHeightU);
     this.validateStartingUnit(effectiveStartingUnit);
 
-    if (input.heightU !== undefined && input.heightU < existing.data.heightU) {
-      await this.ensureHeightSufficient(id, input.heightU, effectiveStartingUnit);
-    }
+    const shrinks = input.heightU !== undefined && input.heightU < existing.data.heightU;
 
     const { organizationId: _ignoreOrgId, ...safeUpdates } = input as UpdateRackInput & {
       organizationId?: unknown;
     };
 
     // Pin WHERE to the record's known org: TOCTOU defense against concurrent admin reassignment.
-    const delegate = this._unscopedDelegate();
+    const update = (tx?: Prisma.TransactionClient) =>
+      this._unscopedDelegate(tx).update({
+        where: { id, organizationId: existing.data.organizationId },
+        data: safeUpdates,
+        include: rackInclude,
+      });
     const updated = await conflictOnUniqueViolation(
       () =>
-        delegate.update({
-          where: { id, organizationId: existing.data.organizationId },
-          data: safeUpdates,
-          include: rackInclude,
-        }),
+        shrinks
+          ? ActiveRecordRegistry.client.$transaction(async (tx) => {
+              const locked = await lockRack(tx, id);
+              if (!locked) {
+                throw new NotFoundException('Rack not found');
+              }
+              await this.ensureHeightSufficient(
+                id,
+                input.heightU ?? locked.heightU,
+                input.startingUnit ?? locked.startingUnit,
+                tx,
+              );
+              return update(tx);
+            })
+          : update(),
       RACK_TAKEN,
     );
     return new this(updated, 'persisted');
@@ -193,6 +201,14 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
     this.requireAction('delete');
     const existing = await this.findByIdOrThrow(id);
     await ActiveRecordRegistry.client.$transaction(async (tx) => {
+      const racked = await tx.deviceRackAssignment.count({ where: { rackId: id, device: { deletedAt: null } } });
+      if (racked > 0) {
+        throw new ConflictException(
+          `Rack still holds ${racked} ${racked === 1 ? 'device' : 'devices'}; unrack them before deleting it`,
+        );
+      }
+      // Decommissioned devices keep their placement but no longer occupy the rack.
+      await tx.deviceRackAssignment.deleteMany({ where: { rackId: id } });
       await deleteObjectTagAssignments(tx, TagObjectType.RACK, id);
       // The record scope pins WHERE to its org: same TOCTOU defense-in-depth as updateById.
       await existing.delete({ tx });
@@ -269,11 +285,15 @@ export class RackRecord extends createActiveRecord(RackPersistenceSchema, 'rack'
     }
   }
 
-  static async ensureHeightSufficient(rackId: string, newHeightU: number, startingUnit: number) {
-    const client = ActiveRecordRegistry.client;
+  static async ensureHeightSufficient(
+    rackId: string,
+    newHeightU: number,
+    startingUnit: number,
+    client: Pick<PrismaClient, 'deviceRackAssignment'> = ActiveRecordRegistry.client,
+  ) {
     const maxUnit = startingUnit + newHeightU - 1;
     const assignments = await client.deviceRackAssignment.findMany({
-      where: { rackId },
+      where: { rackId, device: { deletedAt: null } },
       select: { position: true, heightU: true },
     });
 

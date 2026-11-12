@@ -212,6 +212,40 @@ describe('DeploymentsProjectsService', () => {
 
       await expect(service.getProjectsForOrganization({})).rejects.toThrow('Database error');
     });
+
+    describe('sorting', () => {
+      const projectRow = (id: string, name: string, createdAt: string) => ({
+        ...mockDeploymentProject,
+        id,
+        name,
+        createdAt: new Date(createdAt),
+        deployments: [],
+      });
+      const oldestFirst = [
+        projectRow('project-zzz', 'chaos-s4-zzz', '2026-01-01T00:00:00Z'),
+        projectRow('project-aaa', 'chaos-s4-aaa', '2026-02-01T00:00:00Z'),
+      ];
+
+      it('orders projects by name in the requested direction', async () => {
+        vi.spyOn(DeploymentProjectRecord, 'findActiveAggregates').mockResolvedValue(oldestFirst);
+
+        const asc = await service.getProjectsForOrganization({ sort: 'name:asc' });
+        const desc = await service.getProjectsForOrganization({ sort: 'name:desc' });
+
+        expect(asc.data.map((p) => p.name)).toEqual(['chaos-s4-aaa', 'chaos-s4-zzz']);
+        expect(desc.data.map((p) => p.name)).toEqual(['chaos-s4-zzz', 'chaos-s4-aaa']);
+      });
+
+      it('keeps projects oldest first without a sort and for an unknown sort field', async () => {
+        vi.spyOn(DeploymentProjectRecord, 'findActiveAggregates').mockResolvedValue([oldestFirst[1], oldestFirst[0]]);
+
+        const unsorted = await service.getProjectsForOrganization({});
+        const unknown = await service.getProjectsForOrganization({ sort: 'isDefault:desc' });
+
+        expect(unsorted.data.map((p) => p.id)).toEqual(['project-zzz', 'project-aaa']);
+        expect(unknown.data.map((p) => p.id)).toEqual(['project-zzz', 'project-aaa']);
+      });
+    });
   });
 
   describe('getProjectById', () => {

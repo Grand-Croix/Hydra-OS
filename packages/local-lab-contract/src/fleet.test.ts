@@ -46,6 +46,13 @@ describe('MachineSchema', () => {
     expect(() => MachineSchema.parse(noDeviceId)).toThrow();
   });
 
+  it('accepts a seed mode, null, or no seed on a machine row', () => {
+    expect(MachineSchema.parse(machine({ seed: 'commissioning' })).seed).toBe('commissioning');
+    expect(MachineSchema.parse(machine({ seed: null })).seed).toBeNull();
+    expect(MachineSchema.parse(machine()).seed).toBeUndefined();
+    expect(() => MachineSchema.parse(machine({ seed: 'discoverable' }))).toThrow();
+  });
+
   it('describes every field', () => {
     for (const [name, field] of Object.entries(MachineSchema.shape)) {
       expect(field.description, `${name} is missing a describe()`).toBeTruthy();

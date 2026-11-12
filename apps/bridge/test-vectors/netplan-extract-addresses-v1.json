@@ -1,0 +1,452 @@
+{
+  "version": "netplan-extract-addresses-v1",
+  "comment": "Cross-runtime test-vector corpus for BridgeIpResolutionService._extract_static_addresses, the netplan-static-IPv4-extraction primitive used to pick the bridge interface IP reachable from a device's provisioning network (get_bridge_ip_for_device). Returns List[ipaddress.IPv4Address]; IPv6 silently filtered; per-address ValueError/TypeError swallowed; no dedup; requires `network:` root key. Has known crash paths on malformed `network`/`ethernets` shapes (live caller wraps in try/except). Each vector pins, for one input YAML: the str() form of the returned addresses, their packed-int values (locks TS port's IPv4-from-int coercion), and subnet-containment decisions against a fixed set of candidate networks (locks the operational use case: `device_addr in iface.network`). Vectors where the function raises carry `raises: true` and `exception`.",
+  "shape": {
+    "module": "bridge.services.network.bridge_ip_resolution_service",
+    "function": "BridgeIpResolutionService._extract_static_addresses",
+    "returns": "List[ipaddress.IPv4Address] (test asserts str() values + packed-int + memberships)",
+    "ipv6": "filtered (per-address ValueError swallowed)",
+    "dedup": false,
+    "requires_network_root": true,
+    "non_string_input": "returns [] via isinstance guard",
+    "malformed_yaml": "returns [] via yaml.YAMLError catch",
+    "known_crashes": [
+      "network value is non-dict scalar (str)",
+      "network key present with None value",
+      "ethernets/bonds/vlans value is non-dict scalar"
+    ],
+    "candidate_networks_for_membership": [
+      "10.0.0.0/24",
+      "10.0.1.0/24",
+      "10.0.2.0/24",
+      "10.0.0.0/16",
+      "192.168.1.0/24",
+      "192.168.0.0/16",
+      "172.16.0.0/12",
+      "127.0.0.0/8"
+    ]
+  },
+  "vectors_count": 29,
+  "vectors": [
+    {
+      "name": "single_ethernet_one_address",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 10.0.0.5/24\n",
+      "expected_addresses": [
+        "10.0.0.5"
+      ],
+      "expected_packed_ints": [
+        167772165
+      ],
+      "expected_memberships": [
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "Baseline: one ethernet, one CIDR address. Returns [IPv4Address('10.0.0.5')]."
+    },
+    {
+      "name": "single_ethernet_multi_addresses",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 10.0.0.5/24\n        - 192.168.1.10/24\n",
+      "expected_addresses": [
+        "10.0.0.5",
+        "192.168.1.10"
+      ],
+      "expected_packed_ints": [
+        167772165,
+        3232235786
+      ],
+      "expected_memberships": [
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ],
+        [
+          "192.168.1.0/24",
+          "192.168.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "Multiple addresses on one interface preserve source order."
+    },
+    {
+      "name": "ethernets_bonds_vlans_all_three",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 10.0.0.5/24\n  bonds:\n    bond0:\n      interfaces: [eno1, eno2]\n      addresses:\n        - 10.0.1.5/24\n  vlans:\n    bond0.100:\n      link: bond0\n      addresses:\n        - 10.0.2.5/24\n",
+      "expected_addresses": [
+        "10.0.0.5",
+        "10.0.1.5",
+        "10.0.2.5"
+      ],
+      "expected_packed_ints": [
+        167772165,
+        167772421,
+        167772677
+      ],
+      "expected_memberships": [
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ],
+        [
+          "10.0.1.0/24",
+          "10.0.0.0/16"
+        ],
+        [
+          "10.0.2.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "Sections traversed in order ethernets -> bonds -> vlans."
+    },
+    {
+      "name": "bare_address_no_cidr",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 10.0.0.5\n",
+      "expected_addresses": [
+        "10.0.0.5"
+      ],
+      "expected_packed_ints": [
+        167772165
+      ],
+      "expected_memberships": [
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "Bare IPv4 (no /prefix). IPv4Interface treats as /32; the .ip property still yields 10.0.0.5."
+    },
+    {
+      "name": "duplicate_addresses_no_dedup",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 10.0.0.5/24\n        - 10.0.0.5/24\n    eno2:\n      addresses:\n        - 10.0.0.5/16\n",
+      "expected_addresses": [
+        "10.0.0.5",
+        "10.0.0.5",
+        "10.0.0.5"
+      ],
+      "expected_packed_ints": [
+        167772165,
+        167772165,
+        167772165
+      ],
+      "expected_memberships": [
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ],
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ],
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "NET emits duplicates verbatim -- no dedup. Live caller iterates them but the first hit wins on subnet match."
+    },
+    {
+      "name": "ipv6_filtered_out",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 2001:db8::1/64\n        - 10.0.0.5/24\n",
+      "expected_addresses": [
+        "10.0.0.5"
+      ],
+      "expected_packed_ints": [
+        167772165
+      ],
+      "expected_memberships": [
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "IPv6 silently dropped (IPv4Interface raises AddressValueError; per-address except swallows it)."
+    },
+    {
+      "name": "ipv6_only_returns_empty",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 2001:db8::1/64\n        - fe80::1/64\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Pure IPv6 netplan. All entries fail IPv4Interface(...) -> []."
+    },
+    {
+      "name": "mixed_valid_garbage_addresses",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 10.0.0.5/24\n        - this-is-not-an-ip\n        - 10.0.0.6/24\n",
+      "expected_addresses": [
+        "10.0.0.5",
+        "10.0.0.6"
+      ],
+      "expected_packed_ints": [
+        167772165,
+        167772166
+      ],
+      "expected_memberships": [
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ],
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "ValueError on garbage swallowed per-address; valid entries on either side preserved."
+    },
+    {
+      "name": "integer_address_packed_int",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 12345\n",
+      "expected_addresses": [
+        "0.0.48.57"
+      ],
+      "expected_packed_ints": [
+        12345
+      ],
+      "expected_memberships": [
+        []
+      ],
+      "raises": false,
+      "notes": "YAML parses 12345 as int. IPv4Interface(12345) packs the int to network-byte-order -> 0.0.48.57."
+    },
+    {
+      "name": "loopback_address_passes_through",
+      "input_yaml": "network:\n  ethernets:\n    lo:\n      addresses:\n        - 127.0.0.1/8\n",
+      "expected_addresses": [
+        "127.0.0.1"
+      ],
+      "expected_packed_ints": [
+        2130706433
+      ],
+      "expected_memberships": [
+        [
+          "127.0.0.0/8"
+        ]
+      ],
+      "raises": false,
+      "notes": "_extract_static_addresses does NOT filter loopback/link-local (only the interface-discovery path does). Caller responsibility."
+    },
+    {
+      "name": "link_local_address_passes_through",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 169.254.1.5/16\n",
+      "expected_addresses": [
+        "169.254.1.5"
+      ],
+      "expected_packed_ints": [
+        2851995909
+      ],
+      "expected_memberships": [
+        []
+      ],
+      "raises": false,
+      "notes": "Link-local 169.254/16 also passes through -- no semantic filtering in _extract_static_addresses."
+    },
+    {
+      "name": "addresses_with_options_dict",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses:\n        - 10.0.0.5/24\n        - to: 10.0.0.6/24\n          lifetime: forever\n",
+      "expected_addresses": [
+        "10.0.0.5"
+      ],
+      "expected_packed_ints": [
+        167772165
+      ],
+      "expected_memberships": [
+        [
+          "10.0.0.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "Netplan supports dict-form addresses (with options). IPv4Interface(dict) raises TypeError; the per-address except swallows it -- dict entry silently dropped."
+    },
+    {
+      "name": "empty_string",
+      "input_yaml": "",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Empty string. isinstance(...str) guard ALLOWS it (it is a str), but yaml.safe_load('') is None -> config={} -> []."
+    },
+    {
+      "name": "whitespace_only",
+      "input_yaml": "   \n  \n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Whitespace-only YAML parses to None -> []."
+    },
+    {
+      "name": "malformed_yaml",
+      "input_yaml": ":: not: valid: yaml: ::\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "yaml.YAMLError -> caught -> []."
+    },
+    {
+      "name": "yaml_scalar_root",
+      "input_yaml": "just-a-string\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Root is a scalar, not a dict. isinstance(config, dict) guard -> []."
+    },
+    {
+      "name": "yaml_list_root",
+      "input_yaml": "- 1\n- 2\n- 3\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Root is a list. isinstance(config, dict) guard -> []."
+    },
+    {
+      "name": "addresses_null",
+      "input_yaml": "network:\n  ethernets:\n    eno1:\n      addresses: null\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "addresses: null. `iface.get('addresses', []) or []` coerces None to [] -> []."
+    },
+    {
+      "name": "addresses_missing",
+      "input_yaml": "network:\n  ethernets:\n    eno1: {}\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Interface dict has no addresses key -> []."
+    },
+    {
+      "name": "iface_config_not_dict",
+      "input_yaml": "network:\n  ethernets:\n    eno1: just-a-string\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Interface value is a scalar, not a dict. Skipped via isinstance check."
+    },
+    {
+      "name": "ethernets_section_missing",
+      "input_yaml": "network:\n  version: 2\n  renderer: networkd\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "No ethernets/bonds/vlans sections. Loop iterates nothing -> []."
+    },
+    {
+      "name": "only_bonds_section_present",
+      "input_yaml": "network:\n  bonds:\n    bond0:\n      addresses:\n        - 10.0.1.5/24\n",
+      "expected_addresses": [
+        "10.0.1.5"
+      ],
+      "expected_packed_ints": [
+        167772421
+      ],
+      "expected_memberships": [
+        [
+          "10.0.1.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "Only bonds populated; ethernets/vlans absent. Walks bonds successfully."
+    },
+    {
+      "name": "only_vlans_section_present",
+      "input_yaml": "network:\n  vlans:\n    vlan100:\n      id: 100\n      link: eno1\n      addresses:\n        - 10.0.2.5/24\n",
+      "expected_addresses": [
+        "10.0.2.5"
+      ],
+      "expected_packed_ints": [
+        167772677
+      ],
+      "expected_memberships": [
+        [
+          "10.0.2.0/24",
+          "10.0.0.0/16"
+        ]
+      ],
+      "raises": false,
+      "notes": "Only vlans populated."
+    },
+    {
+      "name": "network_value_is_string_raises",
+      "input_yaml": "network: hello\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": true,
+      "notes": "BUG: network=config.get('network', {}) returns the string 'hello' (default unused since key present). str.get(section) -> AttributeError. Live caller catches it.",
+      "exception": "AttributeError"
+    },
+    {
+      "name": "network_value_is_null_raises",
+      "input_yaml": "network:\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": true,
+      "notes": "BUG: `network:` with no children -> config={'network': None}. config.get('network', {}) returns None (because dict.get returns the actual value, not the default, when the key exists with a None value). Then None.get(section) -> AttributeError. Live caller catches it.",
+      "exception": "AttributeError"
+    },
+    {
+      "name": "ethernets_value_is_string_raises",
+      "input_yaml": "network:\n  ethernets: notadict\n",
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": true,
+      "notes": "BUG: ifaces = 'notadict'; 'notadict'.values() -> AttributeError. Live caller catches it.",
+      "exception": "AttributeError"
+    },
+    {
+      "name": "non_string_input_none",
+      "input_yaml": null,
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "None input. `not netplan_yaml` is True -> [] via early return."
+    },
+    {
+      "name": "non_string_input_int",
+      "input_yaml": 42,
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Int input. `not isinstance(netplan_yaml, str)` -> [] via early return."
+    },
+    {
+      "name": "non_string_input_dict",
+      "input_yaml": {
+        "network": {
+          "ethernets": {
+            "eno1": {
+              "addresses": [
+                "10.0.0.5/24"
+              ]
+            }
+          }
+        }
+      },
+      "expected_addresses": [],
+      "expected_packed_ints": [],
+      "expected_memberships": [],
+      "raises": false,
+      "notes": "Dict input (someone forgot to dump to YAML). isinstance(str) guard -> []. Locks that we never accept pre-parsed configs."
+    }
+  ]
+}

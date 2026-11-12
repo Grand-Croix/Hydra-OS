@@ -1,4 +1,5 @@
 import { JobType, LifecycleJobPhase } from '@repo/database';
+import { SAGA_PLAN_STEP_NAME } from '@repo/utils';
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_TRANSITIONS,
@@ -74,53 +75,91 @@ describe('lifecycle state machine', () => {
   });
 
   describe('nextPhaseForBridge', () => {
-    it('maps a job_failed event to FAILED regardless of jobType/status', () => {
-      expect(nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.RUNNING, 'job_failed', 'whatever')).toBe(
-        LifecycleJobPhase.FAILED,
-      );
-      expect(nextPhaseForBridge(JobType.Deprovision, LifecycleJobPhase.DISPATCHED, 'job_failed', '')).toBe(
-        LifecycleJobPhase.FAILED,
-      );
+    it('maps a __plan__ job_failed to FAILED regardless of jobType/status', () => {
+      expect(
+        nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.RUNNING, 'job_failed', 'whatever', SAGA_PLAN_STEP_NAME),
+      ).toBe(LifecycleJobPhase.FAILED);
+      expect(
+        nextPhaseForBridge(JobType.Deprovision, LifecycleJobPhase.DISPATCHED, 'job_failed', '', SAGA_PLAN_STEP_NAME),
+      ).toBe(LifecycleJobPhase.FAILED);
+    });
+
+    it('treats a regular-step job_failed as activity: advances pre-running phases, holds otherwise', () => {
+      expect(
+        nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.DISPATCHED, 'job_failed', 'failed', 'deploy_os'),
+      ).toBe(LifecycleJobPhase.RUNNING);
+      expect(
+        nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.SCHEDULED, 'job_failed', 'failed', 'deploy_os'),
+      ).toBe(LifecycleJobPhase.RUNNING);
+      expect(
+        nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.RUNNING, 'job_failed', 'failed', 'deploy_os'),
+      ).toBeNull();
+      expect(
+        nextPhaseForBridge(
+          JobType.Provision,
+          LifecycleJobPhase.AWAITING_PHONE_HOME,
+          'job_failed',
+          'failed',
+          'deploy_os',
+        ),
+      ).toBeNull();
     });
 
     it('sends provision-family completion to AWAITING_PHONE_HOME', () => {
       for (const jobType of [JobType.Provision, JobType.Reprovision]) {
-        expect(nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_completed', 'complete')).toBe(
-          LifecycleJobPhase.AWAITING_PHONE_HOME,
-        );
+        expect(
+          nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_completed', 'complete', SAGA_PLAN_STEP_NAME),
+        ).toBe(LifecycleJobPhase.AWAITING_PHONE_HOME);
       }
     });
 
     it('completes non-provision jobs directly on saga completion', () => {
       for (const jobType of [JobType.Deprovision, JobType.Reboot, JobType.PowerOn, JobType.PowerOff]) {
-        expect(nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_completed', 'complete')).toBe(
-          LifecycleJobPhase.COMPLETED,
-        );
+        expect(
+          nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_completed', 'complete', SAGA_PLAN_STEP_NAME),
+        ).toBe(LifecycleJobPhase.COMPLETED);
       }
     });
 
     it('fails on a non-complete job_completed status', () => {
-      expect(nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.RUNNING, 'job_completed', 'failed')).toBe(
-        LifecycleJobPhase.FAILED,
-      );
+      expect(
+        nextPhaseForBridge(
+          JobType.Provision,
+          LifecycleJobPhase.RUNNING,
+          'job_completed',
+          'failed',
+          SAGA_PLAN_STEP_NAME,
+        ),
+      ).toBe(LifecycleJobPhase.FAILED);
     });
 
     it('moves DISPATCHED → RUNNING on the first stage_changed, then holds', () => {
-      expect(nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.DISPATCHED, 'stage_changed', 'running')).toBe(
-        LifecycleJobPhase.RUNNING,
-      );
-      expect(nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.RUNNING, 'stage_changed', 'running')).toBeNull();
+      expect(
+        nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.DISPATCHED, 'stage_changed', 'running', 'deploy_os'),
+      ).toBe(LifecycleJobPhase.RUNNING);
+      expect(
+        nextPhaseForBridge(JobType.Provision, LifecycleJobPhase.RUNNING, 'stage_changed', 'running', 'deploy_os'),
+      ).toBeNull();
+    });
+
+    it('moves DISPATCHED → RUNNING on a job_blocked lock wait, then holds', () => {
+      expect(
+        nextPhaseForBridge(JobType.InventoryCollection, LifecycleJobPhase.DISPATCHED, 'job_blocked', 'blocked', 'lock_wait'),
+      ).toBe(LifecycleJobPhase.RUNNING);
+      expect(
+        nextPhaseForBridge(JobType.InventoryCollection, LifecycleJobPhase.RUNNING, 'job_blocked', 'blocked', 'lock_wait'),
+      ).toBeNull();
     });
 
     it('advances a rewound job (SCHEDULED/AUTHORIZING) on stage_changed — the message proves dispatch ran', () => {
-      expect(nextPhaseForBridge(JobType.Deprovision, LifecycleJobPhase.SCHEDULED, 'stage_changed', 'running')).toBe(
-        LifecycleJobPhase.RUNNING,
-      );
-      expect(nextPhaseForBridge(JobType.Deprovision, LifecycleJobPhase.AUTHORIZING, 'stage_changed', 'running')).toBe(
-        LifecycleJobPhase.RUNNING,
-      );
       expect(
-        nextPhaseForBridge(JobType.Deprovision, LifecycleJobPhase.REQUESTED, 'stage_changed', 'running'),
+        nextPhaseForBridge(JobType.Deprovision, LifecycleJobPhase.SCHEDULED, 'stage_changed', 'running', 'deploy_os'),
+      ).toBe(LifecycleJobPhase.RUNNING);
+      expect(
+        nextPhaseForBridge(JobType.Deprovision, LifecycleJobPhase.AUTHORIZING, 'stage_changed', 'running', 'deploy_os'),
+      ).toBe(LifecycleJobPhase.RUNNING);
+      expect(
+        nextPhaseForBridge(JobType.Deprovision, LifecycleJobPhase.REQUESTED, 'stage_changed', 'running', 'deploy_os'),
       ).toBeNull();
     });
   });
@@ -128,7 +167,13 @@ describe('lifecycle state machine', () => {
   describe('system job types', () => {
     it('covers exactly the sagas the hub starts without an actor', () => {
       expect([...SYSTEM_JOB_TYPES].sort()).toEqual(
-        [JobType.Benchmarks, JobType.InventoryCollection, JobType.InferenceBenchmarks, JobType.Enrichment].sort(),
+        [
+          JobType.Benchmarks,
+          JobType.InventoryCollection,
+          JobType.InferenceBenchmarks,
+          JobType.Enrichment,
+          JobType.GpuValidation,
+        ].sort(),
       );
       expect(SYSTEM_JOB_TYPES.has(JobType.Provision)).toBe(false);
       expect(SYSTEM_JOB_TYPES.has(JobType.Reboot)).toBe(false);
@@ -138,18 +183,25 @@ describe('lifecycle state machine', () => {
       expect(SYSTEM_JOB_SAGAS[JobType.InventoryCollection]).toBe('inventory_collection');
       expect(SYSTEM_JOB_SAGAS[JobType.Benchmarks]).toBe('benchmarks');
       expect(SYSTEM_JOB_SAGAS[JobType.Enrichment]).toBe('enrich_via_pxe');
+      expect(SYSTEM_JOB_SAGAS[JobType.GpuValidation]).toBe('gpu_validation');
     });
 
-    it.each([JobType.InventoryCollection, JobType.Benchmarks, JobType.InferenceBenchmarks, JobType.Enrichment])(
+    it.each([
+      JobType.InventoryCollection,
+      JobType.Benchmarks,
+      JobType.InferenceBenchmarks,
+      JobType.Enrichment,
+      JobType.GpuValidation,
+    ])(
       'completes a %s job on saga completion without a phone-home wait',
       (jobType) => {
-        expect(nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_completed', 'complete')).toBe(
+        expect(nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_completed', 'complete', SAGA_PLAN_STEP_NAME)).toBe(
           LifecycleJobPhase.COMPLETED,
         );
-        expect(nextPhaseForBridge(jobType, LifecycleJobPhase.DISPATCHED, 'job_completed', 'complete')).toBe(
+        expect(nextPhaseForBridge(jobType, LifecycleJobPhase.DISPATCHED, 'job_completed', 'complete', SAGA_PLAN_STEP_NAME)).toBe(
           LifecycleJobPhase.COMPLETED,
         );
-        expect(nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_failed', 'failed')).toBe(
+        expect(nextPhaseForBridge(jobType, LifecycleJobPhase.RUNNING, 'job_failed', 'failed', SAGA_PLAN_STEP_NAME)).toBe(
           LifecycleJobPhase.FAILED,
         );
       },

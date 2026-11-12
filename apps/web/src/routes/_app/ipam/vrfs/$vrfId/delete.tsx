@@ -12,6 +12,8 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useState } from 'react';
+import { CascadeDeleteButton, CascadeDeleteOffer, isConflict } from '~/components/cascade-delete-offer';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/ipam/vrfs/$vrfId/delete')({
@@ -30,6 +32,14 @@ function DeleteVrfRoute() {
   });
 
   const vrf = data?.status === 200 ? data.body : null;
+  const [refused, setRefused] = useState(false);
+
+  const { data: impactData } = tsr.getVrfDeleteImpact.useQuery({
+    queryKey: ['vrf-delete-impact', vrfId],
+    queryData: { params: { id: vrfId } },
+    enabled: refused,
+  });
+  const impact = impactData?.status === 200 ? impactData.body : undefined;
 
   useDocumentTitle(vrf ? `Delete ${vrf.name}` : 'Delete VRF');
 
@@ -41,10 +51,16 @@ function DeleteVrfRoute() {
     navigate({ to: '/ipam/vrfs/$vrfId', params: { vrfId } });
   };
 
-  const onDelete = async () => {
-    await archiveVrf({
-      params: { id: vrfId },
-    });
+  const onDelete = async (force = false) => {
+    try {
+      await archiveVrf({
+        params: { id: vrfId },
+        query: force ? { force: true } : {},
+      });
+    } catch (error) {
+      if (isConflict(error)) setRefused(true);
+      return;
+    }
     await queryClient.invalidateQueries({ queryKey: ['vrfs'] });
     navigate({ to: '/ipam/vrfs' });
   };
@@ -81,14 +97,24 @@ function DeleteVrfRoute() {
         <AlertDialogHeader>
           <AlertDialogTitle>Delete VRF: {vrf.name}</AlertDialogTitle>
           <AlertDialogDescription>
-            Are you sure you want to delete <strong>{vrf.name}</strong>? This action cannot be undone.
+            {refused ? (
+              <>
+                <strong>{vrf.name}</strong> still holds records, so it cannot be deleted on its own.
+              </>
+            ) : (
+              <>
+                Are you sure you want to delete <strong>{vrf.name}</strong>? This action cannot be undone.
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {refused && <CascadeDeleteOffer impact={impact} noun="VRF" />}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" onClick={onDelete} disabled={isPending}>
+          <Button variant="destructive" onClick={() => onDelete()} disabled={isPending || refused}>
             {isPending ? 'Deleting...' : 'Delete VRF'}
           </Button>
+          {refused && <CascadeDeleteButton impact={impact} isPending={isPending} onConfirm={() => onDelete(true)} />}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

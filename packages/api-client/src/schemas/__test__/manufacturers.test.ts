@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CreateManufacturerRequestSchema, ManufacturerSchema, UpdateManufacturerRequestSchema } from '../manufacturers';
+import { SLUG_MESSAGE } from '../slug';
 
 const A = '11111111-1111-4111-8111-111111111111';
 
@@ -38,5 +39,38 @@ describe('Create and update requests', () => {
     expect(CreateManufacturerRequestSchema.parse({ name: '  Dell ' })).toEqual({ name: 'Dell' });
     expect(CreateManufacturerRequestSchema.safeParse({ name: '   ' }).success).toBe(false);
     expect(UpdateManufacturerRequestSchema.parse({ slug: null })).toEqual({ slug: null });
+  });
+
+  it.each(['Space Slash /Q# 1', 'Bad Slug /?? ## zo5', 'Super_Micro', 'super--micro', '-dell', 'DELL'])(
+    'rejects %j, which the auto-derived slugify path could never produce, on create and update',
+    (slug) => {
+      expect(CreateManufacturerRequestSchema.safeParse({ name: 'Super Micro', slug }).success).toBe(false);
+      expect(UpdateManufacturerRequestSchema.safeParse({ slug }).success).toBe(false);
+    },
+  );
+
+  it('names the required slug format in the error so a form can show it inline', () => {
+    const result = CreateManufacturerRequestSchema.safeParse({ name: 'Super Micro', slug: 'Space Slash /Q# 1' });
+
+    expect(result.error?.issues[0]?.message).toBe(SLUG_MESSAGE);
+  });
+
+  it('accepts a kebab-case slug and still trims it', () => {
+    expect(CreateManufacturerRequestSchema.parse({ name: 'Super Micro', slug: '  super-micro ' })).toEqual({
+      name: 'Super Micro',
+      slug: 'super-micro',
+    });
+    expect(UpdateManufacturerRequestSchema.parse({ slug: 'super-micro' })).toEqual({ slug: 'super-micro' });
+  });
+
+  it('keeps omitted meaning derive and null meaning clear, and rejects a blank slug as neither', () => {
+    expect(CreateManufacturerRequestSchema.parse({ name: 'Super Micro' })).toEqual({ name: 'Super Micro' });
+    expect(UpdateManufacturerRequestSchema.parse({ name: 'Super Micro' })).toEqual({ name: 'Super Micro' });
+    expect(CreateManufacturerRequestSchema.parse({ name: 'Super Micro', slug: null })).toEqual({
+      name: 'Super Micro',
+      slug: null,
+    });
+    expect(CreateManufacturerRequestSchema.safeParse({ name: 'Super Micro', slug: '   ' }).success).toBe(false);
+    expect(UpdateManufacturerRequestSchema.safeParse({ slug: '' }).success).toBe(false);
   });
 });

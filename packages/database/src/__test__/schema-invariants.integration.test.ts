@@ -1,3 +1,4 @@
+import { InterfaceType } from '@repo/database/enums';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPrismaClient, type PrismaClient } from '../index.js';
 
@@ -79,11 +80,27 @@ describe.skipIf(!connectionString)('schema invariants', () => {
     expect(enumValues.map((r) => r.enumlabel)).toEqual(['UNVERIFIED', 'FALSE', 'PATCH', 'TRUE']);
   });
 
+  it('keeps the InterfaceType enum order matching the Prisma model', async () => {
+    const enumValues = await prisma.$queryRaw<Array<{ enumlabel: string }>>`
+      SELECT e.enumlabel FROM pg_type t JOIN pg_enum e ON t.oid = e.enumtypid
+      WHERE t.typname = 'InterfaceType' ORDER BY e.enumsortorder
+    `;
+    expect(enumValues.map((r) => r.enumlabel)).toEqual(Object.values(InterfaceType));
+  });
+
   it('keeps teeEnabledObservedAt nullable with no default', async () => {
     const columns = await prisma.$queryRaw<Array<{ is_nullable: string; column_default: string | null }>>`
       SELECT is_nullable, column_default FROM information_schema.columns
       WHERE table_name = 'Server' AND column_name = 'teeEnabledObservedAt'
     `;
     expect(columns).toEqual([{ is_nullable: 'YES', column_default: null }]);
+  });
+
+  // Postgres does not index a foreign key, so without this a per-device job list scans every Job row
+  it('indexes Job by deviceId so a per-device job list is not a sequential scan', async () => {
+    const rows = await prisma.$queryRaw<Array<{ indexdef: string }>>`
+      SELECT indexdef FROM pg_indexes WHERE tablename = 'Job'
+    `;
+    expect(rows.map((row) => row.indexdef)).toContainEqual(expect.stringContaining('("deviceId", "createdAt")'));
   });
 });

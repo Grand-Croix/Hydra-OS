@@ -5,12 +5,21 @@ import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const execFileMock = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', async (orig) => ({
+  ...(await orig<typeof import('node:child_process')>()),
+  execFile: (...a: unknown[]) => execFileMock(...a),
+}));
+
 import { FleetTopologyService } from '../fleet-topology.service';
+import { desiredFleetSource, engineAnswers, engineRefuses } from './engine-harness';
 
 let stateDir: string;
 beforeEach(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'lab-state-'));
   vi.stubEnv('DEVENV_STATE', stateDir);
+  execFileMock.mockReset();
+  execFileMock.mockImplementation(engineAnswers());
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -45,36 +54,41 @@ const putBody = (nodes: ReturnType<typeof vmNode>[]) => ({
 });
 
 const putSvc = (cidr: string, bmcCidr = '192.168.105.0/24') => {
+  const setFleetConfig = vi.fn().mockReturnValue([]);
   const overlay = {
     fleetConfig: () => ({ network: { cidr, bmc_cidr: bmcCidr }, defaults: {}, nodes: {} }),
-    setFleetConfig: vi.fn().mockReturnValue([]),
+    setFleetConfig,
+    baremetalConfig: () => null,
     planes: () => ({ vm: true, baremetal: false }),
     fleetZones: () => ['sim-zone'],
+    zonesMeta: () => [{ name: 'sim-zone', index: 0, bridges: 1 }],
     fleetTombstones: () => [],
     fleetCustomized: () => true,
   };
-  return new FleetTopologyService({} as never, overlay as never, {} as never);
+  const source = desiredFleetSource({ network: { cidr, bmc_cidr: bmcCidr } });
+  const rendered = { renderDesiredFleetYaml: () => Promise.resolve(source) };
+  return { svc: new FleetTopologyService({} as never, overlay as never, rendered as never, { liveEnv: () => Promise.resolve(null) }), setFleetConfig };
 };
 
-describe('FleetTopologyService.putConfig — masked gateway check', () => {
-  it('rejects the masked network gateway even when the cidr host part is non-canonical', () => {
-    const svc = putSvc('192.168.200.77/24');
-    expect(() => svc.putConfig(putBody([vmNode({ ip: '192.168.200.1' })]))).toThrow(/is the gateway/);
+describe('FleetTopologyService.putConfig — the gateway check is the engine\'s', () => {
+  it('carries the engine refusal of the masked gateway on a non-canonical cidr as a 400', async () => {
+    const reason = "node 'vm-1': ip 192.168.200.1 is reserved (network/gateway/broadcast)";
+    const seen: Record<string, unknown>[] = [];
+    execFileMock.mockImplementation(engineRefuses(reason, seen));
+    const { svc, setFleetConfig } = putSvc('192.168.200.77/24');
+
+    const refusal = svc.putConfig(putBody([vmNode({ ip: '192.168.200.1' })]));
+
+    await expect(refusal).rejects.toBeInstanceOf(BadRequestException);
+    await expect(refusal).rejects.toThrow(reason);
+    expect(seen[0].network).toMatchObject({ cidr: '192.168.200.77/24' });
+    expect(setFleetConfig).not.toHaveBeenCalled();
   });
 
-  it('accepts the old-code false-positive (base + 1 of the raw host part) on a non-canonical cidr', () => {
-    const svc = putSvc('192.168.200.77/24');
-    expect(() => svc.putConfig(putBody([vmNode({ ip: '192.168.200.78' })]))).not.toThrow();
-  });
-
-  it('still rejects the gateway on a canonical cidr', () => {
-    const svc = putSvc('192.168.200.0/24');
-    expect(() => svc.putConfig(putBody([vmNode({ ip: '192.168.200.1' })]))).toThrow(/is the gateway/);
-  });
-
-  it('throws a BadRequestException type for the gateway rejection', () => {
-    const svc = putSvc('192.168.200.77/24');
-    expect(() => svc.putConfig(putBody([vmNode({ ip: '192.168.200.1' })]))).toThrow(BadRequestException);
+  it('saves base + 1 of the raw host part on a non-canonical cidr when the engine accepts it', async () => {
+    const { svc, setFleetConfig } = putSvc('192.168.200.77/24');
+    await svc.putConfig(putBody([vmNode({ ip: '192.168.200.78' })]));
+    expect(setFleetConfig).toHaveBeenCalledOnce();
   });
 });
 
@@ -83,12 +97,13 @@ const getConfigSvc = (network: Record<string, unknown>, nodes: Record<string, Re
     fleetConfig: () => ({ network, defaults: {}, nodes }),
     baremetalConfig: () => null,
     fleetZones: () => ['sim-zone'],
+    zonesMeta: () => [{ name: 'sim-zone', index: 0, bridges: 1 }],
     fleetTombstones: () => [],
     fleetCustomized: () => false,
     planes: () => ({ vm: true, baremetal: false }),
   };
   const rendered = { renderDesiredFleetYaml: () => Promise.resolve(null) };
-  return new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never);
+  return new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never, { liveEnv: () => Promise.resolve(null) });
 };
 
 describe('FleetTopologyService.getConfig — effective IPs', () => {
@@ -141,14 +156,16 @@ describe('FleetTopologyService.addCommissioningNodesConfig — no derived-field 
         nodes: { 'gpu-1': { index: 0, ipmi_mac: 'aa:bb:cc:00:00:01', data_mac: 'aa:bb:cc:00:00:02' } },
       }),
       setFleetConfig,
+      slot: () => 0,
       baremetalConfig: () => null,
       fleetZones: () => ['sim-zone'],
+      zonesMeta: () => [{ name: 'sim-zone', index: 0, bridges: 1 }],
       fleetTombstones: () => [],
       fleetCustomized: () => false,
       planes: () => ({ vm: true, baremetal: false }),
     };
-    const rendered = { renderDesiredFleetYaml: () => Promise.resolve(null) };
-    const svc = new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never);
+    const rendered = { renderDesiredFleetYaml: () => Promise.resolve(desiredFleetSource()) };
+    const svc = new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never, { liveEnv: () => Promise.resolve(null) });
 
     await svc.addSeededNodesConfig('commissioning', 2);
 
@@ -169,12 +186,13 @@ describe('FleetTopologyService.rawFleet — malformed LOCAL_FLEET_PATH yaml', ()
       fleetConfig: () => null,
       baremetalConfig: () => null,
       fleetZones: () => ['sim-zone'],
+      zonesMeta: () => [{ name: 'sim-zone', index: 0, bridges: 1 }],
       fleetTombstones: () => [],
       fleetCustomized: () => false,
       planes: () => ({ vm: true, baremetal: false }),
     };
     const rendered = { renderDesiredFleetYaml: () => Promise.resolve(null) };
-    const svc = new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never);
+    const svc = new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never, { liveEnv: () => Promise.resolve(null) });
 
     expect(() => svc.nodeNames()).toThrow(/^fleet config invalid/);
   });

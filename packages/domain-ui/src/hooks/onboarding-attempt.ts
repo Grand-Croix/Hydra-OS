@@ -5,6 +5,7 @@ import {
   BOOT_STEP_BUDGET_MS,
   ENRICH_CLIENT_TIMEOUT_MS,
   formatDuration,
+  SAGA_PLAN_STEP_NAME,
   type BootCode,
   type BootWaitStep,
   type StepExecution,
@@ -163,7 +164,10 @@ export function attemptState({
   return failedState(job, steps, findings);
 }
 
-const TERMINAL_EVENT_TYPES: ReadonlySet<string> = new Set(['job_completed', 'job_failed']);
+function isTerminalEvent(event: LifecycleJobEvent): boolean {
+  if (event.eventType === 'job_completed') return true;
+  return event.eventType === 'job_failed' && event.stepName === SAGA_PLAN_STEP_NAME;
+}
 
 /** A stand-in summary read off the job's own events, for a job the zone list no longer pages in. */
 export function jobFromEvents(jobId: string, events: readonly LifecycleJobEvent[]): LifecycleJobSummary | null {
@@ -173,9 +177,9 @@ export function jobFromEvents(jobId: string, events: readonly LifecycleJobEvent[
   for (const event of events) {
     if (Date.parse(event.occurredAt) < Date.parse(createdAt)) createdAt = event.occurredAt;
   }
-  // the event type decides the phase, as in the hub's nextPhaseForBridge: a step-level job_failed row fails the
-  // job, which sagaRunOutcome (the (saga)-row reader) would miss, and a job_completed row that did not complete failed
-  const terminal = lastWhere(events, (event) => TERMINAL_EVENT_TYPES.has(event.eventType));
+  // the event type decides the phase, as in the hub's nextPhaseForBridge: only the plan-level job_failed row fails
+  // the job (a step's job_failed may still be retried), and a job_completed row that did not complete failed
+  const terminal = lastWhere(events, isTerminalEvent);
   const phase =
     terminal === undefined
       ? 'RUNNING'

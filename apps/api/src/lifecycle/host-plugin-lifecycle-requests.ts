@@ -15,6 +15,7 @@ import type { LifecycleJobRecord } from '@repo/lifecycle';
 import { z } from 'zod';
 
 import { LifecycleService, type LifecycleJobAudit } from './lifecycle.service';
+import { MaintenanceGateService } from './maintenance-gate.service';
 import { ProvisionRequestSchema } from './operations/provision.operation';
 
 // The SDK's structural types are looser than the engine's (plain-string OS slug,
@@ -62,7 +63,10 @@ function takeAudit(input: {
 // trust boundary is documented on the `PLUGIN_LIFECYCLE_REQUESTS` SDK token.
 @Injectable()
 export class HostPluginLifecycleRequests implements PluginLifecycleRequests {
-  constructor(private readonly lifecycle: LifecycleService) {}
+  constructor(
+    private readonly lifecycle: LifecycleService,
+    private readonly maintenanceGate: MaintenanceGateService,
+  ) {}
 
   async requestProvision(input: PluginProvisionRequest): Promise<PluginLifecycleJobRef> {
     const audit = takeAudit(input);
@@ -97,7 +101,9 @@ export class HostPluginLifecycleRequests implements PluginLifecycleRequests {
     );
   }
 
+  // The OPERATOR_DEPROVISION_MAINTENANCE_GATE exception: Deprovision is outside MAINTENANCE_GATED_JOB_TYPES, so gate here.
   async requestDeprovision(input: PluginDeprovisionRequest): Promise<PluginLifecycleJobRef> {
+    await this.maintenanceGate.assertDeviceNotUnderMaintenance(input.deviceId);
     return toJobRef(
       await this.lifecycle.requestDeprovision({
         deviceId: input.deviceId,
@@ -110,7 +116,9 @@ export class HostPluginLifecycleRequests implements PluginLifecycleRequests {
     );
   }
 
+  // Operator-only deprovision, gated here for the same reason as requestDeprovision.
   async requestLifecycleDeprovision(input: PluginLifecycleDeprovisionRequest): Promise<PluginLifecycleJobRef> {
+    await this.maintenanceGate.assertDeviceNotUnderMaintenance(input.deviceId);
     return toJobRef(
       await this.lifecycle.requestDeprovisionWithoutDeployment({
         deviceId: input.deviceId,

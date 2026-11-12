@@ -191,6 +191,12 @@ export function collectStepResults(plan: LifecyclePlan): Record<string, unknown>
   return results;
 }
 
+// from creation, not started_at: the plan drops back to PENDING between steps, which clears started_at
+function planDurationSeconds(plan: LifecyclePlan): number | null {
+  if (plan.completed_at === null) return null;
+  return Math.max(0, plan.completed_at - plan.created_at);
+}
+
 @Injectable()
 export class SagaRunnerService {
   private readonly logger: SagaLoggerLike;
@@ -225,6 +231,7 @@ export class SagaRunnerService {
       attempt?: number;
       deadline?: StepDeadline;
       warning?: StepWarning;
+      durationSeconds?: number | null;
     } = {},
   ): Promise<void> {
     // the plan manager writes '' for a step declared without a label
@@ -241,6 +248,7 @@ export class SagaRunnerService {
         attempt: opts.attempt ?? 0,
         deadline: opts.deadline ?? null,
         warning: opts.warning ?? null,
+        durationSeconds: opts.durationSeconds ?? null,
         metadata: plan.metadata,
       });
     } catch (error) {
@@ -479,7 +487,9 @@ export class SagaRunnerService {
 
       const finalPlan = await this.planManager.getPlan(args.planId);
       if (finalPlan !== null && finalPlan.status === JobStatus.COMPLETED) {
-        await this.fireNotification(finalPlan, '__plan__', JobStatus.COMPLETED);
+        await this.fireNotification(finalPlan, '__plan__', JobStatus.COMPLETED, {
+          durationSeconds: planDurationSeconds(finalPlan),
+        });
         this.logger.info(`Saga '${saga.name}' completed for plan ${args.planId}`);
         emitBridgePluginEvent('bridge.saga.completed', { sagaName: saga.name, planId: args.planId });
       } else if (finalPlan !== null && finalPlan.status === JobStatus.FAILED) {

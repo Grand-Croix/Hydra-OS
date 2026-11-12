@@ -1,4 +1,5 @@
 import { ActiveRecordRegistry } from '@repo/active-record';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HostPluginIpamProvisioning } from '../host-plugin-ipam-provisioning';
@@ -45,6 +46,7 @@ describe('HostPluginIpamProvisioning', () => {
       ipRangeService as never,
       ipamRoleRepository as never,
       eventLog as never,
+      createDeviceTelemetrySyncMock(),
     );
   });
 
@@ -165,6 +167,7 @@ describe('HostPluginIpamProvisioning', () => {
       ipRangeService as never,
       ipamRoleRepository as never,
       eventLog as never,
+      createDeviceTelemetrySyncMock(),
     );
     ActiveRecordRegistry.configureForTest({
       $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) =>

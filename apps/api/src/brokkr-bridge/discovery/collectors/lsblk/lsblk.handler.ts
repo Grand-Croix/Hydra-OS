@@ -4,6 +4,8 @@ import { type LsblkEntry, type LsblkInput, lsblkEntrySchema, lsblkSchema } from 
 
 const IGNORED_PREFIXES = ['loop', 'sr', 'dm-', 'md', 'zram'];
 
+// Only `type: "disk"` rows are drives: LVM/crypt volumes arrive under their
+// mapper name (`vg0-lv--0`), which the name prefixes can't catch.
 @Injectable()
 export class LsblkHandler implements CollectorHandler<LsblkInput> {
   readonly name = 'lsblk' as const;
@@ -20,7 +22,7 @@ export class LsblkHandler implements CollectorHandler<LsblkInput> {
         return;
       }
       const entry = parsed.data;
-      if (shouldIgnore(entry.name)) return;
+      if (!isPhysicalDisk(entry)) return;
       drives.push({
         name: entry.name,
         type: classifyDriveType(entry),
@@ -38,8 +40,9 @@ export class LsblkHandler implements CollectorHandler<LsblkInput> {
   }
 }
 
-function shouldIgnore(name: string): boolean {
-  return IGNORED_PREFIXES.some((prefix) => name.startsWith(prefix));
+function isPhysicalDisk(entry: LsblkEntry): boolean {
+  if (entry.type !== undefined && entry.type !== 'disk') return false;
+  return !IGNORED_PREFIXES.some((prefix) => entry.name.startsWith(prefix));
 }
 
 function classifyDriveType(entry: LsblkEntry): StorageDriveUpsert['type'] {

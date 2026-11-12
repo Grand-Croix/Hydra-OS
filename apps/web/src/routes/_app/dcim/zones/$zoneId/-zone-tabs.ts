@@ -8,4 +8,6 @@ export const ZONE_TABS: readonly ServerTab[] = [
   { name: 'DNS', segment: 'dns' },
   { name: 'Access', segment: 'access' },
   { name: 'Service tuning', segment: 'service-tuning' },
+  { name: 'Metadata', segment: 'metadata' },
+  { name: 'Telemetry', segment: 'telemetry' },
 ];

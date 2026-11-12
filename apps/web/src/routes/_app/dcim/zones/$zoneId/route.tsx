@@ -1,5 +1,6 @@
 import { createFileRoute, Outlet, useLocation, useMatches } from '@tanstack/react-router';
 import { Edit2Icon, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import type { Zone } from '@repo/api-client';
 
@@ -7,12 +8,15 @@ import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tab
 import { activeTab, tabHref } from '@repo/domain-ui/hooks/server-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { isRecord } from '@repo/utils';
 
+import { EntityChip } from '~/components/entity-chip';
+import { SummaryChip } from '~/components/summary-chips';
+import { TagsEditor } from '~/components/tags-editor';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { ZONE_TABS } from './-zone-tabs';
@@ -97,22 +101,51 @@ function ZoneHeader({ zone }: { zone: Zone }) {
   const addr = zone.primaryAddress;
   const pathname = useLocation({ select: (location) => location.pathname });
   const basePath = `/dcim/zones/${zone.id}`;
-  const active = activeTab(pathname, basePath, ZONE_TABS);
+  const telemetry = tsr.getZoneTelemetrySettings.useQuery({
+    queryKey: ['zone', zone.id, 'telemetry-settings'],
+    queryData: { params: { zoneId: zone.id } },
+  });
+  // the hub telemetry routes 404 when an edition runs zone telemetry from its admin app
+  const hubTelemetryOff = isRecord(telemetry.error) && telemetry.error.status === 404;
+  const tabs = hubTelemetryOff ? ZONE_TABS.filter((tab) => tab.segment !== 'telemetry') : ZONE_TABS;
+  const active = activeTab(pathname, basePath, tabs);
 
   return (
     <PageHeader
       title={<TypewriterText text={zone.name} />}
       meta={
         <>
-          <ClickToCopyString value={zone.id} />
-          {addr?.timezone && <span>Timezone: {addr.timezone}</span>}
-          {addr?.latitude != null && addr?.longitude != null && (
-            <span>
-              Coords: {addr.latitude.toFixed(4)}, {addr.longitude.toFixed(4)}
+          {zone.region && (
+            <span className="flex items-center gap-1">
+              <EntityChip kind="region" id={zone.region.id} label={zone.region.name} />›
+              <EntityChip kind="zone" id={zone.id} label={zone.name} />
             </span>
+          )}
+          {zone.colocation && (
+            <span className="flex items-center gap-1">
+              {zone.colocation.facility && (
+                <>
+                  <EntityChip kind="facility" id={zone.colocation.facility.id} label={zone.colocation.facility.name} />›
+                </>
+              )}
+              <EntityChip kind="colocation" id={zone.colocation.id} label={zone.colocation.name} />
+            </span>
+          )}
+          <SummaryChip kind="organization" summary={zone.organization} />
+          {addr?.timezone && <SiteTime timezone={addr.timezone} />}
+          {addr?.latitude != null && addr?.longitude != null && (
+            <a
+              href={`https://www.openstreetmap.org/?mlat=${addr.latitude}&mlon=${addr.longitude}#map=16/${addr.latitude}/${addr.longitude}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary hover:underline"
+            >
+              Map: {addr.latitude.toFixed(4)}, {addr.longitude.toFixed(4)}
+            </a>
           )}
         </>
       }
+      tags={<TagsEditor key={zone.id} objectType="ZONE" objectId={zone.id} />}
       actions={
         <>
           {can('device', 'create') && (
@@ -121,17 +154,36 @@ function ZoneHeader({ zone }: { zone: Zone }) {
               Commission Servers
             </ButtonLink>
           )}
-          <ButtonLink variant="outline" size="sm" to="/dcim/zones/$zoneId/edit" params={{ zoneId: zone.id }}>
-            <Edit2Icon className="mr-2 h-4 w-4" />
-            Edit
-          </ButtonLink>
+          {can('zone', 'update') && (
+            <ButtonLink variant="outline" size="sm" to="/dcim/zones/$zoneId/edit" params={{ zoneId: zone.id }}>
+              <Edit2Icon className="mr-2 h-4 w-4" />
+              Edit
+            </ButtonLink>
+          )}
         </>
       }
     >
       <ResponsiveNavTabs
-        tabs={ZONE_TABS.map((tab) => ({ name: tab.name, href: tabHref(basePath, tab) }))}
+        tabs={tabs.map((tab) => ({ name: tab.name, href: tabHref(basePath, tab) }))}
         activeValue={active ? tabHref(basePath, active) : ''}
       />
     </PageHeader>
+  );
+}
+
+/** Local time at the zone's primary address, refreshed every minute. */
+function SiteTime({ timezone }: { timezone: string }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const time = new Intl.DateTimeFormat(undefined, { timeZone: timezone, hour: '2-digit', minute: '2-digit' }).format(
+    now,
+  );
+  return (
+    <span>
+      Site time: {time} ({timezone})
+    </span>
   );
 }

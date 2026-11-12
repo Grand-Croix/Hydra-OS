@@ -85,7 +85,7 @@ export const tagsRoutes = c.router({
     method: 'DELETE',
     path: '/tags/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Delete tag',
     description: 'Deletes a tag by its UUID.',
@@ -143,7 +143,7 @@ export const tagsRoutes = c.router({
     method: 'DELETE',
     path: '/tags/:id/assignments/:objectType/:objectId',
     pathParams: IdParamSchema.merge(TagAssignmentInputSchema),
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Remove tag from an object',
     description:

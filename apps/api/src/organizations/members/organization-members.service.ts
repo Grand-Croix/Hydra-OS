@@ -8,12 +8,19 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { EventLogService } from 'src/event-log/event-log.service';
 import type { EventLogMetadata } from 'src/event-log/event-log.types';
 import { LoggerService } from 'src/logger/logger.service';
+import { OrganizationSsoRepository } from 'src/organizations/sso/organization-sso.repository';
 import { MAIN_APP_PERMISSIONS } from 'src/permissions/permissions.constants';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { recordMemberRoleChanged } from './member-role-changed-event';
 import { OrganizationMembershipsRepository } from './organization-members.repository';
+import { assertRoleNotLocked, isRoleLockedByIdp } from './sso-role-lock';
 
 const MEMBER_REMOVED = { resource: 'member', action: 'removed', actionKey: 'member.removed' };
-const MEMBER_ROLE_CHANGED = { resource: 'member', action: 'role-changed', actionKey: 'member.role-changed' };
+const DEFAULT_ORGANIZATION_CHANGED = {
+  resource: 'member',
+  action: 'default-organization-changed',
+  actionKey: 'member.default-organization-changed',
+};
 
 interface MemberEvent {
   resource: string;
@@ -50,6 +57,7 @@ export class OrganizationMembershipsService {
     private readonly eventBus: PluginEventBus,
     private readonly eventLog: EventLogService,
     private readonly prisma: PrismaClient,
+    private readonly ssoRepository: OrganizationSsoRepository,
     @Logger(OrganizationMembershipsService.name) private readonly logger: LoggerService,
   ) {}
 
@@ -61,8 +69,18 @@ export class OrganizationMembershipsService {
   async getOrganizationMemberships(query: OrganizationMembersQuery) {
     this.contextService.requirePermission('member', 'read');
     const organizationId = this.contextService.organizationId;
-    const result = await this.membershipsRepository.findByOrganizationIdPaginated(organizationId, query);
-    return { ...result, data: result.data.map(projectRole) };
+    // Loaded once per page, not per member: lock-gate info is a single small row, independent of page size.
+    const [result, lockGateInfo] = await Promise.all([
+      this.membershipsRepository.findByOrganizationIdPaginated(organizationId, query),
+      this.ssoRepository.findLockGateInfo(organizationId),
+    ]);
+    return {
+      ...result,
+      data: result.data.map((member) => ({
+        ...projectRole(member),
+        roleLockedByIdp: isRoleLockedByIdp(member.user.email, lockGateInfo),
+      })),
+    };
   }
 
   async getOrganizationMembershipsByUserId(userId: string) {
@@ -117,7 +135,11 @@ export class OrganizationMembershipsService {
       email: deletedMembership.user.email,
     });
 
-    return projectRole(deletedMembership);
+    const lockGateInfo = await this.ssoRepository.findLockGateInfo(organizationId);
+    return {
+      ...projectRole(deletedMembership),
+      roleLockedByIdp: isRoleLockedByIdp(deletedMembership.user.email, lockGateInfo),
+    };
   }
 
   async getOrganizationMembershipById(memberId: string) {
@@ -135,6 +157,16 @@ export class OrganizationMembershipsService {
   async updateOrganizationMembershipRole(organizationMembershipId: string, data: { role: OrganizationMembershipRole }) {
     const handle = this.contextService.requirePermission('member', 'change-role');
     const organizationId = this.contextService.organizationId;
+
+    const target = await this.membershipsRepository.findByIdAndOrganizationId(organizationMembershipId, organizationId);
+    if (!target) {
+      throw new NotFoundException('Organization membership not found');
+    }
+    // Reused below to label the response, so a locked member's role-change attempt and its
+    // eventual read agree on the same snapshot instead of racing a second provider query.
+    const lockGateInfo = await this.ssoRepository.findLockGateInfo(organizationId);
+    assertRoleNotLocked(target.user.email, lockGateInfo);
+
     const roleId = await this.membershipsRepository.requireSystemRoleId(data.role);
     // The emit is handed to RbacService rather than run here, so this endpoint and the roles-service
     // one it shares `member.role-changed` with each produce exactly one row, inside the same transaction.
@@ -156,7 +188,7 @@ export class OrganizationMembershipsService {
     if (!updated) {
       throw new NotFoundException('Organization membership not found');
     }
-    return projectRole(updated);
+    return { ...projectRole(updated), roleLockedByIdp: isRoleLockedByIdp(updated.user.email, lockGateInfo) };
   }
 
   async getOrganizationMembershipByUserIdAndOrganizationId(userId: string) {
@@ -170,8 +202,21 @@ export class OrganizationMembershipsService {
     return membership;
   }
 
+  /** fromOrganizationId is the membership that held isDefaultOrg before this call, not the session's
+   *  active org — those can differ, so the repository reads it before clearing the flag and hands it back. */
   async setDefaultOrganization(userId: string, organizationId: string) {
-    const membership = await this.membershipsRepository.setDefaultOrganization(userId, organizationId);
+    const email = this.contextService.email;
+    const membership = await this.prisma.$transaction(async (tx) => {
+      const result = await this.membershipsRepository.setDefaultOrganization(userId, organizationId, tx);
+      if (!result) return null;
+      await this.recordEvent(tx, {
+        ...DEFAULT_ORGANIZATION_CHANGED,
+        membershipId: result.member.id,
+        email,
+        metadata: { userId, fromOrganizationId: result.previousOrganizationId, toOrganizationId: organizationId },
+      });
+      return result.member;
+    });
     if (!membership) {
       throw new NotFoundException('Organization membership not found');
     }
@@ -189,18 +234,16 @@ export class OrganizationMembershipsService {
     return this.membershipsRepository.findByOrganizationId(organizationId);
   }
 
-  /** Reads the member inside the mutation's own transaction, so the row is labelled as the membership
-   *  stood at the time; the update that precedes this emit already proved the row exists. */
+  /** Delegates to the shared member-role-changed writer so this endpoint, the roles-service
+   *  assignment path, and SSO's re-sync all produce the identical EVIDENCE row shape. */
   private async emitRoleChanged(tx: Prisma.TransactionClient, membershipId: string, roleId: string): Promise<void> {
-    const member = await tx.member.findUniqueOrThrow({
-      where: { id: membershipId },
-      select: { userId: true, user: { select: { email: true } } },
-    });
-    await this.recordEvent(tx, {
-      ...MEMBER_ROLE_CHANGED,
+    await recordMemberRoleChanged(this.eventLog, tx, {
+      organizationId: this.contextService.organizationId,
       membershipId,
-      email: member.user.email,
-      metadata: { userId: member.userId, assignedRoleId: roleId },
+      roleId,
+      actor: this.contextService.actorFields(),
+      request: this.contextService.requestFields(),
+      requestId: this.contextService.requestId ?? null,
     });
   }
 

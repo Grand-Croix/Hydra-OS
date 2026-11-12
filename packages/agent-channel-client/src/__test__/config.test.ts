@@ -127,6 +127,52 @@ describe('auth section', () => {
     ).toThrow();
   });
 
+  it('accepts a bootstrap token file instead of a token', () => {
+    const parsed = AgentConfig.parse({
+      device_id: 'd',
+      zone_id: '00000000-0000-4000-8000-000000000001',
+      bridges: [{ address: 'bridge.test:443' }],
+      auth: { bootstrap_token_file: '/run/brokkr/bootstrap-token', credential_path: '/run/x/cred' },
+    });
+    expect(parsed.auth).toEqual({
+      bootstrap_token_file: '/run/brokkr/bootstrap-token',
+      credential_path: '/run/x/cred',
+    });
+  });
+
+  it('rejects both a token and a bootstrap token file', () => {
+    expect(() =>
+      AgentConfig.parse({
+        device_id: 'd',
+        zone_id: '00000000-0000-4000-8000-000000000001',
+        bridges: [{ address: 'bridge.test:443' }],
+        auth: { token: 'deadbeef', bootstrap_token_file: '/run/brokkr/bootstrap-token' },
+      }),
+    ).toThrow(/exactly one of auth.token or auth.bootstrap_token_file/);
+  });
+
+  it('rejects an auth section with neither a token nor a bootstrap token file', () => {
+    expect(() =>
+      AgentConfig.parse({
+        device_id: 'd',
+        zone_id: '00000000-0000-4000-8000-000000000001',
+        bridges: [{ address: 'bridge.test:443' }],
+        auth: {},
+      }),
+    ).toThrow(/exactly one of auth.token or auth.bootstrap_token_file/);
+  });
+
+  it('rejects an empty bootstrap token file path', () => {
+    expect(() =>
+      AgentConfig.parse({
+        device_id: 'd',
+        zone_id: '00000000-0000-4000-8000-000000000001',
+        bridges: [{ address: 'bridge.test:443' }],
+        auth: { bootstrap_token_file: '' },
+      }),
+    ).toThrow();
+  });
+
   it('rejects empty token', () => {
     expect(() =>
       AgentConfig.parse({
@@ -157,6 +203,10 @@ describe('agent section defaults', () => {
       work_timeout_default_ms: 300_000,
       max_concurrent_dispatches: 96,
       token_renew_interval_ms: 3_600_000,
+      keepalive_interval_ms: 15_000,
+      keepalive_timeout_ms: 5_000,
+      keepalive_without_calls: true,
+      rpc_deadline_ms: 10_000,
       log_level: 'info',
       collection_snapshot_path: '/var/lib/brokkr/collections',
     });
@@ -179,7 +229,7 @@ describe('agent section defaults', () => {
   });
 });
 
-describe('role field', () => {
+describe('retired role key', () => {
   const BASE = {
     device_id: 'd',
     zone_id: '00000000-0000-4000-8000-000000000001',
@@ -187,18 +237,9 @@ describe('role field', () => {
     auth: { token: 'deadbeef' },
   };
 
-  it('defaults to device when role is absent (existing rendered YAML)', () => {
-    const parsed = AgentConfig.parse(BASE);
-    expect(parsed.role).toBe('device');
-  });
-
-  it('accepts the bridge-host role rendered by the hub install command', () => {
+  it('strips the role key already rendered into installed bridge-host agent.yaml files', () => {
     const parsed = AgentConfig.parse({ ...BASE, role: 'bridge-host' });
-    expect(parsed.role).toBe('bridge-host');
-  });
-
-  it('rejects an unknown role value', () => {
-    expect(() => AgentConfig.parse({ ...BASE, role: 'admin' })).toThrow();
+    expect('role' in parsed).toBe(false);
   });
 });
 
@@ -218,5 +259,31 @@ describe('telemetry section', () => {
   it('accepts an explicit traces_enabled: true', () => {
     const parsed = AgentConfig.parse({ ...BASE, telemetry: { traces_enabled: true } });
     expect(parsed.telemetry.traces_enabled).toBe(true);
+  });
+});
+
+describe('stacks section', () => {
+  const BASE = {
+    device_id: 'd',
+    zone_id: '00000000-0000-4000-8000-000000000001',
+    bridges: [{ address: 'bridge.test:443' }],
+    auth: { token: 'deadbeef' },
+  };
+
+  it('leaves stacks unset when the block is absent', () => {
+    expect(AgentConfig.parse(BASE).stacks).toBeUndefined();
+  });
+
+  it('defaults enabled to false inside an empty block', () => {
+    expect(AgentConfig.parse({ ...BASE, stacks: {} }).stacks).toEqual({ enabled: false });
+  });
+
+  it('accepts an explicit enabled: true', () => {
+    expect(AgentConfig.parse({ ...BASE, stacks: { enabled: true } }).stacks).toEqual({ enabled: true });
+  });
+
+  it('ignores unknown sibling keys', () => {
+    const parsed = AgentConfig.parse({ ...BASE, stacks: { enabled: true, future_knob: 1 }, other_block: {} });
+    expect(parsed.stacks).toEqual({ enabled: true });
   });
 });

@@ -5,7 +5,7 @@
     "rootDir": ".",
     "composite": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "tsBuildInfoFile": "./tsconfig.backend.tsbuildinfo",
+    "tsBuildInfoFile": "./dist/cjs/tsconfig.backend.tsbuildinfo",
     "module": "commonjs",
     "moduleResolution": "node",
     // Re-enable over nestjs.json's relaxation: zod inference collapses every
@@ -13,6 +13,6 @@
     // consumed by required-prop component APIs (e.g. FormSelect options).
     "strictNullChecks": true
   },
-  "include": ["plugin.ts", "contract.ts", "schemas.ts", "backend/**/*.ts"],
+  "include": ["manifest.ts", "plugin.ts", "contract.ts", "schemas.ts", "backend/**/*.ts"],
   "exclude": ["node_modules", "dist", "database"]
 }

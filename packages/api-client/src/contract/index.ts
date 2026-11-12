@@ -1,3 +1,4 @@
+import { JobType } from '@repo/database/enums';
 import { initContract } from '@ts-rest/core';
 import { API_PREFIX } from '../version';
 import { apiKeysRoutes } from './api-keys';
@@ -25,6 +26,7 @@ import { dnsRecordsRoutes } from './dns-records';
 import { eventLogRoutes } from './event-log';
 import { facilitiesRoutes } from './facilities';
 import { gatewaysRoutes } from './gateways';
+import { geocodingRoutes } from './geocoding';
 import { healthChecksRoutes } from './health-checks';
 import { interruptibleEvictionsRoutes } from './interruptible-evictions';
 import { inventoryRoutes } from './inventory';
@@ -32,8 +34,10 @@ import { ipamRoutes } from './ipam';
 import { ipamRolesRoutes } from './ipam-roles';
 import { jobLogsRoutes } from './job-logs';
 import { jobsRoutes } from './jobs';
+import { type MaintenanceGatedRouteMap } from './maintenance-gate';
 import { manufacturersRoutes } from './manufacturers';
 import { notificationsRoutes } from './notifications';
+import { organizationSsoRoutes } from './organization-sso';
 import { organizationRoutes } from './organizations';
 import { patchPanelRoutes } from './patch-panels';
 import { pduRoutes } from './pdus';
@@ -45,6 +49,7 @@ import { regionsRoutes } from './regions';
 import { reservationInvitesRoutes } from './reservation-invites';
 import { routerRoutes } from './routers';
 import { sshkeysRoutes } from './sshkeys';
+import { stackRoutes } from './stack';
 import { switchRoutes } from './switches';
 import { tagsRoutes } from './tags';
 import { telemetryRoutes } from './telemetry';
@@ -54,6 +59,7 @@ import { webhooksRoutes } from './webhooks';
 import { zoneCryptoRoutes } from './zone-crypto';
 import { zoneLiveOsRoutes } from './zone-live-os';
 import { zoneServiceTuningRoutes } from './zone-service-tuning';
+import { zoneTelemetrySettingsRoutes } from './zone-telemetry-settings';
 import { zonesRoutes } from './zones';
 
 const c = initContract();
@@ -102,6 +108,7 @@ const infraContract = c.router(
     ...inventoryRoutes,
     ...commissioningRoutes,
     ...organizationRoutes,
+    ...organizationSsoRoutes,
   },
   options,
 );
@@ -111,7 +118,9 @@ const platformContract = c.router(
     ...zoneDnsRoutes,
     ...zoneLiveOsRoutes,
     ...zoneServiceTuningRoutes,
+    ...zoneTelemetrySettingsRoutes,
     ...pluginsRoutes,
+    ...geocodingRoutes,
     ...rackRolesRoutes,
     ...rackAssignmentsRoutes,
     ...regionsRoutes,
@@ -140,11 +149,14 @@ const platformContract = c.router(
 
 const circuitsContract = c.router(circuitsRoutes, options);
 
+const stackContract = c.router(stackRoutes, options);
+
 export type AppContract = typeof coreContract &
   typeof dcimContract &
   typeof infraContract &
   typeof platformContract &
-  typeof circuitsContract;
+  typeof circuitsContract &
+  typeof stackContract;
 
 export const contract: AppContract = {
   ...coreContract,
@@ -152,6 +164,18 @@ export const contract: AppContract = {
   ...infraContract,
   ...platformContract,
   ...circuitsContract,
+  ...stackContract,
 };
+
+/** Routes that spread `maintenanceGatedErrorResponses`, with the gated job types each handler requests. */
+export const MAINTENANCE_GATED_ROUTES = {
+  provisionDevice: [JobType.Provision],
+  provisionBaremetalServer: [JobType.Provision],
+  reprovisionDeployment: [JobType.Reprovision],
+  rebootDeployment: [JobType.Reboot],
+  powerCycleDeployment: [JobType.Reboot],
+  powerControlDeployment: [JobType.PowerOn, JobType.PowerOff],
+  powerServer: [JobType.PowerOn, JobType.PowerOff, JobType.Reboot],
+} as const satisfies MaintenanceGatedRouteMap<keyof AppContract>;
 
 export type { RouteMetadata, RouteVisibility } from './metadata';

@@ -51,6 +51,9 @@ interface UseFiltersOptions {
 
 function parseFiltersParam(param: string | null): ActiveFilter[] {
   if (!param) return [];
+  // Identical tuples can repeat; a shared id would make one pill's remove or edit hit every copy.
+  // `|` separates tuples, so it cannot occur in the base id and the suffix never collides.
+  const seen = new Map<string, number>();
   return param
     .split('|')
     .map((tuple) => {
@@ -59,8 +62,11 @@ function parseFiltersParam(param: string | null): ActiveFilter[] {
       const [field, operator, ...rest] = parts;
       const value = rest.join(':');
       if (!field || !operator || !value) return null;
+      const baseId = `${field}-${operator}-${value}`;
+      const occurrence = seen.get(baseId) ?? 0;
+      seen.set(baseId, occurrence + 1);
       return {
-        id: `${field}-${operator}-${value}`,
+        id: occurrence === 0 ? baseId : `${baseId}|${occurrence}`,
         field,
         operator: operator as FilterOperator,
         value,
@@ -84,12 +90,14 @@ export function useFilters({ fields }: UseFiltersOptions) {
     return parseFiltersParam(params.get('filters'));
   }, [location.searchStr]);
 
+  // Derive from the navigation's own `prev`, not this render's activeFilters: a pill edit calls
+  // removeFilter then addFilter in one handler, and a closure-based add would restore the removed pill.
   const updateUrl = useCallback(
-    (newFilters: ActiveFilter[]) => {
+    (update: (current: ActiveFilter[]) => ActiveFilter[]) => {
       void (navigate as (opts: any) => void)({
         search: (prev: Record<string, unknown>) => ({
           ...prev,
-          filters: serializeFilters(newFilters),
+          filters: serializeFilters(update(parseFiltersParam(typeof prev.filters === 'string' ? prev.filters : null))),
           page: undefined,
         }),
         replace: true,
@@ -106,20 +114,20 @@ export function useFilters({ fields }: UseFiltersOptions) {
         operator,
         value,
       };
-      updateUrl([...activeFilters, newFilter]);
+      updateUrl((current) => [...current, newFilter]);
     },
-    [activeFilters, updateUrl],
+    [updateUrl],
   );
 
   const removeFilter = useCallback(
     (id: string) => {
-      updateUrl(activeFilters.filter((f) => f.id !== id));
+      updateUrl((current) => current.filter((f) => f.id !== id));
     },
-    [activeFilters, updateUrl],
+    [updateUrl],
   );
 
   const clearFilters = useCallback(() => {
-    updateUrl([]);
+    updateUrl(() => []);
   }, [updateUrl]);
 
   const filtersQueryParam = useMemo(() => serializeFilters(activeFilters), [activeFilters]);

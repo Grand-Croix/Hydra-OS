@@ -6,11 +6,14 @@ import { firstValueFrom } from 'rxjs';
 import { z, ZodError } from 'zod';
 
 import {
+  type NetbirdAccount,
+  NetbirdAccountListSchema,
   type NetbirdGroup,
   NetbirdGroupListSchema,
   NetbirdGroupSchema,
   type NetbirdNetwork,
   NetbirdNetworkListSchema,
+  type NetbirdNetworkResource,
   NetbirdNetworkResourceSchema,
   NetbirdNetworkSchema,
   type NetbirdPolicy,
@@ -133,6 +136,10 @@ export class NetbirdApiClient {
     return /not found|does not exist|no such/i.test(message);
   }
 
+  listAccounts(): Promise<NetbirdAccount[]> {
+    return this.request({ method: 'GET', url: '/api/accounts', schema: NetbirdAccountListSchema });
+  }
+
   listGroups(): Promise<NetbirdGroup[]> {
     return this.request({ method: 'GET', url: '/api/groups', schema: NetbirdGroupListSchema });
   }
@@ -187,6 +194,23 @@ export class NetbirdApiClient {
     return this.request({
       method: 'POST',
       url: `/api/networks/${networkId}/resources`,
+      data: { name, address, enabled: true, groups },
+      schema: NetbirdNetworkResourceSchema,
+    });
+  }
+
+  listNetworkResources(networkId: string): Promise<NetbirdNetworkResource[]> {
+    return this.request({
+      method: 'GET',
+      url: `/api/networks/${networkId}/resources`,
+      schema: z.array(NetbirdNetworkResourceSchema),
+    });
+  }
+
+  updateNetworkResource(networkId: string, id: string, name: string, address: string, groups: string[]) {
+    return this.request({
+      method: 'PUT',
+      url: `/api/networks/${networkId}/resources/${id}`,
       data: { name, address, enabled: true, groups },
       schema: NetbirdNetworkResourceSchema,
     });

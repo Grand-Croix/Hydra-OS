@@ -2,11 +2,10 @@ import { ConflictException, ForbiddenException, HttpStatus, NotFoundException } 
 import { RecordNotFoundError } from '@repo/active-record';
 import { Prisma } from '@repo/database';
 import { describe, expect, it } from 'vitest';
-import { PRISMA_ERROR_STATUS } from 'src/common/errors/prisma-known-request-exception.filter';
 import { resolveErrorCode } from '../event-log-status-mapper';
 
-function prismaError(code: string) {
-  return new Prisma.PrismaClientKnownRequestError('boom', { code, clientVersion: 'test' });
+function prismaError(code: string, meta?: Record<string, unknown>) {
+  return new Prisma.PrismaClientKnownRequestError('boom', { code, clientVersion: 'test', meta });
 }
 
 describe('resolveErrorCode', () => {
@@ -42,12 +41,24 @@ describe('resolveErrorCode', () => {
     expect(resolveErrorCode(prismaError('P2021'))).toBe('500:PrismaClientKnownRequestError');
   });
 
-  it('covers every code the filter maps, with the same status', () => {
-    const codes = Object.keys(PRISMA_ERROR_STATUS);
-    expect(codes.length).toBeGreaterThan(0);
-    for (const code of codes) {
-      expect(resolveErrorCode(prismaError(code))).toBe(`${PRISMA_ERROR_STATUS[code]}:PrismaClientKnownRequestError`);
-    }
+  it('maps an unreachable database to 503, matching what the filter returns', () => {
+    expect(resolveErrorCode(prismaError('P1001'))).toBe('503:PrismaClientKnownRequestError');
+    expect(resolveErrorCode(prismaError('EAI_AGAIN'))).toBe('503:PrismaClientKnownRequestError');
+  });
+
+  it('maps a malformed uuid (P2023) and an over-long value (P2000) to bad request', () => {
+    expect(resolveErrorCode(prismaError('P2023'))).toBe('400:PrismaClientKnownRequestError');
+    expect(resolveErrorCode(prismaError('P2000'))).toBe('400:PrismaClientKnownRequestError');
+  });
+
+  it('maps a raw-query client-input failure (P2010) to bad request but keeps other P2010s at 500', () => {
+    expect(resolveErrorCode(prismaError('P2010', { code: '22P02' }))).toBe('400:PrismaClientKnownRequestError');
+    expect(resolveErrorCode(prismaError('P2010', { code: '40001' }))).toBe('500:PrismaClientKnownRequestError');
+  });
+
+  it('maps a prisma validation error to bad request', () => {
+    const error = new Prisma.PrismaClientValidationError('bad arg', { clientVersion: 'test' });
+    expect(resolveErrorCode(error)).toBe('400:PrismaClientValidationError');
   });
 
   it('maps an active-record miss to not found', () => {

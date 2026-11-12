@@ -16,9 +16,9 @@ Brokkr uses the standard GitHub fork-and-pull-request flow:
 1. **Fork** the repository on GitHub to your own account.
 2. **Clone** your fork and add the upstream repository as a remote:
    ```bash
-   git clone git@github.com:<your-username>/Brokkr.git
-   cd Brokkr
-   git remote add upstream git@github.com:Hydra-Host/Brokkr.git
+   git clone git@github.com:<your-username>/Hydra-OS.git
+   cd Hydra-OS
+   git remote add upstream git@github.com:Hydra-Host/Hydra-OS.git
    ```
 3. **Create a branch** off the default branch for your change:
    ```bash
@@ -55,7 +55,8 @@ the shipped change** rather than showing as merged.
 Brokkr is a pnpm + [Turborepo](https://turborepo.dev/) monorepo. Full local
 environment setup (devenv/Nix toolchain, datastores, and the simulator fleet)
 is documented in the [README](./README.md). For most code contributions you
-need Node.js `>=22.13 <25` (the `engines` range in `package.json`) and the
+need Node.js `>=24.13.1 <25` (the `engines` range in `package.json`; the operator-root
+resolve hook needs `module.registerHooks`, a release candidate from 24.13.1) and the
 repo's pinned pnpm version (`pnpm@11.21.0`, also declared there):
 
 ```bash

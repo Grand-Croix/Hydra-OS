@@ -1,7 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, ServerPowerStatus } from '@repo/database';
+import { Prisma } from '@repo/database';
 import { Job } from 'bullmq';
 import type Redis from 'ioredis';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -19,12 +19,7 @@ import {
   DEVICE_DATA_SWEEP_PAGE_SIZE,
   DEVICE_DATA_SYNC_CHUNK_SIZE,
 } from './device-data-reconcile.types';
-import {
-  DeviceRecordPublisher,
-  MONITORED_DEVICE_ROLES,
-  deviceDataSyncSelect,
-  type DeviceDataSyncRow,
-} from './device-record-publisher.service';
+import { DeviceRecordPublisher } from './device-record-publisher.service';
 
 // Captures zone and device id from any per-device atom key, whatever its suffix.
 const DEVICE_ATOM_KEY_RE = /^([^:]+):device:([^:]+):/;
@@ -58,102 +53,31 @@ export class DeviceDataReconcilerCron extends WorkerHost implements OnApplicatio
     if (!this.enabled) throw new Error('Device data reconcile is disabled on this instance');
 
     const startTime = Date.now();
-    const monitoredRoles = [...MONITORED_DEVICE_ROLES];
     let failed = 0;
-
-    let written = 0;
-    let cursor: string | undefined;
-    for (;;) {
-      const page: Array<DeviceDataSyncRow & { zoneId: string | null }> = await this.prisma.device.findMany({
-        where: {
-          deletedAt: null,
-          zoneId: { not: null },
-          OR: [{ role: { in: monitoredRoles } }, { role: null }],
-          // A powered-off server answers no probe on any tier; exclude it here and purge its atom below.
-          NOT: { server: { is: { powerStatus: ServerPowerStatus.Off } } },
-        },
-        select: { ...deviceDataSyncSelect, zoneId: true },
-        orderBy: { id: 'asc' },
-        take: DEVICE_DATA_SWEEP_PAGE_SIZE,
-        ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
-      });
-      if (page.length === 0) break;
-
-      for (const [zoneId, batch] of groupByZone(page)) {
-        for (const chunk of chunked(batch, DEVICE_DATA_SYNC_CHUNK_SIZE)) {
-          try {
-            const outcome = await this.publisher.syncDeviceDataBatch(zoneId, chunk);
-            written += outcome.written + outcome.deleted;
-          } catch (error) {
-            failed += chunk.length;
-            this.logger.warn(
-              `device:{id}:data sync failed for ${chunk.length} device(s) in zone ${zoneId}: ${getErrorMessage(error)}`,
-            );
-          }
-        }
-      }
-
-      if (page.length < DEVICE_DATA_SWEEP_PAGE_SIZE) break;
-      cursor = page[page.length - 1].id;
-    }
-
-    // A role change out of the monitoring set strands the atom unless DEL'd; hourly (and first tick after boot) the updatedAt window drops so older atoms purge.
     const fullPurge = startTime - this.lastFullPurgeAt >= DEVICE_DATA_FULL_PURGE_INTERVAL_MS;
     const lookbackCutoff = new Date(startTime - DEVICE_DATA_RECONCILE_LOOKBACK_MS);
-    const demotedOutcome = await this.forEachZoneChunk(
-      {
-        deletedAt: null,
-        zoneId: { not: null },
-        role: { not: null, notIn: monitoredRoles },
-        ...(fullPurge ? {} : { updatedAt: { gte: lookbackCutoff } }),
-      },
-      async (zoneId, ids) => {
-        await this.publisher.purgeDeviceData(zoneId, ids);
-        return 0;
-      },
-      'device:{id}:data purge',
-    );
-    // A server powered off after it was synced strands its atom too. Window on the SERVER row's
-    // updatedAt — a power-state change bumps Server, not Device — with the hourly full pass as backstop.
-    const poweredOffOutcome = await this.forEachZoneChunk(
-      {
-        deletedAt: null,
-        zoneId: { not: null },
-        server: {
-          is: { powerStatus: ServerPowerStatus.Off, ...(fullPurge ? {} : { updatedAt: { gte: lookbackCutoff } }) },
-        },
-      },
-      async (zoneId, ids) => {
-        await this.publisher.purgeDeviceData(zoneId, ids);
-        return 0;
-      },
-      'device:{id}:data purge',
-    );
-    // Tombstones queried fresh AFTER the writes — purging last closes the race where a device soft-deleted mid-sweep gets its atom resurrected.
+    // device:{id}:telemetry is change-driven (DeviceTelemetrySync); this sweep only withdraws the atoms of deleted devices.
     const tombstonedOutcome = await this.forEachZoneChunk(
       { deletedAt: { gte: lookbackCutoff }, zoneId: { not: null } },
       async (zoneId, ids) => (await this.publisher.deleteTombstones(zoneId, ids)).failed,
       'device atom teardown',
     );
-    failed += demotedOutcome.failures + poweredOffOutcome.failures + tombstonedOutcome.failures;
+    failed += tombstonedOutcome.failures;
     // Soft-deletes that never emitted the event (raw SQL) and tombstones older than the window; the hourly cadence bounds the two SCANs.
     const orphanOutcome = fullPurge ? await this.sweepOrphanedAtoms() : null;
     failed += orphanOutcome?.failures ?? 0;
-    // Mark the hourly timer only after clean demotion + power-off passes so a failed full purge re-runs next tick; tombstone and sweep failures don't gate it.
-    if (fullPurge && demotedOutcome.failures === 0 && poweredOffOutcome.failures === 0) {
-      this.lastFullPurgeAt = startTime;
-    }
+    if (fullPurge) this.lastFullPurgeAt = startTime;
 
     const duration = Date.now() - startTime;
     const sweepLabel = orphanOutcome
       ? ` (full: ${orphanOutcome.deleted} orphan(s) withdrawn, ${orphanOutcome.placeholders} placeholder(s) kept)`
       : '';
     this.logger.debug(
-      `device:{id}:data reconcile: ${written} synced, ${demotedOutcome.done + poweredOffOutcome.done} purged, ${tombstonedOutcome.done} torn down${sweepLabel}, ${failed} failed in ${duration}ms`,
+      `device atom teardown sweep: ${tombstonedOutcome.done} torn down${sweepLabel}, ${failed} failed in ${duration}ms`,
     );
     if (duration > DEVICE_DATA_RECONCILE_INTERVAL_MS) {
       this.logger.warn(
-        `device:{id}:data reconcile took ${duration}ms, exceeding its ${DEVICE_DATA_RECONCILE_INTERVAL_MS}ms interval`,
+        `device atom teardown sweep took ${duration}ms, exceeding its ${DEVICE_DATA_RECONCILE_INTERVAL_MS}ms interval`,
       );
     }
   }
@@ -259,22 +183,6 @@ export class DeviceDataReconcilerCron extends WorkerHost implements OnApplicatio
     }
     return outcome;
   }
-}
-
-type ZonedSyncRow = DeviceDataSyncRow & { zoneId: string | null };
-
-function groupByZone(devices: ZonedSyncRow[]): Map<string, DeviceDataSyncRow[]> {
-  const byZone = new Map<string, DeviceDataSyncRow[]>();
-  for (const device of devices) {
-    if (!device.zoneId) continue;
-    const batch = byZone.get(device.zoneId);
-    if (batch) {
-      batch.push(device);
-    } else {
-      byZone.set(device.zoneId, [device]);
-    }
-  }
-  return byZone;
 }
 
 function groupIdsByZone(devices: Array<{ id: string; zoneId: string | null }>): Map<string, string[]> {

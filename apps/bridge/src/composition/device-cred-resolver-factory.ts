@@ -3,11 +3,11 @@ import {
   AtomBmcCredentialsLookup,
   StaticBmcCredentialsLookup,
   type BmcCredentialsLookup,
-  type BmcSecretSource,
+  type DeviceSecretSource,
 } from '../monitoring/common/bmc-credentials-lookup.service.js';
 import { DeviceCredentialResolver } from '../monitoring/common/device-credential-resolver.service.js';
 
-import { getBmcSecretSourceOrThrow } from './bmc-secret-source-holder.js';
+import { getDeviceSecretSourceOrThrow } from './device-secret-source-holder.js';
 
 export class BmcCredentialsCacheUnwiredError extends Error {
   constructor() {
@@ -29,7 +29,7 @@ export type DeviceCredentialResolverCache = ActiveDevicesCache;
 
 export interface DeviceCredentialResolverFactoryOptions {
   cacheFactory?: () => DeviceCredentialResolverCache;
-  secretSourceFactory?: () => BmcSecretSource;
+  secretSourceFactory?: () => DeviceSecretSource;
   env?: NodeJS.ProcessEnv;
   jobId?: string;
 }
@@ -37,7 +37,7 @@ export interface DeviceCredentialResolverFactoryOptions {
 export function buildDeviceCredentialResolverFactory(
   options: DeviceCredentialResolverFactoryOptions = {},
 ): () => DeviceCredentialResolver {
-  const { cacheFactory, secretSourceFactory = getBmcSecretSourceOrThrow, env = process.env, jobId = '' } = options;
+  const { cacheFactory, secretSourceFactory = getDeviceSecretSourceOrThrow, env = process.env, jobId = '' } = options;
 
   if (cacheFactory === undefined && orchestratorEnabled(env)) {
     throw new BmcCredentialsCacheUnwiredError();

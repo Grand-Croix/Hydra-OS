@@ -24,6 +24,7 @@ function allHealthy(deviceId = 'dev-1'): HealthCheckResult {
     bmc_creds_valid: true,
     powered_on: true,
     brokkr_live_running: true,
+    pxe_link_clean: true,
     checked_at: 1_700_000_000,
   };
 }
@@ -105,6 +106,7 @@ function patchInternalMethods(
       id: string,
     ) => Promise<{ creds_valid: boolean | null; power_on: boolean | null }>;
     checkBrokkrLive?: (id: string) => Promise<boolean>;
+    readPxeLinkClean?: (id: string) => Promise<boolean | null>;
     persistAndNotify?: (id: string, r: HealthCheckResult) => Promise<void>;
   },
 ): void {
@@ -114,6 +116,7 @@ function patchInternalMethods(
   if (overrides.checkRedfishPing) proto.checkRedfishPing = overrides.checkRedfishPing;
   if (overrides.checkIpmiCreds) proto.checkIpmiCreds = overrides.checkIpmiCreds;
   if (overrides.checkBrokkrLive) proto.checkBrokkrLive = overrides.checkBrokkrLive;
+  if (overrides.readPxeLinkClean) proto.readPxeLinkClean = overrides.readPxeLinkClean;
   if (overrides.persistAndNotify) proto.persistAndNotify = overrides.persistAndNotify;
 }
 
@@ -147,7 +150,7 @@ describe('healthChanged', () => {
 });
 
 describe('HEALTH_FIELDS snapshot', () => {
-  it('lists the seven allowlisted boolean fields', () => {
+  it('lists the eight allowlisted boolean fields', () => {
     expect(HEALTH_FIELDS).toEqual([
       'primary_reachable',
       'bmc_icmp_reachable',
@@ -156,6 +159,7 @@ describe('HEALTH_FIELDS snapshot', () => {
       'bmc_creds_valid',
       'powered_on',
       'brokkr_live_running',
+      'pxe_link_clean',
     ]);
   });
 });
@@ -329,6 +333,7 @@ describe('persistAndNotify via checkDeviceHealth', () => {
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
       checkBrokkrLive: async () => true,
+      readPxeLinkClean: async () => true,
     });
     await service.checkDeviceHealth({
       deviceId: 'dev-1',
@@ -351,6 +356,7 @@ describe('persistAndNotify via checkDeviceHealth', () => {
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
       checkBrokkrLive: async () => true,
+      readPxeLinkClean: async () => true,
     });
     await service.checkDeviceHealth({
       deviceId: 'dev-1',
@@ -379,6 +385,7 @@ describe('persistAndNotify via checkDeviceHealth', () => {
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
       checkBrokkrLive: async () => true,
+      readPxeLinkClean: async () => true,
     });
     await service.checkDeviceHealth({
       deviceId: 'dev-1',
@@ -743,5 +750,76 @@ describe('checkRedfishPing TLS policy', () => {
     expect(capture.options).toMatchObject({ host: '10.0.0.1', port: 8443, path: '/redfish/v1/' });
     expect(capture.options).not.toHaveProperty('rejectUnauthorized');
     expect(result.bmc_redfish_reachable).toBe(true);
+  });
+});
+
+describe('pxe link health from the tftp transfer marker', () => {
+  const marker = (degraded: boolean) =>
+    JSON.stringify({ degraded, resentPct: degraded ? 22.6 : 0, gaveUp: false, mac: '02:00:00:4f:77:25', at: 1 });
+
+  function depsWithMarker(raw: string | null, previous: HealthCheckResult | null = null): MockDeps {
+    return buildDeps({
+      redisGet: async (k) => {
+        if (k === 'bridge-zone:pxe:xfer:dev-1') return raw;
+        if (k === 'bridge-zone:device-health:dev-1') return previous === null ? null : JSON.stringify(previous);
+        return null;
+      },
+    });
+  }
+
+  function patchProbesHealthy(service: DeviceHealthService): void {
+    patchInternalMethods(service, {
+      checkPing: async () => true,
+      checkIpmiPing: async () => true,
+      checkRedfishPing: async () => true,
+      checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
+      checkBrokkrLive: async () => true,
+    });
+  }
+
+  it.each([
+    ['a lossy transfer', marker(true), false],
+    ['a clean transfer', marker(false), true],
+    ['no judged transfer', null, null],
+    ['a malformed marker', '{"degraded":"yes"}', null],
+  ])('derives pxe_link_clean from %s', async (_label, raw, expected) => {
+    const service = svc(depsWithMarker(raw));
+    patchProbesHealthy(service);
+
+    const result = await service.checkDeviceHealth({ deviceId: 'dev-1' });
+
+    expect(result.pxe_link_clean).toBe(expected);
+  });
+
+  it('treats an unparseable marker as no judged transfer instead of a failed check', async () => {
+    const loggerModule = await import('../../../logger/logger.service.js');
+    const debug = vi.spyOn(loggerModule, 'logDebug').mockResolvedValue(undefined);
+    const service = svc(depsWithMarker('{not-json}'));
+    patchProbesHealthy(service);
+
+    const result = await service.checkDeviceHealth({ deviceId: 'dev-1' });
+
+    expect(result.pxe_link_clean).toBeNull();
+    expect(debug).not.toHaveBeenCalledWith(expect.stringContaining("check 'pxe_link_clean' failed"), expect.anything());
+  });
+
+  it('notifies the hub when a previously clean link turns lossy', async () => {
+    const deps = depsWithMarker(marker(true), allHealthy());
+    const service = svc(deps);
+    patchProbesHealthy(service);
+
+    await service.checkDeviceHealth({
+      deviceId: 'dev-1',
+      bmcIp: '10.0.0.1',
+      primaryIp: '10.0.0.2',
+      username: 'u',
+      password: 'p',
+    });
+
+    expect(deps.queueAdd).toHaveBeenCalledWith(
+      'device_health',
+      expect.objectContaining({ device_id: 'dev-1', pxe_link_clean: false }),
+      expect.anything(),
+    );
   });
 });

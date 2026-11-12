@@ -19,11 +19,12 @@ export interface UpdateTagInput {
 
 export type TagPrisma = Pick<PrismaClient, 'tag'>;
 
-export const tagSummarySelect = { id: true, name: true, color: true, organizationId: true } as const;
+export const tagSummarySelect = { id: true, name: true, slug: true, color: true, organizationId: true } as const;
 
 export interface TagSummaryRow {
   id: string;
   name: string;
+  slug: string | null;
   color: string | null;
   /** null for a global tag; lets pickers disambiguate an org tag from a global one of the same name. */
   organizationId: string | null;

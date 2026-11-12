@@ -31,7 +31,7 @@ export class StackController {
       try {
         return {
           status: 200 as const,
-          body: { runId: await this.stack.startRun(body.opId, body.allowDataLoss, body.force) },
+          body: { runId: await this.stack.startRun(body.opId, body) },
         };
       } catch (e) {
         // the active-saga 409 carries a structured payload (activeJobs) that the flat { error }

@@ -55,6 +55,8 @@ function makeMetric(overrides: Partial<Record<string, unknown>> = {}): Record<st
   };
 }
 
+const signedIn = () => true;
+
 describe('reportWebVitals', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -70,7 +72,7 @@ describe('reportWebVitals', () => {
   });
 
   it('flushes the buffer to the contract path after the idle debounce', () => {
-    reportWebVitals({ state: { matches: [{ routeId: '__root__' }, { routeId: '/servers/$serverId' }] } });
+    reportWebVitals({ state: { matches: [{ routeId: '__root__' }, { routeId: '/servers/$serverId' }] } }, signedIn);
     callbacks.LCP?.(makeMetric());
     expect(sendBeacon).not.toHaveBeenCalled();
 
@@ -90,7 +92,7 @@ describe('reportWebVitals', () => {
   });
 
   it('supersedes a buffered value for the same metric instance id', () => {
-    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } });
+    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } }, signedIn);
     callbacks.CLS?.(makeMetric({ name: 'CLS', id: 'v5-cls-1', value: 0.02, delta: 0.02, rating: 'good' }));
     callbacks.CLS?.(makeMetric({ name: 'CLS', id: 'v5-cls-1', value: 0.12, delta: 0.1, rating: 'needs-improvement' }));
 
@@ -102,7 +104,7 @@ describe('reportWebVitals', () => {
   });
 
   it('flushes immediately when the page becomes hidden and falls back to an unknown route', () => {
-    reportWebVitals({ state: { matches: [] } });
+    reportWebVitals({ state: { matches: [] } }, signedIn);
     callbacks.TTFB?.(makeMetric({ name: 'TTFB', id: 'v5-ttfb-1', value: 220, delta: 220 }));
 
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -115,7 +117,7 @@ describe('reportWebVitals', () => {
   });
 
   it('reports each metric instance at most once across flushes', () => {
-    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } });
+    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } }, signedIn);
     callbacks.CLS?.(makeMetric({ name: 'CLS', id: 'v5-cls-1', value: 0.05, delta: 0.05 }));
 
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -129,7 +131,7 @@ describe('reportWebVitals', () => {
   });
 
   it('swallows beacon failures instead of throwing into the app', () => {
-    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } });
+    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } }, signedIn);
     callbacks.FCP?.(makeMetric({ name: 'FCP', id: 'v5-fcp-1' }));
     sendBeacon.mockImplementationOnce(() => {
       throw new Error('beacon rejected');
@@ -138,7 +140,7 @@ describe('reportWebVitals', () => {
   });
 
   it('keeps metrics buffered when sendBeacon reports the beacon was not queued', () => {
-    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } });
+    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } }, signedIn);
     callbacks.LCP?.(makeMetric({ name: 'LCP', id: 'v5-lcp-1' }));
 
     sendBeacon.mockReturnValueOnce(false);
@@ -153,5 +155,45 @@ describe('reportWebVitals', () => {
         .metrics.map((m) => m.id)
         .sort(),
     ).toEqual(['v5-cls-1', 'v5-lcp-1']);
+  });
+
+  it('drops the buffered batch without a beacon when the user is signed out at send time', () => {
+    const isAuthenticated = vi.fn(() => false);
+    reportWebVitals({ state: { matches: [{ routeId: '/inventory' }] } }, isAuthenticated);
+    callbacks.LCP?.(makeMetric());
+
+    vi.advanceTimersByTime(10_000);
+    expect(isAuthenticated).toHaveBeenCalledTimes(1);
+    expect(sendBeacon).not.toHaveBeenCalled();
+
+    isAuthenticated.mockReturnValue(true);
+    callbacks.CLS?.(makeMetric({ name: 'CLS', id: 'v5-cls-1', value: 0.02, delta: 0.02 }));
+    vi.advanceTimersByTime(10_000);
+    expect(sendBeacon).toHaveBeenCalledTimes(1);
+    expect(sentPayload(0).metrics.map((m) => m.id)).toEqual(['v5-cls-1']);
+  });
+
+  it('sends the beacon when the session gate reports a signed-in user', () => {
+    const isAuthenticated = vi.fn(() => true);
+    reportWebVitals({ state: { matches: [{ routeId: '/deployments' }] } }, isAuthenticated);
+    callbacks.LCP?.(makeMetric());
+
+    vi.advanceTimersByTime(10_000);
+    expect(isAuthenticated).toHaveBeenCalledTimes(1);
+    expect(sendBeacon).toHaveBeenCalledTimes(1);
+    expect(sentPayload(0).metrics[0]).toMatchObject({ id: 'v5-lcp-1', route: '/deployments' });
+  });
+
+  it('reports metrics buffered while signed out once the user signs in before the batch is sent', () => {
+    const isAuthenticated = vi.fn(() => false);
+    reportWebVitals({ state: { matches: [{ routeId: '/inventory' }] } }, isAuthenticated);
+    callbacks.FCP?.(makeMetric({ name: 'FCP', id: 'v5-fcp-1' }));
+
+    vi.advanceTimersByTime(5_000);
+    isAuthenticated.mockReturnValue(true);
+    vi.advanceTimersByTime(5_000);
+    expect(isAuthenticated).toHaveBeenCalledTimes(1);
+    expect(sendBeacon).toHaveBeenCalledTimes(1);
+    expect(sentPayload(0).metrics[0]).toMatchObject({ name: 'FCP', id: 'v5-fcp-1' });
   });
 });

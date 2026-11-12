@@ -84,9 +84,9 @@ message TestSecurityOutput {
 // ---------------------------------------------------------------------------
 // test.runTestSuite — compound orchestrator.
 //
-// Runs connectivity + stress + performance + security + gpu_burn + nccl
-// concurrently, merges results, and appends a testing_metadata summary
-// block. Output is a flat merged dict keyed by sub-test name.
+// Runs connectivity, performance and security concurrently, then stress,
+// merges results, and appends a testing_metadata summary block. Output is a
+// flat merged dict keyed by sub-test name.
 // ---------------------------------------------------------------------------
 
 message TestRunTestSuiteInput {
@@ -99,8 +99,8 @@ message TestRunTestSuiteInput {
 }
 
 message TestRunTestSuiteOutput {
-  // Flat merged record keyed by sub-test name (connectivity, gpu_burn_in,
-  // nccl, performance, security, stress) plus a `testing_metadata` tail
-  // block. Each value is a JSON-encoded blob.
+  // Flat merged record keyed by sub-test name (connectivity, performance,
+  // security, stress) plus a `testing_metadata` tail block. Each value is a
+  // JSON-encoded blob.
   map<string, bytes> results = 1;
 }

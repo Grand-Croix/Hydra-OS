@@ -55,6 +55,10 @@ const SECTIONS: MenuSection[] = [
       { label: 'SSH Keys', screen: 'account-ssh-keys', title: 'SSH Keys' },
     ],
   },
+  {
+    title: 'Hub',
+    items: [{ label: 'Plugin Status', screen: 'plugins', title: 'Plugin Status' }],
+  },
 ];
 
 function filterSections(tenantType: string | undefined): MenuSection[] {

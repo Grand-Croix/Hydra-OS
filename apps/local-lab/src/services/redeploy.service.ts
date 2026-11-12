@@ -1,14 +1,19 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 
+import { APPLY_ACTION, APPLY_SATISFIES, applySatisfies, type ApplyClass } from '@repo/local-lab-contract';
 import { getErrorMessage } from '@repo/utils';
+import { OP_LEASE_GATE, type OpLeaseGate } from '../runner/op-lease-gate';
 import { RunnerService, type RunState } from '../runner/runner.service';
 import { planesEqual, readAppliedPlanes } from './applied-manifest';
+import type { OverlayEntries } from './applied-snapshot';
 import { applyScopeNamespaces } from './apply-scope';
-import { OverlayStoreService } from './overlay-store';
+import { describeFailedInitTask, firstFailedInitTask } from './init-task-facts';
+import { OverlayStoreService, supervisedBridges } from './overlay-store';
 import {
   classifyProc,
   depsReady,
   ProcessComposeClient,
+  procIsActive,
   procIsDepReady,
   procIsUp,
   type PcProcess,
@@ -22,12 +27,31 @@ const TELEMETRY_APPLY_SCOPE = applyScopeNamespaces('observability', 'hub', 'spok
 
 type RestartOutcome = 'restarted' | 'failed' | 'skipped';
 
+/** The pending classes the Redeploy action owns but a plain redeploy cannot reach: only a recreate does. */
+const recreateClasses = (pending: ApplyClass[]): ApplyClass[] =>
+  pending.filter((cls) => APPLY_ACTION[cls]?.kind === 'redeploy' && !applySatisfies('redeploy', cls));
+
+// the classes the seed tasks read from the staged fleet file, which a plain recreate keeps (stack-up
+// seeds it with cp -n), so a recreate reaches them only through a restage
+const FLEET_FILE_CLASSES: readonly ApplyClass[] = ['zone-roster', 'zone-seed'];
+
 // 'skipped' is not a failed restart: the process was never touched, so a run log that called it
 // "did not restart" described an attempt that never happened.
 const RESTART_LINE: Record<RestartOutcome, string> = {
   restarted: 'restarted',
   failed: 'did not restart',
   skipped: 'skipped — a dependency did not come back',
+};
+
+type RollPath = 'reload' | 'redeploy';
+
+// a reload must not touch another group, so Redeploy is its way out; Redeploy never restarts the
+// infra a Skipped service waits on, so pointing back at it would send the operator round in a loop
+const SKIPPED_REMEDY: Record<RollPath, (outside: string[]) => string> = {
+  reload: (outside) =>
+    `only restarting ${outside.join(', ')} clears that, and this run must not touch them; run Redeploy`,
+  redeploy: (outside) =>
+    `only restarting ${outside.join(', ')} clears that, and Redeploy does not restart them; restart them from Services`,
 };
 
 @Injectable()
@@ -44,11 +68,17 @@ export class RedeployService {
     private readonly overlay: OverlayStoreService,
     private readonly runner: RunnerService,
     private readonly stackRestart: StackRestartService,
+    @Inject(OP_LEASE_GATE) private readonly leaseGate: OpLeaseGate,
   ) {
     this.overlay.registerTelemetryApplyHook(() => this.requestTelemetryApply());
   }
 
-  async control(id: string, action: 'start' | 'stop' | 'restart'): Promise<{ ok: boolean; detail?: string }> {
+  async control(
+    id: string,
+    action: 'start' | 'stop' | 'restart',
+    leaseOwner?: string,
+  ): Promise<{ ok: boolean; detail?: string }> {
+    this.leaseGate.assertStackFree(`${action} ${id}`, leaseOwner);
     if (action === 'stop' && (await this.rendered.catalogOrEmpty()).get(id)?.namespace === 'control')
       return {
         ok: false,
@@ -112,7 +142,9 @@ export class RedeployService {
         detail: `${id} is starting — not ready yet${diag.restarts ? ` (↻${diag.restarts})` : ''}; watch its logs.`,
       };
     }
-    const err = this.pc.tailError(id);
+    // a fresh failed init task outranks the process tail, which can still hold the previous run's line
+    const failed = firstFailedInitTask(this.pc);
+    const err = failed ? describeFailedInitTask(failed) : this.pc.tailError(id);
     return {
       ok: false,
       detail: err
@@ -143,7 +175,8 @@ export class RedeployService {
       .catch((e: Error) => this.log.error(`stopAll: ${e.message}`));
   }
 
-  redeploy(): RunState {
+  redeploy(leaseOwner?: string): RunState {
+    this.leaseGate.assertStackFree('redeploy', leaseOwner);
     const run = this.runner.create({ section: 'stack', opId: 'redeploy', label: 'redeploy' });
     void this.orchestrateRedeploy(run).catch((e) => {
       this.runner.emit(run, `${getErrorMessage(e)}\n`);
@@ -168,20 +201,49 @@ export class RedeployService {
       )
     )
       return;
-    if (this.overlay.isRebindPending()) await this.restartStackForRebind(run);
-    else await this.applyOverlayAndRestart(run);
+    const captured = this.overlay.overlayEntries();
+    const pending = this.settleUnmovedSlot(run, captured, this.overlay.pendingClasses());
+    const recreates = recreateClasses(pending);
+    if (recreates.length > 0) await this.restartStackForRebind(run, recreates, pending, captured);
+    else await this.applyOverlayAndRestart(run, captured);
   }
 
-  private async restartStackForRebind(run: RunState): Promise<void> {
+  /** The reslot chain tears the stack down, so it runs only for a slot the registry does not already
+   *  hold. An unpinned slot falls back to the claim's own pin, which is the held slot too. */
+  private settleUnmovedSlot(run: RunState, captured: OverlayEntries, pending: ApplyClass[]): ApplyClass[] {
+    if (!pending.includes('reslot')) return pending;
+    const held = this.overlay.heldSlot();
+    const pinned = captured['stack.slot'];
+    if (pinned !== undefined && Number(pinned) !== held) return pending;
+    this.runner.emit(run, `this checkout already holds slot ${held} — recording stack.slot with no slot move\n`);
+    this.overlay.recordApplied(['reslot'], run.runId, captured);
+    return pending.filter((cls) => cls !== 'reslot');
+  }
+
+  private async restartStackForRebind(
+    run: RunState,
+    recreates: ApplyClass[],
+    pending: ApplyClass[],
+    captured: OverlayEntries,
+  ): Promise<void> {
+    const credited = [...new Set(recreates.flatMap((cls) => APPLY_SATISFIES[cls]))];
+    // without this the seed tasks would read the old zones while the bridges are evaluated with the new
+    // ones, and the recreate would still be credited with the zone change
+    if (pending.some((cls) => FLEET_FILE_CLASSES.includes(cls) && credited.includes(cls))) {
+      this.runner.emit(run, 'rendering the new zone roster (devenv build)…\n');
+      const restage = await this.rendered.refreshFleetYamlResult();
+      if ('error' in restage) {
+        this.runner.emit(run, `could not restage the fleet file: ${restage.error} — aborting before the recreate\n`);
+        this.runner.finalize(run, 1);
+        return;
+      }
+    }
     await this.stackRestart.restartStackDetached(run, {
-      reason: this.overlay.rebindReasonText(),
-      wipe: this.overlay.rebindWipeKind(),
-      onLaunchFailure: () => this.overlay.armRebindPending(),
+      reason: `${recreates.join(' + ')} pending`,
+      // a slot move needs the reslot chain, which carries its own teardown of the old slot
+      wipe: recreates.includes('reslot') ? 'stack-reslot' : undefined,
+      applies: { classes: credited, captured },
     });
-    // the service finalizes only a launch failure, so a still-running run means the child detached.
-    if (run.status !== 'running') return;
-    this.overlay.clearRebindPending();
-    this.runner.finalize(run, 0);
   }
 
   private async groupProcs(group: StackGroup): Promise<string[]> {
@@ -189,7 +251,8 @@ export class RedeployService {
     return procs.filter((p) => resolveCatalog(p.name, catalog)?.entry.namespace === group).map((p) => p.name);
   }
 
-  reloadGroup(group: StackGroup): RunState {
+  reloadGroup(group: StackGroup, leaseOwner?: string): RunState {
+    this.leaseGate.assertStackFree(`reload-${group}`, leaseOwner);
     const run = this.runner.create({ section: 'stack', opId: `reload-${group}`, label: `reload-${group}` });
     void this.orchestrateReload(run, group).catch((e) => {
       this.runner.emit(run, `${getErrorMessage(e)}\n`);
@@ -206,7 +269,9 @@ export class RedeployService {
       )
     )
       return;
+    const captured = this.overlay.overlayEntries();
     this.runner.emit(run, 'applying overlay\n');
+    this.runner.expectRestart(run);
     try {
       await this.rendered.applyOverlay(undefined, applyScopeNamespaces(group));
     } catch (e) {
@@ -218,17 +283,13 @@ export class RedeployService {
     }
     if (run.status !== 'running') return;
     try {
-      const [names, graph] = await Promise.all([this.groupProcs(group), this.rendered.dependsGraph()]);
+      const names = await this.groupProcs(group);
       if (run.status !== 'running') return;
       this.runner.emit(run, `restarting ${names.length} service${names.length === 1 ? '' : 's'}\n`);
-      const first = await this.restartAll(names, graph, (name, outcome) =>
-        this.runner.emit(run, `  ${name} ${RESTART_LINE[outcome]}\n`),
-      );
-      const { failed, skipped } = await this.recoverWedged(run, names, graph, first);
-      if (await this.failIfNotUp(run, `reload ${group}`, names, graph, failed, skipped)) return;
+      if (!(await this.restartInOrder(run, `reload ${group}`, names))) return;
       // only on success, and only this group's own class: a hub reload never restarted the spoke, so
-      // clearing by rank would drop a spoke path that is still waiting.
-      this.overlay.clearSatisfiedBy(group === 'hub' ? 'reload-hub' : 'reload-spoke');
+      // recording by rank would drop a spoke path that is still waiting.
+      this.overlay.recordApplied(APPLY_SATISFIES[group === 'hub' ? 'reload-hub' : 'reload-spoke'], run.runId, captured);
       this.runner.finalize(run, 0);
     } catch (e) {
       const msg = getErrorMessage(e);
@@ -238,60 +299,69 @@ export class RedeployService {
     }
   }
 
-  /** Fail-soft per stage — the sink must never block the control center; under `deferReload` restarting hub/spokes would come up against un-rebound ports, so re-eval + reload wait for the Redeploy (a disable still stops the sink immediately). */
-  private async applyTelemetry(enable: boolean, deferReload: boolean): Promise<void> {
+  /** Restarts `names` the way a group reload does, one `  <name> <outcome>` line each. On a process
+   *  that did not come back it finalizes the run as failed and returns false. */
+  async restartInOrder(run: RunState, label: string, names: string[]): Promise<boolean> {
+    const graph = await this.rendered.dependsGraph();
+    const first = await this.restartAll(names, graph, (name, outcome) =>
+      this.runner.emit(run, `  ${name} ${RESTART_LINE[outcome]}\n`),
+    );
+    const outcome = await this.recoverWedged(run, 'reload', names, graph, first);
+    return !(await this.failIfNotUp(run, label, 'reload', names, graph, outcome));
+  }
+
+  /** Fail-soft per stage — the sink must never block the control center; under `deferReload` restarting hub/spokes would come up against un-rebound ports, so re-eval + reload wait for the Redeploy (a disable still stops the sink immediately). Resolves false when a stage failed. */
+  private async applyTelemetry(enable: boolean, deferReload: boolean, run: RunState): Promise<boolean> {
+    const say = (level: 'log' | 'warn' | 'error', line: string): void => {
+      this.log[level](line);
+      this.runner.emit(run, `${line}\n`);
+    };
     if (deferReload) {
       if (!enable) await Promise.all(OBSERVABILITY_PROCS.map((n) => this.pc.ensureStopped(n)));
-      this.log.log(
+      say(
+        'log',
         `telemetry apply: ${enable ? 'enable' : 'disable'} deferred to redeploy (datastore/LAN rebind staged)` +
           `${enable ? '' : '; sink stopped'}`,
       );
-      return;
+      return true;
     }
     let ok = true;
+    const fail = (line: string): void => {
+      ok = false;
+      say('error', line);
+    };
     let overlayOk = true;
+    if (run) this.runner.expectRestart(run);
     try {
       await this.rendered.applyOverlay(undefined, TELEMETRY_APPLY_SCOPE);
     } catch (e) {
-      ok = false;
       overlayOk = false;
-      this.log.error(`telemetry apply: overlay regenerate/apply failed: ${getErrorMessage(e)}`);
+      fail(`telemetry apply: overlay regenerate/apply failed: ${getErrorMessage(e)}`);
     }
     try {
       await Promise.all(OBSERVABILITY_PROCS.map((n) => (enable ? this.pc.ensureRunning(n) : this.pc.ensureStopped(n))));
     } catch (e) {
-      ok = false;
-      this.log.error(`telemetry apply: observability ${enable ? 'start' : 'stop'} failed: ${getErrorMessage(e)}`);
+      fail(`telemetry apply: observability ${enable ? 'start' : 'stop'} failed: ${getErrorMessage(e)}`);
     }
-    if (overlayOk) {
-      try {
-        const reloadable = (await this.pc.listAll())
-          .map((p) => p.name)
-          .filter(
-            (n) =>
-              n === 'hub-api' ||
-              n.startsWith('hub-api-') ||
-              ((n === 'spoke' || n.startsWith('spoke-')) && !n.endsWith('-telegraf')),
-          );
-        const { failed, skipped } = await this.restartAll(reloadable, await this.rendered.dependsGraph());
-        if (failed.length > 0) {
-          ok = false;
-          this.log.error(`telemetry apply: services did not restart: ${failed.join(', ')}`);
-        }
-        if (skipped.length > 0) {
-          ok = false;
-          this.log.error(`telemetry apply: services skipped after a dependency failed: ${skipped.join(', ')}`);
-        }
-      } catch (e) {
-        ok = false;
-        this.log.error(`telemetry apply: hub/spoke reload failed: ${getErrorMessage(e)}`);
-      }
+    const sink = `telemetry apply: sink ${enable ? 'started' : 'stopped'}`;
+    if (!overlayOk) {
+      say('warn', `${sink} (reload skipped — overlay apply failed) (one or more stages failed — see errors above)`);
+      return false;
     }
-    const summary = `telemetry apply: sink ${enable ? 'started' : 'stopped'}${
-      overlayOk ? ' + hub/spoke reloaded' : ' (reload skipped — overlay apply failed)'
-    }`;
-    if (ok) this.log.log(summary);
-    else this.log.warn(`${summary} (one or more stages failed — see errors above)`);
+    try {
+      const hub = await this.groupProcs('hub');
+      const bridges = supervisedBridges(
+        (await this.pc.list()).map((p) => p.name),
+        this.overlay.labBridges(),
+      );
+      // before the restart: a process left down makes restartInOrder finalize the run, closing its log
+      say('log', `${sink}; restarting ${hub.length} hub process(es) and ${bridges.length} bridge(s)`);
+      if (!(await this.restartInOrder(run, 'telemetry apply', [...hub, ...bridges]))) return false;
+    } catch (e) {
+      fail(`telemetry apply: hub/bridge reload failed: ${getErrorMessage(e)}`);
+    }
+    if (!ok) say('warn', `${sink} (one or more stages failed — see errors above)`);
+    return ok;
   }
 
   private requestTelemetryApply(): void {
@@ -302,12 +372,19 @@ export class RedeployService {
     void this.drainTelemetryApply();
   }
 
+  /** One ledger run per pass, so a save that reported "applied on save" leaves a verdict behind. */
   private async drainTelemetryApply(): Promise<void> {
     this.telemetryApplyRunning = true;
     try {
       do {
         this.telemetryApplyQueued = false;
-        await this.applyTelemetry(this.overlay.telemetryEnabled(), this.overlay.isRebindPending());
+        const run = this.runner.create({ section: 'stack', opId: 'telemetry-apply', label: 'telemetry apply' });
+        const defer = recreateClasses(this.overlay.pendingClasses()).length > 0;
+        const ok = await this.applyTelemetry(this.overlay.telemetryEnabled(), defer, run).catch((e) => {
+          this.runner.emit(run, `${getErrorMessage(e)}\n`);
+          return false;
+        });
+        this.runner.finalize(run, ok ? 0 : 1);
       } while (this.telemetryApplyQueued);
     } finally {
       this.telemetryApplyRunning = false;
@@ -319,8 +396,16 @@ export class RedeployService {
   private async verifyUp(
     names: string[],
     graph: Record<string, string[]>,
+    path: RollPath,
   ): Promise<{ down: string[]; detail: string[]; probePending: string[] }> {
-    const byName = new Map((await this.pc.listAll()).map((p) => [p.name, p]));
+    let byName = new Map((await this.pc.listAll()).map((p) => [p.name, p]));
+    // one sample straight after a restart reads a spoke whose probe has not landed yet as down; only a
+    // process still on its way up can change, so a Skipped or exited one is not waited on
+    const settling = names.filter((n) => procIsActive(byName.get(n)) && !procIsDepReady(byName.get(n)));
+    if (settling.length > 0) {
+      await Promise.all(settling.map((n) => this.pc.waitUntilDepReady(n)));
+      byName = new Map((await this.pc.listAll()).map((p) => [p.name, p]));
+    }
     const scope = new Set(names);
     const down = names.filter((n) => !procIsUp(byName.get(n)));
     // procIsUp is lenient where waitUntilDepReady is strict, so a probe that never landed leaves the
@@ -330,9 +415,7 @@ export class RedeployService {
       const status = byName.get(n)?.status ?? 'absent';
       if (status.toLowerCase() !== 'skipped') return `${n} is ${status}`;
       const outside = (graph[n] ?? []).filter((d) => !scope.has(d));
-      return outside.length > 0
-        ? `${n} is Skipped — only restarting ${outside.join(', ')} clears that, and this run must not touch them; run Redeploy`
-        : `${n} is Skipped`;
+      return outside.length > 0 ? `${n} is Skipped — ${SKIPPED_REMEDY[path](outside)}` : `${n} is Skipped`;
     });
     return { down, detail, probePending };
   }
@@ -341,12 +424,12 @@ export class RedeployService {
   private async failIfNotUp(
     run: RunState,
     label: string,
+    path: RollPath,
     names: string[],
     graph: Record<string, string[]>,
-    failed: string[],
-    skipped: string[] = [],
+    { failed, skipped }: { failed: string[]; skipped: string[] },
   ): Promise<boolean> {
-    const { down, detail, probePending } = await this.verifyUp(names, graph);
+    const { down, detail, probePending } = await this.verifyUp(names, graph, path);
     for (const n of failed.filter((x) => probePending.includes(x)))
       this.runner.emit(run, `  ${n} is Running but its readiness probe has not passed\n`);
     if (failed.length > 0) {
@@ -426,29 +509,31 @@ export class RedeployService {
    *  transition clears it, so hand the residue to the reconcile ladder that already does that. */
   private async recoverWedged(
     run: RunState,
+    path: RollPath,
     names: string[],
     graph: Record<string, string[]>,
     first: { failed: string[]; skipped: string[] },
   ): Promise<{ failed: string[]; skipped: string[] }> {
     const stuck = new Set([...first.failed, ...first.skipped]);
     if (stuck.size === 0) return first;
-    const wedged = (await this.verifyUp(names, graph)).down.filter((n) => stuck.has(n));
+    const wedged = (await this.verifyUp(names, graph, path)).down.filter((n) => stuck.has(n));
     // nothing this restart reported is actually down — report what was measured, do not clear it
     if (wedged.length === 0) return first;
     this.runner.emit(run, `reconciling ${wedged.join(', ')}\n`);
     const code = await this.runner.spawn(run, 'stack-reconcile', []);
     if (code !== 0) {
-      this.log.warn(`reload recovery: stack-reconcile exited ${code}`);
+      this.log.warn(`${path} recovery: stack-reconcile exited ${code}`);
       this.runner.emit(run, `reconcile exited ${code} — the verdict below is what the processes report\n`);
     }
-    const stillDown = (await this.verifyUp(names, graph)).down.filter((n) => stuck.has(n));
+    const stillDown = (await this.verifyUp(names, graph, path)).down.filter((n) => stuck.has(n));
     if (stillDown.length > 0) return { failed: stillDown, skipped: [] };
     this.runner.emit(run, `recovered ${wedged.join(', ')}\n`);
     return { failed: [], skipped: [] };
   }
 
-  private async applyOverlayAndRestart(run: RunState): Promise<void> {
+  private async applyOverlayAndRestart(run: RunState, captured: OverlayEntries): Promise<void> {
     this.runner.emit(run, 'applying overlay\n');
+    this.runner.expectRestart(run);
     try {
       await this.rendered.applyOverlay();
     } catch (e) {
@@ -469,11 +554,12 @@ export class RedeployService {
         .map((p) => p.name);
       if (run.status !== 'running') return;
       this.runner.emit(run, `restarting ${targets.length} service${targets.length === 1 ? '' : 's'}\n`);
-      const { failed, skipped } = await this.restartAll(targets, graph, (name, outcome) =>
+      const first = await this.restartAll(targets, graph, (name, outcome) =>
         this.runner.emit(run, `  ${name} ${RESTART_LINE[outcome]}\n`),
       );
-      if (await this.failIfNotUp(run, 'redeploy', targets, graph, failed, skipped)) return;
-      this.overlay.clearSatisfiedBy('redeploy');
+      const outcome = await this.recoverWedged(run, 'redeploy', targets, graph, first);
+      if (await this.failIfNotUp(run, 'redeploy', 'redeploy', targets, graph, outcome)) return;
+      this.overlay.recordApplied(APPLY_SATISFIES.redeploy, run.runId, captured);
       this.runner.finalize(run, 0);
     } catch (e) {
       const msg = getErrorMessage(e);

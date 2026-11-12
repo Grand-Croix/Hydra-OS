@@ -20,6 +20,11 @@ export function isClientErrorResponse(thrown: unknown): boolean {
   return typeof status === 'number' && status >= 400 && status < 500;
 }
 
+// a thrown 4xx is deterministic, so retrying it only delays the error; a 5xx or network error can be the
+// API still settling after a restart.
+export const retryServerErrors = (failureCount: number, error: unknown): boolean =>
+  !isClientErrorResponse(error) && failureCount < 3;
+
 export function responseStatus(thrown: unknown): number | undefined {
   if (typeof thrown === 'object' && thrown !== null && 'status' in thrown) {
     const { status } = thrown;

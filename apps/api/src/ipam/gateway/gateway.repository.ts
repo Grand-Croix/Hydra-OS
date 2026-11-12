@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { GatewayListQuery } from '@repo/api-client';
 import { Prisma } from '@repo/database';
 import { paginateQuery } from '@repo/database/pagination';
+import { conflictOnUniqueViolation } from 'src/common/errors/unique-violation';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { gatewayPaginationConfig } from './gateway.pagination';
 
@@ -25,6 +26,17 @@ const gatewayInclude = {
 } satisfies Prisma.GatewayInclude;
 
 type GatewayRow = Prisma.GatewayGetPayload<{ include: typeof gatewayInclude }>;
+
+const gatewayConflictMessage = ({
+  prefixId,
+  gatewayIpId,
+  vrfId,
+}: {
+  prefixId: string;
+  gatewayIpId: string;
+  vrfId: string | null;
+}): string =>
+  `Prefix ${prefixId} already has a gateway for IP address ${gatewayIpId} ${vrfId ? `in VRF ${vrfId}` : 'with no VRF'}`;
 
 interface PrefixSummary {
   id: string;
@@ -66,15 +78,19 @@ export class GatewayRepository {
       );
     }
 
-    const created = await this.prisma.gateway.create({
-      data: {
-        gatewayIpId: input.gatewayIpId,
-        prefixId: input.prefixId,
-        vrfId: input.vrfId ?? undefined,
-        routingPriority: input.routingPriority ?? undefined,
-      },
-      include: gatewayInclude,
-    });
+    const created = await conflictOnUniqueViolation(
+      () =>
+        this.prisma.gateway.create({
+          data: {
+            gatewayIpId: input.gatewayIpId,
+            prefixId: input.prefixId,
+            vrfId: input.vrfId ?? undefined,
+            routingPriority: input.routingPriority ?? undefined,
+          },
+          include: gatewayInclude,
+        }),
+      gatewayConflictMessage({ prefixId: input.prefixId, gatewayIpId: input.gatewayIpId, vrfId: input.vrfId ?? null }),
+    );
     return this.attachPrefixSummary(created);
   }
 
@@ -101,7 +117,14 @@ export class GatewayRepository {
       }
     }
 
-    const updated = await this.prisma.gateway.update({ where: { id }, data: input, include: gatewayInclude });
+    const updated = await conflictOnUniqueViolation(
+      () => this.prisma.gateway.update({ where: { id }, data: input, include: gatewayInclude }),
+      gatewayConflictMessage({
+        prefixId: input.prefixId ?? existing.prefixId,
+        gatewayIpId: input.gatewayIpId ?? existing.gatewayIpId,
+        vrfId: input.vrfId !== undefined ? input.vrfId : existing.vrfId,
+      }),
+    );
     return this.attachPrefixSummary(updated);
   }
 

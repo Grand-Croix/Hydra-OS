@@ -1,10 +1,14 @@
 import { Test } from '@nestjs/testing';
 import { CableTerminationType, type Interface, InterfaceType, IpStatus, TagObjectType } from '@repo/database';
+import { NOT_CABLED } from '@repo/device-domain';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
 import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { ContextService } from 'src/common/context/context.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConnectedEndpointService, NOT_CABLED } from '../../connected-endpoint/connected-endpoint.service';
+import { PortCascadeService } from '../../cable/port-cascade.service';
+import { ConnectedEndpointService } from '../../connected-endpoint/connected-endpoint.service';
 import { InterfaceRecord } from '../interface.record';
 import { InterfaceService } from '../interface.service';
 
@@ -25,7 +29,6 @@ function interfaceRow(overrides: Partial<InterfaceRow> = {}): InterfaceRow {
     speed: null,
     mgmtOnly: false,
     markConnected: false,
-    untagged: false,
     mode: null,
     description: null,
     linkType: null,
@@ -62,6 +65,7 @@ const tagsByObject = vi.fn();
 const forPort = vi.fn();
 const forPorts = vi.fn();
 const log = vi.fn();
+const forceDelete = vi.fn();
 const buildAuditPayload = vi.fn(() => ({ triggeredBy: 'u1', triggeredByEmail: 'ops@example.com' }));
 
 async function buildService(): Promise<InterfaceService> {
@@ -72,10 +76,15 @@ async function buildService(): Promise<InterfaceService> {
   forPorts.mockResolvedValue(() => NOT_CABLED);
   const module = await Test.createTestingModule({
     providers: [
+      {
+        provide: DeviceTelemetrySync,
+        useValue: createDeviceTelemetrySyncMock(),
+      },
       InterfaceService,
       { provide: NetplanLiveInvalidatorService, useValue: { forDevice } },
       { provide: TagAssignmentRepository, useValue: { tagsByObject } },
       { provide: ConnectedEndpointService, useValue: { forPort, forPorts } },
+      { provide: PortCascadeService, useValue: { forceDelete } },
       { provide: ContextService, useValue: { buildAuditPayload } },
       { provide: `LoggerService${InterfaceService.name}`, useValue: { log } },
     ],
@@ -86,7 +95,7 @@ async function buildService(): Promise<InterfaceService> {
 describe('InterfaceService list enrichment', () => {
   let service: InterfaceService;
   const meta = { page: 1, pageSize: 50, totalItems: 2, totalPages: 1 };
-  const tag = { id: 'tag-1', name: 'Cabling Red', color: 'ff0000' };
+  const tag = { id: 'tag-1', name: 'Cabling Red', slug: 'cabling-red', color: 'ff0000' };
   const connection = {
     cable: { id: 'c-1', label: 'C-1', status: 'CONNECTED' as const },
     connectedEndpoint: {
@@ -209,6 +218,17 @@ describe('InterfaceService live netplan invalidation', () => {
     expect(deleteById).toHaveBeenCalledWith(IFACE_ID);
     expect(forDevice).toHaveBeenCalledWith(DEVICE_ID);
     expect(deleteById.mock.invocationCallOrder[0]).toBeLessThan(forDevice.mock.invocationCallOrder[0]);
+  });
+
+  it('routes a forced delete through the cascade and still invalidates the live netplan', async () => {
+    const deleteById = vi.spyOn(InterfaceRecord, 'deleteById');
+    forceDelete.mockResolvedValue({ deviceId: DEVICE_ID, releasedDeviceIds: [] });
+
+    await service.delete(IFACE_ID, true);
+
+    expect(forceDelete).toHaveBeenCalledWith('INTERFACE', IFACE_ID);
+    expect(deleteById).not.toHaveBeenCalled();
+    expect(forDevice).toHaveBeenCalledWith(DEVICE_ID);
   });
 
   it('invalidates the live netplan once after a bulk apply', async () => {

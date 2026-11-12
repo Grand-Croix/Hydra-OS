@@ -1,4 +1,6 @@
 import { Controller, Get, Req, Res, Version, VERSION_NEUTRAL } from '@nestjs/common';
+import { contract } from '@repo/api-client';
+import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
 import { Request, Response } from 'express';
 import { API_VERSION } from 'src/constants';
 import { Public } from './auth/decorators/public.decorator';
@@ -6,6 +8,12 @@ import { Public } from './auth/decorators/public.decorator';
 @Controller()
 export class AppController {
   constructor() {}
+
+  @Public()
+  @TsRestHandler(contract.getHello)
+  getHello() {
+    return tsRestHandler(contract.getHello, async () => ({ status: 200 as const, body: 'Hello World!' }));
+  }
 
   @Get('/healthcheck')
   @Public()

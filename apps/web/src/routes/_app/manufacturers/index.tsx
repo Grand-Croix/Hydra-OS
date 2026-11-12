@@ -1,8 +1,8 @@
 import type { Manufacturer } from '@repo/api-client';
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
-import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
@@ -12,7 +12,9 @@ import { Plus } from 'lucide-react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
+import { PermissionButtonLink } from '~/components/permission-button-link';
 import { tsr } from '~/lib/api';
+import { DEVICE_MODEL_GROUP_TABS } from '~/lib/listing-tabs';
 
 const ManufacturerIcon = entityIcon('manufacturer');
 
@@ -66,13 +68,13 @@ function ManufacturersPage() {
 
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
-  const isBlankSlate = !isLoading && !isFetching && rows.length === 0 && !table.search;
+  const isBlankSlate = !isLoading && !isFetching && meta?.totalItems === 0 && !table.search;
 
   const createButton = (
-    <ButtonLink to="/manufacturers/create">
+    <PermissionButtonLink resource="manufacturer" action="create" to="/manufacturers/create">
       <Plus className="mr-2 h-4 w-4" />
       Create Manufacturer
-    </ButtonLink>
+    </PermissionButtonLink>
   );
 
   return (
@@ -81,7 +83,9 @@ function ManufacturersPage() {
         title="Manufacturers"
         description="Hardware vendors referenced by device models."
         actions={createButton}
-      />
+      >
+        <ListingTabs tabs={DEVICE_MODEL_GROUP_TABS} />
+      </PageHeader>
       {isBlankSlate ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">

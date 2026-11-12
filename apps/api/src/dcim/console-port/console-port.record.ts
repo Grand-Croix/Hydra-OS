@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { ConsolePortType } from '@repo/database';
+import { CableTerminationType, ConsolePortType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
+import { CONSOLE_PORT_TABLE } from '@repo/device-domain';
 import { deviceRoleSummaryInclude, DeviceRoleSummaryRowSchema } from 'src/common/summary-select';
 import { z } from 'zod';
-import { CONSOLE_PORT_TABLE, listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
+import { deleteUncabledPorts } from '../cable/port-delete';
+import { listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
 import { consolePortPaginationConfig } from './console-port.pagination';
 
@@ -94,7 +96,7 @@ export class ConsolePortRecord extends createActiveRecord(ConsolePortPersistence
   static async deleteById(id: string): Promise<void> {
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
-    await record.delete();
+    await deleteUncabledPorts(CableTerminationType.CONSOLE_PORT, [id], (tx) => record.delete({ tx }));
   }
 
   private static async ensureNameUnique(deviceId: string, name: string, excludeId?: string) {

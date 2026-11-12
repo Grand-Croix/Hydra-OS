@@ -7,6 +7,7 @@ export interface InventoryVisibilityFilter {
 
 const filters = new Set<InventoryVisibilityFilter>();
 
+/** @experimental */
 export class InventoryVisibilityFilterRegistry {
   static hasFilters(): boolean {
     return filters.size > 0;

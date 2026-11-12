@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JobType, ServerLifecycleStatus } from '@repo/database';
-import { PHONE_HOME_OPERATION } from '@repo/lifecycle';
+import { JobStatus, JobType, ServerLifecycleStatus } from '@repo/database';
+import { DeviceTelemetrySync, PHONE_HOME_OPERATION } from '@repo/lifecycle';
 import { sleep } from '@repo/utils';
 import type Redis from 'ioredis';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -10,7 +10,8 @@ import { REDIS_CLIENT } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import { commissionLiveLayerId } from 'src/utils/commission-job-payload';
+import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
+import { commissionBootOptions, serverBootOptionsPatch } from 'src/utils/commission-job-payload';
 import { z } from 'zod';
 import type { ServerMutation } from '../discovery/collectors/collector.types';
 import { BridgeCommissioningService } from './commissioning.service';
@@ -45,10 +46,12 @@ export class QualifyOrchestrationService {
     private readonly bridgeDeprovisionService: BridgeDeprovisionService,
     private readonly bridgeCommissioningService: BridgeCommissioningService,
     private readonly lifecyclePrep: LifecyclePreparationService,
+    private readonly sanitizationReports: SanitizationReportService,
     private readonly configService: ConfigService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     @Logger(QualifyOrchestrationService.name)
     private readonly logger: LoggerService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
   async isQualifyDevice(deviceId: string): Promise<boolean> {
@@ -75,12 +78,12 @@ export class QualifyOrchestrationService {
     });
     let claimed = reclaimed.count === 1;
     if (!claimed) {
-      const liveLayerId = await this.readCommissionLiveLayerId(deviceId);
+      const boot = await this.readCommissionBootOptions(deviceId);
       const created = await this.prisma.server.createMany({
         data: {
           deviceId,
           lifecycleStatus: ServerLifecycleStatus.PROVISIONING,
-          ...(liveLayerId ? { liveLayerId } : {}),
+          ...serverBootOptionsPatch(boot),
           ...(discovered ?? {}),
         },
         skipDuplicates: true,
@@ -89,6 +92,17 @@ export class QualifyOrchestrationService {
     }
     if (!claimed) {
       return;
+    }
+
+    // the commission wipe reported before this Server row existed; a lost audit row must not stall qualify
+    try {
+      await this.sanitizationReports.persistPending(deviceId);
+    } catch (error) {
+      this.logger.error(
+        `Qualify: failed to persist held sanitization reports for device ${deviceId}: ${getErrorMessage(error)}`,
+        undefined,
+        jobId,
+      );
     }
 
     this.logger.log(
@@ -106,6 +120,7 @@ export class QualifyOrchestrationService {
         this.logger.warn(`Failed to set zoneId for device ${deviceId}: ${getErrorMessage(error)}`, jobId);
       }
     }
+    this.deviceTelemetrySync.markDirty([deviceId]);
 
     try {
       const qualifyJobId = crypto.randomUUID();
@@ -153,6 +168,16 @@ export class QualifyOrchestrationService {
     try {
       const jobId = crypto.randomUUID();
 
+      // the gpu-test scratch gate dates this wipe's report by this row; without it the device is rejected
+      await this.prisma.job.create({
+        data: {
+          id: jobId,
+          jobType: JobType.Deprovision,
+          device: { connect: { id: deviceId } },
+          job: {},
+          status: JobStatus.Completed,
+        },
+      });
       await this.lifecyclePrep.prepareForDeprovision(deviceId, jobId);
       await this.bridgeDeprovisionService.deprovisionDevice(deviceId, jobId);
       this.logger.log(`Qualify: deprovision enqueued for device ${deviceId} (jobId=${jobId})`);
@@ -290,6 +315,14 @@ export class QualifyOrchestrationService {
       this.logger.error(`Qualify failed for device ${deviceId}: ${failedReason}`);
     } catch (error) {
       this.logger.warn(`Failed to mark device ${deviceId} FAILED: ${getErrorMessage(error)}`);
+    }
+    // a failed first-commission wipe is held like a passing one; the FAILED row above can now carry it
+    try {
+      await this.sanitizationReports.persistPending(deviceId);
+    } catch (error) {
+      this.logger.error(
+        `Qualify: failed to persist held sanitization reports for device ${deviceId}: ${getErrorMessage(error)}`,
+      );
     }
   }
 
@@ -450,11 +483,11 @@ export class QualifyOrchestrationService {
     return device?.zoneId ?? null;
   }
 
-  private async readCommissionLiveLayerId(deviceId: string): Promise<string | null> {
+  private async readCommissionBootOptions(deviceId: string): Promise<ReturnType<typeof commissionBootOptions>> {
     const job = await this.prisma.job.findUnique({
       where: { id: deviceId, jobType: JobType.Commission },
       select: { job: true },
     });
-    return commissionLiveLayerId(job?.job);
+    return commissionBootOptions(job?.job);
   }
 }

@@ -49,8 +49,8 @@ export class PowerOutletController {
 
   @TsRestHandler(contract.deleteDcimPowerOutlet)
   async delete() {
-    return tsRestHandler(contract.deleteDcimPowerOutlet, async ({ params }) => {
-      await this.service.delete(params.id);
+    return tsRestHandler(contract.deleteDcimPowerOutlet, async ({ params, query }) => {
+      await this.service.delete(params.id, query.force);
       return { status: 204 as const, body: undefined };
     });
   }

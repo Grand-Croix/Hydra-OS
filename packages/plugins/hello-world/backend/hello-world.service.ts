@@ -3,7 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { Greeting, GreetingsListResponseSchema, HelloWorldConfig } from '../schemas';
 
-const HELLO_WORLD_CONFIG_TOKEN = getPluginConfigToken('hello-world');
+export const HELLO_WORLD_CONFIG_TOKEN = getPluginConfigToken('hello-world');
 
 @Injectable()
 export class HelloWorldService {

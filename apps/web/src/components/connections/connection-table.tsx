@@ -4,7 +4,7 @@ import { type ServerColumnDef, useServerTable } from '@repo/domain-ui/hooks/use-
 import { Card, CardContent } from '@repo/ui/components/card';
 import { keepPreviousData } from '@tanstack/react-query';
 import { EntityPanel } from '~/components/entity-panel';
-import { DeviceScopeFilters, usePortFilters } from '~/components/ports/port-filters';
+import { useDeviceScopeFilterFields } from '~/components/ports/port-filter-fields';
 import type { PortPage } from '~/components/ports/port-kinds';
 import { tsr } from '~/lib/api';
 import { consoleConnectionColumns, interfaceConnectionColumns, powerConnectionColumns } from './connection-columns';
@@ -52,14 +52,9 @@ interface ConnectionTableProps<T> {
 
 /** Cables that join one pair of port kinds; the row opens the cable's side panel. */
 function ConnectionTable<T extends { id: string }>({ name, noun, columns, useConnections }: ConnectionTableProps<T>) {
-  const table = useServerTable<T>({ name, columns });
-  const { zoneId, rackId, deviceId } = usePortFilters();
-  const { rows, meta, isPending, isLoading, isFetching } = useConnections({
-    ...table.query,
-    zoneId,
-    rackId,
-    deviceId,
-  });
+  const filterFields = useDeviceScopeFilterFields();
+  const table = useServerTable<T>({ name, columns, filterFields });
+  const { rows, meta, isPending, isLoading, isFetching } = useConnections(table.query);
 
   return (
     <>
@@ -75,7 +70,6 @@ function ConnectionTable<T extends { id: string }>({ name, noun, columns, useCon
             searchLabel={`Search ${noun}`}
             searchableFields={['Cable label', 'Cable description', 'Device on either end']}
             emptyMessage={`No ${noun} found`}
-            toolbar={<DeviceScopeFilters filters={{ zoneId, rackId, deviceId }} updateSearch={table.updateSearch} />}
             onRowClick={(row) => table.openPanel(row.id)}
           />
         </CardContent>

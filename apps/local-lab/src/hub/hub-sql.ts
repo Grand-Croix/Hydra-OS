@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { DeviceTokenStatusSchema } from '../contract';
+
 /** Column lists are explicit because two must never appear: `Webhook.secret` and
  *  `DeviceToken.tokenHash` are the columns the hub and admin apis stopped returning. */
 const epochMs = z
@@ -164,7 +166,7 @@ export const DeviceTokenSqlRowSchema = z.object({
   deviceId: requiredText,
   deploymentId: text,
   context: requiredText,
-  status: z.enum(['ACTIVE', 'REVOKED']),
+  status: DeviceTokenStatusSchema,
   rotationGeneration: requiredInt,
   expiresAt: epochMs,
   lastUsedAt: epochMs,

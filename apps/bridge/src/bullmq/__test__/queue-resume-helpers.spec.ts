@@ -102,14 +102,14 @@ describe('queue resume helpers', () => {
     expect(queue.order).toEqual(['remove', 'add']);
   });
 
-  it('adds the replacement when the old job is absent', async () => {
+  it('fails the enqueue when the remove call errors', async () => {
     const queue = new FakeQueue();
     queue.removeError = new Error('Job not found');
-    await expect(service(queue).enqueueSagaJob({ ...args(), removeExisting: true })).resolves.toBe(true);
-    expect(queue.order).toEqual(['remove', 'add']);
+    await expect(service(queue).enqueueSagaJob({ ...args(), removeExisting: true })).resolves.toBe(false);
+    expect(queue.order).toEqual(['remove']);
   });
 
-  it('encrypts and signs a bridge-local job when the zone is active', async () => {
+  it('encrypts a bridge-local job when the zone is active', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-29T02:00:00Z'));
     const queue = new FakeQueue();
@@ -118,6 +118,7 @@ describe('queue resume helpers', () => {
       zonePriv: Buffer.alloc(32, 1),
       zonePub: Buffer.alloc(32, 2),
       hubPub: Buffer.alloc(32, 3),
+      bridgeLocalRoot: Buffer.alloc(32, 4),
       enrolledAt: Date.now(),
     });
     await service(queue, zoneCrypto).enqueueSagaJob({ ...args(), bridgeLocal: true });
@@ -125,20 +126,19 @@ describe('queue resume helpers', () => {
       __bridge_local: true,
       __bridge_local_ts: String(Math.floor(Date.now() / 1000)),
     });
-    expect(queue.added[0].data.__bridge_local_sig).toMatch(/^[a-f0-9]{64}$/);
+    expect(queue.added[0].data).not.toHaveProperty('__bridge_local_sig');
     expect(queue.added[0].data).not.toHaveProperty('payload');
     expect(JSON.stringify(queue.added[0].data)).not.toContain('secret-token');
     expect(queue.added[0].opts.jobId).toBe('device-1-provision-plan-1');
     vi.useRealTimers();
   });
 
-  it('does not sign a bridge-local job when the zone is inactive', async () => {
+  it('does not encrypt a bridge-local job when the zone is inactive', async () => {
     const queue = new FakeQueue();
     const zoneCrypto = new ZoneCryptoService();
     zoneCrypto.clear();
     await service(queue, zoneCrypto).enqueueSagaJob({ ...args(), bridgeLocal: true });
     expect(queue.added[0].data.__bridge_local).toBe(true);
     expect(queue.added[0].data).not.toHaveProperty('__bridge_local_ts');
-    expect(queue.added[0].data).not.toHaveProperty('__bridge_local_sig');
   });
 });

@@ -8,80 +8,40 @@ export const SubscriptionSchema = z
   .passthrough()
   .describe('A RedisCloud Cloud API subscription.');
 
+// databases carry `databaseId` on both plan types (Database / FixedDatabase in the Cloud API v1 OpenAPI document)
 export const DatabaseSchema = z
   .object({
-    id: z.number().describe('RedisCloud database id within its subscription.'),
+    databaseId: z.number().describe('RedisCloud database id within its subscription.'),
     name: z.string().describe('RedisCloud database name.'),
   })
   .passthrough()
   .describe('A RedisCloud database belonging to a subscription.');
 
-export const AclRuleSchema = z
-  .object({
-    id: z.number().describe('RedisCloud ACL rule (Redis rule) id.'),
-    name: z.string().describe('RedisCloud ACL rule name.'),
-  })
-  .passthrough()
-  .describe('A RedisCloud ACL rule defining allowed Redis commands and key patterns.');
-
-export const AclRoleSchema = z
-  .object({
-    id: z.number().describe('RedisCloud ACL role id.'),
-    name: z.string().describe('RedisCloud ACL role name.'),
-  })
-  .passthrough()
-  .describe('A RedisCloud ACL role binding a rule to databases.');
-
-export const AclUserSchema = z
-  .object({
-    id: z.number().describe('RedisCloud ACL user id.'),
-    name: z.string().describe('RedisCloud ACL user name.'),
-  })
-  .passthrough()
-  .describe('A RedisCloud ACL user assigned to a role.');
-
 export const SubscriptionListSchema = z
   .object({
-    subscriptions: z.array(SubscriptionSchema).describe('Subscriptions visible to the API credentials.'),
+    subscriptions: z
+      .array(SubscriptionSchema)
+      .default([])
+      .describe('Subscriptions visible to the API credentials; absent when the account has none of that plan type.'),
   })
   .passthrough()
   .describe('RedisCloud subscription list response.');
 
+const DatabaseListEntrySchema = z
+  .object({
+    databases: z.array(DatabaseSchema).describe('Databases within a subscription.'),
+  })
+  .passthrough()
+  .describe('One subscription grouping of the databases endpoint.');
+
 export const DatabaseListSchema = z
   .object({
     subscription: z
-      .array(
-        z
-          .object({
-            databases: z.array(DatabaseSchema).describe('Databases within a subscription.'),
-          })
-          .passthrough(),
-      )
-      .describe('Per-subscription database groupings returned by the databases endpoint.'),
+      .union([z.array(DatabaseListEntrySchema), DatabaseListEntrySchema])
+      .describe('Per-subscription database groupings: a list on Pro plans, a single object on Essentials plans.'),
   })
   .passthrough()
   .describe('RedisCloud database list response.');
-
-export const AclRuleListSchema = z
-  .object({
-    redisRules: z.array(AclRuleSchema).describe('ACL rules defined on the account.'),
-  })
-  .passthrough()
-  .describe('RedisCloud ACL rule list response.');
-
-export const AclRoleListSchema = z
-  .object({
-    roles: z.array(AclRoleSchema).describe('ACL roles defined on the account.'),
-  })
-  .passthrough()
-  .describe('RedisCloud ACL role list response.');
-
-export const AclUserListSchema = z
-  .object({
-    users: z.array(AclUserSchema).describe('ACL users defined on the account.'),
-  })
-  .passthrough()
-  .describe('RedisCloud ACL user list response.');
 
 export const TaskStatus = {
   Received: 'received',
@@ -104,14 +64,10 @@ export const TaskEnvelopeSchema = z
           .optional()
           .describe('Resource envelope carrying the created resource id on newer task responses.'),
         error: z
-          .object({
-            description: z.string().optional().describe('Failure detail for a processing-error task.'),
-            status: z.string().optional().describe('HTTP-style status for the failure, e.g. "404 NOT_FOUND".'),
-            type: z.string().optional().describe('Structured error type, e.g. "ACL_USER_NOT_FOUND".'),
-          })
-          .passthrough()
+          .string()
           .optional()
-          .describe('Error envelope populated when the task ends in processing-error.'),
+          .describe('Error code populated when the task ends in processing-error, e.g. "ACL_USER_NOT_FOUND".'),
+        additionalInfo: z.string().optional().describe('Human-readable detail accompanying a processing-error task.'),
       })
       .passthrough()
       .optional()
@@ -122,7 +78,4 @@ export const TaskEnvelopeSchema = z
 
 export type Subscription = z.infer<typeof SubscriptionSchema>;
 export type Database = z.infer<typeof DatabaseSchema>;
-export type AclRule = z.infer<typeof AclRuleSchema>;
-export type AclRole = z.infer<typeof AclRoleSchema>;
-export type AclUser = z.infer<typeof AclUserSchema>;
 export type TaskEnvelope = z.infer<typeof TaskEnvelopeSchema>;

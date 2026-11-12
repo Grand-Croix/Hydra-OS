@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hubApiFetch, simDeviceUuid } from '../../common/hub-client';
 import { type Run, type RunSection } from '../../contract';
+import { RedisConnectionsService } from '../../datastore/redis-connections.service';
 import { closeDb, getDb, getRunRow, insertRunRow, type RunInsert } from '../../db/db';
 import { RunLedgerService } from '../../ledger/run-ledger.service';
 import { RunLogStore, runLogPath } from '../../ledger/run-log-store';
 import { RunStore } from '../../ledger/run-store';
+import { stackEnv } from '../../ports';
 import { RESULTS_ROOT } from '../../results-root';
 import { RunnerService, type RunState } from '../../runner/runner.service';
 import { RunsService } from '../../runs/runs.service';
@@ -123,8 +125,8 @@ function makeDeps() {
   };
   const fleet = {
     nodeSeeds: vi.fn(() => [
-      { name: 'cpu-1', seed: 'server' },
-      { name: 'cpu-2', seed: 'server' },
+      { name: 'cpu-1', seed: 'server', data_mac: '52:54:00:da:00:01' },
+      { name: 'cpu-2', seed: 'server', data_mac: '52:54:00:da:00:02' },
     ]),
     baremetalView: vi.fn(() => ({
       nodes: [{ name: 'metal-1', pxe_mac: '9c:6b:00:8d:e8:b4', bmc_ip: '192.168.1.50', zone: null }],
@@ -139,7 +141,8 @@ function makeDeps() {
   const ledger = {
     forget: vi.fn((_runId: string): boolean => true),
   };
-  return { runner, roster, pc, overlay, fleet, exec, pg, ledger, createdRuns };
+  const connections = new RedisConnectionsService();
+  return { runner, roster, pc, overlay, fleet, exec, pg, ledger, connections, createdRuns };
 }
 
 function build(deps: ReturnType<typeof makeDeps>, ledger: unknown, runs: unknown): TestService {
@@ -153,6 +156,7 @@ function build(deps: ReturnType<typeof makeDeps>, ledger: unknown, runs: unknown
     deps.pg as never,
     ledger as never,
     runs as never,
+    deps.connections,
   );
 }
 
@@ -204,6 +208,56 @@ describe('TestService.start run identity', () => {
   });
 });
 
+describe('TestService.start slot urls', () => {
+  it('hands the vitest child the hub, lab, spoke and redis urls of this slot', async () => {
+    vi.stubEnv('HUB_API_PORT_BASE', '20000');
+    vi.stubEnv('LAB_PORT', '20002');
+    vi.stubEnv('SPOKE_PORT_BASE', '20010');
+    vi.stubEnv('REDIS_PORT', '20012');
+    vi.stubEnv('BRIDGE_REDIS_URL', 'redis://:s3cret@127.0.0.1:20012');
+    const { svc, runner } = makeService();
+
+    svc.start('smoke');
+
+    await vi.waitFor(() => expect(runner.spawnPty).toHaveBeenCalled());
+    const [, , , env] = runner.spawnPty.mock.calls[0];
+    expect(env).toMatchObject({
+      SIM_HUB_URL: expect.stringMatching(/^http:\/\/[^/]+:20000$/),
+      LOCAL_BROKKR_URL: expect.stringMatching(/^http:\/\/[^/]+:20002$/),
+      SIM_BRIDGE_URL: expect.stringMatching(/^http:\/\/[^/]+:20010$/),
+      REDIS_URL: 'redis://:s3cret@127.0.0.1:20012',
+    });
+  });
+
+  it('spawns vitest with SIM_HUB_URL and SIM_BRIDGE_URL from stackEnv', async () => {
+    vi.stubEnv('HUB_API_PORT_BASE', '21100');
+    vi.stubEnv('SPOKE_PORT_BASE', '21020');
+    const { svc, runner } = makeService();
+
+    svc.start('smoke');
+
+    await vi.waitFor(() => expect(runner.spawnPty).toHaveBeenCalled());
+    const [, , , env] = runner.spawnPty.mock.calls[0];
+    expect(env).toMatchObject(stackEnv());
+    expect(env).toMatchObject({
+      SIM_HUB_URL: expect.stringMatching(/^http:\/\/[^/]+:21100$/),
+      SIM_BRIDGE_URL: expect.stringMatching(/^http:\/\/[^/]+:21020$/),
+    });
+  });
+
+  it('falls the vitest child back to the redis port of this slot when the stack names no bridge url', async () => {
+    vi.stubEnv('REDIS_PORT', '20012');
+    vi.stubEnv('BRIDGE_REDIS_URL', '');
+    const { svc, runner } = makeService();
+
+    svc.start('smoke');
+
+    await vi.waitFor(() => expect(runner.spawnPty).toHaveBeenCalled());
+    const [, , , env] = runner.spawnPty.mock.calls[0];
+    expect(env?.REDIS_URL).toMatch(/^redis:\/\/[^/@]+:20012$/);
+  });
+});
+
 describe('TestService.start results dir', () => {
   it('creates the dir without writing any run metadata into it', () => {
     const { svc } = makeService();
@@ -223,6 +277,31 @@ describe('TestService.start results dir', () => {
       expect(runner.spawn).toHaveBeenCalledWith(expect.anything(), 'python', ['-m', 'local.reset_device', 'cpu-1']),
     );
     expect(runner.spawnPty).not.toHaveBeenCalled();
+  });
+
+  it('launches a pinned vm by index without the bare-metal device id or boot mac', async () => {
+    const { svc, runner } = makeService();
+
+    svc.start('lifecycle-quick', 0);
+
+    await vi.waitFor(() => expect(runner.spawnPty).toHaveBeenCalled());
+    const env = runner.spawnPty.mock.calls[0][3];
+    expect(env).toMatchObject({ SIM_LC_DEVICE_INDEX: '0' });
+    expect(env).not.toHaveProperty('SIM_LC_DEVICE_ID');
+    expect(env).not.toHaveProperty('SIM_LC_BOOT_MAC');
+  });
+
+  it('launches a pinned bare-metal machine with its device id and boot mac', async () => {
+    const { svc, runner } = makeService();
+
+    svc.start('lifecycle-quick', 2);
+
+    await vi.waitFor(() => expect(runner.spawnPty).toHaveBeenCalled());
+    expect(runner.spawnPty.mock.calls[0][3]).toMatchObject({
+      SIM_LC_DEVICE_INDEX: '2',
+      SIM_LC_BOOT_MAC: '9c:6b:00:8d:e8:b4',
+    });
+    expect(runner.spawnPty.mock.calls[0][3]).toHaveProperty('SIM_LC_DEVICE_ID');
   });
 });
 
@@ -525,7 +604,7 @@ describe('TestService purge running-run guard', () => {
 
     const purged = svc.purge();
 
-    expect(purged).toBe(1);
+    expect(purged).toEqual({ purged: 1, skipped: ['run-live'] });
     expect(existsSync(join(RESULTS_ROOT, 'run-done-results'))).toBe(false);
     expect(runner.remove).toHaveBeenCalledWith('run-done');
     expect(ledger.forget).toHaveBeenCalledWith('run-done');
@@ -540,9 +619,9 @@ describe('TestService purge running-run guard', () => {
     runs.active.mockReturnValue([runInfo('run-live', 'running')]);
     mkdirSync(join(RESULTS_ROOT, 'run-live-results'), { recursive: true });
 
-    const purged = svc.purge('run-live');
+    expect(() => svc.purge('run-live')).toThrow(ConflictException);
+    expect(() => svc.purge('run-live')).toThrow(/still running/);
 
-    expect(purged).toBe(0);
     expect(existsSync(join(RESULTS_ROOT, 'run-live-results'))).toBe(true);
     expect(runner.remove).not.toHaveBeenCalledWith('run-live');
     expect(ledger.forget).not.toHaveBeenCalled();
@@ -552,7 +631,7 @@ describe('TestService purge running-run guard', () => {
     const { svc, ledger } = makeService();
     mkdirSync(join(RESULTS_ROOT, 'run-done-results'), { recursive: true });
 
-    expect(svc.purge('run-done')).toBe(1);
+    expect(svc.purge('run-done')).toEqual({ purged: 1, skipped: [] });
 
     expect(ledger.forget).toHaveBeenCalledWith('run-done');
   });
@@ -583,7 +662,7 @@ describe('TestService.purge path guard', () => {
     const sneaky = join(RESULTS_ROOT, '..sneaky-results');
     mkdirSync(sneaky, { recursive: true });
 
-    expect(svc.purge()).toBe(1);
+    expect(svc.purge().purged).toBe(1);
 
     expect(existsSync(sneaky)).toBe(false);
     expect(runner.remove).not.toHaveBeenCalled();
@@ -597,7 +676,7 @@ describe('TestService.purge cross-section guard', () => {
     runner.getRun.mockReturnValue({ runId: 'shared', section: 'fleet', status: 'running' });
     mkdirSync(join(RESULTS_ROOT, 'shared-results'), { recursive: true });
 
-    expect(svc.purge('shared')).toBe(1);
+    expect(svc.purge('shared').purged).toBe(1);
 
     expect(existsSync(join(RESULTS_ROOT, 'shared-results'))).toBe(false);
     expect(runner.remove).not.toHaveBeenCalled();
@@ -609,7 +688,7 @@ describe('TestService.purge cross-section guard', () => {
     runner.getRun.mockReturnValue({ runId: 'mine', section: 'test', status: 'passed' });
     mkdirSync(join(RESULTS_ROOT, 'mine-results'), { recursive: true });
 
-    expect(svc.purge('mine')).toBe(1);
+    expect(svc.purge('mine').purged).toBe(1);
 
     expect(runner.remove).toHaveBeenCalledWith('mine');
     expect(ledger.forget).toHaveBeenCalledWith('mine');
@@ -717,7 +796,7 @@ describe('TestService purge-all ledger sweep', () => {
     chmodSync(RESULTS_ROOT, 0o500);
 
     try {
-      expect(svc.purge()).toBe(0);
+      expect(svc.purge().purged).toBe(0);
     } finally {
       chmodSync(RESULTS_ROOT, 0o700);
     }
@@ -759,9 +838,9 @@ describe('TestService.diskLayoutsNative', () => {
 
 describe('TestService dormant node', () => {
   const DORMANT_SEEDS = [
-    { name: 'cpu-1', seed: 'server' },
-    { name: 'cpu-2', seed: 'server' },
-    { name: 'disc-1', seed: 'none' },
+    { name: 'cpu-1', seed: 'server', data_mac: '52:54:00:da:00:01' },
+    { name: 'cpu-2', seed: 'server', data_mac: '52:54:00:da:00:02' },
+    { name: 'disc-1', seed: 'none', data_mac: '52:54:00:da:00:03' },
   ];
 
   it('rejects disk layouts for a dormant node with 400 without reading the hub db', async () => {

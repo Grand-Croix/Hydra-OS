@@ -1,10 +1,10 @@
 import { ForbiddenException } from '@nestjs/common';
+import type { EventLogQuery } from '@repo/api-client';
 import type { Prisma } from '@repo/database';
-import { describe, expect, it, vi } from 'vitest';
 import { AuthType, type IdentityContext } from 'src/auth/identity-context';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService } from 'src/common/context/context.service';
-import type { EventLogQuery } from '@repo/api-client';
+import { describe, expect, it, vi } from 'vitest';
 import { EventLogRepository } from '../event-log.repository';
 import { EventLogService } from '../event-log.service';
 
@@ -25,9 +25,7 @@ function identity(permissions: string[]): IdentityContext {
 }
 
 function build(permissions = ['event-log:access']) {
-  const list = vi
-    .fn()
-    .mockResolvedValue({ data: [], meta: { page: 1, pageSize: 25, totalItems: 0, totalPages: 0 } });
+  const list = vi.fn().mockResolvedValue({ data: [], meta: { page: 1, pageSize: 25, totalItems: 0, totalPages: 0 } });
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), verbose: vi.fn() };
   const contextService = new ContextService(new DesignationOperatorPolicy());
   const service = new EventLogService({ list } as unknown as EventLogRepository, logger as never, contextService);
@@ -84,12 +82,41 @@ describe('EventLogService.list', () => {
     expect(whereFrom().actorType).toBeUndefined();
   });
 
-  it('lets an explicit actorType filter win over the default exclusion', async () => {
+  it('includes them for a system activity pill and passes the pills to pagination', async () => {
+    const { service, run, whereFrom, list } = build();
+    const filters = 'systemActivity:eq:Yes|outcome:eq:FAILED|outcome:eq:DENIED';
+
+    await run(() => service.list(q({ filters })));
+
+    expect(whereFrom().actorType).toBeUndefined();
+    expect(list.mock.calls[0][1]).toMatchObject({ filters });
+  });
+
+  it('drops a named tier or outcome filter when a pill names the same field', async () => {
+    const { service, run, whereFrom } = build();
+
+    await run(() =>
+      service.list(q({ tier: 'EVIDENCE', outcome: 'FAILED', filters: 'tier:eq:ACTIVITY|outcome:eq:DENIED' })),
+    );
+
+    expect(whereFrom().tier).toBeUndefined();
+    expect(whereFrom().outcome).toBeUndefined();
+  });
+
+  it('keeps the default exclusion under an explicit actorType', async () => {
     const { service, run, whereFrom } = build();
 
     await run(() => service.list(q({ actorType: 'SYSTEM' })));
 
-    expect(whereFrom().actorType).toBe('SYSTEM');
+    expect(whereFrom().actorType).toEqual({ equals: 'SYSTEM', notIn: ['DEVICE', 'SYSTEM'] });
+  });
+
+  it('narrows to an explicit actorType once system actors are included', async () => {
+    const { service, run, whereFrom } = build();
+
+    await run(() => service.list(q({ actorType: 'SYSTEM', includeSystemActors: true })));
+
+    expect(whereFrom().actorType).toEqual({ equals: 'SYSTEM' });
   });
 
   it('applies a date range as a createdAt window', async () => {
@@ -116,13 +143,13 @@ describe('EventLogService.list', () => {
     await run(() =>
       service.list(
         q({
-        actionKey: 'member.removed',
-        resource: 'member',
-        tier: 'EVIDENCE',
-        durability: 'ATOMIC',
-        actorId: 'u-9',
-        outcome: 'SUCCEEDED',
-        targetId: 'm-1',
+          actionKey: 'member.removed',
+          resource: 'member',
+          tier: 'EVIDENCE',
+          durability: 'ATOMIC',
+          actorId: 'u-9',
+          outcome: 'SUCCEEDED',
+          targetId: 'm-1',
         }),
       ),
     );

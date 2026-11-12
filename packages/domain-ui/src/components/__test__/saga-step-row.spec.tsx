@@ -72,7 +72,7 @@ describe('SagaStepRow', () => {
     renderRow({ step });
     expect(screen.getByText('Power off server')).toBeInTheDocument();
     expect(screen.getByText('power_off')).toBeInTheDocument();
-    expect(screen.getByText('Done')).toHaveClass('sr-only');
+    expect(screen.getByText(/^Done — /)).toHaveClass('sr-only');
     expect(screen.getByText('2.0 s')).toBeInTheDocument();
   });
 
@@ -88,7 +88,7 @@ describe('SagaStepRow', () => {
     expect(screen.getByText('failed after 1.0 s')).toBeInTheDocument();
     expect(screen.getByText('· still on')).toBeInTheDocument();
     expect(screen.getByText('Attempt 2')).toBeInTheDocument();
-    expect(screen.getByText('Retried')).toHaveClass('sr-only');
+    expect(screen.getByText(/^Retried — /)).toHaveClass('sr-only');
   });
 
   it('says a step the bridge re-ran ran twice', () => {
@@ -259,6 +259,23 @@ describe('SagaStepRow', () => {
     unmount();
     renderRow({ step: skipped });
     expect(screen.getByText('not run')).toBeInTheDocument();
+  });
+
+  it('says a deliberately skipped step was skipped and opens on its reason, never by itself', () => {
+    // the fold never emits skipped; a producer with a skip semantic sets it on the step
+    const ended = runOf(ran(0, 1, { result: { reason: 'no source is configured' } }), 'completed').steps[0];
+    if (ended === undefined) throw new Error('no step');
+    const step = { ...ended, status: 'skipped' as const };
+    expect(hasStepDetail(step, false)).toBe(true);
+    const { unmount } = renderRow({ step });
+    expect(screen.getByText(/^Skipped — /)).toHaveClass('sr-only');
+    expect(screen.getByText('skipped')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Skipped — / })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('no source is configured')).not.toBeInTheDocument();
+    unmount();
+    renderRow({ step, expanded: true });
+    expect(screen.getByText('reason')).toBeInTheDocument();
+    expect(screen.getByText('no source is configured')).toBeInTheDocument();
   });
 
   it('links a started step without detail when it is clicked', () => {

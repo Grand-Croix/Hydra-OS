@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { ipxeChainBaseUrl } from '../common/ipxe-chain-url';
+import { stackEnv } from '../ports';
 import { RunnerService } from '../runner/runner.service';
 import { OverlayStoreService } from '../services/overlay-store';
 import { RepoBranchService } from '../services/repo-branch.service';
@@ -45,7 +46,7 @@ export class BuildService {
       ];
       for (const s of steps) {
         this.runner.emit(run, `\n[build] ${s.label}\n`);
-        const code = await this.runner.spawn(run, s.cmd, s.args, {}, s.cwd ? { cwd: s.cwd } : {});
+        const code = await this.runner.spawn(run, s.cmd, s.args, stackEnv(), s.cwd ? { cwd: s.cwd } : {});
         if (code !== 0) {
           this.runner.emit(run, `[build] step failed (exit=${code})\n`);
           this.runner.finalize(run, code);
@@ -65,7 +66,7 @@ export class BuildService {
       label: 'netboot grub (bootx64.efi + bootaa64.efi + core.img)',
     });
     this.runner.emit(run, '[build] python -m local.grub_build\n\n');
-    void this.runner.spawn(run, 'python', ['-m', 'local.grub_build']).then((code) => this.runner.finalize(run, code));
+    void this.runner.spawn(run, 'python', ['-m', 'local.grub_build'], stackEnv()).then((code) => this.runner.finalize(run, code));
     return run.runId;
   }
 
@@ -78,7 +79,7 @@ export class BuildService {
       ? ['-m', 'local.ipxe_build', '--force', '--chain-base-url', ipxeChainBaseUrl(uplink)]
       : ['-m', 'local.ipxe_build', '--force'];
     this.runner.emit(run, `[build] python ${args.join(' ')}\n\n`);
-    void this.runner.spawn(run, 'python', args).then((code) => this.runner.finalize(run, code));
+    void this.runner.spawn(run, 'python', args, stackEnv()).then((code) => this.runner.finalize(run, code));
     return run.runId;
   }
 }

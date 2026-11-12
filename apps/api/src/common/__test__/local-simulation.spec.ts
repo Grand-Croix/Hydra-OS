@@ -11,7 +11,7 @@ import {
 const ENABLED_POLICY: AuthBypassPolicy = {
   enabled: true,
   autoResolveAdminOwner: true,
-  skipEntraLink: true,
+  skipSsoAccountLink: true,
   relaxOrigins: true,
   relaxPasswordPolicy: true,
   relaxEmailVerification: true,
@@ -55,7 +55,7 @@ describe('auth-bypass env gating', () => {
       const policy = resolveAuthBypassPolicy();
       expect(policy.enabled).toBe(true);
       expect(policy.autoResolveAdminOwner).toBe(true);
-      expect(policy.skipEntraLink).toBe(true);
+      expect(policy.skipSsoAccountLink).toBe(true);
       expect(policy.relaxOrigins).toBe(true);
       expect(policy.relaxPasswordPolicy).toBe(true);
       expect(policy.relaxEmailVerification).toBe(true);

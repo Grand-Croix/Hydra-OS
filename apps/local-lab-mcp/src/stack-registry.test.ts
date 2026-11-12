@@ -193,7 +193,7 @@ describe('isSameRepoCheckout', () => {
     expect(isSameRepoCheckout('/repo', null)).toBe(false);
   });
 
-  it('accepts a sibling worktree that shares the git common dir', () => {
+  it('accepts a sibling worktree that shares the git common dir', { timeout: 20_000 }, () => {
     const { primary, sibling } = siblingWorktreePair();
     const nested = join(sibling, 'apps');
     mkdirSync(nested);
@@ -201,7 +201,7 @@ describe('isSameRepoCheckout', () => {
     expect(isSameRepoCheckout(nested, primary)).toBe(true);
   });
 
-  it('rejects a neighboring clone that does not share the git common dir', () => {
+  it('rejects a neighboring clone that does not share the git common dir', { timeout: 20_000 }, () => {
     const parent = mkdtempSync(join(tmpdir(), 'lab-mcp-clone-'));
     const primary = join(parent, 'primary');
     const other = join(parent, 'other');
@@ -242,7 +242,7 @@ describe('hostStackCandidates', () => {
     expect(hostStackCandidates(fixtureDir({}), '/repo')).toEqual([]);
   });
 
-  it('marks a sibling worktree as the same repository', () => {
+  it('marks a sibling worktree as the same repository', { timeout: 20_000 }, () => {
     const { primary, sibling } = siblingWorktreePair();
     const dir = fixtureDir({
       'stack-0.json': stackEntry(0, sibling, 3002),

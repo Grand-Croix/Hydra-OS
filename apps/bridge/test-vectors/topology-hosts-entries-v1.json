@@ -1,0 +1,1650 @@
+{
+  "version": "topology-hosts-entries-v1",
+  "comment": "Pattern A test-vector corpus locking the byte-identical output of bridge.servicers.topology_broadcaster.hosts_entries_for_peer — the function that turns a (peer_ip, snapshot) pair into the per-session HostsEntry rows the agent installs in /etc/hosts so its local resolver can map every reachable bridge hostname to an IP on the peer's subnet without DNS.\n\n  1. peer_ip_shape  - None / empty / unparseable / ipv4 / ipv6;\n                      locks the parse-guard branches (silent []\n                      on failure) and the subnet boundary cases.\n  2. bridge_ips     - single-IP bridge, multi-IP bridge (FIRST\n                      matching iface wins — locks pick-order),\n                      no-IP bridge (skipped). Multi-bridge order\n                      preservation also locked here.\n  3. hostname_shape - short / FQDN / mixed-case / unicode IDN\n                      (greek, emoji, punycode) / empty — the\n                      function does NOT validate hostnames.\n  4. stack          - IPv4-only, IPv6-only, dual-stack snapshots\n                      with both IPv4 and IPv6 peers exercised.\n                      Locks cross-family no-leak (an IPv4 peer\n                      against an IPv6-only snapshot returns []).\n                      Also locks IPv4-mapped IPv6 (::ffff:a.b.c.d)\n                      NOT matching IPv4 subnets — current\n                      ipaddress.ip_network behaviour.\n  5. edge           - empty snapshot, bridge with no interfaces,\n                      iface missing ip/subnet keys, iface with\n                      empty-string ip/subnet, malformed subnet\n                      (ValueError → skipped, subsequent iface\n                      still considered), non-dict iface entries\n                      (isinstance guard), empty hostname,\n                      duplicate hostnames in snapshot.\n\nThe TS port asserts the same SHA-256 over the corpus bytes — any committed-copy drift fails CI on both sides immediately.",
+  "stats": {
+    "peer_ip_shape": 17,
+    "bridge_ips": 7,
+    "hostname_shape": 13,
+    "stack": 7,
+    "edge": 13,
+    "vectors_generated": 57
+  },
+  "vectors": [
+    {
+      "name": "peer_ip_none",
+      "input": {
+        "peer_ip": null,
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_empty_string",
+      "input": {
+        "peer_ip": "",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_unparseable_word",
+      "input": {
+        "peer_ip": "not-an-ip",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_unparseable_partial_ipv4",
+      "input": {
+        "peer_ip": "10.0.0",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_unparseable_with_port",
+      "input": {
+        "peer_ip": "10.0.0.1:443",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_unparseable_bracketed_ipv6",
+      "input": {
+        "peer_ip": "[::1]",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_ipv4_in_subnet",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "peer_ip_ipv4_subnet_boundary_low",
+      "input": {
+        "peer_ip": "10.0.0.0",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "peer_ip_ipv4_subnet_boundary_high",
+      "input": {
+        "peer_ip": "10.0.0.255",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "peer_ip_ipv4_just_outside_subnet",
+      "input": {
+        "peer_ip": "10.0.1.0",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_ipv4_unrelated",
+      "input": {
+        "peer_ip": "192.168.1.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_ipv4_loopback",
+      "input": {
+        "peer_ip": "127.0.0.1",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_ipv6_in_subnet",
+      "input": {
+        "peer_ip": "2001:db8::5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "2001:db8::1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "peer_ip_ipv6_subnet_boundary",
+      "input": {
+        "peer_ip": "2001:db8::",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "2001:db8::1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "peer_ip_ipv6_just_outside_subnet",
+      "input": {
+        "peer_ip": "2001:db9::1",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_ipv6_loopback",
+      "input": {
+        "peer_ip": "::1",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "peer_ip_ipv6_zero",
+      "input": {
+        "peer_ip": "::",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "bridge_ips_single_iface",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bridge_ips_two_matching_ifaces_first_wins",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bridge_ips_skip_then_match",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "172.16.0.0/24",
+                "ip": "172.16.0.1"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bridge_ips_three_ifaces_one_match",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "172.16.0.0/24",
+                "ip": "172.16.0.1"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "192.168.1.0/24",
+                "ip": "192.168.1.1"
+              },
+              {
+                "iface": "eth2",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bridge_ips_no_match_skipped",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "192.168.1.0/24",
+                "ip": "192.168.1.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "bridge_ips_multi_bridge_partial_match",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "192.168.1.0/24",
+                "ip": "192.168.1.1"
+              }
+            ]
+          ],
+          [
+            "bridge-c",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          },
+          {
+            "ip": "10.0.0.2",
+            "hostname": "bridge-c"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bridge_ips_multi_bridge_all_match",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-c",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.3"
+              }
+            ]
+          ],
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.3",
+            "hostname": "bridge-c"
+          },
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          },
+          {
+            "ip": "10.0.0.2",
+            "hostname": "bridge-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_short",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_fqdn",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a.zone-9-57-16.brokkr.internal",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a.zone-9-57-16.brokkr.internal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_fqdn_trailing_dot",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a.example.com.",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a.example.com."
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_mixed_case",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "Bridge-A",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "Bridge-A"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_uppercase",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "BRIDGE-A",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "BRIDGE-A"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_unicode_idn_greek",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-α",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-α"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_unicode_idn_emoji",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-🌉",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-🌉"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_unicode_idn_punycode",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "xn--bridge-a-7za",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "xn--bridge-a-7za"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_numeric_prefix",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "1bridge",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "1bridge"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_single_char",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_empty",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_with_underscore",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge_a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge_a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hostname_with_dot_only",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            ".",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "."
+          }
+        ]
+      }
+    },
+    {
+      "name": "stack_dual_stack_ipv4_peer",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          },
+          {
+            "ip": "10.0.0.2",
+            "hostname": "bridge-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "stack_dual_stack_ipv6_peer",
+      "input": {
+        "peer_ip": "2001:db8::5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "2001:db8::1",
+            "hostname": "bridge-a"
+          },
+          {
+            "ip": "2001:db8::2",
+            "hostname": "bridge-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "stack_ipv6_only_ipv4_peer",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "stack_ipv6_only_ipv6_peer",
+      "input": {
+        "peer_ip": "2001:db8::5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "2001:db8::/64",
+                "ip": "2001:db8::2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "2001:db8::1",
+            "hostname": "bridge-a"
+          },
+          {
+            "ip": "2001:db8::2",
+            "hostname": "bridge-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "stack_ipv4_only_ipv6_peer",
+      "input": {
+        "peer_ip": "2001:db8::5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "stack_ipv4_only_ipv4_peer",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          },
+          {
+            "ip": "10.0.0.2",
+            "hostname": "bridge-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "stack_ipv4_mapped_ipv6_peer_against_ipv4_snapshot_no_match",
+      "input": {
+        "peer_ip": "::ffff:10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ],
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_empty_snapshot",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": []
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_bridge_with_no_interfaces",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            []
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_iface_missing_ip",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_iface_missing_subnet",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_iface_empty_ip",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "x",
+                "ip": "",
+                "subnet": "10.0.0.0/24"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_iface_empty_subnet",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "x",
+                "ip": "10.0.0.1",
+                "subnet": ""
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_iface_malformed_subnet",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "x",
+                "ip": "10.0.0.1",
+                "subnet": "not/a/cidr"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_iface_malformed_then_good",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "x",
+                "ip": "10.0.0.1",
+                "subnet": "not/a/cidr"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.2",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge_iface_non_dict_skipped",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              "garbage-string-not-dict",
+              42,
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge_iface_all_non_dict",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              "a",
+              "b",
+              42
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": []
+      }
+    },
+    {
+      "name": "edge_bridge_empty_hostname",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge_order_preserved_with_multi_iface_bridges",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-b",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "172.16.0.0/24",
+                "ip": "172.16.0.1"
+              },
+              {
+                "iface": "eth1",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.20"
+              }
+            ]
+          ],
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.10"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.20",
+            "hostname": "bridge-b"
+          },
+          {
+            "ip": "10.0.0.10",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "edge_duplicate_bridge_hostname",
+      "input": {
+        "peer_ip": "10.0.0.5",
+        "snapshot": [
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.1"
+              }
+            ]
+          ],
+          [
+            "bridge-a",
+            [
+              {
+                "iface": "eth0",
+                "mac": "00:11:22:33:44:55",
+                "subnet": "10.0.0.0/24",
+                "ip": "10.0.0.2"
+              }
+            ]
+          ]
+        ]
+      },
+      "expected": {
+        "entries": [
+          {
+            "ip": "10.0.0.1",
+            "hostname": "bridge-a"
+          },
+          {
+            "ip": "10.0.0.2",
+            "hostname": "bridge-a"
+          }
+        ]
+      }
+    }
+  ]
+}

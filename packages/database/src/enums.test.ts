@@ -13,6 +13,8 @@ describe('database enums subpath', () => {
       KEY: 'KEY',
       TOKEN: 'TOKEN',
       CERT: 'CERT',
+      SNMP_V3: 'SNMP_V3',
+      SNMP_V2C: 'SNMP_V2C',
     });
   });
 

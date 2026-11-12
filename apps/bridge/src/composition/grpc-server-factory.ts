@@ -285,7 +285,7 @@ export interface AgentUpgradeServiceCollaborators {
   logger?: UpgradeLogger;
 }
 
-async function sha256OfFileOrEmpty(path: string): Promise<string> {
+export async function sha256OfFileOrEmpty(path: string): Promise<string> {
   try {
     return await sha256OfFile(path);
   } catch (error) {

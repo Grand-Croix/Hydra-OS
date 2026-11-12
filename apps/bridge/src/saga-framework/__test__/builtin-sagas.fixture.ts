@@ -1,10 +1,9 @@
-import { buildBenchmarksSaga } from '../../benchmarks/benchmarks.workflow';
 import { buildInventoryCollectionSaga } from '../../collection/collection.workflow';
 import { buildCommissionSaga } from '../../commission/commission.workflow';
 import { buildDeprovisionSaga } from '../../deprovision/deprovision.workflow';
 import { buildDeviceHealthCheckSaga } from '../../device-health-check/device-health-check.workflow';
 import { buildEnrichViaPxeSaga } from '../../enrich-via-pxe/enrich-via-pxe.workflow';
-import { buildInferenceBenchmarksSaga } from '../../inference-benchmarks/inference-benchmarks.workflow';
+import { buildGpuValidationSaga } from '../../gpu-validation/gpu-validation.workflow';
 import { buildNetworkScanSaga } from '../../network-scan/network-scan.workflow';
 import { buildBmcResetSaga } from '../../power-ops/bmc-reset.workflow';
 import { buildPowerOffSaga } from '../../power-ops/power-off.workflow';
@@ -19,17 +18,12 @@ import type { SagaDef } from '../saga.types';
 
 import { stubBootWait, stubSagaStep } from './stub-saga-steps';
 
-export const BENCHMARKS_SAGA = buildBenchmarksSaga({
+export const GPU_VALIDATION_SAGA = buildGpuValidationSaga({
   checkGpus: stubSagaStep,
   checkCcMode: stubSagaStep,
-  runBenchmarks: stubSagaStep,
-  reportResults: stubSagaStep,
-});
-
-export const INFERENCE_BENCHMARKS_SAGA = buildInferenceBenchmarksSaga({
-  checkGpus: stubSagaStep,
-  runInferenceBenchmarks: stubSagaStep,
-  reportInferenceResults: stubSagaStep,
+  prepareScratch: stubSagaStep,
+  runGpuval: stubSagaStep,
+  reportGpuval: stubSagaStep,
 });
 
 export const BMC_RESET_SAGA = buildBmcResetSaga({
@@ -39,6 +33,7 @@ export const BMC_RESET_SAGA = buildBmcResetSaga({
 });
 
 export const DEPROVISION_SAGA = buildDeprovisionSaga({
+  brokkrLiveCheck: stubSagaStep,
   disableOsBoot: stubSagaStep,
   ensureSolEnabled: stubSagaStep,
   solActivation: stubSagaStep,
@@ -164,8 +159,7 @@ export const ENRICH_VIA_PXE_SAGA = buildEnrichViaPxeSaga({
 });
 
 export const BUILTIN_SAGAS: ReadonlyArray<SagaDef> = [
-  BENCHMARKS_SAGA,
-  INFERENCE_BENCHMARKS_SAGA,
+  GPU_VALIDATION_SAGA,
   BMC_RESET_SAGA,
   DEPROVISION_SAGA,
   PROVISION_SAGA,

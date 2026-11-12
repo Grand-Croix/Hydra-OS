@@ -2,12 +2,12 @@ import type { Gateway } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { GATEWAY_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { PermittedAction } from '~/components/permitted-action';
 import { tsr } from '~/lib/api';
 import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
@@ -51,22 +51,37 @@ function GatewayLayout() {
     <div className="space-y-6">
       <PageHeader
         title={<TypewriterText text={`Gateway ${gateway.gatewayIp.address}`} />}
-        meta={
-          <>
-            <ClickToCopyString value={gateway.id} />
-            <span className="font-mono">on {gateway.prefix.prefix}</span>
-          </>
-        }
+        meta={<span className="font-mono">on {gateway.prefix.prefix}</span>}
         actions={
           <>
-            <ButtonLink variant="outline" size="sm" to="/ipam/gateways/$gatewayId/edit" params={{ gatewayId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink variant="destructive" size="sm" to="/ipam/gateways/$gatewayId/delete" params={{ gatewayId }}>
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </ButtonLink>
+            <PermittedAction resource="ipam" action="update">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="outline"
+                  size="sm"
+                  to="/ipam/gateways/$gatewayId/edit"
+                  params={{ gatewayId }}
+                >
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit
+                </ButtonLink>
+              )}
+            </PermittedAction>
+            <PermittedAction resource="ipam" action="delete">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="destructive"
+                  size="sm"
+                  to="/ipam/gateways/$gatewayId/delete"
+                  params={{ gatewayId }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </ButtonLink>
+              )}
+            </PermittedAction>
           </>
         }
       >

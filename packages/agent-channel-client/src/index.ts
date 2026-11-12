@@ -1,6 +1,8 @@
 export * from './config';
 export * from './connection/auth-interceptor';
 export * from './connection/backoff';
+export * from './connection/console-stream';
+export * from './connection/credential';
 export * from './connection/grpc-address';
 export * from './connection/hash';
 export * from './connection/hosts-file';
@@ -16,4 +18,5 @@ export {
 export * from './connection/sleep';
 export * from './connection/token-renewer';
 export * from './dispatch-context';
+export * from './log-markers';
 export * from './logger';

@@ -10,14 +10,27 @@ import { facilityPanel } from '~/routes/_app/dcim/facilities/-panel';
 import { rackRolePanel } from '~/routes/_app/dcim/rack-roles/-panel';
 import { rackPanel } from '~/routes/_app/dcim/racks/-panel';
 import { regionPanel } from '~/routes/_app/dcim/regions/-panel';
+import { zonePanel } from '~/routes/_app/dcim/zones/-panel';
+import { deviceModelPanel } from '~/routes/_app/device-models/-panel';
 import { asnPanel } from '~/routes/_app/ipam/asns/-panel';
+import { gatewayPanel } from '~/routes/_app/ipam/gateways/-panel';
+import { ipAddressPanel } from '~/routes/_app/ipam/ip-addresses/-panel';
 import { ipRangePanel } from '~/routes/_app/ipam/ip-ranges/-panel';
 import { prefixPanel } from '~/routes/_app/ipam/prefixes/-panel';
 import { ipamRolePanel } from '~/routes/_app/ipam/roles/-panel';
 import { manufacturerPanel } from '~/routes/_app/manufacturers/-panel';
 import { tagPanel } from '~/routes/_app/tags/-panel';
 import { cablePanel } from './cables/cable-panel';
-import { cduPanel, patchPanelPanel, pduPanel, rackBrushPanel, routerPanel, switchPanel } from './devices/device-panel';
+import {
+  bridgePanel,
+  cduPanel,
+  patchPanelPanel,
+  pduPanel,
+  rackBrushPanel,
+  routerPanel,
+  serverPanel,
+  switchPanel,
+} from './devices/device-panel';
 import { interfacePanel } from './interfaces/interface-panel';
 import {
   consolePortPanel,
@@ -38,6 +51,7 @@ import type { EntityKind } from './entity-chip';
 export const panelRegistry: Partial<Record<EntityKind, PanelContent>> = {
   asn: asnPanel,
   bgpSession: bgpSessionPanel,
+  bridge: bridgePanel,
   cable: cablePanel,
   cdu: cduPanel,
   circuit: circuitPanel,
@@ -45,9 +59,12 @@ export const panelRegistry: Partial<Record<EntityKind, PanelContent>> = {
   colocation: colocationPanel,
   consolePort: consolePortPanel,
   consoleServerPort: consoleServerPortPanel,
+  deviceModel: deviceModelPanel,
   facility: facilityPanel,
   frontPort: frontPortPanel,
+  gateway: gatewayPanel,
   interface: interfacePanel,
+  ipAddress: ipAddressPanel,
   ipRange: ipRangePanel,
   ipamRole: ipamRolePanel,
   manufacturer: manufacturerPanel,
@@ -66,9 +83,11 @@ export const panelRegistry: Partial<Record<EntityKind, PanelContent>> = {
   rearPort: rearPortPanel,
   region: regionPanel,
   router: routerPanel,
+  server: serverPanel,
   switch: switchPanel,
   tag: tagPanel,
   vlan: vlanPanel,
   vlanGroup: vlanGroupPanel,
   vrf: vrfPanel,
+  zone: zonePanel,
 };

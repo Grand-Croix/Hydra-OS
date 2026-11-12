@@ -31,30 +31,24 @@ const sections: NavSection[] = [
       { title: 'Zones', url: '/dcim/zones', icon: Icon },
       { title: 'Bridges', url: '/dcim/bridges', icon: Icon },
       { title: 'VRFs', url: '/ipam/vrfs', icon: Icon },
+      {
+        title: 'Ports',
+        url: '/dcim/console-ports',
+        icon: Icon,
+        tabs: [
+          { title: 'Console Ports', url: '/dcim/console-ports' },
+          { title: 'Power Ports', url: '/dcim/power-ports' },
+        ],
+      },
     ],
   },
   { title: 'Help', icon: Icon, items: [{ title: 'Docs', url: 'https://docs.example', icon: Icon, external: true }] },
   {
     title: 'Catalog',
     icon: Icon,
-    groups: [
-      { title: 'Fleet', items: [{ title: 'Servers', url: '/servers', icon: Icon }] },
-      {
-        title: 'Site',
-        items: [
-          { title: 'Racks', url: '/racks', icon: Icon },
-          { title: 'Interfaces', url: '/interfaces', icon: Icon, hidden: true },
-        ],
-      },
-    ],
-  },
-  {
-    title: 'Organization Settings',
-    icon: Icon,
-    footer: true,
     items: [
-      { title: 'Members', url: '/organizations/members', icon: Icon },
-      { title: 'Roles', url: '/organizations/roles', icon: Icon },
+      { title: 'Servers', url: '/servers', icon: Icon },
+      { title: 'Racks', url: '/racks', icon: Icon },
     ],
   },
 ];
@@ -105,14 +99,6 @@ describe('AppSidebar', () => {
     expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/dashboard');
   });
 
-  it('renders Organization Settings as a flat footer list instead of an accordion', () => {
-    pathname = '/ipam/vrfs';
-    renderSidebar();
-    expect(screen.queryByRole('button', { name: 'Organization Settings' })).not.toBeInTheDocument();
-    const footer = screen.getByRole('navigation', { name: 'Organization Settings' });
-    expect(within(footer).getByRole('link', { name: 'Members' })).toHaveAttribute('href', '/organizations/members');
-  });
-
   it('lists pinned leaves under the Favorites pinned tab', () => {
     pathname = '/dcim/zones';
     window.localStorage.setItem('web:pinned-leaves', JSON.stringify(['/dcim/bridges']));
@@ -135,19 +121,17 @@ describe('AppSidebar', () => {
     ).toEqual(['Zones', 'VRFs']);
   });
 
-  it('renders group labels inside a grouped accordion', () => {
+  it('lists section leaves directly under the accordion', () => {
     pathname = '/racks';
     renderSidebar();
     expect(screen.getByRole('button', { name: 'Catalog' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Fleet')).toBeInTheDocument();
-    expect(screen.getByText('Site')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Interfaces' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Servers' })).toHaveAttribute('href', '/servers');
   });
 
-  it('shows a hidden leaf only while it is the active route', () => {
-    pathname = '/interfaces/abc';
+  it('keeps a tabbed leaf active on every tab page without listing the tabs', () => {
+    pathname = '/dcim/power-ports/abc';
     renderSidebar();
-    expect(screen.getByRole('button', { name: 'Catalog' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('link', { name: 'Interfaces' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Ports' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('link', { name: 'Power Ports' })).not.toBeInTheDocument();
   });
 });

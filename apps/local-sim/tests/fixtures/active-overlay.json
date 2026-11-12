@@ -1,0 +1,30 @@
+{
+  "apiVersion": "brokkr.scenario/v1",
+  "kind": "ActiveOverlay",
+  "layers": [
+    {
+      "name": "preset",
+      "overlay": {
+        "apiVersion": "brokkr.scenario/v1",
+        "kind": "CompiledOverlay",
+        "bundleId": "preset:lab",
+        "bundleDigest": "sha256:0",
+        "patch": [],
+        "add": [],
+        "remove": ["prefix/management@zone-0"]
+      }
+    },
+    {
+      "name": "bundle",
+      "overlay": {
+        "apiVersion": "brokkr.scenario/v1",
+        "kind": "CompiledOverlay",
+        "bundleId": "example",
+        "bundleDigest": "sha256:0",
+        "patch": [],
+        "add": [],
+        "remove": ["vlan/data@zone-0", "vrf/default"]
+      }
+    }
+  ]
+}

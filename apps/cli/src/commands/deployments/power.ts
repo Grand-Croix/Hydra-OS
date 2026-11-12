@@ -33,7 +33,7 @@ Examples:
   brokkr deployments:power <id> --action cycle --json      Power cycle with JSON`,
     )
     .action(async (idArg: string | undefined, flags: { action?: string; force: boolean; json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('device:power-control');
       const client = getAuthenticatedClient();
       const id = await resolveDeploymentId(client, idArg);
 

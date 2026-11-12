@@ -40,6 +40,7 @@ export function mergeMutations(
 
   // sticky: one partial chunk makes the merged list partial
   if (next.pciDevicesPartial) buffered.pciDevicesPartial = true;
+  if (next.resetLifecycle) buffered.resetLifecycle = true;
 
   return buffered;
 }

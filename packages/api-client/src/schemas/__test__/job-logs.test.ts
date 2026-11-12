@@ -41,6 +41,18 @@ describe('JobLogsQuerySchema.cursor', () => {
   it('carries a stream ID through', () => {
     expect(JobLogsQuerySchema.parse({ cursor: '1700000000000-0' }).cursor).toBe('1700000000000-0');
   });
+
+  it.each([
+    ['not a stream ID at all', 'notacursor'],
+    ['non-numeric parts', 'abc-def'],
+    ['a NUL byte', '\0'],
+    ['a missing sequence number', '1-'],
+    ['a missing timestamp', '-1'],
+    ['a part beyond the 19-digit cap', '12345678901234567890-0'],
+    ['a trailing newline', '1700000000000-0\n'],
+  ])('rejects %s, so it never reaches XRANGE', (_label, cursor) => {
+    expect(JobLogsQuerySchema.safeParse({ cursor }).success).toBe(false);
+  });
 });
 
 describe('JobLogEntrySchema', () => {

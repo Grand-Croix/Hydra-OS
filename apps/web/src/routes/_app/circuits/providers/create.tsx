@@ -1,18 +1,20 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { CircuitCatalogNameSchema, RequiredSlugInputSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
 const createProviderSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  slug: z.string().min(1, 'Slug is required'),
+  name: CircuitCatalogNameSchema,
+  slug: RequiredSlugInputSchema,
   description: z.string(),
   comments: z.string(),
 });
@@ -21,7 +23,11 @@ type CreateProviderFormData = z.infer<typeof createProviderSchema>;
 
 export const Route = createFileRoute('/_app/circuits/providers/create')({
   staticData: { breadcrumb: 'Create' },
-  component: CreateProviderPage,
+  component: () => (
+    <OperatorOnly fallback={<Navigate to="/circuits/providers" replace />}>
+      <CreateProviderPage />
+    </OperatorOnly>
+  ),
 });
 
 function CreateProviderPage() {

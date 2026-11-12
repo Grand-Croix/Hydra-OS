@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from local.derived import sim_device_uuid
+from local.schema import require_fleet
 from local.sqlemit import header, logs_to_stderr, q, qj
 
 OWNER_EMAIL = "brokkr@brokkr.local"
@@ -140,6 +141,11 @@ DIAGNOSTICS = (
 
 
 def generate() -> str:
+    fleet = require_fleet()
+    commissioning = {i for i, n in enumerate(fleet.nodes) if n.seed == "commissioning"}
+    deployments = [d for d in DEPLOYMENTS if d[1] not in commissioning]
+    seeded_deployments = {d[0] for d in deployments}
+
     out = [
         header("61-device-diagnostics.py"),
         "-- Historical ended deployments only; seeded servers remain in inventory for normal workflows.\n",
@@ -167,7 +173,7 @@ ON CONFLICT (id) DO UPDATE SET
     "createdAt" = EXCLUDED."createdAt", "updatedAt" = EXCLUDED."updatedAt";"""
         )
 
-    for deployment_id, device_index, start_date, end_date in DEPLOYMENTS:
+    for deployment_id, device_index, start_date, end_date in deployments:
         device_id = sim_device_uuid(device_index)
         out.append(
             f"""INSERT INTO "Deployment" (
@@ -190,6 +196,8 @@ ON CONFLICT (id) DO UPDATE SET
         )
 
     for diagnostic_id, deployment_id, diagnostic_type, created_at, data in DIAGNOSTICS:
+        if deployment_id not in seeded_deployments:
+            continue
         out.append(
             f"""INSERT INTO "DeviceDiagnostics" (
     id, "deploymentId", type, data, "createdAt", "updatedAt"

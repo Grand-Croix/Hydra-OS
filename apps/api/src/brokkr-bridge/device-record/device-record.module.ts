@@ -1,6 +1,7 @@
 import { BullModule, InjectQueue } from '@nestjs/bullmq';
 import { Inject, Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { Queue } from 'bullmq';
 import type Redis from 'ioredis';
 import { REDIS_CLIENT, RedisModule } from 'src/common/redis';
@@ -47,9 +48,11 @@ export class DeviceRecordModule implements OnModuleInit {
     private readonly configService: ConfigService,
     @InjectQueue(LIVE_OS_REPUBLISH_QUEUE) private readonly liveOsQueue: Queue,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    private readonly dataSync: DeviceTelemetrySync,
   ) {}
 
   async onModuleInit(): Promise<void> {
+    void this.dataSync.backfill();
     if ((await this.redis.set(LIVE_OS_REPUBLISH_ALL_MARKER, String(Date.now()), 'NX')) === 'OK') {
       try {
         await this.liveOsQueue.add(

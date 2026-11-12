@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from local.config import Settings, get_settings
+from local.config import Settings, SimSettings, get_settings
 
 _VALID_ZONE_ID = "00000000-0000-0000-0000-aaaaaaaa0001"
 
@@ -15,9 +15,6 @@ def test_defaults_apply_when_env_empty():
     assert s.bridge.endpoint == "http://127.0.0.1:8000"
     assert s.bridge.zone_id == _VALID_ZONE_ID
     assert s.sim.zone_name == "sim-zone"
-    assert s.sim.netbox_site_id == 1
-    assert s.sim.netbox_location_id == 1
-    assert s.sim.org_tenant_id == "1"
     assert s.sim.bridge_name == "sim-bridge"
     assert s.sim.nameservers == ("1.1.1.1", "8.8.8.8")
     assert s.runtime.cache_ttl_seconds == 86400
@@ -51,10 +48,14 @@ def test_state_derived_paths_compose_from_root(monkeypatch, tmp_path):
 
 
 def test_sim_int_coercion_from_string_env(monkeypatch):
-    monkeypatch.setenv("SIM_NETBOX_SITE_ID", "200")
+    monkeypatch.setenv("SIM_SLOT", "7")
     s = Settings()
-    assert s.sim.netbox_site_id == 200
-    assert isinstance(s.sim.netbox_site_id, int)
+    assert s.sim.slot == 7
+    assert isinstance(s.sim.slot, int)
+
+
+def test_sim_settings_carry_no_netbox_era_seed_knobs():
+    assert {"netbox_site_id", "netbox_location_id", "org_tenant_id"}.isdisjoint(SimSettings.model_fields)
 
 
 def test_paths_local_prefix(monkeypatch, tmp_path):
@@ -70,6 +71,13 @@ def test_paths_local_prefix(monkeypatch, tmp_path):
     assert s.paths.qemu_emulator == tmp_path / "bin" / "qemu-system-aarch64"
     assert s.paths.ipmi_sim == tmp_path / "opt" / "ipmi_sim"
     assert s.paths.sushy == tmp_path / "bin" / "sushy-emulator"
+
+
+def test_virsh_bin_reads_local_virsh_bin(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCAL_VIRSH_BIN", str(tmp_path / "virsh"))
+    assert Settings().paths.virsh_bin == str(tmp_path / "virsh")
+    monkeypatch.delenv("LOCAL_VIRSH_BIN")
+    assert Settings().paths.virsh_bin == "virsh"
 
 
 def test_sim_nameservers_env_parses_comma_separated(monkeypatch):

@@ -30,6 +30,7 @@ function deviceSecretClient() {
     create: vi.fn(),
     update: vi.fn().mockResolvedValue({}),
     updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+    updateManyAndReturn: vi.fn().mockResolvedValue([]),
   };
 }
 
@@ -143,6 +144,71 @@ describe('DeviceSecretService.invalidateAll', () => {
     expect(prismaDeviceSecret.updateMany).not.toHaveBeenCalled();
     expect(auditRecord).toHaveBeenCalledOnce();
     expect(auditRecord.mock.calls[0][1]).toBe(tx);
+  });
+});
+
+describe('DeviceSecretService.listVersions (stale zone-key invalidation)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const STALE_ROW = {
+    id: 'row-stale',
+    zoneId: 'zone-1',
+    keyGen: 4,
+    purpose: DeviceSecretPurpose.BMC,
+    kind: DeviceSecretKind.USER,
+    version: 1,
+  };
+
+  type StampArgs = { where: { id: { in: string[] }; invalidatedAt?: null } };
+
+  function raceHarness() {
+    const harness = makeHarness({ enrollmentGen: 5 });
+    const invalidatedAt = new Map<string, Date | null>([[STALE_ROW.id, null]]);
+    const flip = ({ where }: StampArgs) =>
+      where.id.in.filter((id) => (where.invalidatedAt === null ? invalidatedAt.get(id) === null : true));
+    harness.prismaDeviceSecret.findMany.mockImplementation(({ where }: { where: { invalidatedAt?: null } }) =>
+      Promise.resolve(where.invalidatedAt === null ? [STALE_ROW] : []),
+    );
+    harness.txDeviceSecret.updateMany.mockImplementation((args: StampArgs) => {
+      const ids = flip(args);
+      for (const id of ids) invalidatedAt.set(id, new Date());
+      return Promise.resolve({ count: ids.length });
+    });
+    harness.txDeviceSecret.updateManyAndReturn.mockImplementation((args: StampArgs) => {
+      const ids = flip(args);
+      for (const id of ids) invalidatedAt.set(id, new Date());
+      return Promise.resolve(ids.map((id) => ({ id })));
+    });
+    return harness;
+  }
+
+  it('audits a stale row once when two lists race on the same live snapshot', async () => {
+    const { service, auditRecord } = raceHarness();
+
+    await service.listVersions('dev-1');
+    await service.listVersions('dev-1');
+
+    expect(auditRecord).toHaveBeenCalledOnce();
+    expect(auditRecord.mock.calls[0][0]).toMatchObject({
+      deviceId: 'dev-1',
+      event: DeviceSecretAuditEventType.INVALIDATED,
+      version: STALE_ROW.version,
+      payload: { cause: 'STALE_ZONE_KEY', sealedKeyGen: 4, currentKeyGen: 5 },
+    });
+  });
+
+  it('only stamps rows that are still live, inside the audit transaction', async () => {
+    const { service, prisma, txDeviceSecret, prismaDeviceSecret } = raceHarness();
+
+    await service.listVersions('dev-1');
+
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(txDeviceSecret.updateManyAndReturn).toHaveBeenCalledWith({
+      where: { id: { in: [STALE_ROW.id] }, invalidatedAt: null },
+      data: { invalidatedAt: expect.any(Date) },
+      select: { id: true },
+    });
+    expect(prismaDeviceSecret.updateMany).not.toHaveBeenCalled();
   });
 });
 

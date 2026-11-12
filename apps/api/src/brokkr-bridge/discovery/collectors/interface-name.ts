@@ -1,3 +1,4 @@
+import { ghwNetNicSchema, ghwNetSchema } from './ghw_net/ghw_net.schema';
 import { ipASchema, ipInterfaceSchema } from './ip_a/ip_a.schema';
 
 export type InterfaceNameResolver = (name: string) => string;
@@ -26,4 +27,15 @@ export function buildInterfaceNameMap(rawIpA: unknown): ReadonlyMap<string, stri
 export function interfaceNameResolver(rawIpA: unknown): InterfaceNameResolver {
   const map = buildInterfaceNameMap(rawIpA);
   return (name) => map.get(name) ?? name;
+}
+
+/** NICs ghw_net's sysfs read flags virtual (docker0, veth, bridges); `ip -j a` can't tell them from hardware. */
+export function virtualNicNames(rawGhwNet: unknown, resolve?: InterfaceNameResolver): Set<string> {
+  const names = new Set<string>();
+  const ghwNet = ghwNetSchema.safeParse(rawGhwNet);
+  for (const raw of ghwNet.success ? ghwNet.data.network.nics : []) {
+    const nic = ghwNetNicSchema.safeParse(raw);
+    if (nic.success && nic.data.is_virtual) names.add(resolve?.(nic.data.name) ?? nic.data.name);
+  }
+  return names;
 }

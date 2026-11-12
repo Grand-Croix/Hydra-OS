@@ -16,7 +16,7 @@ const MAX_BATCH_SIZE = 20;
 
 // Collects Core Web Vitals and beacons them to the hub in batches (idle-debounced + on page hide).
 // All failures are swallowed — vitals reporting must never break the app.
-const reportWebVitals = (router: MatchedRouteSource): void => {
+const reportWebVitals = (router: MatchedRouteSource, isAuthenticated: () => boolean): void => {
   try {
     // Keyed by metric instance id: CLS/INP re-report updated values on later
     // visibility changes, and the newest value supersedes a buffered one.
@@ -41,6 +41,11 @@ const reportWebVitals = (router: MatchedRouteSource): void => {
           idleTimer = undefined;
         }
         if (buffer.size === 0 || typeof navigator.sendBeacon !== 'function') return;
+        // The endpoint requires a session; checked at send time so a sign-in during the idle window still reports.
+        if (!isAuthenticated()) {
+          buffer.clear();
+          return;
+        }
         // At most 5 instances exist per page session (one per subscribed vital),
         // so this fits a single beacon; slice to the contract cap as a guard.
         const batch = [...buffer.entries()].slice(0, MAX_BATCH_SIZE);

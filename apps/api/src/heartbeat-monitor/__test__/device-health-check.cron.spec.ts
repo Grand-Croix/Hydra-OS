@@ -42,7 +42,7 @@ function buildCron(opts?: {
   });
   const deviceContext = { resolveFromDevice } as unknown as DeviceContextService;
 
-  const configService = { get: vi.fn().mockReturnValue(opts?.enabled ?? 'true') } as unknown as ConfigService;
+  const configService = { get: vi.fn().mockReturnValue(opts?.enabled) } as unknown as ConfigService;
 
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as LoggerService;
 
@@ -58,7 +58,7 @@ describe('DeviceHealthCheckCron.process', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('scans and enqueues per tick', async () => {
-    const { cron, findMany, enqueueSagaJob } = buildCron();
+    const { cron, findMany, enqueueSagaJob } = buildCron({ enabled: 'true' });
 
     await cron.process(JOB);
 
@@ -67,11 +67,27 @@ describe('DeviceHealthCheckCron.process', () => {
   });
 
   it('scans only Server-role devices', async () => {
-    const { cron, findMany } = buildCron();
+    const { cron, findMany } = buildCron({ enabled: 'true' });
 
     await cron.process(JOB);
 
     expect(findMany.mock.calls[0][0].where.role).toEqual({ in: [DeviceRole.Server] });
+  });
+
+  it('does nothing when the flag is unset (disabled by default)', async () => {
+    const { cron, findMany, enqueueSagaJob } = buildCron();
+
+    await expect(cron.process(JOB)).rejects.toThrow();
+    expect(findMany).not.toHaveBeenCalled();
+    expect(enqueueSagaJob).not.toHaveBeenCalled();
+  });
+
+  it('runs when DEVICE_HEALTH_CHECK_ENABLED is true', async () => {
+    const { cron, findMany } = buildCron({ enabled: 'true' });
+
+    await cron.process(JOB);
+
+    expect(findMany).toHaveBeenCalledOnce();
   });
 
   it('throws without scanning when disabled so the tick fails instead of being silently acked', async () => {
@@ -83,7 +99,7 @@ describe('DeviceHealthCheckCron.process', () => {
   });
 
   it('rethrows a top-level failure so the tick is marked failed', async () => {
-    const { cron, findMany } = buildCron();
+    const { cron, findMany } = buildCron({ enabled: 'true' });
     findMany.mockRejectedValueOnce(new Error('db down'));
 
     await expect(cron.process(JOB)).rejects.toThrow('db down');
@@ -98,7 +114,7 @@ describe('DeviceHealthCheckCron.process', () => {
   });
 
   it('does not pause the worker on bootstrap when enabled', async () => {
-    const { cron, pause } = buildCron();
+    const { cron, pause } = buildCron({ enabled: 'true' });
 
     await cron.onApplicationBootstrap();
 
@@ -107,6 +123,7 @@ describe('DeviceHealthCheckCron.process', () => {
 
   it('skips a device whose context cannot be resolved', async () => {
     const { cron, enqueueSagaJob } = buildCron({
+      enabled: 'true',
       devices: [
         { id: 'dev-1', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
         { id: 'dev-2', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
@@ -120,7 +137,7 @@ describe('DeviceHealthCheckCron.process', () => {
   });
 
   it('logs a warning when an enqueue fails (AC1)', async () => {
-    const { cron, logger } = buildCron({ enqueueRejectsFor: 'dev-1' });
+    const { cron, logger } = buildCron({ enabled: 'true', enqueueRejectsFor: 'dev-1' });
 
     await cron.process(JOB);
 
@@ -131,6 +148,7 @@ describe('DeviceHealthCheckCron.process', () => {
   // throw ZoneNotEnrolledError per device. Skip the whole zone with one warn.
   it('skips an un-enrolled zone with a single warn and keeps sweeping enrolled zones', async () => {
     const { cron, enqueueSagaJob, logger } = buildCron({
+      enabled: 'true',
       devices: [
         { id: 'dev-1', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
         { id: 'dev-2', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },

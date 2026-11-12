@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { PersistedDeviceSecretPurposeSchema } from '@repo/api-client';
+import { StoredDeviceSecretPurposeSchema } from '@repo/api-client';
 import {
   DeviceSecretActorType,
   DeviceSecretAuditEventType,
@@ -65,9 +65,9 @@ export class DeviceSecretService {
     kind: DeviceSecretKind,
     plaintext: Record<string, string>,
     createdById: string,
-    opts?: { skipIfLivePresent?: boolean; tx?: Prisma.TransactionClient },
+    opts?: { skipIfLivePresent?: boolean; tx?: Prisma.TransactionClient; apiKeyId?: string },
   ): Promise<DeviceSecretVersionMeta> {
-    if (!PersistedDeviceSecretPurposeSchema.safeParse(purpose).success) {
+    if (!StoredDeviceSecretPurposeSchema.safeParse(purpose).success) {
       throw new BadRequestException(`${purpose} secrets are ephemeral token atoms and cannot be stored`);
     }
     const hubPriv = this.requireHubPrivateKey();
@@ -139,7 +139,11 @@ export class DeviceSecretService {
           kind,
           version: nextVersion,
           actor: { type: DeviceSecretActorType.USER, id: createdById },
-          payload: { zoneId, keyGen: lockedEnrollment.generation },
+          payload: {
+            zoneId,
+            keyGen: lockedEnrollment.generation,
+            ...(opts?.apiKeyId ? { apiKeyId: opts.apiKeyId } : {}),
+          },
         },
         tx,
       );
@@ -275,17 +279,24 @@ export class DeviceSecretService {
     const stale = live.filter((row) => genByZone.get(row.zoneId) !== row.keyGen);
     if (stale.length > 0) {
       // Atomic: never leave a row invalidated without its INVALIDATED audit event (a crash between
-      // the updateMany and the audit loop would otherwise drop the trail).
-      await this.prisma.$transaction(async (tx) => {
-        await tx.deviceSecret.updateMany({
-          where: { id: { in: stale.map((row) => row.id) } },
+      // the update and the audit loop would otherwise drop the trail). Audit only rows this call flipped:
+      // a concurrent list reads the same stale snapshot and must not audit them twice.
+      const flipped = await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.deviceSecret.updateManyAndReturn({
+          where: { id: { in: stale.map((row) => row.id) }, invalidatedAt: null },
           data: { invalidatedAt: new Date() },
+          select: { id: true },
         });
+        const flippedIds = new Set(updated.map((row) => row.id));
         for (const row of stale) {
+          if (!flippedIds.has(row.id)) continue;
           await this.recordStaleInvalidation(deviceId, row, genByZone.get(row.zoneId) ?? null, tx);
         }
+        return flippedIds.size;
       });
-      this.logger.warn(`Invalidated ${stale.length} stale-key secret(s) for device ${deviceId} (zone re-keyed)`);
+      if (flipped > 0) {
+        this.logger.warn(`Invalidated ${flipped} stale-key secret(s) for device ${deviceId} (zone re-keyed)`);
+      }
     }
   }
 
@@ -309,17 +320,22 @@ export class DeviceSecretService {
     );
   }
 
+  async hasLiveSecret(deviceId: string, purpose: DeviceSecretPurpose): Promise<boolean> {
+    return (await this.prisma.deviceSecret.count({ where: { deviceId, purpose, invalidatedAt: null } })) > 0;
+  }
+
   async getCurrentSealedByKind(
     deviceId: string,
     purpose: DeviceSecretPurpose,
     kind: DeviceSecretKind,
     actor: DeviceSecretActor,
   ): Promise<SealedSecretEnvelope | null> {
+    // an SNMP agent answers one kind at a time, so only the newest SNMP version of either kind is current
     const row = await this.prisma.deviceSecret.findFirst({
-      where: { deviceId, purpose, kind, invalidatedAt: null },
+      where: { deviceId, purpose, ...(purpose === DeviceSecretPurpose.SNMP ? {} : { kind }), invalidatedAt: null },
       orderBy: { version: 'desc' },
     });
-    if (!row) return null;
+    if (!row || row.kind !== kind) return null;
 
     const enrollment = await this.zoneCryptoRepository.findEnrollmentByZoneId(row.zoneId);
     if (!enrollment || enrollment.generation !== row.keyGen) {

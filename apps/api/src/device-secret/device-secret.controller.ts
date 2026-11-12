@@ -33,6 +33,14 @@ export class DeviceSecretController {
     });
   }
 
+  @TsRestHandler(contract.writeZoneSnmpCredentials)
+  async writeZoneSnmpCredentials() {
+    return tsRestHandler(contract.writeZoneSnmpCredentials, async ({ params, body }) => {
+      const result = await this.access.writeZoneSnmpCredentials(params.zoneId, body);
+      return { status: 200 as const, body: result };
+    });
+  }
+
   @TsRestHandler(contract.requestDeviceSecretReveal)
   async requestDeviceSecretReveal() {
     return tsRestHandler(contract.requestDeviceSecretReveal, async ({ params }) => {

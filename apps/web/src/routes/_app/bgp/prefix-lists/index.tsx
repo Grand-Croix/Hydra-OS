@@ -1,24 +1,26 @@
 import type { PrefixListListItem } from '@repo/api-client';
-import { PrefixListFamilySchema } from '@repo/api-client';
-import { BGP_FAMILY_OPTIONS, PrefixListFamilyBadge } from '@repo/domain-ui/components/bgp-badges';
+import { PrefixListFamilyValues } from '@repo/api-client';
+import { PrefixListFamilyBadge } from '@repo/domain-ui/components/bgp-badges';
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
+import { enumFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
-import { Combobox } from '@repo/ui/components/combobox';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { keepPreviousData } from '@tanstack/react-query';
-import { createFileRoute, useLocation } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
 import { tsr } from '~/lib/api';
+import { BGP_GROUP_TABS } from '~/lib/listing-tabs';
 
 const PrefixListIcon = entityIcon('prefixList');
-const ALL_FAMILIES = 'all';
+const filterFields = [enumFilter('family', 'Family', PrefixListFamilyValues)];
 
 const columns: ServerColumnDef<PrefixListListItem>[] = [
   {
@@ -54,19 +56,18 @@ export const Route = createFileRoute('/_app/bgp/prefix-lists/')({
 
 function PrefixListsPage() {
   useDocumentTitle('Prefix Lists');
-  const table = useServerTable<PrefixListListItem>({ name: 'prefix-lists', columns });
-  const search: Record<string, unknown> = useLocation().search;
-  const family = PrefixListFamilySchema.safeParse(search.family).data;
+  const table = useServerTable<PrefixListListItem>({ name: 'prefix-lists', columns, filterFields });
 
   const { data, isPending, isLoading, isFetching } = tsr.listPrefixLists.useQuery({
-    queryKey: ['prefix-lists', table.query, family],
-    queryData: { query: { ...table.query, family } },
+    queryKey: ['prefix-lists', table.query],
+    queryData: { query: table.query },
     placeholderData: keepPreviousData,
   });
 
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
-  const isBlankSlate = !isLoading && !isFetching && rows.length === 0 && !table.search && !family;
+  const isBlankSlate =
+    !isLoading && !isFetching && meta?.totalItems === 0 && !table.search && table.activeFilters.length === 0;
 
   const createButton = (
     <ButtonLink to="/bgp/prefix-lists/create">
@@ -81,7 +82,9 @@ function PrefixListsPage() {
         title="Prefix Lists"
         description="Ordered permit and deny rules that filter the routes a BGP session accepts or advertises."
         actions={createButton}
-      />
+      >
+        <ListingTabs tabs={BGP_GROUP_TABS} />
+      </PageHeader>
       {isBlankSlate ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
@@ -106,22 +109,6 @@ function PrefixListsPage() {
               searchLabel="Search prefix lists"
               searchableFields={['Name', 'Description']}
               emptyMessage="No prefix lists found"
-              toolbar={
-                <Combobox
-                  options={[{ value: ALL_FAMILIES, label: 'All families' }, ...BGP_FAMILY_OPTIONS]}
-                  value={family ?? ALL_FAMILIES}
-                  setValue={(value) =>
-                    table.updateSearch((prev) => ({
-                      ...prev,
-                      family: value && value !== ALL_FAMILIES ? value : undefined,
-                      page: undefined,
-                    }))
-                  }
-                  placeholder="Family"
-                  triggerClassName="w-[160px]"
-                  hideIcon
-                />
-              }
               onRowClick={(row) => table.openPanel(row.id)}
             />
           </CardContent>

@@ -27,12 +27,28 @@
     "./frontend-manifest": {
       "types": "./plugin-frontend.ts",
       "import": "./dist/esm/plugin-frontend.js"
-    }
+    },
+    "./config": {
+      "types": "./config.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "hydraos": {
+    "id": "netbird-zone-access",
+    "backend": ".",
+    "frontend": {
+      "kind": "bundled",
+      "entry": "./frontend-manifest"
+    },
+    "enable": "when-configured",
+    "rank": 130
   },
   "files": [
     "dist",
     "database",
+    "manifest.ts",
     "plugin.ts",
+    "config.d.ts",
     "plugin-frontend.ts",
     "contract.ts",
     "schemas.ts",
@@ -44,6 +60,7 @@
     "dev": "tsc --build --watch",
     "typecheck": "tsc --build",
     "test": "vitest run",
+    "test:int": "vitest run --config vitest.config.int.ts",
     "lint": "eslint ."
   },
   "dependencies": {
@@ -78,9 +95,11 @@
     "@ts-rest/core": "^3.51.0",
     "@ts-rest/nest": "^3.51.0",
     "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
     "@types/react": "^19.2.0",
     "axios": "^1.7.0",
     "jsdom": "^27.4.0",
+    "pg": "^8.17.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-hook-form": "^7.50.0",

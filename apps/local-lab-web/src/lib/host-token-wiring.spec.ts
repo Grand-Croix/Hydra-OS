@@ -21,8 +21,7 @@ describe('useHostToken refusal wiring', () => {
       [
         'components/terminal.tsx',
         'features/datastore/postgres/sql-runner.tsx',
-        'lib/apply-run.ts',
-        'lib/use-ops.tsx',
+        'lib/use-launch-op.tsx',
         'routes/fleet.tsx',
       ].sort(),
     );

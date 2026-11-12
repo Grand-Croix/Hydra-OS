@@ -4,8 +4,8 @@ import { AuthClient } from '@repo/auth';
 import { OrganizationMembershipRole } from '@repo/database';
 import type { Server } from 'http';
 import request from 'supertest';
+import { composeHubModule } from '../src/hub-module';
 import { PrismaClient } from '../src/prisma/prisma.client';
-import { AppModule } from './../src/app.module';
 import { makeAuthzFixtures } from './support/authz-fixtures';
 
 describe('authorization gate matrix (e2e, per resource)', () => {
@@ -16,7 +16,9 @@ describe('authorization gate matrix (e2e, per resource)', () => {
   let fx: ReturnType<typeof makeAuthzFixtures>;
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [await composeHubModule({ applyPluginMigrations: false })],
+    }).compile();
     app = moduleFixture.createNestApplication();
     await app.init();
     server = app.getHttpServer() as Server;

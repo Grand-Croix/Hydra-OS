@@ -21,7 +21,7 @@ The bridge's REST surface is **unauthenticated**. There is no HTTP auth layer in
 - `/admin/crons` — inspect scheduled-job state, read-only (`src/admin/crons.controller.ts`).
 - `/api/status` — bridge status and configuration (`src/bridge-status/bridge-status.controller.ts`).
 - `/api/health` — health/readiness (`src/bridge-status/health.controller.ts`).
-- `/api/monitoring/*` — device sensors, IPMI, SNMP, ICMP, Redfish, and Prometheus metrics (`src/monitoring/**`).
+- `/api/monitoring/*` — IPMI, SNMP, ICMP, Redfish, and Prometheus metrics (`src/monitoring/**`).
 - `/api/discovery`, `/api/discovery/:arch/:filename` — discovery boot artifacts (`src/download/discovery.controller.ts`).
 - `/api/discovery/inventory` — read-only per-arch presence/size/mtime of the required discovery files (TS-only; no secrets, relative paths only) (`src/download/discovery.controller.ts`).
 - `/api/grub` — GRUB config (`src/download/grub.controller.ts`).

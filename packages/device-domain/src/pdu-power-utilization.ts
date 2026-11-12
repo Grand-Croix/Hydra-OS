@@ -48,7 +48,7 @@ export async function loadPduPowerUtilization(
     prisma.$queryRaw<PduOutletDraw[]>`
       SELECT o."powerPortId" AS "powerPortId", pp."allocatedDraw" AS "allocatedDraw"
       FROM "PowerOutlet" o
-      LEFT JOIN "CableTermination" ct
+      LEFT JOIN ("CableTermination" ct JOIN "Cable" cab ON cab.id = ct."cableId" AND cab."deletedAt" IS NULL)
         ON ct."terminationType" = 'POWER_OUTLET'::"CableTerminationType" AND ct."terminationId" = o.id
       LEFT JOIN "CableTermination" far
         ON far."cableId" = ct."cableId" AND far.id <> ct.id

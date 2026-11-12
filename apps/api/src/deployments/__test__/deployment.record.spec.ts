@@ -1,5 +1,5 @@
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { Prisma } from '@repo/database';
+import { DeploymentType, Prisma } from '@repo/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeploymentRecord } from '../deployment.record';
 
@@ -158,6 +158,25 @@ describe('DeploymentRecord', () => {
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
         where: { endDate: null, server: { deviceId: 'brokkr-device-1' }, customerId: 'customer-1' },
       });
+    });
+
+    it('findActiveAggregatesForCaller hides STACK deployments from the rentals list but keeps SELF_SERVICE rentals', async () => {
+      const rows = [
+        { id: 'rental', type: DeploymentType.SELF_SERVICE },
+        { id: 'stack-host', type: DeploymentType.STACK },
+      ];
+      mockDelegate.findMany.mockImplementation(async ({ where }: { where: { type?: { not?: DeploymentType } } }) =>
+        rows.filter((row) => where.type?.not === undefined || row.type !== where.type.not),
+      );
+
+      const result = await DeploymentRecord.findActiveAggregatesForCaller();
+
+      expect(result.map((row) => row.id)).toEqual(['rental']);
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ endDate: null, customerId: 'customer-1' }),
+        }),
+      );
     });
   });
 

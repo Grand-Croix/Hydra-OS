@@ -5,8 +5,7 @@ import type { OperatorDeviceOpsService } from '../operator-device-ops.service';
 describe('HostPluginDeviceOpsRequests', () => {
   const deviceOps = {
     forceDiscovery: vi.fn(),
-    runBenchmarks: vi.fn(),
-    runInferenceBenchmarks: vi.fn(),
+    runGpuValidation: vi.fn(),
     activateRescueMode: vi.fn(),
     deactivateRescueMode: vi.fn(),
   };
@@ -29,44 +28,26 @@ describe('HostPluginDeviceOpsRequests', () => {
     expect(result).toEqual({ jobId: 'job-1' });
   });
 
-  it('maps an enqueued benchmarks result to the SDK camelCase shape', async () => {
-    deviceOps.runBenchmarks.mockResolvedValue({
-      enqueued: true,
-      plan_id: 'plan-1',
-      gpu_burn_run_id: 'gpu-1',
-      nccl_run_id: 'nccl-1',
+  it('maps an enqueued GPU validation result and forwards the profile and tiers', async () => {
+    deviceOps.runGpuValidation.mockResolvedValue({ enqueued: true, plan_id: 'plan-1', test_run_id: 'run-1' });
+
+    const result = await adapter.requestRunGpuValidation({
+      deviceId: 'device-1',
+      profile: 'standard',
+      tiers: ['health', 'burnin'],
     });
 
-    const result = await adapter.requestRunBenchmarks({ deviceId: 'device-1' });
-
-    expect(result).toEqual({ enqueued: true, planId: 'plan-1', gpuBurnRunId: 'gpu-1', ncclRunId: 'nccl-1' });
-  });
-
-  it('maps a skipped benchmarks result', async () => {
-    deviceOps.runBenchmarks.mockResolvedValue({ skipped: true });
-
-    const result = await adapter.requestRunBenchmarks({ deviceId: 'device-1' });
-
-    expect(result).toEqual({ enqueued: false, skipped: true });
-  });
-
-  it('maps an enqueued inference benchmarks result and forwards the suites', async () => {
-    deviceOps.runInferenceBenchmarks.mockResolvedValue({
-      enqueued: true,
-      plan_id: 'plan-2',
-      test_run_ids: { llm: 'run-llm' },
+    expect(deviceOps.runGpuValidation).toHaveBeenCalledWith('device-1', {
+      profile: 'standard',
+      tiers: ['health', 'burnin'],
     });
-
-    const result = await adapter.requestRunInferenceBenchmarks({ deviceId: 'device-1', suites: ['llm'] });
-
-    expect(deviceOps.runInferenceBenchmarks).toHaveBeenCalledWith('device-1', ['llm']);
-    expect(result).toEqual({ enqueued: true, planId: 'plan-2', testRunIds: { llm: 'run-llm' } });
+    expect(result).toEqual({ enqueued: true, planId: 'plan-1', testRunId: 'run-1' });
   });
 
-  it('maps a skipped inference benchmarks result', async () => {
-    deviceOps.runInferenceBenchmarks.mockResolvedValue({ skipped: true });
+  it('maps a skipped GPU validation result', async () => {
+    deviceOps.runGpuValidation.mockResolvedValue({ skipped: true });
 
-    const result = await adapter.requestRunInferenceBenchmarks({ deviceId: 'device-1' });
+    const result = await adapter.requestRunGpuValidation({ deviceId: 'device-1', profile: 'quick' });
 
     expect(result).toEqual({ enqueued: false, skipped: true });
   });

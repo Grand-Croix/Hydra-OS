@@ -65,8 +65,16 @@ def test_vm_manifest_wire_omits_mode_and_bmnodes_keys():
 
 
 def test_vm_digest_unchanged_by_bm_support():
+    net = _vm().network
     payload = {
-        "network": {"cidr": _vm().network.cidr, "bmc_cidr": _vm().network.bmc_cidr, "dhcp": _vm().network.dhcp},
+        "network": {
+            "cidr": net.cidr,
+            "bmc_cidr": net.bmc_cidr,
+            "dhcp": net.dhcp,
+            "name": net.name,
+            "domain": net.domain,
+            "rendered_netplan": net.rendered_netplan,
+        },
         "nodes": [n.fields for n in applied._resolved_nodes(_vm())],
     }
     expected = (

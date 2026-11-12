@@ -7,13 +7,19 @@ import {
   IpRangeListQuery,
   IpRangeOverlapResult,
 } from '@repo/api-client';
-import { ADDRESS_IN_RANGE, Prisma, TagObjectType } from '@repo/database';
+import {
+  ADDRESS_IN_RANGE,
+  isSerializationConflict,
+  Prisma,
+  retrySerializationConflicts,
+  TagObjectType,
+} from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import { taggedObjectIds } from '@repo/tags';
 import { ipRangeSize } from '@repo/utils';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import { BaseIpamRepository } from '../shared/base-ipam.repository';
+import { BaseIpamRepository, type IpamQueryExecutor } from '../shared/base-ipam.repository';
 import { IpRangeOverlapRow, IpRangeReadRow, IpRangeRow } from '../shared/ipam.types';
 import { IpRangeEntity, type IpRangeState } from './ip-range.entity';
 import { ipRangePaginationConfig, ipRangeRelationAliases } from './ip-range.pagination';
@@ -54,8 +60,42 @@ export type IpRangeWithoutTags = Omit<IpRange, 'tags'>;
 
 @Injectable()
 export class IpRangeRepository extends BaseIpamRepository {
+  private tx: Prisma.TransactionClient | null = null;
+
   constructor(prisma: PrismaClient, contextService: ContextService) {
     super(prisma, contextService);
+  }
+
+  override queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]) {
+    return this.tx ? this.tx.$queryRaw<T>(query, ...values) : super.queryRaw<T>(query, ...values);
+  }
+
+  override executeRaw(query: TemplateStringsArray, ...values: unknown[]) {
+    return this.tx ? this.tx.$executeRaw(query, ...values) : super.executeRaw(query, ...values);
+  }
+
+  override createChangelog(args: Prisma.ChangelogCreateArgs) {
+    return this.tx ? this.tx.changelog.create(args) : super.createChangelog(args);
+  }
+
+  async serializable<T>(work: (repository: IpRangeRepository) => Promise<T>): Promise<T> {
+    try {
+      return await retrySerializationConflicts(() =>
+        this.prisma.$transaction(
+          (tx) => {
+            const scoped = new IpRangeRepository(this.prisma, this.contextService);
+            scoped.tx = tx;
+            return work(scoped);
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        ),
+      );
+    } catch (error) {
+      if (isSerializationConflict(error)) {
+        throw new ConflictException('IP range was modified concurrently; please retry');
+      }
+      throw error;
+    }
   }
 
   async listIpRanges(query: IpRangeListQuery): Promise<PaginatedResult<IpRangeWithoutTags>> {
@@ -186,19 +226,7 @@ export class IpRangeRepository extends BaseIpamRepository {
 
     const before = await this.findLiveRow(entity.state.id);
     if (entity.isArchived) {
-      const rows = await this.queryRaw<IpRangeRow[]>`
-        UPDATE "IpRange" r
-        SET "deletedAt" = now(), "updatedAt" = now()
-        WHERE r.id = ${entity.state.id}
-          AND r."organizationId" = ${this.contextService.organizationId}
-          AND r."deletedAt" IS NULL
-        RETURNING ${COLUMNS}
-      `;
-      if (rows.length === 0) {
-        throw new NotFoundException('IP range not found');
-      }
-      const archived = rows[0];
-      await this.writeAudit('IpRange', archived.id, before, this.toJsonObject(archived));
+      const archived = await this.archiveRow(entity.state.id, before);
       return this.findIpRange(archived.id, true);
     }
 
@@ -236,6 +264,46 @@ export class IpRangeRepository extends BaseIpamRepository {
     const updated = rows[0];
     await this.writeAudit('IpRange', updated.id, before, this.toJsonObject(updated));
     return this.findIpRange(updated.id, true);
+  }
+
+  /** VRF cascade: archives the org's ranges in the VRF or on its prefixes, the set `VrfRepository.heldCounts` counts as `ip-range`. */
+  async archiveInVrf(vrfId: string, executor: IpamQueryExecutor): Promise<IpRangeState[]> {
+    const organizationId = this.contextService.organizationId;
+    const rows = await executor.queryRaw<IpRangeRow[]>`
+      SELECT ${COLUMNS} FROM "IpRange" r
+      WHERE r."organizationId" = ${organizationId}
+        AND r."deletedAt" IS NULL
+        AND (
+          r."vrfId" = ${vrfId}
+          OR r."prefixId" IN (SELECT p.id FROM "Prefix" p WHERE p."vrfId" = ${vrfId})
+        )
+    `;
+    const archived: IpRangeState[] = [];
+    for (const row of rows) {
+      archived.push(await this.archiveRow(row.id, this.toJsonObject(row), executor));
+    }
+    return archived;
+  }
+
+  private async archiveRow(
+    id: string,
+    before: Prisma.InputJsonObject | null,
+    executor: IpamQueryExecutor = this,
+  ): Promise<IpRangeRow> {
+    const rows = await executor.queryRaw<IpRangeRow[]>`
+      UPDATE "IpRange" r
+      SET "deletedAt" = now(), "updatedAt" = now()
+      WHERE r.id = ${id}
+        AND r."organizationId" = ${this.contextService.organizationId}
+        AND r."deletedAt" IS NULL
+      RETURNING ${COLUMNS}
+    `;
+    if (rows.length === 0) {
+      throw new NotFoundException('IP range not found');
+    }
+    const archived = rows[0];
+    await this.writeAudit('IpRange', archived.id, before, this.toJsonObject(archived), executor);
+    return archived;
   }
 
   private async findLiveRow(id: string) {

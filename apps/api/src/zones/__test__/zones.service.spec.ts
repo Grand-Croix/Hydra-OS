@@ -1,10 +1,24 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  NotFoundException,
+} from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { Prisma, ZoneNetworkType } from '@repo/database';
+import { zoneInventory } from '@repo/device-domain';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as zoneUuid from '../zone-uuid';
 import { ZoneRecord } from '../zone.record';
 import { ZonesService } from '../zones.service';
+
+vi.mock('@repo/device-domain', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@repo/device-domain')>()),
+  zoneInventory: vi.fn(),
+}));
+vi.mock('../zone-delete-guard', () => ({ assertZoneHasNoLiveDevices: vi.fn().mockResolvedValue(undefined) }));
 
 const dto = { name: 'phx-az1' } as never;
 
@@ -868,5 +882,102 @@ describe('ZonesService.getVrrpPrefixSummary', () => {
     const interpolated = callArgs.slice(1);
     expect(interpolated).toContain('z1');
     expect(interpolated).toContain('org-1');
+  });
+});
+
+describe('ZonesService.getZoneInventory', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('counts only the caller organization and forwards the inventory', async () => {
+    vi.spyOn(ZoneRecord, 'findActiveById').mockResolvedValue({ data: { id: 'z1' } } as never);
+    const inventory = {
+      devicesByRole: [],
+      unrackedByRole: [],
+      racks: 2,
+      cables: 0,
+      interfaces: 0,
+      prefixes: 0,
+      vlans: 0,
+      ipRanges: 0,
+      circuits: 0,
+      bgpSessions: 0,
+      clusters: 0,
+    };
+    vi.mocked(zoneInventory).mockResolvedValue(inventory);
+    const { service, prisma } = makeService();
+
+    const result = await service.getZoneInventory('z1');
+
+    expect(zoneInventory).toHaveBeenCalledWith(prisma, 'z1', 'org-1');
+    expect(result).toEqual(inventory);
+  });
+
+  it('404s without counting when the zone is missing', async () => {
+    vi.spyOn(ZoneRecord, 'findActiveById').mockResolvedValue(null);
+    vi.mocked(zoneInventory).mockClear();
+    const { service } = makeService();
+
+    await expect(service.getZoneInventory('z1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(zoneInventory).not.toHaveBeenCalled();
+  });
+});
+
+describe('ZonesService createZone deleted-organization guard', () => {
+  beforeEach(() => {
+    ActiveRecordRegistry.configureForTest({ zone: {} }, () => ({
+      organizationId: 'org-1',
+      permissions: new Set(['zone:create', 'zone:update', 'zone:delete']),
+    }));
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const createDto = {
+    name: 'phx-az1',
+    primaryAddress: {
+      addressLineOne: '1 Main St',
+      city: 'Phoenix',
+      countryCode: 'US',
+      latitude: 33.45,
+      longitude: -112.07,
+      timezone: 'America/Phoenix',
+    },
+    contacts: [],
+  } as never;
+
+  function persistTx(deletedAt: Date | null) {
+    return {
+      $queryRaw: vi.fn().mockResolvedValue([{ deletedAt }]),
+      zoneRedisCredential: { create: vi.fn() },
+      zoneAddress: { create: vi.fn() },
+      contact: { create: vi.fn() },
+    };
+  }
+
+  it('locks the owning organization row before writing the zone', async () => {
+    const tx = persistTx(null);
+    vi.spyOn(ActiveRecordRegistry, 'transaction').mockImplementation(async (fn) => fn(tx as never));
+    const save = vi.spyOn(ZoneRecord.prototype, 'save').mockResolvedValue(undefined as never);
+    const { service } = makeService();
+
+    await service.createZone(createDto);
+
+    expect(tx.$queryRaw.mock.calls[0][0].join('')).toContain('FOR SHARE');
+    expect(tx.$queryRaw.mock.calls[0][1]).toBe('org-1');
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[0]);
+  });
+
+  it('refuses a deleted organization with 403 and compensates the redis user', async () => {
+    const tx = persistTx(new Date());
+    vi.spyOn(ActiveRecordRegistry, 'transaction').mockImplementation(async (fn) => fn(tx as never));
+    const save = vi.spyOn(ZoneRecord.prototype, 'save').mockResolvedValue(undefined as never);
+    const { service, zoneRedisAcl, eventBus } = makeService({ aclEnabled: true });
+
+    const error = await service.createZone(createDto).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(HttpException);
+    expect(error).toMatchObject({ status: HttpStatus.FORBIDDEN });
+    expect(save).not.toHaveBeenCalled();
+    expect(zoneRedisAcl.deleteUser).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).not.toHaveBeenCalledWith('zone.created', expect.anything());
   });
 });

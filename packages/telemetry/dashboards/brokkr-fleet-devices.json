@@ -537,7 +537,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Series below come from the per-bridge telegraf remote-write (`apps/bridge/assets/telegraf/owned-devices.conf.njk`, output configured in `devenv/modules/spoke.nix`). Telegraf's prometheus naming is `<measurement>_<field>`; a field named `value` collapses to the bare measurement name. Grounded prefixes: `icmp_status_*|icmp_loss_*|icmp_response_time_*`, one field per address family (`ipmi_address_api`, `private_address_api`, `public_address`) {device_id, target_type}; chassis `bmc_inlet_temperature_celsius|bmc_exhaust_temperature_celsius|sensor_fan_percent|sensor_voltage_volts|sensor_psu_watts|chassis_power_watts` {device_id, sensor}; per-component `cpu_*` {cpu}, `fan_speed_rpm` {fan}, `drive_*` {drive}, `nic_*` {nic}, `psu_*` {psu}; `gpu_temperature_celsius|gpu_dram_temperature_celsius|gpu_power_watts|gpu_dram_power_watts|gpu_voltage_volts|gpu_energy_joules` {device_id, gpu}; PDU `pdu_*` fields + `pdu_inlet_*|pdu_phase_*|pdu_branch_*|pdu_line_*|pdu_outlet_*|pdu_outlet_switch_*|pdu_sensor_*|pdu_temp_*|pdu_thd_*` tables {device_id, vendor, the table's own dimension (phase/branch/outlet/sensor), index}; CDU `cdu_*` (see `cdu-measurements.ts`) {device_id, pump/reservoir/detector/psu}. All series carry global tags bridge_id + zone."
+        "content": "Series below come from the per-bridge telegraf remote-write (`apps/telegraf-manager/assets/telegraf/owned-devices.conf.njk`, output configured in `devenv/modules/spoke.nix`). Telegraf's prometheus naming is `<measurement>_<field>`; a field named `value` collapses to the bare measurement name. Grounded prefixes: `icmp_status_*|icmp_loss_*|icmp_response_time_*`, one field per address family (`ipmi_address_api`, `private_address_api`, `public_address`) {hostname, target_type}; chassis `bmc_inlet_temperature_celsius|bmc_exhaust_temperature_celsius|sensor_fan_percent|bmc_voltage_volts|sensor_psu_watts` {hostname, sensor}, `bmc_chassis_power_watts` {hostname}; per-component `cpu_*` {cpu}, `fan_speed_rpm` {fan}, `drive_*` {drive}, `nic_*` {nic}, `psu_*` {psu}; `gpu_temperature_celsius|gpu_dram_temperature_celsius|gpu_power_watts|gpu_dram_power_watts|gpu_voltage_volts|gpu_energy_joules` {hostname, gpu}; PDU `pdu_*` fields + `pdu_inlet_*|pdu_phase_*|pdu_branch_*|pdu_line_*|pdu_outlet_*|pdu_outlet_switch_*|pdu_sensor_*|pdu_temp_*|pdu_thd_*` tables {hostname, vendor, the table's own dimension (phase/branch/outlet/sensor), index}; CDU `cdu_*` (see `cdu-measurements.ts`) {hostname, pump/reservoir/detector/psu}. Series carry no bridge_id, zone, device_id or instance tags; hostname, the device's internal name, identifies the device."
       },
       "fieldConfig": {
         "defaults": {},
@@ -610,8 +610,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (device_id) (chassis_power_watts)",
-          "legendFormat": "{{device_id}}"
+          "expr": "sum by (hostname) (bmc_chassis_power_watts)",
+          "legendFormat": "{{hostname}}"
         }
       ],
       "options": {
@@ -659,8 +659,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(10, max by (device_id, sensor) (bmc_inlet_temperature_celsius or bmc_exhaust_temperature_celsius))",
-          "legendFormat": "{{device_id}} {{sensor}}"
+          "expr": "topk(10, max by (hostname, sensor) (bmc_inlet_temperature_celsius or bmc_exhaust_temperature_celsius))",
+          "legendFormat": "{{hostname}} {{sensor}}"
         }
       ],
       "options": {
@@ -707,8 +707,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (device_id) (gpu_temperature_celsius)",
-          "legendFormat": "{{device_id}}"
+          "expr": "max by (hostname) (gpu_temperature_celsius)",
+          "legendFormat": "{{hostname}}"
         }
       ],
       "options": {
@@ -755,8 +755,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (device_id) (gpu_power_watts)",
-          "legendFormat": "{{device_id}}"
+          "expr": "sum by (hostname) (gpu_power_watts)",
+          "legendFormat": "{{hostname}}"
         }
       ],
       "options": {
@@ -804,13 +804,13 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (device_id) (pdu_total_power_watts)",
-          "legendFormat": "{{device_id}} total"
+          "expr": "sum by (hostname) (pdu_total_power_watts)",
+          "legendFormat": "{{hostname}} total"
         },
         {
           "refId": "B",
-          "expr": "sum by (device_id) (pdu_inlet_power_watts)",
-          "legendFormat": "{{device_id}} inlets"
+          "expr": "sum by (hostname) (pdu_inlet_power_watts)",
+          "legendFormat": "{{hostname}} inlets"
         }
       ],
       "options": {
@@ -857,8 +857,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (device_id, sensor) (pdu_temp_temperature_celsius or pdu_sensor_temperature_celsius or pdu_thd_temperature_celsius)",
-          "legendFormat": "{{device_id}} {{sensor}}"
+          "expr": "max by (hostname, sensor) (pdu_temp_temperature_celsius or pdu_sensor_temperature_celsius or pdu_thd_temperature_celsius)",
+          "legendFormat": "{{hostname}} {{sensor}}"
         }
       ],
       "options": {
@@ -905,23 +905,23 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "avg by (device_id) (cdu_primary_supply_temp_celsius)",
-          "legendFormat": "{{device_id}} primary supply"
+          "expr": "avg by (hostname) (cdu_primary_supply_temp_celsius)",
+          "legendFormat": "{{hostname}} primary supply"
         },
         {
           "refId": "B",
-          "expr": "avg by (device_id) (cdu_primary_return_temp_celsius)",
-          "legendFormat": "{{device_id}} primary return"
+          "expr": "avg by (hostname) (cdu_primary_return_temp_celsius)",
+          "legendFormat": "{{hostname}} primary return"
         },
         {
           "refId": "C",
-          "expr": "avg by (device_id) (cdu_secondary_supply_temp_celsius)",
-          "legendFormat": "{{device_id}} secondary supply"
+          "expr": "avg by (hostname) (cdu_secondary_supply_temp_celsius)",
+          "legendFormat": "{{hostname}} secondary supply"
         },
         {
           "refId": "D",
-          "expr": "avg by (device_id) (cdu_secondary_return_temp_celsius)",
-          "legendFormat": "{{device_id}} secondary return"
+          "expr": "avg by (hostname) (cdu_secondary_return_temp_celsius)",
+          "legendFormat": "{{hostname}} secondary return"
         }
       ],
       "options": {
@@ -968,13 +968,13 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "avg by (device_id) (cdu_primary_flow_lpm)",
-          "legendFormat": "{{device_id}} primary"
+          "expr": "avg by (hostname) (cdu_primary_flow_lpm)",
+          "legendFormat": "{{hostname}} primary"
         },
         {
           "refId": "B",
-          "expr": "avg by (device_id) (cdu_secondary_flow_lpm)",
-          "legendFormat": "{{device_id}} secondary"
+          "expr": "avg by (hostname) (cdu_secondary_flow_lpm)",
+          "legendFormat": "{{hostname}} secondary"
         }
       ],
       "options": {

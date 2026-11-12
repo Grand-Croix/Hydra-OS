@@ -39,6 +39,7 @@ import {
   EMPTY_CREDS,
   emptyScanLines,
   identityKey,
+  ipxeTargetOverride,
   isActiveStatus,
   liveOsOverride,
   mergeDevices,
@@ -50,6 +51,7 @@ import {
   storageFor,
   StringByKeySchema,
   toggleSubnet,
+  upsertDevice,
   writeStored,
   type DeviceCredentials,
   type SecondaryFilterId,
@@ -447,6 +449,10 @@ function CommissionZonePage({ zoneId }: { zoneId: string }) {
         osIp: c.osIp || undefined,
         serial: d.serial || undefined,
         liveOs: liveOsOverride(c),
+        ipxeBuildTarget: ipxeTargetOverride(c),
+        purgeTtys: c.purgeTtys,
+        bootDevice: c.bootDevice,
+        internalNamePrefix: c.internalNamePrefix,
         enriched: d.enriched,
       };
     },
@@ -592,7 +598,7 @@ function CommissionZonePage({ zoneId }: { zoneId: string }) {
         const key = deviceKey(restored);
         const creds = findSavedCreds(item);
         if (creds) setCred(key, creds);
-        setDevices((prev) => (prev.some((d) => deviceKey(d) === key) ? prev : [...prev, restored]));
+        setDevices((prev) => upsertDevice(prev, restored));
         setValidatedAt(key, new Date().toISOString());
       }
       refetchProgress();
@@ -623,6 +629,9 @@ function CommissionZonePage({ zoneId }: { zoneId: string }) {
             osIp: creds.osIp || undefined,
             serial: item.serial ?? undefined,
             liveOs: liveOsOverride(creds),
+            ipxeBuildTarget: ipxeTargetOverride(creds),
+            purgeTtys: creds.purgeTtys,
+            bootDevice: creds.bootDevice,
           },
         },
       });

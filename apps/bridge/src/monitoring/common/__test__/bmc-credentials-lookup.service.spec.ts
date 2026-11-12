@@ -6,7 +6,7 @@ import type { ActiveDevicesCache } from '../active-devices.service';
 import {
   AtomBmcCredentialsLookup,
   StaticBmcCredentialsLookup,
-  type BmcSecretSource,
+  type DeviceSecretSource,
   type OpenedBmcSecret,
 } from '../bmc-credentials-lookup.service';
 
@@ -36,14 +36,16 @@ function fakeDataCache(deviceData: DeviceDataMap = {}): ActiveDevicesCache {
   };
 }
 
-function fakeSecretSource(secrets: { [deviceId: string]: OpenedBmcSecret | null }): BmcSecretSource {
+function fakeSecretSource(secrets: { [deviceId: string]: OpenedBmcSecret | null }): DeviceSecretSource {
   return {
     getBmcSecret: vi.fn(async (deviceId: string) => secrets[deviceId] ?? null),
+    getSnmpV3Secret: vi.fn(async () => null),
+    getSnmpV2cCommunity: vi.fn(async () => null),
   };
 }
 
 function deviceDataWithBmc(ip: string) {
-  return { interfaces: [{ mgmt_only: true, ip_addresses: [{ address: `${ip}/24` }] }] };
+  return { bmc_ip: ip };
 }
 
 describe('StaticBmcCredentialsLookup', () => {
@@ -117,10 +119,7 @@ describe('AtomBmcCredentialsLookup', () => {
 
   it('device data without mgmt interface returns null', async () => {
     const source = fakeSecretSource({ '42': { username: 'USERID', password: 'secret' } });
-    const lookup = new AtomBmcCredentialsLookup(
-      source,
-      fakeDataCache({ '42': { interfaces: [{ mgmt_only: false, ip_addresses: [{ address: '10.0.0.1/24' }] }] } }),
-    );
+    const lookup = new AtomBmcCredentialsLookup(source, fakeDataCache({ '42': { private_ip: '10.0.0.1' } }));
     expect(await lookup.get('42')).toBeNull();
   });
 
@@ -133,7 +132,9 @@ describe('AtomBmcCredentialsLookup', () => {
   });
 
   it('returns null when the secret source throws so one device cannot abort the telegraf writer tick', async () => {
-    const source: BmcSecretSource = {
+    const source: DeviceSecretSource = {
+      getSnmpV3Secret: vi.fn(async () => null),
+      getSnmpV2cCommunity: vi.fn(async () => null),
       getBmcSecret: vi.fn(async () => {
         throw new Error('redis connection reset');
       }),
@@ -149,12 +150,12 @@ describe('AtomBmcCredentialsLookup', () => {
 
   it('still throws when the secret source holder was never bound because that is a wiring bug', async () => {
     const lookup = new AtomBmcCredentialsLookup(
-      (): BmcSecretSource => {
-        throw new Error('BMC secret source holder not populated');
+      (): DeviceSecretSource => {
+        throw new Error('device secret source holder not populated');
       },
       fakeDataCache({ '42': deviceDataWithBmc('10.0.0.1') }),
     );
-    await expect(lookup.get('42')).rejects.toThrow('BMC secret source holder not populated');
+    await expect(lookup.get('42')).rejects.toThrow('device secret source holder not populated');
   });
 
   it('getIp resolves the mgmt IP without touching the secret source (PDU/CDU have no sealed secret)', async () => {

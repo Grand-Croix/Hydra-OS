@@ -158,11 +158,62 @@ function m004AuditPrincipal(db: Database.Database): void {
   db.exec(`ALTER TABLE audit_events ADD COLUMN origin_principal TEXT;`);
 }
 
+// an apply that hands process-compose a config sets it first, so a boot that finds the run still
+// running knows the lab died under that apply rather than abandoning it
+function m005ExpectsRestart(db: Database.Database): void {
+  db.exec(`ALTER TABLE runs ADD COLUMN expects_restart INTEGER NOT NULL DEFAULT 0;`);
+}
+
+// scenario runs outlive the ledger run that hosts them: a `full` reset restarts the lab mid-run
+function m006Scenario(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE scenario_runs (
+      id              TEXT PRIMARY KEY,
+      bundle_id       TEXT NOT NULL,
+      bundle_version  TEXT NOT NULL,
+      digest          TEXT NOT NULL,
+      mode            TEXT NOT NULL,
+      reset_mode      TEXT NOT NULL,
+      lease           TEXT NOT NULL,
+      node_index      INTEGER,
+      phase           TEXT NOT NULL,
+      status          TEXT NOT NULL,
+      unverified      INTEGER NOT NULL DEFAULT 0,
+      params          TEXT NOT NULL,
+      state           TEXT NOT NULL,
+      ledger_run_ids  TEXT NOT NULL DEFAULT '[]',
+      started_at      INTEGER NOT NULL,
+      finished_at     INTEGER
+    );
+    CREATE INDEX idx_scenario_runs_started ON scenario_runs(started_at DESC);
+    CREATE INDEX idx_scenario_runs_running ON scenario_runs(started_at) WHERE status IN ('running', 'stopped');
+    CREATE TABLE scenario_events (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id   TEXT NOT NULL,
+      ts       INTEGER NOT NULL,
+      phase    TEXT NOT NULL,
+      level    TEXT NOT NULL,
+      message  TEXT NOT NULL
+    );
+    CREATE INDEX idx_scenario_events_run ON scenario_events(run_id, id);
+    CREATE TABLE scenario_active_baseline (
+      id              INTEGER PRIMARY KEY CHECK (id = 1),
+      run_id          TEXT NOT NULL,
+      bundle_id       TEXT NOT NULL,
+      bundle_version  TEXT NOT NULL,
+      loaded_at       INTEGER NOT NULL,
+      snapshot        TEXT NOT NULL
+    );
+  `);
+}
+
 const MIGRATIONS: ReadonlyArray<(db: Database.Database) => void> = [
   m001Legacy,
   m002Ledger,
   m003OrphanedStatus,
   m004AuditPrincipal,
+  m005ExpectsRestart,
+  m006Scenario,
 ];
 
 function userVersion(db: Database.Database): number {
@@ -330,6 +381,17 @@ export function setRunPid(runId: string, pid: number | null): void {
   getDb().prepare(`UPDATE runs SET pid = ? WHERE run_id = ?`).run(pid, runId);
 }
 
+export function setRunExpectsRestart(runId: string): void {
+  getDb().prepare(`UPDATE runs SET expects_restart = 1 WHERE run_id = ?`).run(runId);
+}
+
+export function listRunningExpectingRestart(): string[] {
+  return getDb()
+    .prepare<[], { run_id: string }>(`SELECT run_id FROM runs WHERE status = 'running' AND expects_restart = 1`)
+    .all()
+    .map((row) => row.run_id);
+}
+
 // one statement rather than a terminal update plus a log-accounting update: a reader must never see a
 // row that has finished but still claims zero bytes.
 export function finishRunRow(runId: string, finish: RunFinish): void {
@@ -409,10 +471,13 @@ export function listRunningRunRows(section?: RunSection): RunRowsRead {
 
 /** A run left behind by a previous API process: no exit code was ever observed, so it is not the
  *  same outcome as a child that exited non-zero. */
-export function failRunningRunRows(finishedAt: number): number {
+export function failRunningRunRows(finishedAt: number, keep: string | null = null): number {
   return getDb()
-    .prepare(`UPDATE runs SET status = 'orphaned', finished_at = ? WHERE status = 'running'`)
-    .run(finishedAt).changes;
+    .prepare(
+      `UPDATE runs SET status = 'orphaned', finished_at = @finishedAt
+       WHERE status = 'running' AND (@keep IS NULL OR run_id <> @keep)`,
+    )
+    .run({ finishedAt, keep }).changes;
 }
 
 // the per-id sibling of failRunningRunRows, for the operator cancel of a row no live run backs. It

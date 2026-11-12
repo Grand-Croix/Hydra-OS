@@ -91,10 +91,30 @@ describe('RedisCloudApiClient.createAclUser', () => {
   it('throws BadGatewayException when the task ends in processing-error', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(taskResponse('processing-error', { response: { error: { description: 'boom' } } })),
+      vi
+        .fn()
+        .mockResolvedValue(
+          taskResponse('processing-error', { response: { error: 'GENERAL_FAILURE', additionalInfo: 'boom' } }),
+        ),
     );
 
     const client = await makeClient();
+    await expect(settle(client.createAclUser('zone-a', 'zone-a', 'pw'))).rejects.toBeInstanceOf(BadGatewayException);
+  });
+
+  it('parses a real processing-error task (string error code) without throwing a Zod validation error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        taskResponse('processing-error', {
+          response: { error: 'ACL_USER_NOT_FOUND', additionalInfo: 'User not found' },
+        }),
+      ),
+    );
+
+    const client = await makeClient();
+    // Fails with BadGatewayException (the intended error path), not a Zod parse error, proving
+    // the schema accepts the real flat string-enum `error` shape.
     await expect(settle(client.createAclUser('zone-a', 'zone-a', 'pw'))).rejects.toBeInstanceOf(BadGatewayException);
   });
 
@@ -192,14 +212,12 @@ describe('RedisCloudApiClient.deleteAclUser', () => {
     await expect(settle(client.deleteAclUser(9))).rejects.toBeInstanceOf(BadGatewayException);
   });
 
-  it('treats a not-found processing-error task as a successful deletion (by error.type)', async () => {
+  it('treats a not-found processing-error task as a successful deletion (by error code)', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
         taskResponse('processing-error', {
-          response: {
-            error: { status: '404 NOT_FOUND', type: 'ACL_USER_NOT_FOUND', description: 'ACL user not found' },
-          },
+          response: { error: 'ACL_USER_NOT_FOUND', additionalInfo: 'ACL user not found' },
         }),
       ),
     );
@@ -208,12 +226,26 @@ describe('RedisCloudApiClient.deleteAclUser', () => {
     await expect(settle(client.deleteAclUser(9))).resolves.toBeUndefined();
   });
 
-  it('treats a not-found processing-error task as a successful deletion (by description)', async () => {
+  it('treats a not-found processing-error task as a successful deletion for a role error code', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
         taskResponse('processing-error', {
-          response: { error: { description: 'The requested ACL user does not exist' } },
+          response: { error: 'ACL_ROLE_NOT_FOUND', additionalInfo: 'ACL role not found' },
+        }),
+      ),
+    );
+
+    const client = await makeClient();
+    await expect(settle(client.deleteAclRole(9))).resolves.toBeUndefined();
+  });
+
+  it('treats a not-found processing-error task as a successful deletion (by additionalInfo text)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        taskResponse('processing-error', {
+          response: { additionalInfo: 'The requested ACL user does not exist' },
         }),
       ),
     );
@@ -294,49 +326,137 @@ describe('RedisCloudApiClient.deleteAclRule', () => {
   });
 });
 
-describe('RedisCloudApiClient.resolveSubscriptionId', () => {
-  it('returns the id of the subscription matching by name', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        jsonResponse({
-          subscriptions: [
-            { id: 1, name: 'other' },
-            { id: 2, name: 'target' },
-          ],
-        }),
-      ),
-    );
-
-    const client = await makeClient();
-    expect(await client.resolveSubscriptionId('target')).toBe(2);
-  });
-
-  it('throws BadGatewayException when no subscription matches', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ subscriptions: [] })));
-
-    const client = await makeClient();
-    await expect(client.resolveSubscriptionId('missing')).rejects.toBeInstanceOf(BadGatewayException);
-  });
-});
-
-describe('RedisCloudApiClient.resolveDatabaseId', () => {
-  it('flatMaps across subscription groups and returns the id of the matching database', async () => {
+describe('RedisCloudApiClient.resolveSubscription', () => {
+  it('returns a Pro match without querying the Essentials endpoint', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({
-        subscription: [
-          { databases: [{ id: 10, name: 'other' }] },
-          { databases: [{ id: 20, name: 'target' }, { id: 30, name: 'also-other' }] },
+        subscriptions: [
+          { id: 1, name: 'other' },
+          { id: 2, name: 'target' },
         ],
       }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
     const client = await makeClient();
-    expect(await client.resolveDatabaseId(7, 'target')).toBe(20);
+    await expect(client.resolveSubscription('target')).resolves.toEqual({ id: 2, planType: 'pro' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.redislabs.com/v1/subscriptions');
+    expect(init.method).toBe('GET');
+  });
+
+  it('searches Pro first, then resolves a subscription listed only under /fixed/subscriptions as fixed', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ subscriptions: [{ id: 1, name: 'other' }] }))
+      .mockResolvedValueOnce(jsonResponse({ subscriptions: [{ id: 5, name: 'target' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = await makeClient();
+    await expect(client.resolveSubscription('target')).resolves.toEqual({ id: 5, planType: 'fixed' });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.redislabs.com/v1/subscriptions',
+      'https://api.redislabs.com/v1/fixed/subscriptions',
+    ]);
+  });
+
+  it('prefers a Pro subscription over a same-named Essentials one', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ subscriptions: [{ id: 2, name: 'target' }] }))
+      .mockResolvedValueOnce(jsonResponse({ subscriptions: [{ id: 5, name: 'target' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = await makeClient();
+    await expect(client.resolveSubscription('target')).resolves.toEqual({ id: 2, planType: 'pro' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls through to Essentials when the Pro list body is empty', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 200 }))
+        .mockResolvedValueOnce(jsonResponse({ subscriptions: [{ id: 5, name: 'target' }] })),
+    );
+
+    const client = await makeClient();
+    await expect(client.resolveSubscription('target')).resolves.toEqual({ id: 5, planType: 'fixed' });
+  });
+
+  it('falls through to Essentials when the Pro list omits the subscriptions key', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse({ accountId: 1 }))
+        .mockResolvedValueOnce(jsonResponse({ subscriptions: [{ id: 5, name: 'target' }] })),
+    );
+
+    const client = await makeClient();
+    await expect(client.resolveSubscription('target')).resolves.toEqual({ id: 5, planType: 'fixed' });
+  });
+
+  it('throws BadGatewayException when neither Pro nor Essentials has the subscription', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse({ subscriptions: [] })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = await makeClient();
+    await expect(client.resolveSubscription('missing')).rejects.toBeInstanceOf(BadGatewayException);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('RedisCloudApiClient.resolveDatabaseId', () => {
+  it('flatMaps across Pro subscription groups and returns the id of the matching database', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        subscription: [
+          { subscriptionId: 7, databases: [{ databaseId: 10, name: 'other' }] },
+          {
+            subscriptionId: 7,
+            databases: [
+              { databaseId: 20, name: 'target' },
+              { databaseId: 30, name: 'also-other' },
+            ],
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = await makeClient();
+    expect(await client.resolveDatabaseId({ id: 7, planType: 'pro' }, 'target')).toBe(20);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe('https://api.redislabs.com/v1/subscriptions/7/databases');
     expect(init.method).toBe('GET');
+  });
+
+  it('fetches the databases of an Essentials subscription from /fixed/subscriptions/{id}/databases', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        jsonResponse({ subscription: { subscriptionId: 7, databases: [{ databaseId: 20, name: 'target' }] } }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = await makeClient();
+    expect(await client.resolveDatabaseId({ id: 7, planType: 'fixed' }, 'target')).toBe(20);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.redislabs.com/v1/fixed/subscriptions/7/databases');
+    expect(init.method).toBe('GET');
+  });
+
+  it('rejects a database list keyed by id, which neither plan type returns', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ subscription: { databases: [{ id: 20, name: 'target' }] } })),
+    );
+
+    const client = await makeClient();
+    await expect(client.resolveDatabaseId({ id: 7, planType: 'fixed' }, 'target')).rejects.toThrow();
   });
 
   it('throws BadGatewayException when no database matches across any group', async () => {
@@ -344,13 +464,14 @@ describe('RedisCloudApiClient.resolveDatabaseId', () => {
       'fetch',
       vi.fn().mockResolvedValue(
         jsonResponse({
-          subscription: [{ databases: [{ id: 10, name: 'other' }] }, { databases: [] }],
+          subscription: [{ databases: [{ databaseId: 10, name: 'other' }] }, { databases: [] }],
         }),
       ),
     );
 
     const client = await makeClient();
-    await expect(client.resolveDatabaseId(7, 'missing')).rejects.toBeInstanceOf(BadGatewayException);
+    await expect(client.resolveDatabaseId({ id: 7, planType: 'pro' }, 'missing')).rejects.toBeInstanceOf(
+      BadGatewayException,
+    );
   });
 });
-

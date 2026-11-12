@@ -37,6 +37,28 @@ describe('StorageLayoutsComposer', () => {
     expect(layouts.default.cold_storage_disks_groups).toHaveLength(1);
   });
 
+  it('keeps an NVMe group that has the same size as an SSD group in the default layout', async () => {
+    const lsblk = [
+      { name: 'sda', size: 42_949_672_960, rota: false, serial: 'S0', wwn: '0x0', model: 'm' },
+      { name: 'sdb', size: 10_737_418_240, rota: false, serial: 'S1', wwn: '0x1', model: 'm' },
+      { name: 'sdc', size: 10_737_418_240, rota: true, serial: 'S2', wwn: '0x2', model: 'm' },
+      { name: 'nvme0n1', size: 10_737_418_240, rota: false, serial: 'S3', wwn: '0x3', model: 'm' },
+    ];
+    const mutation = await composer.compose(makeCtx({ lsblk }));
+    const layouts = mutation.serverUpdate!.storageLayouts as unknown as StorageLayoutData;
+    const lvmExt4 = { config: 'lvm', file_system: 'ext4' };
+
+    expect(layouts.default).toEqual({
+      os_disks_group: { ...lvmExt4, group: 'SSD_10GB', mountpoint: '/' },
+      data_disks_groups: [
+        { ...lvmExt4, group: 'NVME_10GB', mountpoint: '/data0' },
+        { ...lvmExt4, group: 'SSD_40GB', mountpoint: '/data1' },
+        { ...lvmExt4, group: 'HDD_10GB', mountpoint: '/data2' },
+      ],
+      cold_storage_disks_groups: [{ ...lvmExt4, group: 'HDD_10GB', mountpoint: '/cold0' }],
+    });
+  });
+
   it('skips virtual-serial disks', async () => {
     const lsblk = [
       { name: 'vda', size: 500_000_000_000, rota: false, serial: 'QEMU VIRTUAL DISK', wwn: null, model: null },
@@ -46,6 +68,15 @@ describe('StorageLayoutsComposer', () => {
     const layouts = mutation.serverUpdate!.storageLayouts as unknown as StorageLayoutData;
     expect(layouts.configs).toHaveLength(1);
     expect(layouts.configs[0].disk_type).toBe('nvme');
+  });
+
+  it('returns {} when all lsblk disks are virtual (no valid configs)', async () => {
+    const lsblk = [
+      { name: 'vda', size: 500_000_000_000, rota: false, serial: 'QEMU VIRTUAL DISK', wwn: null, model: null },
+      { name: 'vdb', size: 500_000_000_000, rota: true, serial: 'virtual-2', wwn: null, model: null },
+    ];
+    const mutation = await composer.compose(makeCtx({ lsblk }));
+    expect(mutation).toEqual({});
   });
 
   it('drops xfs when baseboard is ASRock Rome', async () => {

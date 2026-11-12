@@ -23,7 +23,9 @@ Authentication endpoints are rate limited per client IP:
 | Endpoint                 | Limit          |
 | ------------------------ | -------------- |
 | Sign in                  | 5 per minute   |
-| Sign up                  | 5 per minute   |
+| Request a sign-up code   | 3 per minute   |
+| Complete sign-up         | 5 per minute   |
+| Sign-up mode lookup      | 30 per minute  |
 | Password reset request   | 3 per minute   |
 | All other auth endpoints | 100 per minute |
 

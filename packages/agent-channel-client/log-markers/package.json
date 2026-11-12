@@ -1,0 +1,8 @@
+{
+  "//": "Subpath redirector so `@repo/agent-channel-client/log-markers` resolves under classic `node` moduleResolution (Nest apps), which ignores the package `exports` map. Test-only consumers; the module is source-exported like the rest of this package.",
+  "name": "@repo/agent-channel-client-log-markers",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "../src/log-markers.ts",
+  "types": "../src/log-markers.ts"
+}

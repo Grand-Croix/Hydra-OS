@@ -2,13 +2,11 @@
 // scripts written into the VM's DataDevice and the terminal's UI text/steps.
 import type { LoadingStep } from './linux-panel-types';
 
-// The `brokkr` wrapper emits a null-delimited BROKKR_CMD marker on stdout that
-// the browser intercepts to run the full CLI via runBrokkrCommand().
+// The `brokkr` wrapper sends a BROKKR_CMD marker to the terminal, then waits for the browser
+// to leave the command's stdout, stderr and exit status as files on the /brokkr DataDevice.
 export const BROKKR_SCRIPT = `#!/bin/bash
-# Send the args to the browser as a BROKKR_CMD marker. Each argument is
-# base64-encoded: the base64 alphabet needs no JSON escaping, so quotes,
-# backslashes, newlines, and other control characters survive intact (a
-# hand-rolled quote/backslash sed escape would corrupt the JSON on any of them).
+# Each argument is base64-encoded: the base64 alphabet needs no JSON escaping, so
+# quotes, backslashes, newlines, and other control characters survive intact.
 ARGS_JSON="["
 FIRST=true
 for arg in "$@"; do
@@ -21,7 +19,28 @@ for arg in "$@"; do
   fi
 done
 ARGS_JSON="\${ARGS_JSON}]"
-printf '\\0BROKKR_CMD:{"args64":%s}\\0' "$ARGS_JSON"
+
+BROKKR_TTY="\${BROKKR_TTY:-/dev/tty}"
+BROKKR_RESULT_DIR="\${BROKKR_RESULT_DIR:-/brokkr}"
+# A DataDevice file can be neither overwritten nor deleted, so each run needs
+# result names that no earlier run has used.
+while :; do
+  ID="c$$r$RANDOM$RANDOM"
+  [ -e "$BROKKR_RESULT_DIR/$ID.out" ] || [ -e "$BROKKR_RESULT_DIR/$ID.err" ] || [ -e "$BROKKR_RESULT_DIR/$ID.rc" ] || break
+done
+OUT_TTY=false; [ -t 1 ] && OUT_TTY=true
+ERR_TTY=false; [ -t 2 ] && ERR_TTY=true
+
+# The marker goes to the terminal, never to stdout: a redirect or pipe must
+# receive the command's output, not the request.
+printf '\\0BROKKR_CMD:{"id":"%s","args64":%s,"tty":{"stdout":%s,"stderr":%s}}\\0' \\
+  "$ID" "$ARGS_JSON" "$OUT_TTY" "$ERR_TTY" > "$BROKKR_TTY"
+
+# The browser writes .rc last, so both streams are complete once it exists.
+while [ ! -e "$BROKKR_RESULT_DIR/$ID.rc" ]; do sleep 0.1; done
+cat "$BROKKR_RESULT_DIR/$ID.out"
+cat "$BROKKR_RESULT_DIR/$ID.err" >&2
+exit "$(cat "$BROKKR_RESULT_DIR/$ID.rc")"
 `;
 
 export const BROKKR_BASHRC = `export PS1='\\[\\e[32m\\]user\\[\\e[0m\\]@\\[\\e[34m\\]webvm\\[\\e[0m\\]:\\[\\e[33m\\]\\w\\[\\e[0m\\]\\$ '

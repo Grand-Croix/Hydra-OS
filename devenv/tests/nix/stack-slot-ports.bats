@@ -11,6 +11,7 @@ setup() {
   [[ "$output" == *'"postgres":5432'* ]]
   [[ "$output" == *'"redfish":8443'* ]]
   [[ "$output" == *'"lab":3002'* ]]
+  [[ "$output" == *'"docs":5200'* ]]
 }
 
 @test "slot 1 lands in its 20500 block with reserved bands" {
@@ -18,28 +19,25 @@ setup() {
     let p = import ./devenv/modules/ports.nix; s1 = p.forSlot 1;
     in builtins.toJSON { hubBase = s1.hubApi.base; adminBase = s1.hubAdmin.base;
                          pg = s1.postgres; redis = s1.redis; spoke = s1.spoke.base;
-                         lab = s1.lab; nginx = s1.nginx; }'
+                         lab = s1.lab; nginx = s1.nginx; docs = s1.docs; }'
   [ "$status" -eq 0 ]
-  [ "$output" = '{"adminBase":20620,"hubBase":20600,"lab":20502,"nginx":20506,"pg":20514,"redis":20515,"spoke":20520}' ]
+  [ "$output" = '{"adminBase":20620,"docs":20517,"hubBase":20600,"lab":20502,"nginx":20506,"pg":20514,"redis":20515,"spoke":20520}' ]
 }
 
 @test "ports are unique across slots with replica expansion and below the ephemeral floor" {
   run nix eval --impure --expr '
     let p = import ./devenv/modules/ports.nix;
         s0 = p.forSlot 0;
-        scalars = m:
-          [ m.nginx m.mailpitSmtp m.mailpitWeb m.postgres m.redis
-            m.thanosHttp m.thanosGrpc m.thanosRemoteWrite m.thanosCapnproto m.thanosQueryHttp m.thanosQueryGrpc
-            m.hubWeb m.hubWebAdmin m.lab m.labWeb
-            m.otlpGrpc m.otlpHttp m.otelcolHealth m.tempoHttp m.tempoGrpc
-            m.tempoOtlpGrpc m.tempoOtlpHttp m.lokiHttp m.lokiGrpc m.grafana ];
+        replicas = { hubApi = 3; hubAdmin = 3; spoke = 3; spokeGrpc = 3; };
         expand = base: step: n: builtins.genList (i: base + step * i) n;
-        flat = s: let m = p.forSlot s; in
-          scalars m
-          ++ expand m.hubApi.base m.hubApi.step 3
-          ++ expand m.hubAdmin.base m.hubAdmin.step 3
-          ++ expand m.spoke.base m.spoke.step 3
-          ++ expand m.spokeGrpc.base m.spokeGrpc.step 3
+        tracked = m: removeAttrs m [ "redfish" ];
+        portsOf = name: v:
+          if builtins.isInt v then [ v ]
+          else if builtins.isAttrs v && v ? base && v ? step then expand v.base v.step (replicas.${name} or 20)
+          else throw "forSlot.${name} is neither a port nor a { base, step } band";
+        scalars = m: builtins.filter builtins.isInt (builtins.attrValues (tracked m));
+        flat = s:
+          builtins.concatLists (builtins.attrValues (builtins.mapAttrs portsOf (tracked (p.forSlot s))))
           ++ expand (p.consoleBaseFor s) 1 4;
         slotted = builtins.concatLists (map flat (builtins.genList (s: s + 1) 46));
         all = scalars s0 ++ slotted;

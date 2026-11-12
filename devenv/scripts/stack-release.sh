@@ -36,20 +36,6 @@ stack_reject_args() {
   exit 64
 }
 
-stack_applied_slot() {
-  local verb=$1 stamp slot
-  stamp="$DEVENV_STATE/stack-slot-applied"
-  [ -f "$stamp" ] || {
-    echo "$verb: no applied slot stamp ($stamp) — this checkout owns no slot" >&2
-    return 1
-  }
-  slot=$(cat "$stamp")
-  # an empty/truncated stamp (a failed eval writes nothing through the > redirect) would
-  # otherwise leave the registry entry uncleared — refuse before anything destructive
-  assert_slot "$slot"
-  printf '%s' "$slot"
-}
-
 stack_teardown_slot() {
   local verb=$1 slot=$2 suffix="" local_state storage agent
   stack-down || true
@@ -69,11 +55,16 @@ stack_teardown_slot() {
   else
     echo "$verb: no passwordless sudo — slot $slot's bootptab section (brokkr-slot-$slot) stays; remove it with sudo later." >&2
   fi
-  (
+  # a failed nuke leaves this slot's tagged domains defined; once the claim is gone no sweep can
+  # find them, so keep the claim and the sim state for a retry.
+  if ! (
     export PYTHONPATH="$DEVENV_ROOT/apps/local-sim/scripts${PYTHONPATH:+:$PYTHONPATH}"
     cd "$DEVENV_ROOT/apps/local-sim"
     LOCAL_STATE="$local_state" SIM_SLOT="$slot" python -m local.fleet nuke
-  ) || true
+  ); then
+    echo "$verb: the fleet nuke failed, so slot $slot stays claimed with its domains and sim state; fix the cause above, then run $verb again." >&2
+    return 1
+  fi
 
   stack-wipe-data
   rm -rf "$DEVENV_STATE/zone-crypto" "$DEVENV_STATE/telegraf" "$DEVENV_STATE/vrrp-sim"

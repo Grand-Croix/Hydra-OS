@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { LayerKind } from '@repo/database';
+import { DeploymentProjectRecord } from 'src/deployments/deployment-project.record';
 import { MAIN_APP_PERMISSIONS } from 'src/permissions/permissions.constants';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { Mock, vi } from 'vitest';
@@ -35,6 +36,17 @@ function makeDevice() {
           },
         ],
       },
+    },
+  };
+}
+
+function makeOwnerMember() {
+  return {
+    userId: OWNER_USER_ID,
+    assignedRole: {
+      rolePermissions: MAIN_APP_PERMISSIONS.map(({ resource, action }) => ({
+        permission: { resource, action },
+      })),
     },
   };
 }
@@ -101,6 +113,7 @@ describe('BridgeCommissioningService.enqueueQualifyProvision', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
   it('rejects a LEGACY OS layer with BadRequestException', async () => {
@@ -137,6 +150,7 @@ describe('BridgeCommissioningService.enqueueQualifyProvision', () => {
       },
     ]);
     mockPrisma.deployment.create.mockResolvedValueOnce({ id: deploymentId });
+    vi.spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped').mockResolvedValue({ id: 'proj-1' } as any);
 
     await service.enqueueQualifyProvision(DEVICE_ID, JOB_ID);
 
@@ -164,6 +178,11 @@ describe('BridgeCommissioningService.enqueueQualifyProvision', () => {
       },
     });
     expect(mockPrisma.deployment.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.deployment.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ deploymentProject: { connect: { id: 'proj-1' } } }),
+      }),
+    );
     expect(mockProvisionService.provisionDevice).toHaveBeenCalledWith(
       DEVICE_ID,
       JOB_ID,
@@ -172,5 +191,36 @@ describe('BridgeCommissioningService.enqueueQualifyProvision', () => {
       OS_SLUG,
       deploymentId,
     );
+  });
+
+  it("links the qualify deployment to the zone org's default project when the device has no supplier", async () => {
+    mockPrisma.device.findUnique.mockResolvedValueOnce({
+      ...makeDevice(),
+      supplierId: null,
+      zone: { organizationId: 'org-zone' },
+    });
+    mockLayerFindUnique.mockResolvedValueOnce({ id: 'layer-base', slug: OS_SLUG, kind: LayerKind.BASE });
+    mockPrisma.member.findMany.mockResolvedValueOnce([makeOwnerMember()]);
+    mockPrisma.deployment.create.mockResolvedValueOnce({ id: 'dep-1' });
+    const findOrCreateSpy = vi
+      .spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped')
+      .mockResolvedValue({ id: 'proj-zone' } as any);
+
+    await service.enqueueQualifyProvision(DEVICE_ID, JOB_ID);
+
+    expect(findOrCreateSpy).toHaveBeenCalledWith('org-zone');
+  });
+
+  it('creates no deployment and dispatches nothing when the default project cannot be resolved', async () => {
+    const failure = new Error('project lookup failed');
+    mockPrisma.device.findUnique.mockResolvedValueOnce(makeDevice());
+    mockLayerFindUnique.mockResolvedValueOnce({ id: 'layer-base', slug: OS_SLUG, kind: LayerKind.BASE });
+    mockPrisma.member.findMany.mockResolvedValueOnce([makeOwnerMember()]);
+    vi.spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped').mockRejectedValue(failure);
+
+    await expect(service.enqueueQualifyProvision(DEVICE_ID, JOB_ID)).rejects.toBe(failure);
+    expect(mockPrisma.deployment.create).not.toHaveBeenCalled();
+    expect(mockLifecyclePrep.prepareForProvision).not.toHaveBeenCalled();
+    expect(mockProvisionService.provisionDevice).not.toHaveBeenCalled();
   });
 });

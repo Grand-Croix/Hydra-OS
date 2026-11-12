@@ -1,6 +1,12 @@
+import { CoreSagaPayloadRefused, validateCoreSagaPayload } from '@repo/hub-bridge-protocol';
 import { ZoneNotEnrolledError } from 'src/common/errors/zone-not-enrolled.error';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BridgeQueueService } from '../bridge-queue.service';
+
+vi.mock('@repo/hub-bridge-protocol', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@repo/hub-bridge-protocol')>()),
+  validateCoreSagaPayload: vi.fn(),
+}));
 
 const SEALED_ENVELOPE = { envelope_v: 1, aad: {}, eph_pub: '', ciphertext: '', tag: '' };
 
@@ -295,5 +301,23 @@ describe('BridgeQueueService.enqueueSagaJobOrCoalesce', () => {
       expect.anything(),
       expect.objectContaining({ jobId: 'inventory-cron-dev' }),
     );
+  });
+});
+
+describe('BridgeQueueService core saga payload refusal', () => {
+  it('rejects a refused payload before it reads, seals or adds a job', async () => {
+    const { service, sealedEnvelope } = makeService();
+    const { add, getJob } = stubLifecycleQueue(service);
+    vi.mocked(validateCoreSagaPayload).mockImplementationOnce(() => {
+      throw new CoreSagaPayloadRefused('deprovision', 'payload rejected');
+    });
+
+    await expect(
+      service.enqueueSagaJobOrCoalesce('zone-1', 'deprovision', 'plan-1', { device_id: 1 }, 'dev'),
+    ).rejects.toBeInstanceOf(CoreSagaPayloadRefused);
+    expect(validateCoreSagaPayload).toHaveBeenLastCalledWith('deprovision', { device_id: 1 });
+    expect(getJob).not.toHaveBeenCalled();
+    expect(sealedEnvelope.sealHubToBridge).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
   });
 });

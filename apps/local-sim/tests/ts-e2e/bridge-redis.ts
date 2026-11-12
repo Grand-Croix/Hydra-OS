@@ -121,7 +121,6 @@ export class BridgeRedis {
    * Read the bridge-side raw scan result at network-scan:result:{planId}
    * (plain key, NOT zone-prefixed -- network-scan.service.ts:resultKey).
    *
-   * Polling this avoids the NetBox-dedup 500 in the hub's pollNetworkScan:
    * {status: pending|complete|failed, result?, error?}. null if unset.
    */
   async getNetworkScanResult(planId: string): Promise<Record<string, unknown> | null> {

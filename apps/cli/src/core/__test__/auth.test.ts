@@ -1,4 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { extractCookies, mergeCookies } from '../auth.js';
+
+const API_URL = 'https://brokkr.test';
+const ENV_KEY = 'brk_env_key';
 
 function responseWithSetCookies(values: string[]): Response {
   const headers = new Headers();
@@ -85,5 +92,67 @@ describe('mergeCookies', () => {
 
   it('when newCookies repeats a name, the last occurrence wins', () => {
     expect(mergeCookies('a=1', ['a=2', 'a=3'])).toBe('a=3');
+  });
+});
+
+describe('getSession cookie default', () => {
+  let home: string;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'brokkr-cli-'));
+    mkdirSync(join(home, '.config', 'brokkr'), { recursive: true });
+    writeFileSync(
+      join(home, '.config', 'brokkr', 'config.json'),
+      JSON.stringify({ activeEnv: 'spec', environments: { spec: { apiUrl: API_URL } } }),
+    );
+    writeFileSync(
+      join(home, '.config', 'brokkr', 'session-spec.json'),
+      JSON.stringify({
+        cookie: 'better-auth.session_token=stored',
+        email: 'user@example.com',
+        userId: 'user-1',
+        environment: 'spec',
+        storedAt: '2026-01-01T00:00:00.000Z',
+      }),
+    );
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('BROKKR_BRIDGE', undefined);
+    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+    fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ user: { id: 'user-1', email: 'user@example.com', name: 'Test User' } }), {
+          status: 200,
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function sentHeaders(): unknown {
+    const init: unknown = fetchMock.mock.calls[0]?.[1];
+    return init && typeof init === 'object' && 'headers' in init ? init.headers : undefined;
+  }
+
+  it('sends the stored cookie instead of x-api-key when no cookie is passed, so BROKKR_API_KEY cannot break the cookie-only get-session', async () => {
+    const { getSession } = await import('../auth.js');
+
+    await getSession();
+
+    expect(sentHeaders()).toEqual({ Origin: API_URL, cookie: 'better-auth.session_token=stored' });
+  });
+
+  it('still lets an explicit cookie win (login/verifyTotp pass one before the session is saved)', async () => {
+    const { getSession } = await import('../auth.js');
+
+    await getSession(API_URL, 'better-auth.session_token=fresh');
+
+    expect(sentHeaders()).toEqual({ Origin: API_URL, cookie: 'better-auth.session_token=fresh' });
   });
 });

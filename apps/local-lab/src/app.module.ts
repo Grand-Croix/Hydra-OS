@@ -19,6 +19,7 @@ import { LedgerModule } from './ledger/ledger.module';
 import { QueuesModule } from './queues/queues.module';
 import { RunsModule } from './runs/runs.module';
 import { RuntimeModule } from './runtime/runtime.module';
+import { ScenarioLeaseModule } from './scenario/run/scenario-lease.module';
 import { ServicesModule } from './services/services.module';
 import { StackModule } from './stack/stack.module';
 import { StatusModule } from './status/status.module';
@@ -35,6 +36,7 @@ const staticImports = process.env.NODE_ENV === 'production' ? [ServeStaticModule
   imports: [
     ...staticImports,
     DbModule,
+    ScenarioLeaseModule,
     LedgerModule,
     RunsModule,
     StackModule,

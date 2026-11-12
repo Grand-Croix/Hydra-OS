@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { isRecord } from '@repo/utils';
 import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
-import { Archive, Copy, Lock, Pencil, Plus, Shield } from 'lucide-react';
+import { Archive, Copy, Lock, Pencil, Plus, Shield, UserCog } from 'lucide-react';
 import { useMemo } from 'react';
 import { BootScreen } from '~/components/boot-screen';
 import { usePermissions } from '~/hooks/use-permissions';
@@ -50,7 +50,10 @@ function RolesPage() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>No Organization Selected</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <UserCog className="h-5 w-5" />
+            No Organization Selected
+          </CardTitle>
           <CardDescription>Please select an organization to manage roles.</CardDescription>
         </CardHeader>
       </Card>
@@ -63,19 +66,46 @@ function RolesPage() {
 
   return (
     <>
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold">Roles &amp; Permissions</h2>
-            <p className="text-muted-foreground text-sm">Manage system and custom roles for your organization.</p>
-          </div>
-          <div className="flex gap-2">
+      <div className="space-y-4">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <div className="space-y-1">
+              <CardTitle className="flex items-center gap-2">
+                <UserCog className="h-5 w-5" />
+                System Roles
+              </CardTitle>
+              <CardDescription>Built-in roles every organization has. Clone one to customize it.</CardDescription>
+            </div>
             <Button variant="outline" asChild>
               <Link to="/organizations/roles/permissions">
                 <Shield className="mr-2 h-4 w-4" />
                 View All Permissions
               </Link>
             </Button>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {systemRoles.map((role) => (
+                <RoleCard
+                  key={role.id}
+                  role={role}
+                  canManage={canManageRoles && (!role.isOwnerCapable || canManageOwners)}
+                  isSystem
+                />
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <div className="space-y-1">
+              <CardTitle className="flex items-center gap-2">
+                <UserCog className="h-5 w-5" />
+                Custom Roles
+              </CardTitle>
+              <CardDescription>Roles your organization defined with its own permission set.</CardDescription>
+            </div>
             {canManageRoles && (
               <Button asChild>
                 <Link to="/organizations/roles/create">
@@ -84,49 +114,29 @@ function RolesPage() {
                 </Link>
               </Button>
             )}
-          </div>
-        </div>
-
-        <div>
-          <h3 className="text-muted-foreground mb-3 text-sm font-medium">System Roles</h3>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {systemRoles.map((role) => (
-              <RoleCard
-                key={role.id}
-                role={role}
-                canManage={canManageRoles && (!role.isOwnerCapable || canManageOwners)}
-                isSystem
-              />
-            ))}
-          </div>
-        </div>
-
-        {customRoles.length > 0 && (
-          <div>
-            <h3 className="text-muted-foreground mb-3 text-sm font-medium">Custom Roles</h3>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {customRoles.map((role) => (
-                <RoleCard
-                  key={role.id}
-                  role={role}
-                  canManage={canManageRoles && (!role.isOwnerCapable || canManageOwners)}
-                  isSystem={false}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {customRoles.length === 0 && (
-          <Card>
-            <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-              <Shield className="text-muted-foreground/50 mb-4 h-12 w-12" />
-              <p className="text-muted-foreground text-sm">
-                No custom roles yet. Create one or clone a system role to get started.
-              </p>
-            </CardContent>
-          </Card>
-        )}
+          </CardHeader>
+          <CardContent>
+            {customRoles.length > 0 ? (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {customRoles.map((role) => (
+                  <RoleCard
+                    key={role.id}
+                    role={role}
+                    canManage={canManageRoles && (!role.isOwnerCapable || canManageOwners)}
+                    isSystem={false}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center py-12 text-center">
+                <Shield className="text-muted-foreground/50 mb-4 h-12 w-12" />
+                <p className="text-muted-foreground text-sm">
+                  No custom roles yet. Create one or clone a system role to get started.
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
       <Outlet />
     </>

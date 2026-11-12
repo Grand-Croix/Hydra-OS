@@ -1,7 +1,9 @@
-import { logError, logInfo } from '../logger/logger.service.js';
+import { getErrorMessage } from '../common/error-utils.js';
+import { logError, logInfo, logWarning } from '../logger/logger.service.js';
 import type { TftpServerLike as OrchestratorTftpServerLike, TftpServerDeps } from '../startup/startup-services.js';
 import { TftpContextServer } from '../tftp/tftp-contexts.js';
 import { createIpxeFallbackFunc } from '../tftp/tftp-dyn-file.js';
+import { recordTftpTransfer } from '../tftp/tftp-link-health.js';
 import { logServerStatus, setTftpJobId } from '../tftp/tftp-log-handler.js';
 import { TFTPServerManager, type TftpManagerConfig, type TftpServerWrapperLike } from '../tftp/tftp-manager.service.js';
 import {
@@ -9,6 +11,7 @@ import {
   type DynFileFunc as ServerDynFileFunc,
   type TftpSession,
   type TftpSessionFactory,
+  type TftpSessionOutcome,
   type TftpSessionState,
 } from '../tftp/tftp-server.js';
 import {
@@ -24,6 +27,8 @@ import {
   type TftpServerLike as WrapperTftpServerLike,
 } from '../tftp/tftp-wrapper.js';
 import { getTftpConfig, type TftpConfig } from '../tftp/tftp.config.js';
+
+import { getDhcpLeaseCacheOrThrow, isDhcpLeaseCacheBound } from './dhcp-lease-cache-holder.js';
 
 export function buildTftpServerDeps(): TftpServerDeps {
   const config = getTftpConfig();
@@ -70,7 +75,20 @@ function buildTftpServerInstance(tftproot: string, dynFileFunc: StateDynFileFunc
     dynFileFunc: serverDynFileFunc,
     flock: true,
     sessionFactory: buildTftpSessionFactory(),
+    onSessionEnd: recordSessionLinkHealth,
   });
+}
+
+function recordSessionLinkHealth(host: string, outcome: TftpSessionOutcome): void {
+  if (!isDhcpLeaseCacheBound()) return;
+  void recordTftpTransfer(getDhcpLeaseCacheOrThrow(), host, outcome).then(
+    (marker) => {
+      if (marker?.degraded !== true) return;
+      const abandoned = marker.gaveUp ? ', transfer abandoned' : '';
+      void logWarning(`TFTP link to ${host} (${marker.mac}) is lossy: ${marker.resentPct}% resent${abandoned}`);
+    },
+    (error: unknown) => void logWarning(`TFTP link-health marker for ${host} not recorded: ${getErrorMessage(error)}`),
+  );
 }
 
 function buildTftpSessionFactory(): TftpSessionFactory {

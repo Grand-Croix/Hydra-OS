@@ -1,27 +1,37 @@
-import { ConflictException, Injectable, Logger, NotFoundException, type OnApplicationBootstrap } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+  type OnApplicationBootstrap,
+} from '@nestjs/common';
 import { load as loadYaml } from 'js-yaml';
-import { execFile } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
-import { catchError, EMPTY, lastValueFrom, Observable, takeUntil, tap, timeout, timer } from 'rxjs';
+import { catchError, EMPTY, lastValueFrom, Observable, Subject, takeUntil, tap, timeout, timer } from 'rxjs';
 import { z } from 'zod';
 
-import { ApplyPlanSchema, type ApplyPlan, type FleetPending, type FleetPlanes } from '@repo/local-lab-contract';
+import type { ApplyPlan, FleetPending, FleetPlanes } from '@repo/local-lab-contract';
+import { APPLY_SATISFIES, opsShareLane } from '@repo/local-lab-contract';
 import { getErrorMessage } from '@repo/utils';
-import { ipxeChainBaseUrl } from '../common/ipxe-chain-url';
+import { chainUrlHost, ipxeChainBaseUrl } from '../common/ipxe-chain-url';
 import type { StackOp } from '../contract';
 import { FleetResetService } from '../fleet/fleet-reset.service';
 import { FleetStatusService } from '../fleet/fleet-status.service';
 import { ADDABLE_NODE_KINDS, FleetTopologyService, type AddableNodeSeed } from '../fleet/fleet-topology.service';
 import { UplinkPrefixService } from '../fleet/uplink-prefix.service';
-import { resolvePgUrl } from '../ports';
+import { resolvePgUrl, stackEnv } from '../ports';
+import { OP_LEASE_GATE, type OpLeaseGate } from '../runner/op-lease-gate';
 import { runBacklog, RunnerService, type RunState } from '../runner/runner.service';
 import { planesEqual, VM_ONLY } from '../services/applied-manifest';
+import type { OverlayEntries } from '../services/applied-snapshot';
 import { applyScopeNamespaces, applyScopeProcesses } from '../services/apply-scope';
 import { parseEnvEntries } from '../services/env-entries';
-import type { FleetStatus } from '../services/fleet-health';
+import { bringupReady, supervisorCrashed, type FleetStatus } from '../services/fleet-health';
 import { diagnoseGateTimeout } from '../services/flip-gate-diagnosis';
+import { describeFailedInitTask, failedInitTasks } from '../services/init-task-facts';
 import { swapDiffSet } from '../services/mode-drift';
 import { OverlayStoreService } from '../services/overlay-store';
 import { devenvRoot } from '../services/paths';
@@ -29,22 +39,23 @@ import {
   classifyProc,
   depsReady,
   ProcessComposeClient,
-  procIsDepReady,
+  procIsActive,
   procIsUp,
   type PcProcess,
   type ProcDiag,
 } from '../services/process-compose.client';
 import { RedeployService } from '../services/redeploy.service';
-import { datastoreIds, RenderedConfigService, resolveCatalog } from '../services/rendered-config.service';
+import { datastoreIds, RenderedConfigService } from '../services/rendered-config.service';
 import { RepoBranchService } from '../services/repo-branch.service';
 import type { RestartWipe } from '../services/restart-marker';
 import { StackRestartService } from '../services/stack-restart.service';
 import { SudoService } from '../sudo/sudo.service';
+import { FleetNetworkApplyService } from './fleet-network-apply.service';
 import { STACK_OPS, ZONE_SEED_TASKS, type StackOpDef } from './stack-ops';
+import { assertRunAllowed, type StackRunOptions } from './stack-run-policy';
 
 export { STACK_OPS, type StackOpDef } from './stack-ops';
 
-const execFileP = promisify(execFile);
 const StagedRoster = z.array(z.unknown()).default([]);
 const StagedFleetSchema = z.object({ nodes: StagedRoster, baremetal: z.object({ nodes: StagedRoster }).nullish() });
 
@@ -62,6 +73,8 @@ const SEED_SCRIPT = 'scripts/tasks/sql-seed-run.sh';
 const FLEET_PROC = 'fleet';
 const SPOKE_PROC = 'spoke';
 const HUB_PROC = 'hub-api';
+// a cold TCG bring-up of the whole fleet runs long; the ready verdict, not this cap, normally ends the wait
+const FLEET_UP_DEADLINE_MS = 900_000;
 
 const BM_CAP_ENSURE_SCRIPT = 'scripts/tasks/bm-cap-ensure.sh';
 
@@ -78,6 +91,8 @@ const ZONE_SEED_SCOPE = applyScopeNamespaces('spoke');
 
 // `local.fleet apply` exit code for "bare-metal drift, converge it from the lab" (fleet.py cmd_apply).
 const BM_DRIFT_EXIT = 3;
+// STACK_NOT_READY_RC in devenv/lib/stack-readiness.sh: up, seeded, but not every process or init task is ready
+const STACK_NOT_READY_EXIT = 75;
 
 @Injectable()
 export class StackService implements OnApplicationBootstrap {
@@ -97,6 +112,8 @@ export class StackService implements OnApplicationBootstrap {
     private readonly sudo: SudoService,
     private readonly stackRestart: StackRestartService,
     private readonly uplinkPrefix: UplinkPrefixService,
+    private readonly fleetNet: FleetNetworkApplyService,
+    @Inject(OP_LEASE_GATE) private readonly leaseGate: OpLeaseGate,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -159,7 +176,10 @@ export class StackService implements OnApplicationBootstrap {
   }
 
   ops(): StackOp[] {
-    return STACK_OPS.map(({ sections, ...pub }) => pub);
+    return STACK_OPS.map((op) => {
+      const { sections, ...pub } = op;
+      return { ...pub, lanes: [...StackService.opLanes(op)] };
+    });
   }
 
   private controllableIds = new Set<string>();
@@ -223,6 +243,19 @@ export class StackService implements OnApplicationBootstrap {
     return new Set<StackOp['section']>([op.section, ...(op.sections ?? [])]);
   }
 
+  private static laneView(op: StackOpDef): Pick<StackOp, 'group' | 'lanes'> {
+    return { group: op.group, lanes: [...StackService.opLanes(op)] };
+  }
+
+  private conflictingRun(op: StackOpDef): RunState | undefined {
+    const target = StackService.laneView(op);
+    for (const run of this.inFlight.values()) {
+      const other = StackService.opById(run.opId);
+      if (other && opsShareLane(target, StackService.laneView(other))) return run;
+    }
+    return undefined;
+  }
+
   private runningLifecycleOp(section: StackOp['section']): RunState | undefined {
     for (const run of this.inFlight.values()) {
       const op = StackService.opById(run.opId);
@@ -231,47 +264,47 @@ export class StackService implements OnApplicationBootstrap {
     return undefined;
   }
 
-  async startRun(opId: string, allowDataLoss = false, force = false): Promise<string> {
+  async startRun(opId: string, opts: StackRunOptions = {}, leaseOwner?: string): Promise<string> {
+    const op = StackService.opById(opId);
+    if (!op) throw new NotFoundException(`unknown stack op '${opId}'`);
+    assertRunAllowed(op, opts);
+    const { allowDataLoss = false, force = false } = opts;
     if (opId === 'fleet-planes-apply' && !force && this.fleet.planesChangePending()) {
       const activeJobs = await this.fleetReset.countActiveSagaJobs().catch(() => 0);
       if (activeJobs > 0) throw new ActiveSagaConflictException(activeJobs);
     }
-    // start() is sync (callers depend on its `string` return), so the async sudo gate lives here; it
-    // fails as a run — and mints its own, since nothing outside start() does — not as an HTTP error.
-    const op = StackService.opById(opId);
-    if (op?.needsSudo) {
+    // start() is sync (callers depend on its `string` return), so the async sudo gate lives here; the
+    // refused run is still minted so the ledger keeps the reason, but the caller gets the error too.
+    if (op.needsSudo) {
       const pf = await this.sudo.preflight();
       if (!pf.ok) {
         const run = this.runner.create({ section: 'stack', opId: op.id, label: op.id });
         this.runner.emit(run, `\n[preflight] ${pf.reason}\n`);
         this.runner.finalize(run, 1);
-        return run.runId;
+        throw new ServiceUnavailableException(pf.reason);
       }
     }
-    return this.start(opId, allowDataLoss, force);
+    return this.start(opId, allowDataLoss, force, leaseOwner);
   }
 
-  start(opId: string, allowDataLoss = false, force = false): string {
+  start(opId: string, allowDataLoss = false, force = false, leaseOwner?: string): string {
     const op = StackService.opById(opId);
     if (!op) throw new NotFoundException(`unknown stack op '${opId}'`);
 
     // Single-flight per lane — without this, reconcile + restart spawn two competing
     // `stack-reconcile` healers that thrash the process-compose socket and wedge the stack.
-    if (op.group !== 'status') {
-      for (const lane of StackService.opLanes(op)) {
-        const conflict = this.runningLifecycleOp(lane);
-        if (conflict)
-          throw new ConflictException(
-            `stack busy: '${conflict.label}' is already running (runId=${conflict.runId}). Stop it first.`,
-          );
-      }
-    }
+    if (op.group !== 'status') this.leaseGate.assertStackFree(op.id, leaseOwner);
+    const conflict = this.conflictingRun(op);
+    if (conflict)
+      throw new ConflictException(
+        `stack busy: '${conflict.label}' is already running (runId=${conflict.runId}). Stop it first.`,
+      );
 
     const run = this.runner.create({ section: 'stack', opId: op.id, label: op.id });
     this.log.log(`run ${run.runId}: ${op.id}`);
     // The .catch finalizes a throwing phase — otherwise the run hangs `running` and the lane never frees.
     this.inFlight.set(run.runId, run);
-    void this.orchestrate(op.id, run, allowDataLoss, force)
+    void this.orchestrate(op.id, run, allowDataLoss, force, leaseOwner)
       .catch((e) => {
         this.runner.emit(run, `\n[orchestrate error] ${getErrorMessage(e)}\n`);
         this.runner.finalize(run, 1);
@@ -282,12 +315,18 @@ export class StackService implements OnApplicationBootstrap {
 
   private async controlPlaneUp(run: RunState): Promise<number | null> {
     this.runner.emit(run, '\n[reconcile] bringing the control plane to ready — datastores → hub → spoke\n\n');
-    const rc = await this.runner.spawn(run, 'stack-reconcile', []);
+    const rc = await this.runner.spawn(run, 'stack-reconcile', [], stackEnv());
     if (run.cancelled) return null;
     if (rc !== 0)
       this.runner.emit(run, `\n[reconcile] some processes are not ready yet (exit ${rc}) — seeding anyway\n`);
     this.runner.emit(run, '\n[post] seeding the hub DB\n\n');
-    return this.runner.spawn(run, 'bash', [SEED_SCRIPT]);
+    const seed = await this.runner.spawn(run, 'bash', [SEED_SCRIPT], stackEnv());
+    if (seed !== 0) return seed;
+    const failed = failedInitTasks(this.pc);
+    if (rc === 0 && failed.length === 0) return 0;
+    const tasks = failed.map(describeFailedInitTask).join('; ') || 'none';
+    this.runner.emit(run, `\n[reconcile] not ready after reconcile (exit ${rc}); failed init tasks: ${tasks}\n`);
+    return STACK_NOT_READY_EXIT;
   }
 
   private async controlPlaneDown(run: RunState): Promise<number> {
@@ -362,7 +401,7 @@ export class StackService implements OnApplicationBootstrap {
       return downCode;
     }
     this.runner.emit(run, `\n[nuke] wiping datastore data via stack-wipe-data\n\n`);
-    const code = await this.runner.spawn(run, 'stack-wipe-data', []);
+    const code = await this.runner.spawn(run, 'stack-wipe-data', [], stackEnv());
     this.runner.emit(
       run,
       '\n[nuke] data wiped, and NOT re-initialized — Stack up reconciles processes but does not re-run ' +
@@ -383,7 +422,7 @@ export class StackService implements OnApplicationBootstrap {
       run,
       'pnpm',
       ['--filter', '@repo/database', 'db:drift'],
-      { DATABASE_URL: resolvePgUrl() },
+      { ...stackEnv(), DATABASE_URL: resolvePgUrl() },
       { cwd: root },
     );
     // spawn's finalize marks any non-zero as failed; the interpreting line disambiguates exit 2 (drift) from a real error.
@@ -405,7 +444,7 @@ export class StackService implements OnApplicationBootstrap {
       run,
       'pnpm',
       ['--filter', '@repo/database', 'db:migrate:deploy'],
-      { DATABASE_URL: resolvePgUrl() },
+      { ...stackEnv(), DATABASE_URL: resolvePgUrl() },
       { cwd: root },
     );
     if (code === 0) this.runner.emit(run, '\n[migrate] hub DB is up to date\n');
@@ -424,7 +463,7 @@ export class StackService implements OnApplicationBootstrap {
     );
     const logBefore = this.fleetLogSize();
     // Engine teardown runs directly, not via the supervisor's SIGTERM handler — pc's stop timeout could SIGKILL it mid-teardown and leak running domains.
-    const code = await this.runner.spawn(run, 'python', ['-m', 'local.fleet', 'down']);
+    const code = await this.runner.spawn(run, 'python', ['-m', 'local.fleet', 'down'], stackEnv());
     await this.pc.stopAndWait(FLEET_PROC);
     await this.streamFleetLog(run, logBefore, 15_000);
     return code;
@@ -433,7 +472,7 @@ export class StackService implements OnApplicationBootstrap {
   private async fleetNuke(run: RunState): Promise<number | null> {
     this.runner.emit(run, '\n[fleet] nuke: tear down + delete overlays, NVRAM, and sushy configs\n\n');
     try {
-      const code = await this.runner.spawnPty(run, 'python', ['-m', 'local.fleet', 'nuke']);
+      const code = await this.runner.spawnPty(run, 'python', ['-m', 'local.fleet', 'nuke'], stackEnv());
       await this.pc.stopAndWait(FLEET_PROC);
       return code;
     } finally {
@@ -442,7 +481,8 @@ export class StackService implements OnApplicationBootstrap {
   }
 
   private async fleetRebuild(run: RunState): Promise<number | null> {
-    this.runner.emit(run, '\n[fleet] rebuild: refresh config → nuke → seed → build artifacts → power on\n\n');
+    const captured = this.overlay.overlayEntries();
+    this.runner.emit(run, '\n[fleet] rebuild: refresh config → seed → nuke → build artifacts → power on\n\n');
     // A destructive nuke/rebuild against the wrong applied planes is exactly what the sibling ops
     // refuse; guard here too so the planes-change banner's fleet-planes-apply is the only next step.
     if (this.fleet.planesChangePending()) {
@@ -458,21 +498,52 @@ export class StackService implements OnApplicationBootstrap {
         this.runner.emit(run, '[fleet] could not refresh the saved fleet config — aborting rebuild\n');
         return 1;
       }
-      const fleetEnv: Record<string, string> = { LOCAL_FLEET_PATH: fleetPath };
+      const fleetEnv: Record<string, string> = { ...stackEnv(), LOCAL_FLEET_PATH: fleetPath };
       this.runner.emit(run, `[fleet] fleet config: ${fleetPath}\n`);
       if (run.cancelled) return null;
-      const nuke = await this.runner.spawnPty(run, 'python', ['-m', 'local.fleet', 'nuke'], fleetEnv);
-      if (nuke !== 0) return nuke;
-      const seed = await this.runner.spawn(run, 'bash', [SEED_SCRIPT], fleetEnv);
-      if (seed !== 0) return seed;
-      const init = await this.runner.spawnPty(run, 'python', ['-m', 'local.fleet', 'init'], fleetEnv);
-      if (init !== 0) return init;
-      if (run.cancelled) return null;
-      this.runner.emit(run, `\n[fleet] (re)starting the '${FLEET_PROC}' process (power on)\n\n`);
-      return this.startFleetProcess(run);
+      const stale = this.fleetNet.networkStale(await this.fleetNet.captureApplyPlan(fleetEnv));
+      const rc = await this.rebuildUnderAnchor(run, fleetEnv, stale);
+      if (rc === 0 && stale) this.overlay.recordApplied(APPLY_SATISFIES['fleet-net'], run.runId, captured);
+      return rc;
     } finally {
       this.fleet.invalidatePending();
     }
+  }
+
+  /** The lab owns the anchor through the rebuild, so the supervisor's own `fleet up` commits the applied
+   *  manifest; the seed runs first, so a seed failure leaves the fleet standing. */
+  private async rebuildUnderAnchor(run: RunState, env: Record<string, string>, stale: boolean): Promise<number | null> {
+    const seed = await this.runner.spawn(run, 'bash', [SEED_SCRIPT], env);
+    if (seed !== 0) return seed;
+    if (run.cancelled) return null;
+    if (!(await this.pc.stopAndWait(FLEET_PROC))) {
+      this.runner.emit(run, '[fleet] fleet anchor did not stop in time — aborting before the nuke\n');
+      return 1;
+    }
+    const nuke = await this.runner.spawnPty(run, 'python', ['-m', 'local.fleet', 'nuke'], env);
+    if (nuke !== 0) return nuke;
+    // after the seed that retired the devices, so a node recreated at a retired position never boots as its predecessor
+    const withdraw = await this.runner.spawn(run, 'python', ['-m', 'local.fleet', 'withdraw-atoms'], env);
+    if (withdraw !== 0) return withdraw;
+    const init = await this.runner.spawnPty(run, 'python', ['-m', 'local.fleet', 'init'], env);
+    if (init !== 0) return init;
+    if (run.cancelled) return null;
+    // before power-on, so the rebuilt nodes boot against bridges that already hold the new cidrs
+    if (stale && !(await this.fleetNet.restartSpokes(run))) return 1;
+    this.fleet.invalidatePending();
+    this.runner.emit(run, `\n[fleet] (re)starting the '${FLEET_PROC}' process (power on)\n\n`);
+    const anchor = await this.startFleetProcess(run);
+    if (anchor !== 0) return anchor;
+    if (!(await this.waitFleetInSync(run, 240_000))) {
+      this.runner.emit(
+        run,
+        run.cancelled
+          ? '[fleet] cancelled while waiting for the applied manifest\n'
+          : '[fleet] anchor did not commit the applied manifest within 240s — see fleet logs\n',
+      );
+      return run.cancelled ? null : 1;
+    }
+    return 0;
   }
 
   private async fleetAddNodes(run: RunState, seed: AddableNodeSeed): Promise<number | null> {
@@ -488,12 +559,15 @@ export class StackService implements OnApplicationBootstrap {
       );
       return 1;
     }
-    let saved: { added: string[]; existing: number };
+    let saved: Awaited<ReturnType<FleetTopologyService['addSeededNodesConfig']>>;
     try {
       saved = await this.fleet.addSeededNodesConfig(seed, 2);
     } catch (e) {
       this.runner.emit(run, `${tag} could not update the fleet config: ${getErrorMessage(e)}\n`);
       return 1;
+    }
+    for (const { from, to } of saved.renamed) {
+      this.runner.emit(run, `${tag} renamed ${from} → ${to} (slot-scoped name)\n`);
     }
     if (saved.added.length === 0) {
       this.runner.emit(
@@ -506,23 +580,8 @@ export class StackService implements OnApplicationBootstrap {
     return this.fleetApply(run, false);
   }
 
-  private async captureApplyPlan(env: Record<string, string>): Promise<ApplyPlan | null> {
-    const source = env.LOCAL_FLEET_PATH ?? process.env.LOCAL_FLEET_SOURCE;
-    const args = ['-m', 'local.fleet', 'apply', '--plan', ...(source ? ['--source', source] : [])];
-    try {
-      const { stdout } = await execFileP('python', args, {
-        cwd: this.runner.repoRoot,
-        env: { ...process.env, ...env },
-        timeout: 30_000,
-      });
-      return ApplyPlanSchema.parse(JSON.parse(stdout));
-    } catch (e) {
-      this.log.warn(`apply-plan failed: ${getErrorMessage(e)}`);
-      return null;
-    }
-  }
-
   private async fleetApply(run: RunState, allowDataLoss = false): Promise<number | null> {
+    const captured = this.overlay.overlayEntries();
     this.runner.emit(run, '\n[fleet] apply: refresh config → plan → minimal ops\n\n');
     // An incremental apply during a pending plane flip would run the engine against the wrong
     // posture; mirrors the redeploy()/reloadGroup() guards in redeploy.service.ts.
@@ -540,19 +599,42 @@ export class StackService implements OnApplicationBootstrap {
     }
     const env: Record<string, string> = { ...this.simTaskEnv(), LOCAL_FLEET_PATH: fleetPath };
     if (run.cancelled) return null;
-    const plan = await this.captureApplyPlan(env);
+    const plan = await this.fleetNet.captureApplyPlan(env);
     if (!plan) {
       this.runner.emit(run, '[fleet] could not compute an apply plan\n');
       return 1;
     }
-    this.runner.emit(run, `[fleet] plan: ${plan.items.map((i) => `${i.name}=${i.action}`).join(', ') || 'no-op'}\n`);
+    const noReason = 'the engine gave no reason';
+    const planLine = plan.fallbackFullRebuild
+      ? `full rebuild — ${plan.reason ?? noReason}`
+      : plan.items.map((i) => `${i.name}=${i.action}`).join(', ') || 'no-op';
+    this.runner.emit(run, `[fleet] plan: ${planLine}\n`);
     // Never escalate a confirmed non-destructive apply into a silent wipe/rebuild — fallbackFullRebuild can be set with dataLoss=false, so guarding dataLoss alone would let a nuke→rebuild slip through.
     if ((plan.dataLoss || plan.fallbackFullRebuild) && !allowDataLoss) {
       const why = plan.fallbackFullRebuild
-        ? 'now forces a full rebuild (every node is nuked and recreated)'
+        ? 'now forces a full rebuild, nuking and recreating every node'
         : 'now wipes a node disk';
-      this.runner.emit(run, `[fleet] plan ${why} but it was not confirmed — aborting; re-apply to confirm\n`);
+      const reason =
+        plan.reason ??
+        (plan.items
+          .filter((i) => i.dataLoss)
+          .map((i) => `${i.name}: ${i.reason}`)
+          .join('; ') ||
+          noReason);
+      this.runner.emit(
+        run,
+        `[fleet] plan ${why} (${reason}) was not confirmed — aborting. Confirm with Apply ⚠ → Continue, or send allowDataLoss: true on the run request\n`,
+      );
       return 1;
+    }
+    // with the bare-metal plane on, the engine refuses bm drift before its own full rebuild and the lab re-anchors there
+    if (plan.fallbackFullRebuild && !this.overlay.planes().baremetal) {
+      const stale = this.fleetNet.networkStale(plan);
+      const rebuilt = await this.rebuildUnderAnchor(run, env, stale);
+      if (rebuilt !== 0) return rebuilt;
+      this.fleet.invalidatePending();
+      this.overlay.recordApplied(APPLY_SATISFIES[stale ? 'fleet-net' : 'fleet-op'], run.runId, captured);
+      return 0;
     }
     if (plan.fallbackFullRebuild || plan.items.some((i) => i.action === 'add-node')) {
       this.runner.emit(run, '[fleet] seeding hub (add-node / full-rebuild needs Device rows)\n');
@@ -565,7 +647,11 @@ export class StackService implements OnApplicationBootstrap {
     // The engine refuses bare-metal roster drift and defers to the lab (fleet.py cmd_apply), so
     // converge it here — otherwise a bm roster edit has no apply path at all.
     if (rc === BM_DRIFT_EXIT && !this.fleet.planesChangePending() && this.overlay.planes().baremetal) {
-      return this.applyBmRosterDrift(run, env);
+      const driftRc = await this.applyBmRosterDrift(run, env);
+      if (driftRc !== 0) return driftRc;
+      const recorded = await this.recordFleetApply(run, plan, captured);
+      this.journalPhase(run, recorded === 0 ? 'done' : 'failed');
+      return recorded;
     }
     if (rc !== 0 || run.cancelled) return rc;
 
@@ -574,8 +660,15 @@ export class StackService implements OnApplicationBootstrap {
       this.journalPhase(run, bmRc === 0 ? 'done' : 'failed');
       if (bmRc !== 0) return bmRc;
     }
+    return this.recordFleetApply(run, plan, captured);
+  }
+
+  private async recordFleetApply(run: RunState, plan: ApplyPlan, captured: OverlayEntries): Promise<number> {
+    const stale = this.fleetNet.networkStale(plan);
+    if (stale && !(await this.fleetNet.restartSpokes(run))) return 1;
     this.fleet.invalidatePending();
-    return rc;
+    this.overlay.recordApplied(APPLY_SATISFIES[stale ? 'fleet-net' : 'fleet-op'], run.runId, captured);
+    return 0;
   }
 
   // Roster-only convergence: no overlay swap and no hub/spoke plane restart, just realign the hub
@@ -619,7 +712,6 @@ export class StackService implements OnApplicationBootstrap {
       this.journalPhase(run, 'failed');
       return run.cancelled ? null : 1;
     }
-    this.journalPhase(run, 'done');
     this.runner.emit(run, '\n[fleet] bare-metal roster applied\n');
     return 0;
   }
@@ -636,7 +728,8 @@ export class StackService implements OnApplicationBootstrap {
   }
 
   private async applyBmRosterSteps(run: RunState, env: Record<string, string>): Promise<number | null> {
-    const rebake = await this.applyBmRebake(run, env);
+    // no swap follows here, so the bake goes straight to the live set
+    const { rc: rebake } = await this.applyBmRebake(run, env);
     if (rebake !== 0) return rebake;
     if (run.cancelled) return null;
 
@@ -645,17 +738,7 @@ export class StackService implements OnApplicationBootstrap {
     if (run.cancelled) return null;
 
     this.journalPhase(run, 'gate');
-    this.runner.emit(run, '[planes] restarting spoke\n');
-    if (!(await this.pc.restartAndWait(SPOKE_PROC))) {
-      this.runner.emit(run, '[planes] spoke restart failed (stop or start) — aborting before the gate\n');
-      return 1;
-    }
-    const gated = await this.waitProcessesReady(run, [SPOKE_PROC], 120_000);
-    if (!gated) {
-      this.runner.emit(run, '[planes] timed out waiting for spoke to become Ready — check its logs\n');
-      return 1;
-    }
-    return 0;
+    return (await this.fleetNet.restartAndGate(run, '[planes]', [SPOKE_PROC])) ? 0 : 1;
   }
 
   private async fleetPlanesApply(run: RunState, force: boolean): Promise<number | null> {
@@ -694,7 +777,13 @@ export class StackService implements OnApplicationBootstrap {
     return rc;
   }
 
-  private async applyBmRebake(run: RunState, env: Record<string, string>): Promise<number | null> {
+  /** `stage` builds into the staged set, leaving the live bake to the spoke that still runs until
+   *  promoteStagedBake swaps it in; `staged` says a staged set now waits for that promote. */
+  private async applyBmRebake(
+    run: RunState,
+    env: Record<string, string>,
+    opts: { stage: boolean } = { stage: false },
+  ): Promise<{ rc: number | null; staged: boolean }> {
     this.journalPhase(run, 'cap');
     this.runner.emit(run, '[planes] ensuring the ambient-cap binary (bm-cap-ensure)\n');
     const cap = await this.runner.spawn(run, 'bash', [BM_CAP_ENSURE_SCRIPT], env);
@@ -703,9 +792,9 @@ export class StackService implements OnApplicationBootstrap {
         run,
         `[planes] cap-ensure failed (exit ${cap}) — the sudoers pin may have rotated; run \`task sudo:setup\` then re-Apply\n`,
       );
-      return cap;
+      return { rc: cap, staged: false };
     }
-    if (run.cancelled) return null;
+    if (run.cancelled) return { rc: null, staged: false };
 
     this.journalPhase(run, 'bake');
     const uplink = this.overlay.bmUplink();
@@ -714,18 +803,18 @@ export class StackService implements OnApplicationBootstrap {
         run,
         '[planes] no bare-metal uplink (mode/NIC/IPv4 unresolved) — aborting before the iPXE rebake\n',
       );
-      return 1;
+      return { rc: 1, staged: false };
     }
     const chainBase = ipxeChainBaseUrl(uplink);
     if (this.fleet.isIpxeBakedFor(chainBase)) {
       this.runner.emit(run, `[planes] iPXE already baked for ${chainBase} — skipping the rebuild\n`);
-      return 0;
+      return { rc: 0, staged: false };
     }
     this.runner.emit(run, `[planes] re-baking iPXE with chain URL ${chainBase}\n`);
     const bake = await this.runner.spawnPty(
       run,
       'python',
-      ['-m', 'local.ipxe_build', '--chain-base-url', chainBase],
+      ['-m', 'local.ipxe_build', '--chain-base-url', chainBase, ...(opts.stage ? ['--stage'] : [])],
       env,
     );
     if (bake !== 0) {
@@ -737,7 +826,47 @@ export class StackService implements OnApplicationBootstrap {
       }
       this.runner.emit(run, `[planes] iPXE rebake failed (exit ${bake}) — aborting before the swap\n`);
     }
-    return bake;
+    return { rc: bake, staged: opts.stage && bake === 0 };
+  }
+
+  // runs right before the overlay apply: project update recreates the spoke under
+  // BRIDGE_IPXE_BUILDS_STRICT, so the stamp must already name its host when the swap lands
+  private async promoteStagedBake(run: RunState, env: Record<string, string>): Promise<number | null> {
+    this.runner.emit(run, '[planes] promoting the staged iPXE bake (the replaced set is kept for a restore)\n');
+    const rc = await this.runner.spawn(run, 'python', ['-m', 'local.ipxe_build', '--promote'], env);
+    if (rc !== 0) {
+      this.runner.emit(
+        run,
+        `[planes] iPXE promote failed (exit ${rc}) — the live bake may be half-swapped; run \`task down && task up\`\n`,
+      );
+    }
+    return rc;
+  }
+
+  /** Brings back the set the promote replaced, unless the spoke spec already names the promoted host:
+   *  a null apply or a late refusal lands after project update recreated the spoke on the new bake. */
+  private async restorePreviousBake(run: RunState, env: Record<string, string>): Promise<number | null> {
+    const promotedHost = this.overlay.bmUplink()?.ip ?? null;
+    let nextHost: string | null = null;
+    try {
+      const info = await this.pc.processInfo(SPOKE_PROC);
+      nextHost = chainUrlHost(parseEnvEntries(info.environment ?? []).get('BRIDGE_URL'));
+    } catch (e) {
+      this.log.debug(`spoke spec unavailable: ${getErrorMessage(e)}`);
+    }
+    if (promotedHost && nextHost === promotedHost) {
+      this.runner.emit(
+        run,
+        `[planes] the spoke spec already serves ${promotedHost} — keeping the promoted iPXE bake\n`,
+      );
+      return 0;
+    }
+    this.runner.emit(run, '[planes] restoring the previous iPXE bake for the spoke that still runs\n');
+    const rc = await this.runner.spawn(run, 'python', ['-m', 'local.ipxe_build', '--restore'], env);
+    if (rc !== 0) {
+      this.runner.emit(run, `[planes] iPXE restore failed (exit ${rc}) — run \`task down && task up\`\n`);
+    }
+    return rc;
   }
 
   // Read from the LIVE hub, not the rendered config: the seal must use the key the running hub can
@@ -760,6 +889,7 @@ export class StackService implements OnApplicationBootstrap {
   // so every path that runs them — flip AND incremental apply — must pass the same set.
   private simTaskEnv(): Record<string, string> {
     return {
+      ...stackEnv(),
       LOCAL_SIMULATION_ENABLED: 'true',
       HH_ENV: process.env.HH_ENV ?? 'dev',
       DATABASE_URL: resolvePgUrl(),
@@ -828,9 +958,11 @@ export class StackService implements OnApplicationBootstrap {
 
     const env: Record<string, string> = this.simTaskEnv();
 
+    let bakeStaged = false;
     if (bm) {
-      const rebake = await this.applyBmRebake(run, env);
-      if (rebake !== 0) return rebake;
+      const rebake = await this.applyBmRebake(run, env, { stage: true });
+      if (rebake.rc !== 0) return rebake.rc;
+      bakeStaged = rebake.staged;
       if (run.cancelled) return null;
     }
 
@@ -881,10 +1013,22 @@ export class StackService implements OnApplicationBootstrap {
     }
 
     this.journalPhase(run, 'swap');
+    if (bakeStaged) {
+      const promoted = await this.promoteStagedBake(run, env);
+      if (promoted !== 0) return promoted;
+    }
     this.runner.emit(run, '[planes] applying the overlay — the single restart event (spoke, hub-api, fleet)\n');
-    const applied = await this.rendered.applyOverlay(cfgPath, FLIP_SCOPE);
+    this.runner.expectRestart(run);
+    let applied: string | null;
+    try {
+      applied = await this.rendered.applyOverlay(cfgPath, FLIP_SCOPE);
+    } catch (e) {
+      if (bakeStaged) await this.restorePreviousBake(run, env);
+      throw e;
+    }
     if (!applied) {
       this.runner.emit(run, '[planes] overlay apply failed — see logs; stack may be mid-swap, run Reconcile\n');
+      if (bakeStaged) await this.restorePreviousBake(run, env);
       return 1;
     }
     this.runner.emit(run, '[planes] re-stopping the resurrected fleet anchor\n');
@@ -923,10 +1067,19 @@ export class StackService implements OnApplicationBootstrap {
 
     this.journalPhase(run, 'gate');
     this.runner.emit(run, '[planes] health-gating spoke + hub-api back to Ready\n');
-    const gated = await this.waitProcessesReady(run, [SPOKE_PROC, HUB_PROC], 120_000);
+    const gated = await this.fleetNet.waitProcessesReady(run, [SPOKE_PROC, HUB_PROC], 120_000);
     if (!gated) {
       this.runner.emit(run, '[planes] timed out waiting for spoke + hub-api to become Ready\n');
       this.runner.emit(run, `${await this.gateDiagnosis([SPOKE_PROC, HUB_PROC])}\n`);
+      return 1;
+    }
+
+    const split = await this.fleet.runningSpokeBakeMismatch();
+    if (split) {
+      this.runner.emit(
+        run,
+        `[planes] the running spoke serves ${split.running}, but the iPXE bake names ${split.baked} — machines would chain to the wrong host; run \`task down && task up\`\n`,
+      );
       return 1;
     }
 
@@ -995,21 +1148,6 @@ export class StackService implements OnApplicationBootstrap {
     }
   }
 
-  private async waitProcessesReady(run: RunState, names: string[], timeoutMs: number): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (run.cancelled) return false;
-      try {
-        const byName = new Map((await this.pc.listAll()).map((p) => [p.name, p]));
-        if (names.every((n) => procIsDepReady(byName.get(n)))) return true;
-      } catch (error) {
-        this.log.debug(`waitProcessesReady poll failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      await new Promise((r) => setTimeout(r, 1_000));
-    }
-    return false;
-  }
-
   private async gateDiagnosis(names: string[]): Promise<string> {
     let procs: PcProcess[] = [];
     try {
@@ -1026,30 +1164,71 @@ export class StackService implements OnApplicationBootstrap {
 
   /** The direct `fleet up` fallback must stay a true last resort — a false negative races the supervised run over ipmi_sim/sushy/libvirt state and corrupts it. */
   private async startFleetProcess(run: RunState): Promise<number | null> {
+    // keyed on the state before the call: a no-op start writes nothing, so log growth cannot tell
+    if (procIsActive(await this.fleetProc()) && bringupReady(this.fleetStatus.readProgress())) {
+      this.runner.emit(run, '[fleet] already running — nothing to start\n');
+      return 0;
+    }
     const logBefore = this.fleetLogSize();
     try {
       await this.pc.ensureRunning(FLEET_PROC);
       if (await this.waitFleetRunning(15_000)) {
-        await this.streamFleetLog(run, logBefore, 120_000);
-        return 0;
+        const stop$ = new Subject<void>();
+        const stream = this.streamFleetLog(run, logBefore, FLEET_UP_DEADLINE_MS, stop$);
+        const rc = await this.waitBringupReady(run, FLEET_UP_DEADLINE_MS);
+        stop$.next();
+        await stream;
+        return rc;
       }
     } catch (error) {
-      this.log.warn(
-        `startFleetProcess: supervised start failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      this.log.warn(`startFleetProcess: supervised start failed: ${getErrorMessage(error)}`);
     }
     this.runner.emit(run, '[fleet] process-compose could not start the fleet — running directly\n\n');
-    return this.runner.spawnPty(run, 'python', ['-m', 'local.fleet', 'up']);
+    return this.runner.spawnPty(run, 'python', ['-m', 'local.fleet', 'up'], stackEnv());
   }
 
-  /** Polls pc status, not log growth (the supervised process block-buffers stdout); never early-return on a terminal state — `ensureRunning`'s restart transiently reports `Stopped` before relaunching. */
+  private async fleetProc(): Promise<PcProcess | undefined> {
+    try {
+      return (await this.pc.listAll()).find((p) => p.name === FLEET_PROC);
+    } catch (error) {
+      this.log.debug(`fleet process read failed: ${getErrorMessage(error)}`);
+      return undefined;
+    }
+  }
+
+  /** The progress record is the verdict: pc reads Running long before the machines are up. */
+  private async waitBringupReady(run: RunState, timeoutMs: number): Promise<number | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (run.cancelled) return null;
+      const prog = this.fleetStatus.readProgress();
+      if (bringupReady(prog)) return 0;
+      if (prog?.error) {
+        this.runner.emit(run, `\n[fleet] bring-up failed: ${prog.error}\n`);
+        return 1;
+      }
+      const proc = await this.fleetProc();
+      if (proc && !procIsActive(proc) && supervisorCrashed(proc)) {
+        this.runner.emit(run, `\n[fleet] fleet process exited ${proc.exit_code ?? proc.status}\n`);
+        return 1;
+      }
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+    if (run.cancelled) return null;
+    this.runner.emit(
+      run,
+      `\n[fleet] bring-up did not reach ready within ${FLEET_UP_DEADLINE_MS / 1000}s — see fleet logs\n`,
+    );
+    return 1;
+  }
+
+  /** Polls pc status, not log growth (the supervised process block-buffers stdout); never early-return on a terminal state — a just-requested start can still read as not started on the first polls. */
   private async waitFleetRunning(timeoutMs: number): Promise<boolean> {
-    const live = new Set(['running', 'pending', 'launching', 'restarting']);
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       try {
         const proc = (await this.pc.listAll()).find((p) => p.name === FLEET_PROC);
-        if (proc && live.has(proc.status.toLowerCase())) return true;
+        if (procIsActive(proc)) return true;
       } catch (error) {
         this.log.debug(`waitFleetRunning poll failed: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -1067,21 +1246,29 @@ export class StackService implements OnApplicationBootstrap {
   }
 
   /** Waits the full deadline for the first line, then stops ~5s after growth ceases; maxWaitMs is a hard cap either way. */
-  private async streamFleetLog(run: RunState, offsetBefore: number, maxWaitMs: number): Promise<void> {
+  private async streamFleetLog(
+    run: RunState,
+    offsetBefore: number,
+    maxWaitMs: number,
+    stop?: Observable<unknown>,
+  ): Promise<void> {
     const output = this.pc.followFile(this.pc.logFile(FLEET_PROC), { startOffset: offsetBefore }).pipe(
       tap((line) => this.runner.emit(run, line.replace(/\r?\n/g, '\r\n'))),
       timeout({ first: maxWaitMs, each: 5_000 }),
       takeUntil(timer(maxWaitMs)),
+      takeUntil(stop ?? EMPTY),
       catchError(() => EMPTY),
     );
     await lastValueFrom(output, { defaultValue: undefined });
   }
 
-  /** Returns 0 for the caller's `done` because the run is finalized exactly once at the detach point;
-   *  a refusal or launch failure has already finalized non-zero, and finalize ignores a settled run. */
-  private async detachedRestart(run: RunState, reason: string, wipe: RestartWipe): Promise<number> {
-    await this.stackRestart.restartStackDetached(run, { reason, wipe });
-    return 0;
+  /** Never finalized here: a launched runner's marker finalizes the run once the recreate ends, and a
+   *  refusal or launch failure has already finalized it non-zero. */
+  private async detachedRestart(run: RunState, reason: string, wipe: RestartWipe): Promise<void> {
+    // reinit, reset and purge each wipe the datastores and come back up through the init dag, so each
+    // performs a datastore reset; the run that finalizes passed records it, as a rebind recreate does
+    const applies = { classes: APPLY_SATISFIES['datastore-reset'], captured: this.overlay.overlayEntries() };
+    await this.stackRestart.restartStackDetached(run, { reason, wipe, applies });
   }
 
   /** `--mode single` runs each task against the stack as it stands, so a down process must fail here
@@ -1111,7 +1298,8 @@ export class StackService implements OnApplicationBootstrap {
 
   /** Stops at the first non-zero exit: a later task run against a zone the earlier one did not create
    *  fails in a way that reads like a bug rather than a skipped step. */
-  private async zoneSeed(run: RunState): Promise<number | null> {
+  private async zoneSeed(run: RunState, leaseOwner?: string): Promise<number | null> {
+    const captured = this.overlay.overlayEntries();
     const blocker = await this.zoneSeedBlocker();
     if (blocker !== null) {
       this.runner.emit(run, `\n[zone-seed] refusing: ${blocker}\n`);
@@ -1121,13 +1309,9 @@ export class StackService implements OnApplicationBootstrap {
       this.runner.emit(run, `\n[zone-seed] ${task}\n\n`);
       // devenv resolves its env from the devenv root, not the runner's engine root. --mode single:
       // each task deps on devenv:processes:*, whose default closure starts a second redis/postgres.
-      const rc = await this.runner.spawn(
-        run,
-        'devenv',
-        ['tasks', 'run', task, '--mode', 'single'],
-        {},
-        { cwd: devenvRoot() },
-      );
+      const rc = await this.runner.spawn(run, 'devenv', ['tasks', 'run', task, '--mode', 'single'], stackEnv(), {
+        cwd: devenvRoot(),
+      });
       if (run.cancelled) return null;
       if (rc !== 0) {
         this.runner.emit(run, `\n[zone-seed] ${task} exited ${rc} — stopping before the tasks that depend on it\n`);
@@ -1135,26 +1319,44 @@ export class StackService implements OnApplicationBootstrap {
       }
     }
     this.runner.emit(run, '\n[zone-seed] restarting the bridges so they dial the new credentials\n\n');
+    this.runner.expectRestart(run);
     try {
       await this.rendered.applyOverlay(undefined, ZONE_SEED_SCOPE);
     } catch (e) {
       this.runner.emit(run, `[zone-seed] the overlay could not be applied: ${getErrorMessage(e)}\n`);
       return 1;
     }
-    const catalog = await this.rendered.catalogOrEmpty();
-    const spokes = (await this.pc.list())
-      .filter((proc) => resolveCatalog(proc.name, catalog)?.entry.namespace === 'spoke')
-      .map((proc) => proc.name);
-    for (const name of spokes) {
-      const res = await this.redeploy.control(name, 'restart');
-      this.runner.emit(run, `  ${name} ${res.ok ? 'restarted' : `did not restart — ${res.detail ?? 'no detail'}`}\n`);
-      if (!res.ok) return 1;
-    }
-    this.overlay.clearSatisfiedBy('zone-apply');
+    // the seed tasks run for minutes, so a scenario run may have leased the stack since the entry check
+    this.leaseGate.assertStackFree('zone-seed', leaseOwner);
+    // In dependency order, each gated on its dependency being Ready: a spoke-telegraf restarted while
+    // the spoke it depends on is still coming up is left Skipped and never starts.
+    if (!(await this.redeploy.restartInOrder(run, 'zone-seed', await this.fleetNet.spokeProcesses()))) return 1;
+    this.overlay.recordApplied(APPLY_SATISFIES['zone-seed'], run.runId, captured);
     return 0;
   }
 
-  private orchestrate(id: string, run: RunState, allowDataLoss = false, force = false): Promise<void> {
+  // bouncing a strict spoke against a bake naming another host fails it with PXE-109
+  private async reconcileOrRefuse(run: RunState): Promise<number | null> {
+    if (this.fleet.planesChangePending()) {
+      const split = await this.fleet.runningSpokeBakeMismatch();
+      if (split) {
+        this.runner.emit(
+          run,
+          `[reconcile] refused: the running spoke serves ${split.running} but the iPXE bake names ${split.baked} — re-Apply the planes change\n`,
+        );
+        return 1;
+      }
+    }
+    return this.runner.spawn(run, 'stack-reconcile', [], stackEnv());
+  }
+
+  private orchestrate(
+    id: string,
+    run: RunState,
+    allowDataLoss = false,
+    force = false,
+    leaseOwner?: string,
+  ): Promise<void> {
     const done = (c: number | null) => this.runner.finalize(run, c);
     if (id === 'up') return this.controlPlaneUp(run).then(done);
     if (id === 'reconcile') {
@@ -1162,24 +1364,23 @@ export class StackService implements OnApplicationBootstrap {
         run,
         '\n[reconcile] self-healing the control plane — (re)start any down process in dependency order\n\n',
       );
-      return this.runner.spawn(run, 'stack-reconcile', []).then(done);
+      return this.reconcileOrRefuse(run).then(done);
     }
     if (id === 'datastores') {
       this.runner.emit(run, `\n[datastores] reconciling the datastore tier\n\n`);
-      return this.runner.spawn(run, 'stack-reconcile', [], { RECONCILE_SCOPE: 'datastores' }).then(done);
+      return this.runner.spawn(run, 'stack-reconcile', [], { ...stackEnv(), RECONCILE_SCOPE: 'datastores' }).then(done);
     }
     if (id === 'down') return this.controlPlaneDown(run).then(done);
     if (id === 'restart') return this.controlPlaneRestart(run).then(done);
     if (id === 'nuke') return this.controlPlaneNuke(run).then(done);
-    if (id === 'reinit') return this.detachedRestart(run, 'reinit (nuke + rebuild)', 'stack-wipe-data').then(done);
-    if (id === 'reset')
-      return this.detachedRestart(run, 'reset (wipe data + fleet overlays)', 'stack-reset').then(done);
-    if (id === 'purge') return this.detachedRestart(run, 'purge (pristine devenv state)', 'stack-purge').then(done);
-    if (id === 'seed') return this.runner.spawn(run, 'bash', [SEED_SCRIPT]).then(done);
-    if (id === 'zone-seed') return this.zoneSeed(run).then(done);
+    if (id === 'reinit') return this.detachedRestart(run, 'reinit (nuke + rebuild)', 'stack-wipe-data');
+    if (id === 'reset') return this.detachedRestart(run, 'reset (wipe data + fleet overlays)', 'stack-reset');
+    if (id === 'purge') return this.detachedRestart(run, 'purge (pristine devenv state)', 'stack-purge');
+    if (id === 'seed') return this.runner.spawn(run, 'bash', [SEED_SCRIPT], stackEnv()).then(done);
+    if (id === 'zone-seed') return this.zoneSeed(run, leaseOwner).then(done);
     if (id === 'db-drift') return this.dbDrift(run).then(done);
     if (id === 'db-migrate-deploy') return this.dbMigrateDeploy(run).then(done);
-    if (id === 'fleet-status') return this.runner.spawn(run, 'python', ['-m', 'local.status']).then(done);
+    if (id === 'fleet-status') return this.runner.spawn(run, 'python', ['-m', 'local.status'], stackEnv()).then(done);
     if (id === 'fleet-up') return this.fleetUp(run).then(done);
     if (id === 'fleet-down') return this.fleetDown(run).then(done);
     if (id === 'fleet-nuke') return this.fleetNuke(run).then(done);

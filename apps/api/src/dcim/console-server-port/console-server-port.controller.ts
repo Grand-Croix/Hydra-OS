@@ -48,8 +48,8 @@ export class ConsoleServerPortController {
 
   @TsRestHandler(contract.deleteDcimConsoleServerPort)
   async delete() {
-    return tsRestHandler(contract.deleteDcimConsoleServerPort, async ({ params }) => {
-      await this.service.delete(params.id);
+    return tsRestHandler(contract.deleteDcimConsoleServerPort, async ({ params, query }) => {
+      await this.service.delete(params.id, query.force);
       return { status: 204 as const, body: undefined };
     });
   }

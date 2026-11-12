@@ -1,6 +1,7 @@
 enum DeploymentType {
   SELF_SERVICE
   OFF_BROKKR
+  STACK
 }
 
 enum RequestSource {

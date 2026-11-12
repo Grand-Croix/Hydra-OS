@@ -14,7 +14,10 @@ import { z } from 'zod';
 export { isPrivateIPv4, isPublicHttpsUrl };
 
 export class SsrfBlockedError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly reason: 'private' | 'unresolvable' = 'private',
+  ) {
     super(message);
     this.name = 'SsrfBlockedError';
   }
@@ -84,7 +87,7 @@ export async function assertSafeDeliveryUrl(urlString: string): Promise<{ addres
     if (anyTransientDnsError) {
       throw new Error(`DNS lookup for webhook endpoint "${hostname}" failed — will retry`);
     }
-    throw new SsrfBlockedError(`Webhook endpoint hostname "${hostname}" could not be resolved`);
+    throw new SsrfBlockedError(`Webhook endpoint hostname "${hostname}" could not be resolved`, 'unresolvable');
   }
 
   for (const addr of ipv4Addresses) {
@@ -164,7 +167,7 @@ export class PinnedIpHttpsAgent extends https.Agent {
   }
 }
 
-const webhookEndpoint = z.string().url({ message: 'Endpoint must be a valid URL' }).refine(isPublicHttpsUrl, {
+const webhookEndpoint = z.string().trim().url({ message: 'Endpoint must be a valid URL' }).refine(isPublicHttpsUrl, {
   message: 'Endpoint must be a public HTTPS URL — private IPs, localhost, and non-HTTPS schemes are not allowed',
 });
 

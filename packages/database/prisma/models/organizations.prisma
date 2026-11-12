@@ -48,6 +48,7 @@ model Organization {
   vlans                             Vlan[]
   ipRanges                          IpRange[]
   zones                             Zone[]
+  stacks                            Stack[]
   cloudInitTemplates                CloudInitTemplate[]
   devicesAsSupplier                 Device[]                           @relation("DeviceSupplier")
   tags                              Tag[]
@@ -59,6 +60,7 @@ model Organization {
   circuits                          Circuit[]
   orgRoles                          OrganizationMemberRole[]
   notifications                     Notification[]
+  ssoProviders                      SsoProvider[]
 }
 
 /// Canonical org-membership table (better-auth shaped). Single source of truth

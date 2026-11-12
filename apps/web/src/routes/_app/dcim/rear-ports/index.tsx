@@ -1,3 +1,4 @@
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
@@ -6,6 +7,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
 import { PortList } from '~/components/ports/port-list';
+import { PORT_GROUP_TABS } from '~/lib/listing-tabs';
 
 const PortIcon = entityIcon('rearPort');
 
@@ -29,7 +31,9 @@ function RearPortsPage() {
         title="Rear Ports"
         description="Patch panel rear ports, with the front ports mapped onto each one."
         actions={createButton}
-      />
+      >
+        <ListingTabs tabs={PORT_GROUP_TABS} />
+      </PageHeader>
       <PortList
         kind="rearPort"
         name="rear-ports"

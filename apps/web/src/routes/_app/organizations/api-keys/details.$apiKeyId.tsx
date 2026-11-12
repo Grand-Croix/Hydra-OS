@@ -21,10 +21,16 @@ import { formatShortDate, unwrapErrorMessage } from '@repo/utils';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 
-const apiKeyPermissionsFormSchema = z.object({
-  restrict: z.boolean(),
-  permissions: z.array(z.string()),
-});
+const apiKeyPermissionsFormSchema = z
+  .object({
+    restrict: z.boolean(),
+    permissions: z.array(z.string()),
+  })
+  // A restricted key with nothing selected used to submit [], which the hub read as "inherit everything".
+  .refine((data) => !data.restrict || data.permissions.length > 0, {
+    message: 'Select at least one permission or untick Limit',
+    path: ['permissions'],
+  });
 type ApiKeyPermissionsFormValues = z.infer<typeof apiKeyPermissionsFormSchema>;
 
 export const Route = createFileRoute('/_app/organizations/api-keys/details/$apiKeyId')({
@@ -32,7 +38,7 @@ export const Route = createFileRoute('/_app/organizations/api-keys/details/$apiK
   component: ApiKeyDetailsSheet,
 });
 
-function ApiKeyDetailsSheet() {
+export function ApiKeyDetailsSheet() {
   useDocumentTitle('API Key');
   const { apiKeyId } = Route.useParams();
   const navigate = useNavigate();
@@ -147,7 +153,7 @@ function ApiKeyDetailsSheet() {
                     control={form.control}
                     name="restrict"
                     label="Limit to specific permissions"
-                    description="Off or an empty selection inherits the owner’s live grantable permissions. An explicit selection restricts access and tracks owner access reductions."
+                    description="Off inherits the owner’s live grantable permissions. On requires at least one permission; the selection restricts access and tracks owner access reductions."
                   />
                   {restrict && (
                     <FormPermissionSelector

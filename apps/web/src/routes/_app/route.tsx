@@ -1,61 +1,5 @@
 import { createFileRoute, Link, Navigate, Outlet, useLocation, useMatches, useNavigate } from '@tanstack/react-router';
-import {
-  ArrowLeftRight,
-  BadgeCheck,
-  Bookmark,
-  BookmarkCheck,
-  BookOpen,
-  Building,
-  Building2,
-  Cable,
-  Check,
-  Cpu,
-  Database,
-  Earth,
-  EthernetPort,
-  Factory,
-  FlaskConical,
-  Globe,
-  KeyRound,
-  Laptop,
-  Layers,
-  Layers3,
-  LayoutDashboard,
-  List,
-  Loader2,
-  LogOut,
-  MapPin,
-  Network,
-  Paintbrush,
-  Palette,
-  PanelBottom,
-  PanelTop,
-  Plug,
-  PlugZap,
-  Plus,
-  RectangleEllipsis,
-  Rocket,
-  Route as RouteIcon,
-  Router,
-  Rows3,
-  Ruler,
-  ScrollText,
-  Server,
-  Settings2,
-  Shapes,
-  SlidersHorizontal,
-  Snowflake,
-  SquareTerminal,
-  Tag,
-  Terminal,
-  Unplug,
-  UserCog,
-  Users,
-  Warehouse,
-  Waypoints,
-  Webhook,
-  Zap,
-} from 'lucide-react';
+import { BadgeCheck, Check, LayoutDashboard, Loader2, LogOut, Palette, Plus, Settings2 } from 'lucide-react';
 import * as React from 'react';
 import { useLayoutEffect, useState } from 'react';
 
@@ -68,20 +12,19 @@ import { Button } from '@repo/ui/components/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@repo/ui/components/dropdown-menu';
 import { PageDescription } from '@repo/ui/components/page-description';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@repo/ui/components/sidebar';
-import { getSectionForPathname, getVisibleLeaves, type NavFlatSection, type NavSection } from '@repo/ui/lib/nav';
+import { getAllLeaves, getNavSectionForPathname, type NavSection } from '@repo/ui/lib/nav';
 import { ThemeSelector } from '@repo/ui/theme-selector';
 import { NotificationsBell } from '~/components/notifications-bell';
-import { mergeNavSections } from '~/lib/nav';
+import { buildAppNav } from '~/lib/nav';
 import { AppSidebar } from './-components/app-sidebar';
+import { OrganizationMenuItems } from './-components/organization-menu-items';
 
 import { useNavigationShortcuts } from '@repo/ui/hooks/use-navigation-shortcuts';
 import { AppSearch, AppSearchProvider, AppSearchTrigger } from '~/components/app-search';
@@ -89,6 +32,7 @@ import { NotFound } from '~/components/not-found';
 import { RouteError } from '~/components/route-error';
 import { useActiveOrganizationId } from '~/hooks/use-active-organization-id';
 import { usePermissions } from '~/hooks/use-permissions';
+import { useRequiresTwoFactorSetup } from '~/hooks/use-requires-two-factor-setup';
 import { tsr } from '~/lib/api';
 import { isLocalSimulationEnabled } from '~/lib/env';
 import { getLandingRoute } from '~/lib/landing-route';
@@ -105,6 +49,7 @@ export const Route = createFileRoute('/_app')({
 
 function AppLayout() {
   const { data: session, isPending: sessionPending } = useSession();
+  const twoFactorSetupGate = useRequiresTwoFactorSetup(session, import.meta.env.DEV || isLocalSimulationEnabled());
   const activeOrgId = useActiveOrganizationId();
   const location = useLocation();
   const pluginRegistry = usePluginRegistry();
@@ -149,7 +94,15 @@ function AppLayout() {
     return <Navigate to="/auth/login" search={redirect ? { redirect } : {}} />;
   }
 
-  if (!session.user.twoFactorEnabled && !import.meta.env.DEV && !isLocalSimulationEnabled()) {
+  if (twoFactorSetupGate.isPending) {
+    return (
+      <div className="flex min-h-svh flex-col items-center justify-center">
+        <Loader2 className="text-muted-foreground h-8 w-8 animate-spin" />
+      </div>
+    );
+  }
+
+  if (twoFactorSetupGate.requiresSetup) {
     const redirect = sanitizeRedirect(location.pathname);
     return <Navigate to="/auth/setup-two-factor" search={redirect ? { redirect } : {}} />;
   }
@@ -288,131 +241,13 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
     });
   };
 
-  const platformNav: NavFlatSection[] = [];
-
-  if (isSupplier) {
-    platformNav.push(
-      {
-        title: 'Zone Management',
-        icon: Database,
-        items: [
-          { title: 'Zones', url: '/dcim/zones', icon: Warehouse },
-          { title: 'Regions', url: '/dcim/regions', icon: Earth },
-          { title: 'Facilities', url: '/dcim/facilities', icon: Building2 },
-          { title: 'Bridges', url: '/dcim/bridges', icon: Router },
-          { title: 'Servers', url: '/dcim/servers', icon: Laptop },
-          { title: 'Switches', url: '/dcim/switches', icon: Network },
-          { title: 'Routers', url: '/dcim/routers', icon: RouteIcon },
-          { title: 'PDUs', url: '/dcim/pdus', icon: Zap },
-          { title: 'CDUs', url: '/dcim/cdus', icon: Snowflake },
-          { title: 'Patch Panels', url: '/dcim/patch-panels', icon: RectangleEllipsis },
-          { title: 'Rack Brushes', url: '/dcim/rack-brushes', icon: Paintbrush },
-          { title: 'Test Runs', url: '/dcim/test-runs', icon: FlaskConical },
-        ],
-      },
-      {
-        title: 'IPAM',
-        icon: Globe,
-        items: [
-          { title: 'VRFs', url: '/ipam/vrfs', icon: RouteIcon },
-          { title: 'Prefixes', url: '/ipam/prefixes', icon: Network },
-          { title: 'VLANs', url: '/ipam/vlans', icon: Layers },
-          { title: 'IP Addresses', url: '/ipam/ip-addresses', icon: MapPin },
-          { title: 'IP Ranges', url: '/ipam/ip-ranges', icon: Ruler },
-          { title: 'ASNs', url: '/ipam/asns', icon: Globe },
-          { title: 'VLAN Groups', url: '/ipam/vlan-groups', icon: Layers3 },
-          { title: 'Gateways', url: '/ipam/gateways', icon: Waypoints },
-          { title: 'Roles', url: '/ipam/roles', icon: Bookmark },
-        ],
-      },
-      {
-        title: 'Physical Infrastructure',
-        icon: Building2,
-        items: [
-          { title: 'Racks', url: '/dcim/racks', icon: Rows3 },
-          { title: 'Rack Roles', url: '/dcim/rack-roles', icon: BookmarkCheck },
-          { title: 'Interfaces', url: '/dcim/interfaces', icon: EthernetPort },
-          { title: 'Connections', url: '/dcim/connections', icon: Cable },
-          { title: 'Cables', url: '/dcim/cables', icon: Cable },
-          { title: 'Console Ports', url: '/dcim/console-ports', icon: Terminal },
-          { title: 'Console Server Ports', url: '/dcim/console-server-ports', icon: SquareTerminal },
-          { title: 'Power Ports', url: '/dcim/power-ports', icon: Plug },
-          { title: 'Power Outlets', url: '/dcim/power-outlets', icon: PlugZap },
-          { title: 'Front Ports', url: '/dcim/front-ports', icon: PanelTop },
-          { title: 'Rear Ports', url: '/dcim/rear-ports', icon: PanelBottom },
-        ],
-      },
-      {
-        title: 'Catalog',
-        icon: Shapes,
-        items: [
-          { title: 'Manufacturers', url: '/manufacturers', icon: Factory },
-          { title: 'Device Models', url: '/device-models', icon: Cpu },
-          { title: 'Tags', url: '/tags', icon: Tag },
-        ],
-      },
-      {
-        title: 'Circuits',
-        icon: Cable,
-        items: [
-          { title: 'Circuits', url: '/circuits/circuits', icon: Cable },
-          { title: 'Providers', url: '/circuits/providers', icon: Building },
-          { title: 'Provider Networks', url: '/circuits/provider-networks', icon: Waypoints },
-          { title: 'Circuit Types', url: '/circuits/circuit-types', icon: Shapes },
-          { title: 'Terminations', url: '/circuits/circuit-terminations', icon: Unplug },
-        ],
-      },
-      {
-        title: 'BGP',
-        icon: Network,
-        items: [
-          { title: 'Sessions', url: '/bgp/sessions', icon: ArrowLeftRight },
-          { title: 'Peer Groups', url: '/bgp/peer-groups', icon: Users },
-          { title: 'Prefix Lists', url: '/bgp/prefix-lists', icon: List },
-        ],
-      },
-    );
-  }
-
-  platformNav.push({
-    title: 'Rentals',
-    icon: Server,
-    items: [
-      { title: 'Deployments', url: '/deployments', icon: Rocket },
-      { title: 'Servers Available', url: '/inventory/categories', icon: Server },
-    ],
-  });
-
-  platformNav.push({
-    title: 'Documentation',
-    icon: BookOpen,
-    items: [{ title: 'Overview', url: getDocsUrl(), icon: BookOpen, external: true }],
-  });
-
-  if (activeOrg) {
-    platformNav.push({
-      title: 'Organization Settings',
-      icon: Settings2,
-      footer: true,
-      items: [
-        { title: 'Members', url: '/organizations/members', icon: Users },
-        { title: 'Roles', url: '/organizations/roles', icon: UserCog },
-        { title: 'API Keys', url: '/organizations/api-keys', icon: KeyRound },
-        { title: 'Webhooks', url: '/organizations/webhooks', icon: Webhook },
-        ...(activeOrg.permissions?.includes('event-log:access')
-          ? [{ title: 'Event Log', url: '/organizations/event-log', icon: ScrollText }]
-          : []),
-        { title: 'Settings', url: '/organizations/settings', icon: SlidersHorizontal },
-      ],
-    });
-  }
-
   const pluginRegistry = usePluginRegistry();
   const { can, isLoading: isLoadingPermissions } = usePermissions();
-  const sections: NavSection[] = mergeNavSections(
-    platformNav,
-    buildPluginSections(pluginRegistry.slots.get('sidebar-nav') ?? [], can, isLoadingPermissions),
-  );
+  const sections = buildAppNav({
+    isSupplier,
+    docsUrl: getDocsUrl(),
+    pluginSections: buildPluginSections(pluginRegistry.slots.get('sidebar-nav') ?? [], can, isLoadingPermissions),
+  });
 
   return (
     <>
@@ -480,32 +315,12 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="text-muted-foreground text-xs">Organizations</DropdownMenuLabel>
-              <DropdownMenuGroup className="max-h-72 overflow-y-auto overscroll-contain">
-                {organizations?.body?.data
-                  ?.slice()
-                  .sort((a, b) => a.name.localeCompare(b.name))
-                  .map((org, index) => {
-                    const isCurrentOrg = org.id === activeOrgId;
-                    return (
-                      <DropdownMenuItem
-                        key={org.id}
-                        className="gap-2 p-2"
-                        disabled={isSwitchingOrg}
-                        onClick={() => handleOrgChange(org.id)}
-                      >
-                        <div className="flex size-6 items-center justify-center rounded-md border">
-                          {isCurrentOrg ? (
-                            <Check className="size-3.5 shrink-0" />
-                          ) : (
-                            <Building2 className="size-3.5 shrink-0" />
-                          )}
-                        </div>
-                        <span className={isCurrentOrg ? 'font-medium' : ''}>{org.name}</span>
-                        <DropdownMenuShortcut>⌘{index + 1}</DropdownMenuShortcut>
-                      </DropdownMenuItem>
-                    );
-                  })}
-              </DropdownMenuGroup>
+              <OrganizationMenuItems
+                organizations={organizations?.body?.data ?? []}
+                activeOrgId={activeOrgId}
+                disabled={isSwitchingOrg}
+                onSelect={handleOrgChange}
+              />
               <DropdownMenuSeparator />
               <DropdownMenuItem asChild className="gap-2 p-2">
                 <Link to="/onboarding/organization" search={{ create: true }}>
@@ -583,6 +398,14 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
                   Account Settings
                 </Link>
               </DropdownMenuItem>
+              {activeOrg && (
+                <DropdownMenuItem className="gap-2 p-2" asChild>
+                  <Link to="/organizations">
+                    <Settings2 className="size-4" />
+                    Organization Settings
+                  </Link>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem className="gap-2 p-2" asChild>
                 <Link to="/account/theme">
                   <Palette className="size-4" />
@@ -607,7 +430,7 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
         </div>
       </SidebarInset>
 
-      <AppSearch leaves={getVisibleLeaves(sections)} />
+      <AppSearch leaves={getAllLeaves(sections)} />
 
       <BottomBar />
     </>
@@ -615,9 +438,8 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
 }
 
 function nonNavSectionLabel(pathname: string): string | null {
-  if (pathname.startsWith('/account')) return 'Account';
   if (pathname.startsWith('/admin/')) return 'Admin';
-  if (pathname.startsWith('/rentals/')) return 'Rentals';
+  if (pathname.startsWith('/rentals/')) return 'My Rentals';
   return null;
 }
 
@@ -633,8 +455,8 @@ function AppBreadcrumbs({ sections }: { sections: NavSection[] }) {
     return items.map((item, index) => ({ id: `${match.id}:${index}`, ...item }));
   });
 
-  const section = getSectionForPathname(sections, location.pathname)?.title ?? nonNavSectionLabel(location.pathname);
-  const sectionCrumb = section ? [{ id: '__section', label: section, muted: true }] : [];
+  const section = getNavSectionForPathname(sections, location.pathname)?.title ?? nonNavSectionLabel(location.pathname);
+  const sectionCrumbs = section ? [{ id: '__section', label: section, muted: true }] : [];
 
-  return <BreadcrumbTypewriter crumbs={[...sectionCrumb, ...crumbs]} />;
+  return <BreadcrumbTypewriter crumbs={[...sectionCrumbs, ...crumbs]} />;
 }

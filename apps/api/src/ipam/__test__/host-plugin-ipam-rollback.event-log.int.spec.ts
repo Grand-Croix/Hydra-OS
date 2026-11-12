@@ -1,5 +1,6 @@
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { createPrismaClientOptions } from '@repo/database';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { randomUUID } from 'crypto';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService } from 'src/common/context/context.service';
@@ -61,6 +62,7 @@ describe.skipIf(!connectionString)('system event capture for plugin IPAM rollbac
       {} as never,
       {} as never,
       eventLog,
+      createDeviceTelemetrySyncMock(),
     );
 
     const org = await prisma.organization.create({
@@ -165,6 +167,7 @@ describe.skipIf(!connectionString)('system event capture for plugin IPAM rollbac
       {} as never,
       {} as never,
       failing,
+      createDeviceTelemetrySyncMock(),
     );
 
     await expect(

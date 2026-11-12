@@ -21,7 +21,10 @@ describe('HeartbeatMonitorModule.onModuleInit', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('registers both repeatable schedulers under their job names with the configured patterns', async () => {
-    const { module, deviceUpsert, heartbeatUpsert, removeJobScheduler } = buildModule();
+    const { module, deviceUpsert, heartbeatUpsert, removeJobScheduler } = buildModule({
+      DEVICE_HEALTH_CHECK_ENABLED: 'true',
+      HEARTBEAT_MONITOR_ENABLED: 'true',
+    });
 
     await module.onModuleInit();
 
@@ -39,7 +42,10 @@ describe('HeartbeatMonitorModule.onModuleInit', () => {
   });
 
   it('configures retries so a tick failed during the startup race re-queues for an enabled instance', async () => {
-    const { module, heartbeatUpsert } = buildModule();
+    const { module, heartbeatUpsert } = buildModule({
+      DEVICE_HEALTH_CHECK_ENABLED: 'true',
+      HEARTBEAT_MONITOR_ENABLED: 'true',
+    });
 
     await module.onModuleInit();
 
@@ -49,7 +55,10 @@ describe('HeartbeatMonitorModule.onModuleInit', () => {
   });
 
   it('gates each scheduler independently on its own enable flag', async () => {
-    const { module, deviceUpsert, heartbeatUpsert } = buildModule({ HEARTBEAT_MONITOR_ENABLED: 'false' });
+    const { module, deviceUpsert, heartbeatUpsert } = buildModule({
+      DEVICE_HEALTH_CHECK_ENABLED: 'true',
+      HEARTBEAT_MONITOR_ENABLED: 'false',
+    });
 
     await module.onModuleInit();
 

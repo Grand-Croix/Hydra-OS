@@ -3,9 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { BareMetalConfigSchema } from '@repo/local-lab-contract';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const execFileMock = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', async (orig) => ({
+  ...(await orig<typeof import('node:child_process')>()),
+  execFile: (...a: unknown[]) => execFileMock(...a),
+}));
 
 import { FleetTopologyService } from '../fleet-topology.service';
+import { desiredFleetSource, engineAnswers } from './engine-harness';
 
 type WithHost = { hostFacts: () => { os: string } };
 type Mirror = { nics: string[]; arch: string; nodes: Record<string, Record<string, unknown>> };
@@ -19,9 +26,11 @@ function makeService() {
     baremetalConfig: () => mirror.val,
     fleetConfig: () => null,
     fleetZones: () => ['sim-zone'],
+    zonesMeta: () => [{ name: 'sim-zone', index: 0, bridges: 1 }],
     fleetCustomized: () => true,
   };
-  const svc = new FleetTopologyService({} as never, overlay as never, {} as never);
+  const rendered = { renderDesiredFleetYaml: () => Promise.resolve(desiredFleetSource()) };
+  const svc = new FleetTopologyService({} as never, overlay as never, rendered as never, { liveEnv: () => Promise.resolve(null) });
   vi.spyOn(svc as unknown as WithHost, 'hostFacts').mockReturnValue({ os: 'linux' });
   return { svc, setFleetConfig, mirror };
 }
@@ -47,10 +56,10 @@ const body = (nodes: ReturnType<typeof node>[]) => ({
   baremetal: { nics: ['enp35s0'], arch: 'amd64' as const, bmcDefaults: { username: '', password: '' }, nodes },
 });
 
-function saveAndReload(nodes: ReturnType<typeof node>[]) {
+async function saveAndReload(nodes: ReturnType<typeof node>[]) {
   vi.stubEnv('DEVENV_STATE', mkdtempSync(join(tmpdir(), 'lab-state-')));
   const { svc, setFleetConfig, mirror } = makeService();
-  svc.putConfig(body(nodes));
+  await svc.putConfig(body(nodes));
   const arg = setFleetConfig.mock.calls[0][0];
   mirror.val = {
     nics: arg.baremetal.nics,
@@ -62,16 +71,20 @@ function saveAndReload(nodes: ReturnType<typeof node>[]) {
   return svc.baremetalView();
 }
 
+beforeEach(() => {
+  execFileMock.mockReset();
+  execFileMock.mockImplementation(engineAnswers());
+});
 afterEach(() => vi.unstubAllEnvs());
 
 describe('bare-metal zone and network_type round-trip', () => {
-  it('reads back both fields a save carried', () => {
-    const view = saveAndReload([node({ zone: 'sim-zone2', network_type: 'nat' })]);
+  it('reads back both fields a save carried', async () => {
+    const view = await saveAndReload([node({ zone: 'sim-zone2', network_type: 'nat' })]);
     expect(view.nodes[0]).toMatchObject({ name: 'metal-1', zone: 'sim-zone2', network_type: 'nat' });
   });
 
-  it('reads back null for both when the save omitted them', () => {
-    const view = saveAndReload([node()]);
+  it('reads back null for both when the save omitted them', async () => {
+    const view = await saveAndReload([node()]);
     expect(view.nodes[0]).toMatchObject({ zone: null, network_type: null });
   });
 

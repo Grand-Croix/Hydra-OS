@@ -35,6 +35,8 @@ export class DeviceNotificationsRepository {
   }
 
   async getDeviceWithSupplierAndDeployment(deviceId: string) {
+    // No `select`: all Device scalars come back, including nullable `role`
+    // (commissioning hosts stay role=null until Acknowledge).
     const row = await this.prismaService.device.findUnique({
       where: { id: deviceId },
       include: {

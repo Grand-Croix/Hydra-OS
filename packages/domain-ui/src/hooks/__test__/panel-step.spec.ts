@@ -21,8 +21,13 @@ describe('neighbourId', () => {
     expect(neighbourId(rows, 'c', 1)).toBe('c');
   });
 
-  it('returns undefined when the id is not on the page', () => {
-    expect(neighbourId(rows, 'zzz', 1)).toBeUndefined();
+  it('enters the page from its edge when the id is on another page', () => {
+    expect(neighbourId(rows, 'zzz', 1)).toBe('a');
+    expect(neighbourId(rows, 'zzz', -1)).toBe('c');
+  });
+
+  it('returns undefined when no panel is open or the page is empty', () => {
     expect(neighbourId(rows, undefined, 1)).toBeUndefined();
+    expect(neighbourId([], 'zzz', 1)).toBeUndefined();
   });
 });

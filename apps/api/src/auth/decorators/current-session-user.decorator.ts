@@ -2,10 +2,14 @@ import { createParamDecorator, ExecutionContext, UnauthorizedException } from '@
 import { Request } from 'express';
 import type { SessionUser } from 'src/common/context/context.service';
 
-export const CurrentSessionUser = createParamDecorator((_data: unknown, ctx: ExecutionContext): SessionUser => {
-  const request = ctx.switchToHttp().getRequest<Request>();
+export function resolveCurrentSessionUser(request: Request): SessionUser {
   if (!request.user) {
     throw new UnauthorizedException('Session user context is missing');
   }
   return request.user;
-});
+}
+
+export const CurrentSessionUser = createParamDecorator(
+  (_data: unknown, ctx: ExecutionContext): SessionUser =>
+    resolveCurrentSessionUser(ctx.switchToHttp().getRequest<Request>()),
+);

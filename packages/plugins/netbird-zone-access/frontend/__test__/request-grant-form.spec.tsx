@@ -70,6 +70,31 @@ describe('RequestGrantForm', () => {
     expect(requestGrantMock).not.toHaveBeenCalled();
   });
 
+  it('blocks submission with a clear error when the duration is below NetBird\'s 24-hour floor, rather than silently clamping it', async () => {
+    render(<RequestGrantForm onGranted={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText('Zone ID'), { target: { value: ZONE_ID } });
+    fireEvent.change(screen.getByLabelText('Duration (hours)'), { target: { value: '23' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Request grant' }));
+
+    await screen.findByText(
+      'Grants must last at least 24 hours — NetBird setup keys require a minimum 24-hour expiration.',
+    );
+    expect(requestGrantMock).not.toHaveBeenCalled();
+  });
+
+  it('submits a request for exactly the 24-hour floor unchanged', async () => {
+    requestGrantMock.mockResolvedValueOnce(grantResponse());
+    render(<RequestGrantForm onGranted={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText('Zone ID'), { target: { value: ZONE_ID } });
+    fireEvent.change(screen.getByLabelText('Duration (hours)'), { target: { value: '24' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Request grant' }));
+
+    await screen.findByLabelText('Setup key');
+    expect(requestGrantMock).toHaveBeenCalledExactlyOnceWith({ body: { zoneId: ZONE_ID, ttlHours: 24 } });
+  });
+
   it('surfaces the permission message on 403 without showing a key', async () => {
     requestGrantMock.mockResolvedValueOnce({ status: 403, body: undefined, headers: new Headers() });
     render(<RequestGrantForm onGranted={vi.fn()} />);

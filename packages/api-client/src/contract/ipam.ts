@@ -1,5 +1,6 @@
 import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
+import { DeleteImpactSchema, ForceDeleteQuerySchema } from '../schemas/delete-impact';
 import {
   AllocateNextPrefixRequestSchema,
   CreateIpAddressRequestSchema,
@@ -11,8 +12,10 @@ import {
   DetectPrefixOverlapRequestSchema,
   DhcpLeaseSchema,
   DhcpReservationSchema,
+  IpAddressDetailSchema,
   IpAddressListQuerySchema,
   IpAddressListResponseSchema,
+  IpAddressReadSchema,
   IpAddressSchema,
   IpamChangelogListResponseSchema,
   IpamChangelogQuerySchema,
@@ -52,7 +55,7 @@ import {
 } from '../schemas/ipam';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
-import { authedErrorResponses } from './responses';
+import { authedErrorResponses, authedRoleGatedErrorResponses, forceDeleteErrorResponses } from './responses';
 
 const c = initContract();
 
@@ -109,9 +112,23 @@ export const ipamRoutes = c.router({
     method: 'DELETE',
     path: '/ipam/vrfs/:id',
     pathParams: IdParamSchema,
-    responses: { ...authedErrorResponses, 200: VrfSchema, 404: ErrorResponseSchema },
+    query: ForceDeleteQuerySchema,
+    responses: { ...forceDeleteErrorResponses, 200: VrfSchema },
     summary: 'Archive VRF',
-    description: 'Soft-deletes (archives) a VRF by its UUID.',
+    description:
+      'Soft-deletes (archives) a VRF by its UUID. Returns 409 while the VRF still holds active prefixes, VLANs, ' +
+      'IP addresses or IP ranges, unless `force` is set, which also archives them and deletes the gateways on them.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+  getVrfDeleteImpact: {
+    method: 'GET',
+    path: '/ipam/vrfs/:id/delete-impact',
+    pathParams: IdParamSchema,
+    responses: { ...authedRoleGatedErrorResponses, 200: DeleteImpactSchema, 404: ErrorResponseSchema },
+    summary: 'Preview a forced VRF delete',
+    description:
+      'Counts the prefixes, VLANs, IP addresses, IP ranges and gateways a forced delete of the VRF would also remove, ' +
+      'and the permission each removal needs.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   getPrefix: {
@@ -179,9 +196,16 @@ export const ipamRoutes = c.router({
     path: '/ipam/prefixes/:id/gateway',
     pathParams: IdParamSchema,
     body: z.object({ gatewayIpId: z.string().uuid() }),
-    responses: { ...authedErrorResponses, 200: PrefixSchema, 400: ErrorResponseSchema, 404: ErrorResponseSchema },
+    responses: {
+      ...authedErrorResponses,
+      200: PrefixSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
     summary: 'Set gateway IP for prefix',
-    description: 'Assigns an existing IP address as the default gateway for the prefix.',
+    description:
+      'Assigns an existing IP address as the default gateway for the prefix. Returns 409 if the change conflicts with another gateway or prefix; retrying after a re-read resolves a lost race.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   clearPrefixGateway: {
@@ -440,9 +464,10 @@ export const ipamRoutes = c.router({
     method: 'GET',
     path: '/ipam/ip-addresses/:id',
     pathParams: IdParamSchema,
-    responses: { ...authedErrorResponses, 200: IpAddressSchema, 404: ErrorResponseSchema },
+    responses: { ...authedErrorResponses, 200: IpAddressDetailSchema, 404: ErrorResponseSchema },
     summary: 'Get IP address by ID',
-    description: 'Returns a single IP address by its UUID.',
+    description:
+      'Returns a single IP address with its VRF, interface, device, NAT and tags, plus the prefixes, devices and deployments that reference it.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   listIpAddresses: {
@@ -452,7 +477,7 @@ export const ipamRoutes = c.router({
     responses: { ...authedErrorResponses, 200: IpAddressListResponseSchema },
     summary: 'List IP addresses',
     description:
-      "Returns a paginated list of the organization's IP addresses, optionally filtered by VRF, status, prefix, or assigned object.",
+      "Returns a paginated list of the organization's IP addresses, optionally filtered by VRF, zone, device, interface, prefix, status, NAT inside address or tags.",
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   createIpAddress: {
@@ -461,13 +486,14 @@ export const ipamRoutes = c.router({
     body: CreateIpAddressRequestSchema,
     responses: {
       ...authedErrorResponses,
-      201: IpAddressSchema,
+      201: IpAddressReadSchema,
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
     },
     summary: 'Create IP address',
-    description: 'Creates a new IP address record, optionally with a DNS name and VRF assignment.',
+    description:
+      'Creates a new IP address record, optionally with a DNS name, VRF, interface assignment and NAT inside address.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   updateIpAddress: {
@@ -477,14 +503,14 @@ export const ipamRoutes = c.router({
     body: UpdateIpAddressRequestSchema,
     responses: {
       ...authedErrorResponses,
-      200: IpAddressSchema,
+      200: IpAddressReadSchema,
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
     },
     summary: 'Update IP address',
     description:
-      "Updates an IP address's status, DNS name, VRF or interface assignment. An address that is a device's primary or out-of-band IP cannot be unassigned or moved to another device until that slot is cleared (400).",
+      "Updates an IP address's status, DNS name, VRF, interface assignment or NAT inside address. An address that is a device's primary or out-of-band IP cannot be unassigned or moved to another device until that slot is cleared (400).",
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   archiveIpAddress: {

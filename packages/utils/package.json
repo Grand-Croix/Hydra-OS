@@ -19,8 +19,20 @@
   },
   "typesVersions": {
     "*": {
+      "constants": [
+        "./src/constants.ts"
+      ],
       "feed-side": [
         "./src/feed-side.ts"
+      ],
+      "ram-params": [
+        "./src/ram-params.ts"
+      ],
+      "trust-proxy": [
+        "./src/trust-proxy.ts"
+      ],
+      "type-guards": [
+        "./src/type-guards.ts"
       ]
     }
   },
@@ -31,6 +43,9 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
+  },
+  "dependencies": {
+    "proxy-addr": "^2.0.7"
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",

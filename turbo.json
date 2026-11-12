@@ -5,10 +5,19 @@
     "signature": true
   },
   "globalDependencies": ["**/.env.*local"],
-  // pnpm 11 fires an implicit install from `pnpm exec`/`pnpm run` when node_modules looks stale.
-  // The image builds disable it with pnpm_config_verify_deps_before_run, but turbo's strict env
-  // mode filters that out before spawning a task, so the install fires again inside every task.
-  "globalPassThroughEnv": ["pnpm_config_verify_deps_before_run"],
+  // Strict env strips these before a task spawns. Without verify_deps pnpm 11 reinstalls inside
+  // every task; without SSL_CERT_FILE the nix node has no CA roots, so pnpm's registry lookup of
+  // its own version fails and retries for 142 s before every cache-miss task starts.
+  // per-checkout paths: hashing an absolute path gives every worktree its own cache keys.
+  // VITEST_MAX_WORKERS: set by the Unit Tests and Integration Tests jobs in .gitlab-ci.yml; caps the
+  // vitest fork pool. Pass-through, not globalEnv, so a change never re-keys cached test outputs.
+  "globalPassThroughEnv": [
+    "pnpm_config_verify_deps_before_run",
+    "SSL_CERT_FILE",
+    "LOCAL_FLEET_PATH",
+    "LOCAL_FLEET_SOURCE",
+    "VITEST_MAX_WORKERS"
+  ],
   "globalEnv": [
     "NODE_ENV",
     "LOG_LEVEL",
@@ -21,8 +30,12 @@
     "BRIDGE_PLUGIN_HELLO_WORLD_ENABLED",
     "GRPC_INSECURE",
     "AUTH_BYPASS_ALLOWED_ENVS",
-    "LOCAL_FLEET_PATH",
-    "LOCAL_FLEET_SOURCE"
+    "STACKS_ENABLED",
+    "STACK_RECONCILE_TICK_MS",
+    "STACK_ALLOCATABLE_STATUSES",
+    "STACK_HOST_OS",
+    "STACK_LOCAL_IMAGE_REFS",
+    "HYDRA_DATACENTER_SUBNETS"
   ],
   "tasks": {
     "dev": {
@@ -55,22 +68,85 @@
       "outputs": ["dist/**"],
       "env": ["AGENT_VERSION"]
     },
-    // The local plugin file lives at the repo root and is read while this package generates frontend imports.
-    "@hydrahost/plugins-config#build": {
+    "@repo/docs#build": {
       "dependsOn": ["^build", "gen"],
       "outputs": ["dist/**"],
-      "env": ["BROKKR_PLUGINS_FILE"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hydraos.config.json"]
+      "env": [
+        "AGENT_VERSION",
+        "HYDRAOS_BASE_PRESET",
+        "HYDRAOS_CONFIG",
+        "HYDRAOS_PLUGIN_ROOT",
+        "HYDRAOS_PLUGIN_*",
+        "HH_FORCE_BOSS"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hydraos.config.{ts,mts,cts,js,mjs,cjs,json}",
+        "$TURBO_ROOT$/plugins/package.json",
+        "$TURBO_ROOT$/plugins/pnpm-lock.yaml",
+        "$TURBO_ROOT$/packages/plugins/*/**/*.mdx"
+      ]
+    },
+    // The operator file may live at the repo root and is read while this package generates frontend imports.
+    "@hydrahost/plugins-config#build": {
+      "dependsOn": ["^build", "gen"],
+      "outputs": ["dist/**", "src/*.generated.css", "$TURBO_ROOT$/plugins/.hydraos/**"],
+      "env": ["HYDRAOS_BASE_PRESET", "HYDRAOS_CONFIG", "HYDRAOS_PLUGIN_ROOT"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hydraos.config.{ts,mts,cts,js,mjs,cjs,json}",
+        "$TURBO_ROOT$/plugins/package.json",
+        "$TURBO_ROOT$/plugins/pnpm-lock.yaml"
+      ]
     },
     "@hydrahost/plugins-config#typecheck": {
       "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
-      "env": ["BROKKR_PLUGINS_FILE"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hydraos.config.json"]
+      "env": ["HYDRAOS_BASE_PRESET", "HYDRAOS_CONFIG", "HYDRAOS_PLUGIN_ROOT"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hydraos.config.{ts,mts,cts,js,mjs,cjs,json}",
+        "$TURBO_ROOT$/plugins/package.json",
+        "$TURBO_ROOT$/plugins/pnpm-lock.yaml"
+      ]
+    },
+    // the shared-package list pins every @nestjs/ and @ts-rest/ dependency of the hub.
+    // the package-key tests read every plugin directory, installed or not.
+    "@hydrahost/plugins-config#test": {
+      "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
+      "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/api/package.json",
+        "$TURBO_ROOT$/packages/plugins/*/package.json",
+        "$TURBO_ROOT$/packages/preset-recommended/preset.json"
+      ]
+    },
+    // The registry golden imports plugins-config by path: a package dependency would cycle through its optionalDependencies.
+    "@hydrahost/managed-edition#test": {
+      "dependsOn": ["^build", "gen", "@repo/database#db:generate", "@hydrahost/plugins-config#build"],
+      "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugins-config/src/**",
+        "$TURBO_ROOT$/packages/plugins/*/package.json",
+        "$TURBO_ROOT$/packages/preset-recommended/preset.json"
+      ]
+    },
+    // the lint fixture test lints through the repository root eslint config.
+    "@repo/eslint-config#test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/eslint.config.mjs"]
     },
     "api#plugins:migrate": {
       "cache": false,
-      "env": ["DATABASE_URL", "BROKKR_PLUGINS_FILE", "NODE_EXTRA_CA_CERTS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hydraos.config.json"]
+      "env": ["DATABASE_URL", "HYDRAOS_BASE_PRESET", "HYDRAOS_CONFIG", "HYDRAOS_PLUGIN_ROOT", "NODE_EXTRA_CA_CERTS"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hydraos.config.{ts,mts,cts,js,mjs,cjs,json}",
+        "$TURBO_ROOT$/plugins/package.json",
+        "$TURBO_ROOT$/plugins/pnpm-lock.yaml"
+      ]
     },
     "@repo/database#build": {
       "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
@@ -124,11 +200,29 @@
       "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
       "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"]
     },
+    // the catalog drift test reads the plugin keys, plugins-config deps and .public-paths (via scripts/lib/public-paths.mjs);
+    // the guide drift test reads CONTRIBUTING-PLUGINS.md and checks its Code-line files (SDK ones arrive through ^build).
+    "@repo/docs#test": {
+      "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
+      "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.public-paths",
+        "$TURBO_ROOT$/CONTRIBUTING-PLUGINS.md",
+        "$TURBO_ROOT$/apps/web/src/plugin-host/**",
+        "$TURBO_ROOT$/apps/api/src/plugin-host/**",
+        "$TURBO_ROOT$/packages/plugins-config/src/**",
+        "$TURBO_ROOT$/scripts/lib/public-paths.mjs",
+        "$TURBO_ROOT$/packages/plugins-config/package.json",
+        "$TURBO_ROOT$/packages/plugins/*/package.json"
+      ]
+    },
     "test:int": {
       "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
       "cache": false,
       "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
-      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"]
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER", "ADMIN_OIDC_IT_ISSUER"]
     },
     "test:e2e": {
       "dependsOn": ["^build"],

@@ -1,5 +1,11 @@
 import { SpanKind, SpanStatusCode, context as otelContext, trace } from '@opentelemetry/api';
-import { dispatchContext, makeLogger } from '@repo/agent-channel-client';
+import {
+  LOG_MARKER_INVALID_OUTPUT,
+  LOG_MARKER_OPERATION_FAILED,
+  LOG_MARKER_WORK_COMPLETE,
+  dispatchContext,
+  makeLogger,
+} from '@repo/agent-channel-client';
 import type {
   CollectionResult,
   OperationError,
@@ -9,6 +15,7 @@ import type {
 } from '@repo/bridge-agent-protocol';
 import { getErrorMessage } from '@repo/utils';
 import { extractDispatchContext } from '../telemetry/init';
+import { CodedOperationError } from './operation-error';
 import type { RegistrationLookup } from './registry';
 const logger = makeLogger('dispatcher');
 
@@ -134,7 +141,7 @@ export async function dispatch(req: WorkRequest, send: SendFn, options: Dispatch
 
       const parsedOutput = reg.output.safeParse(result);
       if (!parsedOutput.success) {
-        logger.error('handler returned invalid output', {
+        logger.error(LOG_MARKER_INVALID_OUTPUT, {
           operation,
           work_id,
           issues: parsedOutput.error.format(),
@@ -151,7 +158,7 @@ export async function dispatch(req: WorkRequest, send: SendFn, options: Dispatch
         return;
       }
 
-      logger.info('work complete', {
+      logger.info(LOG_MARKER_WORK_COMPLETE, {
         operation,
         work_id,
         status: 'success',
@@ -170,7 +177,7 @@ export async function dispatch(req: WorkRequest, send: SendFn, options: Dispatch
       const { code, message, details } = cancelled
         ? { code: 'CANCELLED', message: 'operation cancelled', details: undefined }
         : toOperationError(error);
-      logger.error('operation failed', {
+      logger.error(LOG_MARKER_OPERATION_FAILED, {
         operation,
         work_id,
         code,
@@ -220,6 +227,9 @@ function toOperationError(err: unknown): {
 } {
   if (err instanceof TimeoutError) {
     return { code: 'TIMEOUT', message: truncateMessage(err.message) };
+  }
+  if (err instanceof CodedOperationError) {
+    return { code: err.code, message: truncateMessage(err.message) };
   }
   if (err instanceof Error) {
     const details = extractErrorDetails(err);

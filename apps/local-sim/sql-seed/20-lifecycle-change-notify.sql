@@ -5,9 +5,10 @@
 -- stack:sql-seed, never part of brokkr-app's own migrations. Idempotent.
 
 -- CREATE OR REPLACE FUNCTION races on pg_proc_proname_args_nsp_index when two
--- seed runs overlap; serialize concurrent applications so re-fired `task` runs
--- can't collide.
-SELECT pg_advisory_lock(728310042);
+-- seed runs overlap, and trigger creation deadlocks against concurrent seed writes.
+-- The applier (seed_apply in scripts/tasks/seed-apply.sh) holds the advisory lock
+-- that serializes them. A trigger is created once and never replaced, so a change
+-- to its event set must rename it.
 
 CREATE OR REPLACE FUNCTION sim_lifecycle_notify() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -28,8 +29,8 @@ BEGIN
     -- legacy OperatingSystem columns, so this survives the OS-table drop.
     payload := payload || jsonb_build_object(
       'deviceId', (SELECT "deviceId" FROM "Server" WHERE id = NEW."serverId"),
-      'selectedOs', (SELECT slug FROM "Layer" WHERE id = NEW."baseLayerId"),
-      'rescueOs', (SELECT slug FROM "Layer" WHERE id = NEW."rescueLayerId"),
+      'baseLayer', (SELECT slug FROM "Layer" WHERE id = NEW."baseLayerId"),
+      'rescueLayer', (SELECT slug FROM "Layer" WHERE id = NEW."rescueLayerId"),
       'endDate', NEW."endDate");
   ELSIF TG_TABLE_NAME = 'Job' THEN
     payload := payload || jsonb_build_object(
@@ -43,10 +44,12 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['Device', 'Server', 'Deployment', 'Job'] LOOP
-    EXECUTE format('DROP TRIGGER IF EXISTS sim_lifecycle_notify ON %I', t);
-    EXECUTE format(
-      'CREATE TRIGGER sim_lifecycle_notify AFTER INSERT OR UPDATE ON %I '
-      'FOR EACH ROW EXECUTE FUNCTION sim_lifecycle_notify()', t);
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = format('%I', t)::regclass
+                   AND tgname = 'sim_lifecycle_notify' AND NOT tgisinternal) THEN
+      EXECUTE format(
+        'CREATE TRIGGER sim_lifecycle_notify AFTER INSERT OR UPDATE ON %I '
+        'FOR EACH ROW EXECUTE FUNCTION sim_lifecycle_notify()', t);
+    END IF;
   END LOOP;
 END $$;
 
@@ -71,11 +74,11 @@ BEGIN
       AND tablename NOT IN ('Device', 'Server', 'Deployment', 'Job')
       AND tablename NOT LIKE '\_prisma%'
   LOOP
-    EXECUTE format('DROP TRIGGER IF EXISTS sim_generic_notify ON %I', t);
-    EXECUTE format(
-      'CREATE TRIGGER sim_generic_notify AFTER INSERT OR UPDATE OR DELETE ON %I '
-      'FOR EACH ROW EXECUTE FUNCTION sim_generic_notify()', t);
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = format('%I', t)::regclass
+                   AND tgname = 'sim_generic_notify' AND NOT tgisinternal) THEN
+      EXECUTE format(
+        'CREATE TRIGGER sim_generic_notify AFTER INSERT OR UPDATE OR DELETE ON %I '
+        'FOR EACH ROW EXECUTE FUNCTION sim_generic_notify()', t);
+    END IF;
   END LOOP;
 END $$;
-
-SELECT pg_advisory_unlock(728310042);

@@ -33,7 +33,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     gatewayIpId: null,
     vrrpVipId: null,
     prefixRoleId: null,
-    enableVlanTag: false,
     description: null,
     associatedPrefixId: null,
     bondParameters: null,
@@ -102,7 +101,7 @@ describe('PrefixService VRRP VIP', () => {
     repo.ensureZone.mockResolvedValue(undefined);
     repo.ensurePrefixRole.mockResolvedValue(undefined);
     repo.requireLiveZone.mockResolvedValue(undefined);
-    repo.getDhcpConfig.mockResolvedValue({ dhcpMode: null });
+    repo.getDhcpConfig.mockResolvedValue({ dhcpMode: null, dhcpRelayAgentIp: null });
     repo.persistUnderLock.mockImplementation(async (entity, before, afterSave) => {
       const row = entity.state as IpamPrefix;
       if (afterSave) await afterSave(row, {} as never);
@@ -444,7 +443,6 @@ describe('PrefixService VRRP VIP', () => {
       zoneId: null,
       vrfId: null,
       prefixRoleId: ROLE_ID,
-      enableVlanTag: false,
       bondParameters: null,
     });
     expect(repo.ensurePrefixRole).toHaveBeenCalledTimes(1);

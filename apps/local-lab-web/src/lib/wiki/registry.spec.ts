@@ -11,6 +11,10 @@ import { NAVIGATION_ENTRIES } from './navigation';
 import { SERVICE_ENTRIES } from './services';
 import type { WikiEntry } from './types';
 
+vi.mock('@/lib/api', () => ({
+  tsr: { getStackConfig: { useQuery: () => ({ data: undefined }) } },
+}));
+
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children?: ReactNode }) => children,
 }));

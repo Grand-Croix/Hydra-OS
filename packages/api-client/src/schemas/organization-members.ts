@@ -49,13 +49,18 @@ export const PublicOrganizationMemberUserSchema = z
 
 export const OrganizationMemberWithUserSchema = OrganizationMemberSchema.extend({
   user: PublicOrganizationMemberUserSchema.describe('Public user details for this membership'),
+  roleLockedByIdp: z
+    .boolean()
+    .describe(
+      'Whether this member’s role is currently managed by the organization’s SSO provider role mapping (domain match + SSO enabled + role mapping configured) and cannot be changed manually until that mapping or provider changes',
+    ),
 });
 
 export type OrganizationMemberWithUser = z.infer<typeof OrganizationMemberWithUserSchema>;
 
 export const OrganizationMembersQuerySchema = PaginationQuerySchema.extend({
   role: OrganizationMembershipRoleSchema.optional().describe(
-    'Filter members by legacy role enum. Kept for back-compat — prefer `assignedRoleId` for the new RBAC-driven filter.',
+    'Filter members by the legacy role enum stored on the membership row. RBAC role assignment does not write this column, so it can disagree with the `role` display name returned for the same member; `sort=role` orders by this same legacy enum. Kept for back-compat — to filter by the displayed role use `filters=role:eq:<role name>`, or `assignedRoleId` to filter by a specific role id. Members displayed as `Managed role` conceal the real name and id of their assigned role, so neither filter can select them.',
   ),
   assignedRoleId: z
     .string()

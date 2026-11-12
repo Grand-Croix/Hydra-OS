@@ -1,0 +1,15 @@
+# Mounts a plugin operator file into the hub. Use it with the base file:
+#   docker compose -f compose.yaml -f compose.hydraos-config.yaml up -d
+# HYDRAOS_CONFIG_FILE names the file on this machine; the default is ./hydraos.config.json.
+# The hub does not start when that file is missing, so an install without one keeps to compose.yaml.
+services:
+  brokkr-hub:
+    environment:
+      HYDRAOS_CONFIG: /etc/hydraos/hydraos.config.json
+    volumes:
+      - type: bind
+        source: ${HYDRAOS_CONFIG_FILE:-./hydraos.config.json}
+        target: /etc/hydraos/hydraos.config.json
+        read_only: true
+        bind:
+          create_host_path: false

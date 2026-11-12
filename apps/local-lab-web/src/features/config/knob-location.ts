@@ -35,6 +35,7 @@ const RULES: { prefix: string; area: ConfigArea; section: string }[] = [
   { prefix: 'telemetry.', area: 'stack', section: 'STACK' },
   { prefix: 'stack.slot', area: 'stack', section: 'TOPOLOGY' },
   { prefix: 'stack.fleetNodeCount', area: 'advanced', section: 'FORKS' },
+  { prefix: 'stack.docs.', area: 'advanced', section: 'FORKS' },
   { prefix: 'stackCounts.', area: 'advanced', section: 'INERT' },
   { prefix: 'spoke.watch', area: 'advanced', section: 'FORKS' },
   { prefix: 'redisAcl.', area: 'advanced', section: 'FORKS' },
@@ -42,11 +43,17 @@ const RULES: { prefix: string; area: ConfigArea; section: string }[] = [
   { prefix: 'zoneCrypto.', area: 'advanced', section: 'ZONE CRYPTO' },
   { prefix: 'polyrepo.', area: 'advanced', section: 'CHECKOUT' },
   { prefix: 'fleet.zones', area: 'zones', section: 'ZONES' },
-  { prefix: 'fleet.autoStart', area: 'fleet', section: 'NODES' },
   { prefix: 'fleet.network', area: 'fleet', section: 'NETWORK' },
   { prefix: 'fleet.defaults', area: 'fleet', section: 'DEFAULTS' },
-  { prefix: 'fleet.', area: 'fleet', section: 'NODES' },
 ];
+
+/** Fleet and zones edit documents with no per-knob row, so a link there lands on the section. */
+const ANCHOR_ON: Record<ConfigArea, 'field' | 'section'> = {
+  stack: 'field',
+  fleet: 'section',
+  zones: 'section',
+  advanced: 'field',
+};
 
 /** Every prefix the table can match, so a completeness test covers the rules rather than a hand list. */
 export const KNOB_PREFIXES: readonly string[] = RULES.map((r) => r.prefix);
@@ -59,7 +66,8 @@ export const knobAnchor = (path: string): string => `cfg-${path.replace(/[^a-zA-
 export function knobLocation(path: string): KnobLocation | null {
   const rule = [...RULES].sort((a, b) => b.prefix.length - a.prefix.length).find((r) => path.startsWith(r.prefix));
   if (!rule) return null;
-  return { area: rule.area, route: AREA_ROUTE[rule.area], section: rule.section, anchor: knobAnchor(path) };
+  const anchor = ANCHOR_ON[rule.area] === 'section' ? rule.section : knobAnchor(path);
+  return { area: rule.area, route: AREA_ROUTE[rule.area], section: rule.section, anchor };
 }
 
 /** Rail order per area. A section with no knobs is still rendered, so the page shape does not shift

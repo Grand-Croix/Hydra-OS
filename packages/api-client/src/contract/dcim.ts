@@ -60,11 +60,16 @@ import {
   UpdateDcimRackRequestSchema,
   UpdateDcimRearPortRequestSchema,
 } from '../schemas/dcim';
+import {
+  DcimPortDeleteImpactPathParamsSchema,
+  DeleteImpactSchema,
+  ForceDeleteQuerySchema,
+} from '../schemas/delete-impact';
 import { DevicePrimaryIpsSchema, SetDevicePrimaryIpsRequestSchema } from '../schemas/device-primary-ips';
 import { RackElevationQuerySchema, RackElevationSchema } from '../schemas/elevations';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
-import { authedErrorResponses } from './responses';
+import { authedErrorResponses, authedRoleGatedErrorResponses, forceDeleteErrorResponses } from './responses';
 
 const c = initContract();
 
@@ -120,10 +125,12 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/interfaces/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    query: ForceDeleteQuerySchema,
+    responses: { ...forceDeleteErrorResponses, 204: z.void() },
     summary: 'Delete interface',
-    description: 'Deletes a network interface by its UUID.',
+    description:
+      "Deletes a network interface by its UUID. Returns 409 while a cable is attached unless `force` is set, which also removes the cable. The interface's IP addresses are retired either way, and a forced delete that retires any also needs ipam:delete.",
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   listDeviceInterfaces: {
@@ -219,10 +226,10 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/racks/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema, 409: ErrorResponseSchema },
     summary: 'Delete rack',
-    description: 'Deletes a rack by its UUID.',
+    description: 'Deletes a rack by its UUID. A rack that still holds devices is refused until they are unracked.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -249,7 +256,14 @@ export const dcimRoutes = c.router({
     method: 'POST',
     path: '/dcim/cables',
     body: CreateDcimCableRequestSchema,
-    responses: { ...authedErrorResponses, 201: DcimCableSchema, 400: ErrorResponseSchema },
+    responses: {
+      ...authedErrorResponses,
+      201: DcimCableSchema,
+      400: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
     summary: 'Create cable',
     description:
       'Creates a cable connecting two ports. Both an A-side and a B-side termination are required, and their port types must be compatible.',
@@ -277,6 +291,7 @@ export const dcimRoutes = c.router({
       ...authedErrorResponses,
       200: DcimCableSchema,
       400: ErrorResponseSchema,
+      403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
     },
@@ -289,10 +304,20 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/cables/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Delete cable',
     description: 'Deletes a cable by its UUID.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
+  getDcimPortDeleteImpact: {
+    method: 'GET',
+    path: '/dcim/delete-impact/:portType/:portId',
+    pathParams: DcimPortDeleteImpactPathParamsSchema,
+    responses: { ...authedRoleGatedErrorResponses, 200: DeleteImpactSchema, 404: ErrorResponseSchema },
+    summary: 'Preview a forced port delete',
+    description:
+      "Counts what a forced delete of the port would also remove (its cable, a rear port's mapped front ports and their cables, an interface's IP addresses) and the permission each removal needs.",
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getDcimCableTrace: {
@@ -352,10 +377,12 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/console-ports/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    query: ForceDeleteQuerySchema,
+    responses: { ...forceDeleteErrorResponses, 204: z.void() },
     summary: 'Delete console port',
-    description: 'Deletes a console port by its UUID.',
+    description:
+      'Deletes a console port by its UUID. Returns 409 while a cable is attached unless `force` is set, which also removes the cable.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -405,10 +432,12 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/console-server-ports/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    query: ForceDeleteQuerySchema,
+    responses: { ...forceDeleteErrorResponses, 204: z.void() },
     summary: 'Delete console server port',
-    description: 'Deletes a console server port by its UUID.',
+    description:
+      'Deletes a console server port by its UUID. Returns 409 while a cable is attached unless `force` is set, which also removes the cable.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -458,10 +487,12 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/power-ports/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    query: ForceDeleteQuerySchema,
+    responses: { ...forceDeleteErrorResponses, 204: z.void() },
     summary: 'Delete power port',
-    description: 'Deletes a power port by its UUID.',
+    description:
+      'Deletes a power port by its UUID. Returns 409 while a cable is attached unless `force` is set, which also removes the cable.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -511,10 +542,12 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/power-outlets/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    query: ForceDeleteQuerySchema,
+    responses: { ...forceDeleteErrorResponses, 204: z.void() },
     summary: 'Delete power outlet',
-    description: 'Deletes a power outlet by its UUID.',
+    description:
+      'Deletes a power outlet by its UUID. Returns 409 while a cable is attached unless `force` is set, which also removes the cable.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -564,10 +597,12 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/front-ports/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    query: ForceDeleteQuerySchema,
+    responses: { ...forceDeleteErrorResponses, 204: z.void() },
     summary: 'Delete front port',
-    description: 'Deletes a front port by its UUID.',
+    description:
+      'Deletes a front port by its UUID. Returns 409 while a cable is attached unless `force` is set, which also removes the cable.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -612,10 +647,12 @@ export const dcimRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/rear-ports/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
-    responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
+    body: z.object({}).optional(),
+    query: ForceDeleteQuerySchema,
+    responses: { ...forceDeleteErrorResponses, 204: z.void() },
     summary: 'Delete rear port',
-    description: 'Deletes a rear port by its UUID.',
+    description:
+      'Deletes a rear port by its UUID. Returns 409 while a cable is attached or front ports are mapped to it, unless `force` is set, which also removes the cable, the mapped front ports and their cables.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 

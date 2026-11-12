@@ -2,7 +2,12 @@ export type { ActiveRecordContext, ContextProvider } from './active-record.conte
 export { ActiveRecordModule } from './active-record.module';
 export type { ActiveRecordContextProviderLike } from './active-record.module';
 export { ActiveRecordRegistry } from './active-record.registry';
-export { PermissionContextRequiredError, RecordNotFoundError, TenantContextRequiredError } from './active-record.types';
+export {
+  PermissionContextRequiredError,
+  RecordNotFoundError,
+  RecordParseError,
+  TenantContextRequiredError,
+} from './active-record.types';
 export type {
   ChangeEntry,
   ChangeSet,

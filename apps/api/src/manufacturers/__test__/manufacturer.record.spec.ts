@@ -14,6 +14,7 @@ describe('ManufacturerRecord', () => {
     delete: vi.fn(),
     count: vi.fn(),
   };
+  const deviceModelDelegate = { count: vi.fn() };
 
   const row = {
     id: 'm-1',
@@ -26,7 +27,7 @@ describe('ManufacturerRecord', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    ActiveRecordRegistry.configureForTest({ manufacturer: mockDelegate }, () => ({
+    ActiveRecordRegistry.configureForTest({ manufacturer: mockDelegate, deviceModel: deviceModelDelegate }, () => ({
       organizationId: 'org-1',
       system: true,
     }));
@@ -113,5 +114,23 @@ describe('ManufacturerRecord', () => {
     await expect(ManufacturerRecord.updateById('missing', { name: 'x' })).rejects.toThrow(NotFoundException);
     await expect(ManufacturerRecord.deleteById('missing')).rejects.toThrow(NotFoundException);
     expect(mockDelegate.delete).not.toHaveBeenCalled();
+  });
+
+  it('refuses to delete a manufacturer that still has device models', async () => {
+    mockDelegate.findUnique.mockResolvedValue(row);
+    deviceModelDelegate.count.mockResolvedValue(2);
+
+    await expect(ManufacturerRecord.deleteById('m-1')).rejects.toThrow(ConflictException);
+    expect(deviceModelDelegate.count).toHaveBeenCalledWith({ where: { manufacturerId: 'm-1' } });
+    expect(mockDelegate.delete).not.toHaveBeenCalled();
+  });
+
+  it('deletes a manufacturer without device models', async () => {
+    mockDelegate.findUnique.mockResolvedValue(row);
+    deviceModelDelegate.count.mockResolvedValue(0);
+
+    await ManufacturerRecord.deleteById('m-1');
+
+    expect(mockDelegate.delete).toHaveBeenCalledWith({ where: { id: 'm-1' } });
   });
 });

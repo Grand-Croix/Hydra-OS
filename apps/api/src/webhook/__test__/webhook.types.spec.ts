@@ -146,16 +146,19 @@ describe('assertSafeDeliveryUrl', () => {
   ])('blocks a hostname that resolves to a private IPv4 (%s) — DNS-rebinding defense', async (_label, ip) => {
     h.resolve4.mockResolvedValue([ip]);
     await expect(assertSafeDeliveryUrl('https://rebind.example.com/x')).rejects.toBeInstanceOf(SsrfBlockedError);
+    await expect(assertSafeDeliveryUrl('https://rebind.example.com/x')).rejects.toMatchObject({ reason: 'private' });
   });
 
   it('blocks a hostname that resolves to a reserved IPv6 (ULA)', async () => {
     h.resolve6.mockResolvedValue(['fc00::1']);
     await expect(assertSafeDeliveryUrl('https://rebind.example.com/x')).rejects.toBeInstanceOf(SsrfBlockedError);
+    await expect(assertSafeDeliveryUrl('https://rebind.example.com/x')).rejects.toMatchObject({ reason: 'private' });
   });
 
   it('blocks a resolved ::ffff: IPv4-mapped private address', async () => {
     h.resolve6.mockResolvedValue(['::ffff:c0a8:0101']);
     await expect(assertSafeDeliveryUrl('https://rebind.example.com/x')).rejects.toBeInstanceOf(SsrfBlockedError);
+    await expect(assertSafeDeliveryUrl('https://rebind.example.com/x')).rejects.toMatchObject({ reason: 'private' });
   });
 
   it('allows a resolved public global-unicast IPv6', async () => {
@@ -170,6 +173,7 @@ describe('assertSafeDeliveryUrl', () => {
     h.resolve4.mockRejectedValue(dnsErr('ENOTFOUND'));
     h.resolve6.mockRejectedValue(dnsErr('ENOTFOUND'));
     await expect(assertSafeDeliveryUrl('https://nope.example.com/x')).rejects.toBeInstanceOf(SsrfBlockedError);
+    await expect(assertSafeDeliveryUrl('https://nope.example.com/x')).rejects.toMatchObject({ reason: 'unresolvable' });
   });
 
   it('throws a retryable Error (not SsrfBlockedError) on a transient DNS failure', async () => {

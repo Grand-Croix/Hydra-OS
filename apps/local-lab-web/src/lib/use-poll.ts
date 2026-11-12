@@ -1,17 +1,18 @@
 import { createContext, useContext } from 'react';
 
-import type { BannerVariant, RestartBanner } from '@/lib/use-restart-state';
+import type { BannerVariant, ConnectionState, RestartBanner } from '@/lib/use-restart-state';
 
-// keyed on the variant union so a banner state added later has to declare whether the API answers under it.
+// keyed on the variant union so a new banner state must declare whether the API answers under it: a pending
+// marker means the API is about to go away, and a stale or failed marker read back over HTTP means it answers.
 const API_DOWN: Record<BannerVariant, boolean> = {
   pending: true,
-  stale: true,
-  unreachable: true,
-  // the marker was read back over HTTP, so the API is answering — only the recreation it describes failed.
+  stale: false,
   failed: false,
+  unreachable: true,
 };
 
-export const apiIsDown = (banner: RestartBanner | null): boolean => banner !== null && API_DOWN[banner.variant];
+export const apiIsDown = (banner: RestartBanner | null, link: ConnectionState): boolean =>
+  link === 'offline' || (banner !== null && API_DOWN[banner.variant]);
 
 const ApiDownContext = createContext(false);
 export const ApiDownProvider = ApiDownContext.Provider;

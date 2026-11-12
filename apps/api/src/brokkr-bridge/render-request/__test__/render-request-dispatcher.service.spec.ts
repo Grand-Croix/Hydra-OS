@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
+import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose, Prisma } from '@repo/database';
 import {
   ConfigAtomWriter,
   NETPLAN_LIVE_TTL_SECONDS,
@@ -268,6 +268,18 @@ describe('RenderRequestDispatcher', () => {
         { request_id: BASE.request_id },
       );
     });
+
+    it('leaves the winning atom in place when a concurrent mint wins the race', async () => {
+      mintForCtx.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'x' }),
+      );
+
+      await dispatcher.dispatch({ ...BASE, domain: 'server_token', params: { entity_id: DEVICE_UUID } });
+
+      expect(writeAtomForCtx).not.toHaveBeenCalled();
+      expect(writeAtomError).not.toHaveBeenCalled();
+      expect(loggerLog).toHaveBeenCalledWith(expect.stringContaining('concurrent mint won'), BASE.request_id);
+    });
   });
 
   describe("domain='deploy_token'", () => {
@@ -339,6 +351,18 @@ describe('RenderRequestDispatcher', () => {
         { request_id: BASE.request_id },
       );
       expect(writeDeployAtomForCtx).not.toHaveBeenCalled();
+    });
+
+    it('leaves the winning deploy_token atom in place when a concurrent mint wins the race', async () => {
+      mintDeployForCtx.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'x' }),
+      );
+
+      await dispatcher.dispatch({ ...BASE, domain: 'deploy_token', params: { entity_id: DEVICE_UUID } });
+
+      expect(writeDeployAtomForCtx).not.toHaveBeenCalled();
+      expect(writeAtomError).not.toHaveBeenCalled();
+      expect(loggerLog).toHaveBeenCalledWith(expect.stringContaining('concurrent mint won'), BASE.request_id);
     });
 
     it('writes a negative-cache envelope on mint error instead of propagating', async () => {

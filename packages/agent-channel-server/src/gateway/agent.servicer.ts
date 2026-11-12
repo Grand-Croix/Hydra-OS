@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { getErrorMessage } from '@repo/utils';
 import { normalizeAgentLogEntry } from '../agent-log/agent-log-normalize';
 import { REPORTLOGS_MAX_FIELDS_JSON_BYTES, type AgentLogEmitter } from '../agent-log/logging-constants';
-import type { BridgeSubject, DeviceSubject, DiscoverySubject } from '../auth-subject';
+import type { BootstrapSubject, BridgeSubject, DeviceSubject, DiscoverySubject } from '../auth-subject';
 import { NIL_DEVICE_ID } from '../constants';
 import { encodePartialResult, encodeWorkResponse } from '../dispatch/protobuf-codec';
 import { createSessionHandle, QUEUE_GET_CANCELLED, type SessionHandle } from '../registry/connection-registry.types';
@@ -20,8 +20,11 @@ import {
   WorkResponseStatus,
   type AgentRegistrationRequest,
   type AgentServicerDeps,
+  type BootstrapExchangePort,
   type BundleChunkMsg,
   type BundleRequestMsg,
+  type ConsoleFrameEnvelopeMsg,
+  type DeviceCredentialMsg,
   type LogBatchRequest,
   type PartialResultRequest,
   type PhoneHomeAck,
@@ -60,6 +63,9 @@ function isValidBootId(bootId: string): boolean {
 const COLLECTOR_UNIT_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
 const FETCH_BUNDLE_CHUNK_SIZE = 64 * 1024;
+
+// The bootstrap is already consumed when rotate runs, so a transient failure is retried before the device is stranded.
+const BOOTSTRAP_ROTATE_BACKOFF_MS: readonly number[] = [100, 300];
 
 function wireBytes(v: unknown): Uint8Array {
   if (v === undefined || v === null) return new Uint8Array();
@@ -275,6 +281,8 @@ export class AgentServicer {
         deviceId: effectiveDeviceId,
         subjectKind: subject.kind,
         agentVersion: request.agentVersion,
+        // Only a real boolean is a fact; anything else (older agent, odd decode) stays unknown.
+        ...(typeof request.nomadCertsPresent === 'boolean' ? { nomadCertsPresent: request.nomadCertsPresent } : {}),
       }).catch((exc: unknown) => {
         void this.deps.logger.warning(
           `on-session-live hook failed for ${subject.kind} ${effectiveDeviceId}: ${getErrorMessage(exc)}`,
@@ -495,8 +503,10 @@ export class AgentServicer {
   }
 
   async RenewToken(_request: RenewTokenRequestMsg, context: ServicerContextLike): Promise<RenewTokenAck> {
+    const subject = this.deps.authContext.currentSubject();
+    if (subject?.kind === 'bootstrap') return this._exchange_bootstrap(subject, context);
     // Bridge tokens renew too; the host's TokenServicePort owns the sliding semantics per kind.
-    const peer = channelPeerOf(this.deps.authContext.currentSubject());
+    const peer = channelPeerOf(subject);
     if (peer === null) {
       await context.abort(GrpcStatusCode.PERMISSION_DENIED, 'device- or bridge-kind token required');
       return { newExpiresInS: 0 };
@@ -521,6 +531,58 @@ export class AgentServicer {
     }
 
     return { newExpiresInS: this.deps.tokenService.deviceTtlS };
+  }
+
+  private async _exchange_bootstrap(subject: BootstrapSubject, context: ServicerContextLike): Promise<RenewTokenAck> {
+    const tokens = this.deps.tokenService.bootstrapExchange;
+    if (tokens === undefined) {
+      await context.abort(GrpcStatusCode.PERMISSION_DENIED, 'bootstrap tokens are not accepted here');
+      return { newExpiresInS: 0 };
+    }
+    const label = `${subject.grants}_id=${subject.subjectId}`;
+
+    let consumed: BootstrapSubject | null;
+    try {
+      consumed = await tokens.consumeBootstrapHash(subject.tokenHash);
+    } catch (exc) {
+      await this.deps.logger.warning(`RenewToken bootstrap consume failed ${label}: ${getErrorMessage(exc)}`);
+      await context.abort(GrpcStatusCode.INTERNAL, 'failed to exchange bootstrap token');
+      return { newExpiresInS: 0 };
+    }
+    if (consumed === null) {
+      await this.deps.logger.warning(`RenewToken bootstrap token already consumed or expired ${label}`);
+      await context.abort(GrpcStatusCode.UNAUTHENTICATED, 'bootstrap token already used or expired');
+      return { newExpiresInS: 0 };
+    }
+
+    const credential = await this._rotate_with_retry(tokens, consumed, label);
+    if (credential === null) {
+      await context.abort(GrpcStatusCode.INTERNAL, 'failed to exchange bootstrap token');
+      return { newExpiresInS: 0 };
+    }
+    await this.deps.logger.info(`RenewToken exchanged bootstrap token ${label}`);
+    return { newExpiresInS: credential.expiresInS, credential };
+  }
+
+  private async _rotate_with_retry(
+    tokens: BootstrapExchangePort,
+    consumed: BootstrapSubject,
+    label: string,
+  ): Promise<DeviceCredentialMsg | null> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await tokens.rotate(consumed.grants, consumed.subjectId);
+      } catch (exc) {
+        const backoffMs = BOOTSTRAP_ROTATE_BACKOFF_MS[attempt];
+        const retrying = backoffMs !== undefined && tokens.isTransientRotateError(exc);
+        await this.deps.logger.warning(
+          `RenewToken bootstrap rotate failed ${label} attempt=${attempt + 1}` +
+            `${retrying ? ' (retrying)' : ''}: ${getErrorMessage(exc)}`,
+        );
+        if (!retrying) return null;
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
+    }
   }
 
   async ReportLogs(request: LogBatchRequest, context: ServicerContextLike): Promise<ReportLogsAck> {
@@ -785,6 +847,31 @@ export class AgentServicer {
       const data = pinnedBytes.subarray(offset, offset + FETCH_BUNDLE_CHUNK_SIZE);
       const chunk: BundleChunkMsg = { data: new Uint8Array(data) };
       yield this.deps.buildBundleChunk(chunk);
+    }
+  }
+
+  /** Bridge-host shells only: the console relay is a hub concern, so the duplex is handed to the injected port. */
+  async *ConsoleStream(
+    requests: AsyncIterable<ConsoleFrameEnvelopeMsg>,
+    context: ServicerContextLike,
+  ): AsyncIterable<ConsoleFrameEnvelopeMsg> {
+    const subject = this.deps.authContext.currentSubject();
+    if (!isSubjectBridge(subject)) {
+      await context.abort(GrpcStatusCode.PERMISSION_DENIED, 'bridge-kind token required');
+      return;
+    }
+
+    const port = this.deps.consoleStream;
+    if (port === undefined) {
+      await context.abort(GrpcStatusCode.UNIMPLEMENTED, 'console streams are not served by this channel host');
+      return;
+    }
+
+    await this.deps.logger.info(`console stream opened bridge_id=${subject.bridgeId}`);
+    try {
+      yield* port.attach({ bridgeId: subject.bridgeId, inbound: requests, context });
+    } finally {
+      await this.deps.logger.info(`console stream closed bridge_id=${subject.bridgeId}`);
     }
   }
 }

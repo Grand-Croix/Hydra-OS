@@ -1,10 +1,25 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { INTERFACE_NAME_MESSAGE, INTERFACE_NAME_REGEX, MAC_ADDRESS_REGEX } from '@repo/api-client';
-import { InterfaceLinkType, InterfaceMode, InterfaceType, IpStatus, Prisma, TagObjectType } from '@repo/database';
+import {
+  INTERFACE_MTU_MAX,
+  INTERFACE_MTU_MESSAGE,
+  INTERFACE_MTU_MIN,
+  INTERFACE_NAME_MESSAGE,
+  INTERFACE_NAME_REGEX,
+  MAC_ADDRESS_REGEX,
+} from '@repo/api-client';
+import {
+  CableTerminationType,
+  InterfaceLinkType,
+  InterfaceMode,
+  InterfaceType,
+  IpStatus,
+  Prisma,
+  TagObjectType,
+} from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
 import type { PaginatedResult } from '@repo/database/pagination';
-import { retireIpsOnInterfaces } from '@repo/device-domain';
+import { INTERFACE_TABLE, retireIpsOnInterfaces, VIRTUAL_INTERFACE_TYPES } from '@repo/device-domain';
 import { deleteObjectTagAssignments } from '@repo/tags';
 import {
   DeviceRoleSummaryRowSchema,
@@ -15,14 +30,13 @@ import {
   nameSummarySelect,
 } from 'src/common/summary-select';
 import { z } from 'zod';
+import { deleteUncabledPorts } from '../cable/port-delete';
 import { listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceOwnedOrSupplied, assertParentDeviceReachable } from '../parent-device.utils';
-import { INTERFACE_TABLE, interfaceListConditions, VIRTUAL_INTERFACE_TYPES } from './interface-list.query';
+import { interfaceListConditions } from './interface-list.query';
 import { interfacePaginationConfig } from './interface.pagination';
 
 const VIRTUAL_INTERFACE_TYPE_VALUES: ReadonlySet<string> = new Set(VIRTUAL_INTERFACE_TYPES);
-const MIN_MTU = 68;
-const MAX_MTU = 65536;
 
 const InterfaceIpRowSchema = IpAddressSummaryRowSchema.extend({
   status: z.nativeEnum(IpStatus),
@@ -47,7 +61,6 @@ export const InterfacePersistenceSchema = z.object({
   speed: z.number().nullable(),
   mgmtOnly: z.boolean(),
   markConnected: z.boolean(),
-  untagged: z.boolean(),
   mode: z.string().nullable(),
   description: z.string().nullable(),
   linkType: z.string().nullable(),
@@ -85,7 +98,6 @@ export interface CreateInterfaceInput {
   speed?: number | null;
   mgmtOnly?: boolean;
   markConnected?: boolean;
-  untagged?: boolean;
   mode?: InterfaceMode | null;
   description?: string | null;
   linkType?: InterfaceLinkType | null;
@@ -110,7 +122,6 @@ export interface UpdateInterfaceInput {
   speed?: number | null;
   mgmtOnly?: boolean;
   markConnected?: boolean;
-  untagged?: boolean;
   mode?: InterfaceMode | null;
   description?: string | null;
   linkType?: InterfaceLinkType | null;
@@ -174,7 +185,7 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
       query,
       interfacePaginationConfig,
       (ids): Promise<InterfaceRecord[]> => this.findMany({ where: { id: { in: ids } }, include: interfaceReadInclude }),
-      interfaceListConditions(query),
+      (pills) => interfaceListConditions(query, pills),
     );
   }
 
@@ -262,8 +273,7 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
     // Retire assigned IPs first: the hard delete FK-nulls interfaceId but leaves the IP rows ACTIVE with a stale assignedObjectId.
-    const client = ActiveRecordRegistry.client;
-    const releasedDeviceIds = await client.$transaction(async (tx) => {
+    const releasedDeviceIds = await deleteUncabledPorts(CableTerminationType.INTERFACE, [id], async (tx) => {
       const released = await retireIpsOnInterfaces(tx, [id]);
       await deleteObjectTagAssignments(tx, TagObjectType.INTERFACE, id);
       await record.delete({ tx });
@@ -435,7 +445,7 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     const macChanges = ops.updates.filter(
       ({ id, data }) => data.macAddress !== undefined && normalizeMac(data.macAddress) !== byId.get(id)?.macAddress,
     );
-    return client.$transaction(async (tx) => {
+    const apply = async (tx: Prisma.TransactionClient) => {
       let releasedDeviceIds: string[] = [];
       if (ops.deletes.length > 0) {
         // Same IP retirement as deleteById — no active IP row may survive the interface hard delete.
@@ -464,7 +474,6 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
         if (input.speed !== undefined) data.speed = input.speed;
         if (input.mgmtOnly !== undefined) data.mgmtOnly = input.mgmtOnly;
         if (input.markConnected !== undefined) data.markConnected = input.markConnected;
-        if (input.untagged !== undefined) data.untagged = input.untagged;
         if (input.mode !== undefined) data.mode = input.mode;
         if (input.description !== undefined) data.description = input.description;
         if (input.linkType !== undefined) data.linkType = input.linkType;
@@ -484,7 +493,10 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
         await tx.interface.create({ data: toBulkCreateData(deviceId, c), select: { id: true } });
       }
       return { releasedDeviceIds };
-    });
+    };
+    return ops.deletes.length > 0
+      ? deleteUncabledPorts(CableTerminationType.INTERFACE, ops.deletes, apply)
+      : client.$transaction(apply);
   }
 
   private static async ensureNameUnique(deviceId: string, name: string, excludeId?: string) {
@@ -523,8 +535,8 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
 }
 
 export function assertValidMtu(mtu?: number | null): void {
-  if (mtu != null && (mtu < MIN_MTU || mtu > MAX_MTU)) {
-    throw new BadRequestException(`MTU must be between ${MIN_MTU} and ${MAX_MTU}`);
+  if (mtu != null && (mtu < INTERFACE_MTU_MIN || mtu > INTERFACE_MTU_MAX)) {
+    throw new BadRequestException(INTERFACE_MTU_MESSAGE);
   }
 }
 
@@ -604,7 +616,6 @@ function toBulkCreateData(deviceId: string, input: CreateInterfaceInput): Prisma
     speed: input.speed ?? undefined,
     mgmtOnly: input.mgmtOnly ?? false,
     markConnected: input.markConnected ?? false,
-    untagged: input.untagged ?? false,
     mode: input.mode ?? undefined,
     description: input.description ?? undefined,
     linkType: input.linkType ?? undefined,

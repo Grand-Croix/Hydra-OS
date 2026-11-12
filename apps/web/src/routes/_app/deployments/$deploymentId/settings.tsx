@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { DeploymentNameSchema } from '@repo/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, getRouteApi, Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { Loader2, Lock, LockOpen } from 'lucide-react';
@@ -31,7 +32,7 @@ export const Route = createFileRoute('/_app/deployments/$deploymentId/settings')
 });
 
 const renameSchema = z.object({
-  name: z.string().min(1, 'Device name is required'),
+  name: DeploymentNameSchema,
 });
 
 type RenameFormData = z.infer<typeof renameSchema>;
@@ -90,9 +91,14 @@ function DeploymentSettings() {
     !isLocalSimulationEnabled();
 
   const handleEndRental = async () => {
-    await deprovision({
-      params: { id: String(deployment.id) },
-    });
+    try {
+      await deprovision({
+        params: { id: String(deployment.id) },
+      });
+    } catch {
+      // Surfaced by the global mutation error toast (see main.tsx).
+      return;
+    }
     queryClient.removeQueries({ queryKey: DEPLOYMENT_PROJECTS_KEY });
     navigate({ to: '/deployments' });
   };

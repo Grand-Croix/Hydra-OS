@@ -131,7 +131,10 @@ describe('useHubZoneOnboardingDiagnosticsApi', () => {
     await expect(result.current.jobLogsPage('job-1', undefined, 50)).resolves.toEqual(logs);
 
     expect(getCommissioningPreflight).toHaveBeenCalledWith({ params: { zoneId: ZONE } });
-    expect(getCommissioningBootTrail).toHaveBeenCalledWith({ params: { zoneId: ZONE }, query: { bmcIp: '10.99.1.22' } });
+    expect(getCommissioningBootTrail).toHaveBeenCalledWith({
+      params: { zoneId: ZONE },
+      query: { bmcIp: '10.99.1.22' },
+    });
     expect(listCommissioningAttempts).toHaveBeenCalledWith({ params: { zoneId: ZONE }, query });
     expect(listCommissioningAttemptEvents).toHaveBeenCalledWith({ params: { zoneId: ZONE, jobId: 'job-1' } });
     expect(getCommissioningAttemptLogs).toHaveBeenCalledWith({

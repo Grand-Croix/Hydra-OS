@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { Check, Copy, Eye, EyeOff, Loader2, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -16,7 +17,10 @@ import { FormInput } from '@repo/ui/form/form-input';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { useCopyToClipboard } from '@repo/ui/hooks/use-copy-to-clipboard';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { isRecord } from '@repo/utils';
+import { AccessDeniedCard } from '~/components/access-denied-card';
 import { DecommissionedServerOverlay } from '~/components/decommissioned-server-overlay';
+import { useCanAccessDeviceSecrets } from '~/hooks/use-can-access-device-secrets';
 import { tsr } from '~/lib/api';
 import { DeviceSecretAccessFeed } from './-device-secret-access-feed';
 import { DeviceSecretAuditTimeline } from './-device-secret-audit-timeline';
@@ -51,10 +55,20 @@ interface VersionMeta {
 }
 
 function BmcSecretsPage() {
-  const device = parentRoute.useLoaderData();
   const { deviceId } = Route.useParams();
+  const { canAccess, isPending } = useCanAccessDeviceSecrets();
   useDocumentTitle('BMC Secrets');
 
+  if (isPending) return null;
+  if (!canAccess) {
+    return <AccessDeniedCard message="You don't have access to this server's BMC secrets." />;
+  }
+  return <BmcSecretsContent deviceId={deviceId} />;
+}
+
+function BmcSecretsContent({ deviceId }: { deviceId: string }) {
+  const device = parentRoute.useLoaderData();
+  const queryClient = useQueryClient();
   const versionsQuery = tsr.listDeviceSecretVersions.useQuery({
     queryKey: ['server', deviceId, 'secret-versions'],
     queryData: { params: { deviceId } },
@@ -70,7 +84,11 @@ function BmcSecretsPage() {
         deviceId={deviceId}
         versions={versions}
         isPending={versionsQuery.isPending}
-        onChanged={() => void versionsQuery.refetch()}
+        onChanged={() => {
+          void versionsQuery.refetch();
+          void queryClient.invalidateQueries({ queryKey: ['server', deviceId, 'secret-audit'] });
+          void queryClient.invalidateQueries({ queryKey: ['device-secret-access-feed', deviceId] });
+        }}
       />
       <DeviceSecretAuditTimeline deviceId={deviceId} />
       <DeviceSecretAccessFeed deviceId={deviceId} />
@@ -96,6 +114,10 @@ function BmcCredentialsCard({
 
   const selectedVersion = picked ?? current?.version ?? versions[0]?.version ?? null;
   const selected = versions.find((v) => v.version === selectedVersion) ?? null;
+  const versionOptions = versions.map((v) => ({
+    value: String(v.version),
+    label: `Version ${v.version}${v.version === current?.version ? ' (current)' : ''}`,
+  }));
 
   return (
     <Card>
@@ -115,14 +137,15 @@ function BmcCredentialsCard({
                 value={selectedVersion === null ? undefined : String(selectedVersion)}
                 onValueChange={(v) => setPicked(Number.parseInt(v, 10))}
               >
-                <SelectTrigger className="h-8 min-w-32">
-                  <SelectValue placeholder="Version" />
+                <SelectTrigger className="h-8 min-w-32" aria-label="Secret version">
+                  <SelectValue placeholder="Version">
+                    {versionOptions.find((option) => option.value === String(selectedVersion))?.label}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {versions.map((v) => (
-                    <SelectItem key={v.version} value={String(v.version)}>
-                      Version {v.version}
-                      {v.version === current?.version ? ' (current)' : ''}
+                  {versionOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -170,7 +193,7 @@ function BmcCredentialsCard({
   );
 }
 
-function SecretView({
+export function SecretView({
   deviceId,
   meta,
   isCurrent,
@@ -187,6 +210,7 @@ function SecretView({
   const [shown, setShown] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [timedOut, setTimedOut] = useState(false);
+  const [revealed, setRevealed] = useState<Record<string, string> | null>(null);
   const { mutateAsync: requestReveal, isPending: isRequesting } = tsr.requestDeviceSecretReveal.useMutation();
 
   useEffect(() => {
@@ -194,6 +218,7 @@ function SecretView({
     setShown(new Set());
     setError(null);
     setTimedOut(false);
+    setRevealed(null);
   }, [meta.version]);
 
   useEffect(() => {
@@ -205,18 +230,26 @@ function SecretView({
   const statusQuery = tsr.getDeviceSecretRevealStatus.useQuery({
     queryKey: ['server', deviceId, 'secret-reveal', active ?? 'none'],
     queryData: { params: { deviceId, requestId: active ?? '' } },
-    enabled: active !== null && !timedOut,
+    enabled: active !== null && !timedOut && revealed === null,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     refetchInterval: (query) => (!timedOut && query.state.data?.body?.status === 'pending' ? 1500 : false),
   });
 
   const status = statusQuery.data?.status === 200 ? statusQuery.data.body : null;
-  const secret = status?.status === 'ready' ? status.secret : null;
-  const failed = timedOut || status?.status === 'unavailable';
-  const revealing = active !== null && !failed && secret === null;
+
+  // The hub hands a secret out once, so any later poll answers unavailable; latch it so a refetch cannot wipe it.
+  useEffect(() => {
+    if (revealed === null && status?.status === 'ready') setRevealed(status.secret);
+  }, [revealed, status]);
+
+  const failed = revealed === null && (timedOut || status?.status === 'unavailable');
+  const revealing = active !== null && !failed && revealed === null;
   const invalidated = meta.invalidatedAt !== null;
 
   async function ensureRevealed(): Promise<void> {
-    if (invalidated || secret !== null) return;
+    if (invalidated || revealed !== null) return;
     if (active !== null && !failed) return;
     setError(null);
     setTimedOut(false);
@@ -242,7 +275,7 @@ function SecretView({
   }
 
   function valueFor(valueKey: string): string | undefined {
-    return secret?.[valueKey];
+    return revealed?.[valueKey];
   }
 
   return (
@@ -279,7 +312,7 @@ function SecretView({
         <JsonView
           key={meta.version}
           fields={FIELDS}
-          secret={secret}
+          secret={revealed}
           revealing={revealing}
           disabled={invalidated}
           onReveal={ensureRevealed}
@@ -408,7 +441,7 @@ function CopyButton({
   );
 }
 
-function CreateVersionForm({
+export function CreateVersionForm({
   deviceId,
   onCancel,
   onSaved,
@@ -419,18 +452,22 @@ function CreateVersionForm({
 }) {
   const [error, setError] = useState<string | null>(null);
   const form = useForm<WriteForm>({ resolver: zodResolver(writeSchema), defaultValues: { user: '', pass: '' } });
-  const { mutateAsync: write, isPending } = tsr.writeDeviceSecret.useMutation();
+  // Silent: the inline Alert reports failures; the global onError would toast the raw API message over it.
+  const { mutateAsync: write, isPending } = tsr.writeDeviceSecret.useMutation({ meta: { silent: true } });
 
   async function onSubmit(values: WriteForm) {
     setError(null);
-    const res = await write({ params: { deviceId }, body: { purpose: PURPOSE, kind: 'USER', secret: values } });
-    if (res.status === 201) {
+    try {
+      await write({ params: { deviceId }, body: { purpose: PURPOSE, kind: 'USER', secret: values } });
       form.reset();
       onSaved();
-    } else if (res.status === 409) {
-      setError('The device’s data center is not enrolled yet — its bridge key is required to seal secrets.');
-    } else {
-      setError('Failed to save the credential.');
+    } catch (error) {
+      // ts-rest's mutateAsync rejects with the response on any non-2xx.
+      setError(
+        isRecord(error) && error.status === 409
+          ? 'The device’s zone is not enrolled yet — its bridge key is required to seal secrets.'
+          : 'Failed to save the credential.',
+      );
     }
   }
 

@@ -1,4 +1,6 @@
 import type { Provider } from '@repo/api-client';
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
+import { CIRCUIT_GROUP_TABS } from '~/lib/listing-tabs';
 
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
@@ -14,6 +16,7 @@ import { Plus } from 'lucide-react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
+import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
 
 const ProviderIcon = entityIcon('provider');
@@ -56,6 +59,7 @@ export const Route = createFileRoute('/_app/circuits/providers/')({
 function ProvidersPage() {
   useDocumentTitle('Providers');
   const table = useServerTable<Provider>({ name: 'providers', columns });
+  const { isInstanceOperator } = useIsInstanceOperator();
 
   const { data, isPending, isLoading, isFetching } = tsr.listProviders.useQuery({
     queryKey: ['providers', table.query],
@@ -65,9 +69,9 @@ function ProvidersPage() {
 
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
-  const isBlankSlate = !isLoading && !isFetching && rows.length === 0 && !table.search;
+  const isBlankSlate = !isLoading && !isFetching && meta?.totalItems === 0 && !table.search;
 
-  const createButton = (
+  const createButton = isInstanceOperator && (
     <ButtonLink to="/circuits/providers/create">
       <Plus className="mr-2 h-4 w-4" />
       Create Provider
@@ -76,7 +80,9 @@ function ProvidersPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Providers" description="Carriers and networks that supply circuits." actions={createButton} />
+      <PageHeader title="Providers" description="Carriers and networks that supply circuits." actions={createButton}>
+        <ListingTabs tabs={CIRCUIT_GROUP_TABS} />
+      </PageHeader>
       {isBlankSlate ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">

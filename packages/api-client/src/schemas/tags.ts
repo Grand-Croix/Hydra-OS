@@ -76,6 +76,7 @@ export const TagListQuerySchema = PaginationQuerySchema.pick({
   pageSize: true,
   sort: true,
   search: true,
+  filters: true,
 }).extend({
   objectType: TagObjectTypeSchema.optional().describe(
     'Only tags assigned to at least one object of this type, e.g. INTERFACE for the interfaces list filter',

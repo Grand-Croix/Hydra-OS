@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { ZoneRuntime, ZoneVip } from '@/contract';
 
-import { leaderDisagrees, summarizeZoneRuntime, undeterminedNote, vipAgreement } from './zone-runtime-health';
+import {
+  bridgelessNote,
+  leaderDisagrees,
+  summarizeZoneRuntime,
+  undeterminedNote,
+  vipAgreement,
+} from './zone-runtime-health';
 
 const vip = (over: Partial<ZoneVip> = {}): ZoneVip => ({
   prefixId: 'prefix-1',
@@ -14,18 +20,6 @@ const vip = (over: Partial<ZoneVip> = {}): ZoneVip => ({
   desiredHolder: 'spoke',
   observedHolders: ['spoke'],
   atomError: null,
-  ...over,
-});
-
-const zone = (over: Partial<ZoneRuntime> = {}): ZoneRuntime => ({
-  zoneId: 'zone-a',
-  zoneName: 'sim-zone',
-  leader: { holder: 'spoke', ttlSeconds: 28, readError: null },
-  bridges: { rows: [], readError: null },
-  vrrp: { observability: 'shim', vips: [], readError: null },
-  zoneCrypto: { state: 'enrolled', bootstrapLockTtlSeconds: null, readError: null },
-  agentWork: { dispatchesInFlight: 0, lastActivityAtMs: null, scanCapped: false, readError: null },
-  readError: null,
   ...over,
 });
 
@@ -44,6 +38,18 @@ const bridge = (instanceId: string, isLeader: boolean | null) => ({
   grpcPort: null,
   http: null,
   readError: null,
+});
+
+const zone = (over: Partial<ZoneRuntime> = {}): ZoneRuntime => ({
+  zoneId: 'zone-a',
+  zoneName: 'sim-zone',
+  leader: { holder: 'spoke', ttlSeconds: 28, readError: null },
+  bridges: { rows: [bridge('spoke', true)], readError: null },
+  vrrp: { observability: 'shim', vips: [], readError: null },
+  zoneCrypto: { state: 'enrolled', bootstrapLockTtlSeconds: null, readError: null },
+  agentWork: { dispatchesInFlight: 0, lastActivityAtMs: null, scanCapped: false, readError: null },
+  readError: null,
+  ...over,
 });
 
 describe('vipAgreement', () => {
@@ -105,6 +111,32 @@ describe('summarizeZoneRuntime', () => {
     expect(totals).toMatchObject({ zones: 1, zonesWithLeader: 1, leaderUndetermined: 0 });
   });
 
+  it('a zone with no bridges is excluded from the leader and crypto totals', () => {
+    const totals = summarizeZoneRuntime([
+      zone(),
+      zone({
+        zoneId: 'zone-m',
+        leader: { holder: null, ttlSeconds: null, readError: null },
+        bridges: { rows: [], readError: null },
+        zoneCrypto: { state: 'not-enrolled', bootstrapLockTtlSeconds: null, readError: null },
+      }),
+    ]);
+
+    expect(totals).toMatchObject({
+      zonesWithoutBridges: 1,
+      zonesWithLeader: 1,
+      zonesNotEnrolled: 0,
+      leaderUndetermined: 0,
+    });
+  });
+
+  it('a failed bridge read is not counted as bridgeless', () => {
+    const totals = summarizeZoneRuntime([zone({ bridges: { rows: [], readError: 'ECONNREFUSED' } })]);
+
+    expect(totals.zonesWithoutBridges).toBe(0);
+    expect(totals.zonesWithLeader).toBe(1);
+  });
+
   it('excludes an undetermined leader from the leader tally rather than counting it as none', () => {
     const totals = summarizeZoneRuntime([zone({ leader: { holder: null, ttlSeconds: null, readError: 'boom' } })]);
 
@@ -153,6 +185,12 @@ describe('summarizeZoneRuntime', () => {
     expect(undeterminedNote(summarizeZoneRuntime([zone({ readError: 'boom' })]).leaderUndetermined)).toBe(
       'excludes 1 undetermined',
     );
+  });
+
+  it('names bridgeless zones in a not-counted note', () => {
+    expect(bridgelessNote(0)).toBeNull();
+    expect(bridgelessNote(1)).toBe('1 bridgeless zone not counted');
+    expect(bridgelessNote(2)).toBe('2 bridgeless zones not counted');
   });
 
   it('counts one dead zone once per counter rather than three times over', () => {

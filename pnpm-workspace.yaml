@@ -41,9 +41,7 @@ allowBuilds:
   bcrypt: true # node-gyp / prebuild-install native module
   better-sqlite3: true # native build
   node-pty: true # native; also the spawn-helper bit brokkr-pnpm-install chmods
-  ssh2: true # native crypto bindings
   protobufjs: true # postinstall for its CLI deps
-  cpu-features: false # optional ssh2 accelerator (ssh2 works without it); its node-gyp build broke fresh linux installs
   msgpackr-extract: true # optional msgpackr accelerator
   '@scarf/scarf': false # analytics ping, nothing depends on it working
   core-js: false # donation banner
@@ -80,6 +78,7 @@ overrides:
   # core and stopped satisfying BetterAuthPlugin. No wildcard in overrides, hence each named.
   '@better-auth/api-key': '>=1.6.13 <1.6.24'
   '@better-auth/core': '>=1.6.13 <1.6.24'
+  '@better-auth/sso': '>=1.6.13 <1.6.24'
   # 7.9.1 takes @prisma/studio-core to 0.33.0, adding elkjs (EPL-2.0, unallowlisted) and an
   # alpha to the PRODUCTION closure. Held so the upgrade adds nothing to what ships.
   prisma: '>=7.3.0 <7.4.0'

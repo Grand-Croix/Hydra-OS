@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { afterEach, vi } from 'vitest';
 
-import { specMatchesRunning, swapDiffSet } from '../mode-drift';
+import { differsOnlyByTaskFile, specFieldDiff, specMatchesRunning, swapDiffSet } from '../mode-drift';
 import type { PcProcessConfig } from '../process-compose.client';
 
 afterEach(() => {
@@ -283,5 +283,47 @@ describe('specMatchesRunning', () => {
         info,
       ),
     ).toBe(false);
+  });
+});
+
+describe('differsOnlyByTaskFile', () => {
+  const fleet = (hash: string, env: string[]): Record<string, unknown> => ({
+    command: `exec devenv-tasks run --task-file /nix/store/${hash}-tasks.json devenv:processes:fleet`,
+    namespace: 'fleet',
+    environment: env,
+    availability: { restart: 'on_failure' },
+  });
+
+  it('differsOnlyByTaskFile is true when only the tasks.json hash moved', () => {
+    expect(
+      differsOnlyByTaskFile(
+        fleet('1111111111111111111111111111111a', ['FLEET_PARALLEL=4']),
+        fleet('2222222222222222222222222222222b', ['FLEET_PARALLEL=4']),
+      ),
+    ).toBe(true);
+  });
+
+  it('differsOnlyByTaskFile is false when an env entry also moved', () => {
+    expect(
+      differsOnlyByTaskFile(
+        fleet('1111111111111111111111111111111a', ['FLEET_PARALLEL=4', 'FLEET_X=1']),
+        fleet('2222222222222222222222222222222b', ['FLEET_PARALLEL=4']),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('specFieldDiff', () => {
+  it('specFieldDiff names readiness_probe when only the probe moved', () => {
+    const baseline = {
+      command: 'run-lab',
+      environment: [],
+      depends_on: {},
+      readiness_probe: { http_get: { port: 3002, path: '/api/health' } },
+    };
+
+    expect(
+      specFieldDiff({ ...baseline, readiness_probe: { http_get: { port: 3012, path: '/api/health' } } }, baseline),
+    ).toEqual(['readiness_probe']);
   });
 });

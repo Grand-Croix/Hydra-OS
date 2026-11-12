@@ -51,6 +51,8 @@ let
     "redis:${toString config.ports.redis}"
   ];
 
+  pgMajor = lib.versions.major config.services.postgres.package.version;
+
   # Shared by preflight (BROKK_PREFLIGHT_GATE=1 → hard checks only, exit 1 on failure) and doctor
   # (full report). `expand` resolves a leading ~ / $HOME the same way modules/lib.nix cdRepo does
   # (dotenv stores HUB_REPO_PATH verbatim). No `set -e`: the report runs every check.
@@ -84,7 +86,11 @@ let
     # initrd fetch. Catch the squatter here with the offending PID, not 8 min later at fleet:init.
     # Port list comes from ports.nix via the squatterPortSpecs splice — no literals here.
     check_port_squatters() {
-      local label port pid pgid cmd started
+      local label port pid pgid cmd started repo
+      repo=""
+      if [ -n "''${HUB_REPO_PATH:-}" ]; then
+        repo="$(cd "$(expand "$HUB_REPO_PATH")" 2>/dev/null && pwd -P)"
+      fi
       for spec in ${lib.concatStringsSep " " squatterPortSpecs}; do
         label="''${spec%%:*}"; port="''${spec##*:}"
         pid="$(${lsofBin} -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -1)"
@@ -94,7 +100,7 @@ let
         started="$(ps -o lstart= -p "$pid" 2>/dev/null)"
         # the orphan signature: a hub/spoke prod build no process-compose supervises. A --watch
         # orphan's listener has the watch parent as its parent, so PPID 1 never marks it.
-        if ! pc_ancestored "$pid" && printf '%s' "$cmd" | grep -qE 'apps/(api|bridge)/dist/main'; then
+        if ! pc_ancestored "$pid" && hub_spoke_build "$pid" "$repo"; then
           # unambiguously brokkr-owned — auto-reap by default so a leftover from a prior session
           # never blocks `task up`. BROKK_NO_REAP=1 opts out (report + block, to inspect it first).
           if [ "''${BROKK_NO_REAP:-}" = "1" ]; then
@@ -204,7 +210,19 @@ let
       [ "$rc" = 0 ] || fail=$((fail + 1))
     }
 
+    # a data dir from another postgres major crashloops ("database files are incompatible with
+    # server") while hub readiness, the lab and the status table stay silent on the cause
+    check_pg_version() {
+      local have
+      have="$(cat "''${PGDATA:-}/PG_VERSION" 2>/dev/null || true)"
+      [ -n "$have" ] && [ "$have" != "${pgMajor}" ] || return 0
+      echo "✗ postgres data dir is version $have; pinned ${pgMajor} — move it aside"
+      echo "    mv \"$PGDATA\" \"$PGDATA.pg$have\"   (or wipe it: task local:reset), then re-run 'task up'"
+      fail=$((fail+1))
+    }
+
     if [ -n "$gate" ]; then
+      check_pg_version
       check_datastore_ports
       check_port_squatters
       check_portless_orphans
@@ -215,6 +233,7 @@ let
       fi
       exit 0
     fi
+    check_pg_version
     check_datastore_ports
     check_port_squatters   # also surface squatters in the full `task doctor` report
     check_portless_orphans
@@ -289,7 +308,7 @@ in
   };
 
   config.scripts.stack-doctor = {
-    description = "Read-only host-readiness report: monorepo checkout, port squatters, SSH key, group membership, libvirt, docker, buildx, KVM.";
+    description = "Read-only host-readiness report: monorepo checkout, postgres data-dir version, port squatters, SSH key, group membership, libvirt, docker, buildx, KVM.";
     exec = checkScript;
   };
 

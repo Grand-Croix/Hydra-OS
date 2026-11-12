@@ -1,20 +1,22 @@
 import { z } from 'zod';
 
+export const InterfaceIpPrefixSchema = z.object({
+  id: z.string().uuid().describe('Prefix UUID'),
+  prefix: z.string().describe('Containing prefix in CIDR notation'),
+  role: z
+    .string()
+    .nullable()
+    .describe(
+      "Containing prefix's role: the lowercased IpamRole (e.g. primary, management), else its role slug, else null",
+    ),
+});
+
 // Sibling of `DcimInterfaceIpSchema` in ./dcim, which carries `status` (IPAM lifecycle) instead of
 // `prefix` (zone containment) — the two endpoints expose different facets; don't merge.
 const InterfaceIpAddressSchema = z.object({
   id: z.string().uuid().describe('IpAddress UUID, for linking to the IPAM object.'),
   address: z.string().describe('IP address assigned to the interface'),
-  prefix: z
-    .object({
-      id: z.string().uuid().describe('Prefix UUID'),
-      prefix: z.string().describe('Containing prefix in CIDR notation'),
-      role: z
-        .string()
-        .nullable()
-        .describe("Containing prefix's role slug (e.g. primary, management), or null when the prefix has no role"),
-    })
-    .nullable()
+  prefix: InterfaceIpPrefixSchema.nullable()
     .optional()
     .describe(
       "Longest-match containing Prefix within the device's zone, or null when none contains this IP. Only enriched on the bridge detail read; absent on server detail and all list endpoints.",

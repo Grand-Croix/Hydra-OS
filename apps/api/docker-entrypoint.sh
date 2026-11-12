@@ -16,8 +16,8 @@ CONFIG_PATH="/app/apps/web/dist/env-config.js"
 cat >"$CONFIG_PATH" <<EOF
 // Auto-generated at container start — do not edit.
 window.__ENV__ = Object.freeze({
-  RADAR_PUBLISHABLE_KEY: "${RADAR_PUBLISHABLE_KEY:-}",
-  DOCS_URL: "${BROKKR_DOCS_URL:-}"
+  DOCS_URL: "${BROKKR_DOCS_URL:-}",
+  STACKS_ENABLED: "${STACKS_ENABLED:-}"
 });
 EOF
 
@@ -35,12 +35,14 @@ echo "wrote runtime env-config.js → $CONFIG_PATH"
 # loudly instead of serving against a half-migrated DB.
 #
 # The managed (multi-replica) edition sets RUN_DB_MIGRATIONS=false and applies
-# migrations via a gated pipeline job, so the app's runtime DB role needs no DDL.
+# migrations via a gated pipeline job, so the runtime DB role needs no DDL for core
+# tables. Plugin SQL still runs at boot, so that role still needs CREATE.
 if [ "${RUN_DB_MIGRATIONS:-true}" != "false" ]; then
   echo "applying database migrations (prisma migrate deploy)…"
   # prisma bin is hoisted to the root node_modules by pnpm; run from the database
   # package dir so prisma discovers prisma.config.ts (schema folder + datasource).
-  if ! (cd /app/packages/database && /app/node_modules/.bin/prisma migrate deploy); then
+  # One replica migrates at a time; see src/scripts/migrate-with-lock.helpers.ts.
+  if ! (cd /app/packages/database && node /app/apps/api/dist/scripts/migrate-with-lock.js /app/node_modules/.bin/prisma migrate deploy); then
     echo "database migration failed — aborting startup" >&2
     exit 1
   fi

@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createFileRoute } from '@tanstack/react-router';
+import { Building2, User } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -50,32 +51,27 @@ function ProfilePage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <Card>
         <form onSubmit={form.handleSubmit(onSubmit)}>
           <CardHeader>
-            <CardTitle>User Profile</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <User className="h-5 w-5" />
+              User Profile
+            </CardTitle>
             <CardDescription>Update your personal information.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid max-w-lg grid-cols-2 gap-4">
-              <FormInput
-                control={form.control}
-                name="firstName"
-                label="First Name"
-                placeholder="First name"
-                autoFocus
-              />
-              <FormInput control={form.control} name="lastName" label="Last Name" placeholder="Last name" />
-            </div>
-            <div className="max-w-lg space-y-2">
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <FormInput control={form.control} name="firstName" label="First Name" placeholder="First name" autoFocus />
+            <FormInput control={form.control} name="lastName" label="Last Name" placeholder="Last name" />
+            <div className="space-y-2">
               <Label htmlFor="profile-email">Email</Label>
               <p id="profile-email" className="text-muted-foreground text-sm">
                 {user?.email}
               </p>
             </div>
           </CardContent>
-          <CardFooter className="px-4 py-4">
+          <CardFooter className="justify-end px-4 py-4">
             <FormSubmitButton pending={isPending}>Save Changes</FormSubmitButton>
           </CardFooter>
         </form>
@@ -143,13 +139,16 @@ function DefaultOrganizationCard() {
     <Card>
       <form onSubmit={form.handleSubmit(onSubmit)}>
         <CardHeader>
-          <CardTitle>Default Organization</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Building2 className="h-5 w-5" />
+            Default Organization
+          </CardTitle>
           <CardDescription>
             Choose your default organization. This will be automatically selected when you log in.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <div className="max-w-lg">
+        <CardContent className="grid gap-4 sm:grid-cols-2">
+          <div>
             <FormSelect
               control={form.control}
               name="organizationId"
@@ -165,7 +164,7 @@ function DefaultOrganizationCard() {
           </div>
         </CardContent>
         {hasChanged && (
-          <CardFooter className="px-4 py-4">
+          <CardFooter className="justify-end px-4 py-4">
             <FormSubmitButton pending={isPending}>Save Default Organization</FormSubmitButton>
           </CardFooter>
         )}

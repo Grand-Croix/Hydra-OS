@@ -24,6 +24,7 @@ export class CircuitPresenter {
       terminations: data.terminations.map((termination) =>
         CircuitTerminationPresenter.toResponse(termination, connectionOf(termination.id)),
       ),
+      bgpSessionCount: data._count.bgpSessions,
       tags,
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,

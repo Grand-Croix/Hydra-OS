@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   BridgeIpResolutionService,
-  serializeInterfaces,
   type BridgeIpResolutionDeps,
   type NetworkInterface,
 } from '../bridge-ip-resolution.service';
@@ -233,35 +232,5 @@ describe('BridgeIpResolutionService.resolveBridgeIpForDevice — authoritative f
       ip: '127.0.0.1',
       authoritative: false,
     });
-  });
-
-  it('follows live interfaces, not a peer bridge list poisoned into the shared Redis cache', async () => {
-    const peerInterfaces: NetworkInterface[] = [
-      {
-        name: 'eth1',
-        ip: '10.20.0.2',
-        netmask: '255.255.255.0',
-        prefix: 24,
-        network: '10.20.0.0/24',
-        isPrimary: true,
-        interfaceType: 'physical',
-      },
-    ];
-    const cache = {
-      get: vi.fn(async () => serializeInterfaces(peerInterfaces)),
-      set: vi.fn(async () => undefined),
-    };
-    const service = makeService(makeBridgeInterfaces(), {
-      cache,
-      requestClientIpProvider: () => '10.20.0.50',
-    });
-
-    expect(await service.resolveBridgeIpForDevice(PROVISIONING_NETPLAN)).toEqual({
-      ip: '10.20.0.1',
-      authoritative: true,
-    });
-    expect(await service.resolveBridgeIpForDevice(null)).toEqual({ ip: '10.20.0.1', authoritative: true });
-    expect(await service.getBridgeIpForHostsFile()).toBe('10.20.0.1');
-    expect(cache.get).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,6 @@ import { setAtomServedIps } from '../atom-served-ips-holder.js';
 import * as holder from '../dhcp-lease-cache-holder.js';
 import * as registryHolder from '../dhcp-registry-redis-holder.js';
 import { buildDhcpServerDeps } from '../dhcp-server-factory.js';
-import * as serverIdHolder from '../dhcp-server-id-holder.js';
 
 const ZONE_UUID = '11111111-2222-3333-4444-555555555555';
 withEnv('BROKKR_ZONE_ID', ZONE_UUID);
@@ -47,7 +46,6 @@ describe('buildDhcpServerDeps — holder binding at createService time', () => {
   afterEach(() => {
     holder.resetDhcpLeaseCacheForTests();
     registryHolder.resetDhcpRegistryRedisForTests();
-    serverIdHolder.resetDhcpServerIdGetterForTests();
     vi.restoreAllMocks();
   });
 
@@ -68,7 +66,6 @@ describe('DHCP holder binding — single composition Redis client', () => {
   afterEach(() => {
     holder.resetDhcpLeaseCacheForTests();
     registryHolder.resetDhcpRegistryRedisForTests();
-    serverIdHolder.resetDhcpServerIdGetterForTests();
     vi.restoreAllMocks();
   });
 
@@ -131,7 +128,6 @@ describe('buildDhcpServerDeps — leaderTtlSeconds threaded from leader-config',
     else process.env.LEADER_TTL_SECONDS = prevTtl;
     holder.resetDhcpLeaseCacheForTests();
     registryHolder.resetDhcpRegistryRedisForTests();
-    serverIdHolder.resetDhcpServerIdGetterForTests();
     resetLeaderConfigForTests();
     vi.restoreAllMocks();
   });
@@ -151,7 +147,6 @@ describe('buildDhcpServerDeps — readAtoms and publishAtomServedIps wiring', ()
   afterEach(() => {
     holder.resetDhcpLeaseCacheForTests();
     registryHolder.resetDhcpRegistryRedisForTests();
-    serverIdHolder.resetDhcpServerIdGetterForTests();
     vi.restoreAllMocks();
   });
 
@@ -190,7 +185,6 @@ describe('buildDhcpServerDeps — composition redis release on stop', () => {
   afterEach(() => {
     holder.resetDhcpLeaseCacheForTests();
     registryHolder.resetDhcpRegistryRedisForTests();
-    serverIdHolder.resetDhcpServerIdGetterForTests();
     vi.restoreAllMocks();
   });
 
@@ -218,7 +212,6 @@ describe('buildDhcpServerDeps — startup info log', () => {
   afterEach(() => {
     holder.resetDhcpLeaseCacheForTests();
     registryHolder.resetDhcpRegistryRedisForTests();
-    serverIdHolder.resetDhcpServerIdGetterForTests();
     vi.restoreAllMocks();
   });
 
@@ -239,7 +232,6 @@ describe('buildDhcpServerDeps — client lease markers', () => {
   afterEach(() => {
     holder.resetDhcpLeaseCacheForTests();
     registryHolder.resetDhcpRegistryRedisForTests();
-    serverIdHolder.resetDhcpServerIdGetterForTests();
     vi.restoreAllMocks();
   });
 

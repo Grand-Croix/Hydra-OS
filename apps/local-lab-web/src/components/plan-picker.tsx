@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 
+import { IconButton } from '@/components/ui/icon-button';
 import { NodeChips, useFleetNodes } from '@/components/ui/node-chips';
 import { PickerModal } from '@/components/ui/picker-modal';
-import type { PlanJson, StepSpec } from '@/contract';
+import type { PlanJson, PlanStepSpec } from '@/contract';
 import { tsr } from '@/lib/api';
 
 // Custom-plan builder: clone a preset, tweak steps/params, emit assembled plan JSON to the plan-custom
@@ -143,13 +144,13 @@ export function PlanPicker({
     >
       {/* Node */}
       <div className="space-y-1">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Node</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Node</span>
         <NodeChips nodes={nodes} isSelected={(i) => node === i} onToggle={setNode} />
       </div>
 
       {/* Clone a preset */}
       <div className="space-y-1.5">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Start from a preset</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Start from a preset</span>
         <div className="flex flex-wrap items-center gap-1.5">
           {presets.map((p) => (
             <button
@@ -183,8 +184,11 @@ export function PlanPicker({
 
       {/* Plan name */}
       <div className="space-y-1">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Plan name</label>
+        <label htmlFor="plan-name" className="text-text-muted text-[11px] tracking-wide uppercase">
+          Plan name
+        </label>
         <input
+          id="plan-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
           className="border-border-dim bg-bg-primary text-text-primary w-full rounded-md border px-2 py-1 text-xs"
@@ -196,6 +200,7 @@ export function PlanPicker({
         <label className="text-text-muted text-[11px] tracking-wide uppercase">Steps ({rows.length})</label>
         {rows.map((row, i) => {
           const spec = specById.get(row.step);
+          const stepLabel = spec?.label ?? row.step;
           return (
             <div
               key={i}
@@ -224,27 +229,33 @@ export function PlanPicker({
                     ⠿
                   </span>
                   <span className="text-text-dim mr-1.5 font-mono text-[10px]">{i + 1}</span>
-                  {spec?.label ?? row.step}
+                  {stepLabel}
                   <span className="text-text-dim ml-1.5 font-mono text-[10px]">{row.step}</span>
                 </span>
                 <div className="flex items-center gap-1">
-                  <button
+                  <IconButton
+                    label={`Move ${stepLabel} up`}
                     onClick={() => move(i, -1)}
                     disabled={i === 0}
-                    className="text-text-dim hover:text-text-primary px-1 disabled:opacity-20"
+                    className="text-text-dim hover:text-text-primary px-1 text-sm disabled:opacity-20"
                   >
                     ↑
-                  </button>
-                  <button
+                  </IconButton>
+                  <IconButton
+                    label={`Move ${stepLabel} down`}
                     onClick={() => move(i, 1)}
                     disabled={i === rows.length - 1}
-                    className="text-text-dim hover:text-text-primary px-1 disabled:opacity-20"
+                    className="text-text-dim hover:text-text-primary px-1 text-sm disabled:opacity-20"
                   >
                     ↓
-                  </button>
-                  <button onClick={() => remove(i)} className="text-status-offline/70 hover:text-status-offline px-1">
+                  </IconButton>
+                  <IconButton
+                    label={`Remove ${stepLabel}`}
+                    onClick={() => remove(i)}
+                    className="text-status-offline/70 hover:text-status-offline px-1 text-sm"
+                  >
                     ✕
-                  </button>
+                  </IconButton>
                 </div>
               </div>
 
@@ -282,7 +293,7 @@ export function PlanPicker({
           className="border-border-dim bg-bg-primary text-text-muted rounded-md border px-2 py-1 text-xs"
         >
           <option value="">+ add step…</option>
-          {steps.map((s: StepSpec) => (
+          {steps.map((s: PlanStepSpec) => (
             <option key={s.id} value={s.id}>
               {s.label}
             </option>

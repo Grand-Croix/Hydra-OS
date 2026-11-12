@@ -319,9 +319,9 @@ export class ContextService {
     }
   }
 
-  /** Read before drainIntents: a superseded intent drains to nothing, but its gate still spoke. */
-  get hasRecordedIntents(): boolean {
-    return (this.als.getStore()?.intents?.length ?? 0) > 0;
+  /** Read before drainIntents, which empties the store. */
+  get hasSupersededIntents(): boolean {
+    return this.als.getStore()?.intents?.some((intent) => intent.finalized) ?? false;
   }
 
   drainIntents(): PermissionIntent[] {

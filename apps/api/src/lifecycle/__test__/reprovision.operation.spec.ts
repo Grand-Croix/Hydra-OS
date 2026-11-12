@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { LayerKind, RequestSource, StorageDriveType } from '@repo/database';
+import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { ProvisionValidatorService } from 'src/provision/processors';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -55,18 +56,22 @@ const storageDrives = (secondType: StorageDriveType = StorageDriveType.NVME) => 
 describe('ReprovisionOperation', () => {
   const repo = { fetchReprovisionableDevice: vi.fn() };
   const provisionDispatcher = { dispatch: vi.fn().mockResolvedValue(undefined) };
+  const deviceContext = { resolve: vi.fn() };
+  const ipmiError = new BadRequestException('Device device-1 has no IPv4 IPMI address on its management interface');
 
   let operation: ReprovisionOperation;
 
   beforeEach(async () => {
     vi.restoreAllMocks();
     vi.clearAllMocks();
+    deviceContext.resolve.mockReset().mockResolvedValue({});
     const moduleRef = await Test.createTestingModule({
       providers: [
         ReprovisionOperation,
         { provide: LifecycleRepository, useValue: repo },
         { provide: ProvisionDispatcher, useValue: provisionDispatcher },
         ProvisionValidatorService,
+        { provide: DeviceContextService, useValue: deviceContext },
       ],
     }).compile();
     operation = moduleRef.get(ReprovisionOperation);
@@ -168,6 +173,29 @@ describe('ReprovisionOperation', () => {
         deploymentId: 'dep-1',
         pubkeys: ['ssh-ed25519 AAA'],
       });
+    });
+
+    it('rejects a device whose bridge dispatch context does not resolve, before the deployment is rewritten', async () => {
+      const findOne = vi.spyOn(DeploymentRecord, 'findOneUnscoped');
+      repo.fetchReprovisionableDevice.mockResolvedValue({
+        device: { server: { deployments: [{ id: 'dep-1', customer: { id: 'org-1' } }] }, storageDrives: [] },
+        sshKeys: [{ id: 'key-1', key: 'ssh-ed25519 AAA' }],
+        baseLayer: { id: 'layer-1', slug: 'ubuntu-22', kind: LayerKind.BASE },
+      });
+      deviceContext.resolve.mockRejectedValueOnce(ipmiError);
+
+      await expect(operation.assembleContext(input)).rejects.toBe(ipmiError);
+      expect(deviceContext.resolve).toHaveBeenCalledWith('device-1');
+      expect(findOne).not.toHaveBeenCalled();
+      expect(provisionDispatcher.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('keeps the missing-device 404 ahead of the dispatch-context check', async () => {
+      repo.fetchReprovisionableDevice.mockResolvedValue({ device: null, sshKeys: [], baseLayer: null });
+      deviceContext.resolve.mockRejectedValue(ipmiError);
+
+      await expect(operation.assembleContext(input)).rejects.toBeInstanceOf(NotFoundException);
+      expect(deviceContext.resolve).not.toHaveBeenCalled();
     });
   });
 

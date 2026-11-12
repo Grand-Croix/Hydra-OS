@@ -7,7 +7,7 @@ interface Spinner {
   isSpinning: boolean;
 }
 
-export default function ora(opts?: string | { text?: string }): Spinner {
+export default function ora(opts?: string | { text?: string; isEnabled?: boolean }): Spinner {
   const text = typeof opts === 'string' ? opts : (opts?.text ?? '');
   const spinner: Spinner = {
     text,

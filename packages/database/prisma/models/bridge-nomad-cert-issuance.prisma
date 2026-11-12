@@ -1,0 +1,26 @@
+// What prompted a Nomad mTLS certificate issuance for a bridge.
+enum BridgeNomadCertTrigger {
+  ON_CONNECT
+  ROTATION
+}
+
+// Append-only audit + renewal source for hub-issued Nomad mTLS client certs — serial/fingerprint/
+// expiry, NEVER key material. Newest row per bridge drives reuse; no-FK ids survive bridge/zone deletion.
+model BridgeNomadCertIssuance {
+  id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bridgeId             String
+  zoneId               String
+  serialNumber         String
+  fingerprintSha256    String
+  commonName           String
+  trigger              BridgeNomadCertTrigger
+  issuedAt             DateTime               @default(now())
+  expiresAt            DateTime
+  deliveredAt          DateTime?
+  // BridgeAgentToken.rotationGeneration active at issuance; a newer generation (host re-minted,
+  // typically reinstalled) makes the row non-reusable. Null on rows that predate the column.
+  credentialGeneration Int?
+  createdAt            DateTime               @default(now())
+
+  @@index([bridgeId, issuedAt(sort: Desc)])
+}

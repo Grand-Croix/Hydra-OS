@@ -3,9 +3,7 @@ import { CHANGELOG } from '@repo/domain-ui/hooks/catalog-tabs';
 import { withTabCounts, type ServerTab } from '@repo/domain-ui/hooks/server-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { SummaryRow } from '@repo/ui/components/detail-section';
-import { MetadataCard } from '@repo/ui/components/metadata-card';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
@@ -13,6 +11,7 @@ import { Pencil, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
+import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
 import { IpamDetailLayoutSkeleton } from '~/routes/_app/ipam/-detail-layout-skeleton';
 import { useVlanGroup } from './use-vlan-group';
@@ -44,7 +43,6 @@ export function VlanGroupDetailLayout({ vlanGroupId, children }: { vlanGroupId: 
         description={group.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={group.id} />
             {group.zone ? (
               <EntityChip kind="zone" id={group.zone.id} label={group.zone.name} />
             ) : (
@@ -56,19 +54,34 @@ export function VlanGroupDetailLayout({ vlanGroupId, children }: { vlanGroupId: 
         actions={
           group.zoneId && (
             <>
-              <ButtonLink variant="outline" size="sm" to="/ipam/vlan-groups/$vlanGroupId/edit" params={{ vlanGroupId }}>
-                <Pencil className="mr-2 h-4 w-4" />
-                Edit
-              </ButtonLink>
-              <ButtonLink
-                variant="destructive"
-                size="sm"
-                to="/ipam/vlan-groups/$vlanGroupId/delete"
-                params={{ vlanGroupId }}
-              >
-                <Trash2 className="mr-2 h-4 w-4" />
-                Delete
-              </ButtonLink>
+              <PermittedAction resource="ipam" action="update">
+                {(pending) => (
+                  <ButtonLink
+                    disabled={pending}
+                    variant="outline"
+                    size="sm"
+                    to="/ipam/vlan-groups/$vlanGroupId/edit"
+                    params={{ vlanGroupId }}
+                  >
+                    <Pencil className="mr-2 h-4 w-4" />
+                    Edit
+                  </ButtonLink>
+                )}
+              </PermittedAction>
+              <PermittedAction resource="ipam" action="delete">
+                {(pending) => (
+                  <ButtonLink
+                    disabled={pending}
+                    variant="destructive"
+                    size="sm"
+                    to="/ipam/vlan-groups/$vlanGroupId/delete"
+                    params={{ vlanGroupId }}
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Delete
+                  </ButtonLink>
+                )}
+              </PermittedAction>
             </>
           )
         }
@@ -102,7 +115,6 @@ export function VlanGroupOverview({ vlanGroupId }: { vlanGroupId: string }) {
           <SummaryRow label="Description">{group.description}</SummaryRow>
         </FactCard>
       </div>
-      <MetadataCard id={group.id} createdAt={group.createdAt} updatedAt={group.updatedAt} />
     </div>
   );
 }

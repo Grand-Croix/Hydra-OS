@@ -73,7 +73,7 @@ export const rackAssignmentsRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/rack-assignments/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Unrack a device',
     description: 'Removes a device from its rack; the device stays in its zone as unracked.',

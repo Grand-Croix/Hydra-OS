@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { DcimRackStatusSchema } from '@repo/api-client';
+import { DcimRackNameSchema, DcimRackStatusSchema } from '@repo/api-client';
 import { RACK_STATUS_OPTIONS } from '@repo/domain-ui/components/rack-views';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
@@ -19,14 +19,16 @@ import { RackRoleCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const editSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: DcimRackNameSchema,
   facilityId: z.string().max(50),
   status: DcimRackStatusSchema,
   roleId: z.string(),
-  heightU: z.coerce.number().int().min(1, 'Height must be at least 1'),
-  startingUnit: z.coerce.number().int().min(1, 'Starting unit must be at least 1'),
-  serial: z.string(),
-  assetTag: z.string(),
+  heightU: z.coerce.number().int().min(1, 'Height must be at least 1').max(1000, 'Height must be at most 1000'),
+  startingUnit: z.coerce
+    .number()
+    .int()
+    .min(1, 'Starting unit must be at least 1')
+    .max(1000, 'Starting unit must be at most 1000'),
   description: z.string(),
 });
 
@@ -62,8 +64,6 @@ function EditRackPage() {
       roleId: '',
       heightU: 42,
       startingUnit: 1,
-      serial: '',
-      assetTag: '',
       description: '',
     },
   });
@@ -77,8 +77,6 @@ function EditRackPage() {
         roleId: rack.roleId ?? '',
         heightU: rack.heightU,
         startingUnit: rack.startingUnit,
-        serial: rack.serial ?? '',
-        assetTag: rack.assetTag ?? '',
         description: rack.description ?? '',
       });
     }
@@ -94,8 +92,6 @@ function EditRackPage() {
         ...formData,
         facilityId: formData.facilityId || null,
         roleId: formData.roleId || null,
-        serial: formData.serial || undefined,
-        assetTag: formData.assetTag || undefined,
         description: formData.description || undefined,
       },
     });
@@ -131,8 +127,6 @@ function EditRackPage() {
             <FormSelect control={control} name="status" label="Status" options={RACK_STATUS_OPTIONS} />
             <FormNumberInput control={control} name="heightU" label="Height (U)" min={1} />
             <FormNumberInput control={control} name="startingUnit" label="Starting unit" min={1} />
-            <FormInput control={control} name="serial" label="Serial" />
-            <FormInput control={control} name="assetTag" label="Asset tag" />
           </div>
           <FormTextarea control={control} name="description" label="Description" />
           <div className="flex justify-end gap-2">

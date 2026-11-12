@@ -3,6 +3,12 @@ import { ServerLifecycleStatus } from '@repo/database';
 import type { CollectorContext, DeviceMutation } from '../collectors/collector.types';
 import type { Composer } from './composer.types';
 
+export const LIFECYCLE_RESET_FROM: ServerLifecycleStatus[] = [
+  ServerLifecycleStatus.DEPROVISIONING,
+  ServerLifecycleStatus.INVENTORY,
+  ServerLifecycleStatus.OFFLINE,
+];
+
 @Injectable()
 export class LifecycleComposer implements Composer {
   readonly name = 'lifecycle';
@@ -10,12 +16,8 @@ export class LifecycleComposer implements Composer {
   async compose(ctx: CollectorContext): Promise<DeviceMutation> {
     const current = ctx.device.server?.lifecycleStatus ?? null;
 
-    if (
-      current === ServerLifecycleStatus.DEPROVISIONING ||
-      current === ServerLifecycleStatus.INVENTORY ||
-      current === ServerLifecycleStatus.OFFLINE
-    ) {
-      return { deviceUpdate: { server: { update: { lifecycleStatus: ServerLifecycleStatus.INVENTORY } } } };
+    if (current !== null && LIFECYCLE_RESET_FROM.includes(current)) {
+      return { resetLifecycle: true };
     }
 
     return {};

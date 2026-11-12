@@ -46,10 +46,6 @@ describe('SerialPortsHandler', () => {
       encryptionCapable: true,
       optimalPort: 'ttyS1',
       bmcChannelMapping: 'BMC hardware channel 1',
-      resolvedPort: null,
-      resolvedBaud: null,
-      resolvedSource: null,
-      resolvedConfirmed: null,
     });
   });
 
@@ -63,10 +59,6 @@ describe('SerialPortsHandler', () => {
       baudRate: null,
       port: null,
       encryptionCapable: null,
-      resolvedPort: null,
-      resolvedBaud: null,
-      resolvedSource: null,
-      resolvedConfirmed: null,
     });
     expect(mutation.upserts?.solConfig).not.toHaveProperty('bmcChannelMapping');
   });
@@ -103,6 +95,19 @@ describe('SerialPortsHandler', () => {
     expect(sol).not.toHaveProperty('availablePorts');
   });
 
+  it('keeps the stored resolved port when discovery sends no resolved block', async () => {
+    const parsed = handler.schema.parse({
+      bmc_sol_hardware: { sol_capable: false },
+      ports: { ttyS0: { hardware_line: 0 } },
+    });
+    const sol = (await handler.handle(parsed)).upserts?.solConfig;
+    expect(sol?.availablePorts).toEqual(['ttyS0']);
+    expect(sol).not.toHaveProperty('resolvedPort');
+    expect(sol).not.toHaveProperty('resolvedBaud');
+    expect(sol).not.toHaveProperty('resolvedSource');
+    expect(sol).not.toHaveProperty('resolvedConfirmed');
+  });
+
   it('falls back to recommended_baud when sol hardware does not report one', async () => {
     const parsed = handler.schema.parse({
       bmc_sol_hardware: { sol_capable: true, hardware_channel: 1 },
@@ -133,7 +138,7 @@ describe('SerialPortsHandler', () => {
   it('stores the resolved console and ports when the sol hardware fields are null', async () => {
     const parsed = handler.schema.parse(unmatchedSolInfoReport);
     const mutation = await handler.handle(parsed);
-    expect(mutation.upserts?.solConfig).toMatchObject({
+    expect(mutation.upserts?.solConfig).toStrictEqual({
       solCapable: true,
       solEnabled: false,
       hardwareChannel: null,
@@ -146,5 +151,19 @@ describe('SerialPortsHandler', () => {
       resolvedConfirmed: false,
       availablePorts: ['ttyS1'],
     });
+  });
+
+  it('writes the same upsert for null sol hardware fields as for absent ones', async () => {
+    const {
+      hardware_channel: _channel,
+      hardware_baud_rate: _baud,
+      hardware_port: _port,
+      ...absentSol
+    } = unmatchedSolInfoReport.bmc_sol_hardware;
+    const withNulls = await handler.handle(handler.schema.parse(unmatchedSolInfoReport));
+    const withAbsent = await handler.handle(
+      handler.schema.parse({ ...unmatchedSolInfoReport, bmc_sol_hardware: absentSol }),
+    );
+    expect(withNulls.upserts?.solConfig).toStrictEqual(withAbsent.upserts?.solConfig);
   });
 });

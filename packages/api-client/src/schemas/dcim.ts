@@ -71,7 +71,7 @@ import {
 } from '@repo/database/enums';
 import { CABLE_PORT_SLUGS } from '@repo/utils';
 import { z } from 'zod';
-import { BooleanQueryParamSchema } from './common';
+import { BooleanQueryParamSchema, INT4_MAX } from './common';
 import { IpStatusSchema } from './ipam';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
@@ -234,7 +234,6 @@ export const DcimInterfaceSchema = z.object({
     .boolean()
     .describe('Whether the interface is treated as connected even without a live-detected link.'),
   mode: DcimInterfaceModeSchema.nullable().describe('VLAN mode (ACCESS or TAGGED)'),
-  untagged: z.boolean().describe('Switch port untags VLAN traffic, so netplan skips VLAN sub-interfaces'),
   description: z.string().nullable().describe('Interface description'),
   linkType: DcimInterfaceLinkTypeSchema.nullable().describe('Link type (Ethernet or InfiniBand)'),
   guid: z.string().nullable().describe('InfiniBand GUID'),
@@ -271,9 +270,13 @@ export const MAC_ADDRESS_REGEX = /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$|^(?:[0-9a-f]{
 export const INTERFACE_NAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,14}$/;
 // Exported alongside the regex so the web form surfaces the same rejection text the contract uses —
 // a single source of truth for the name-format message across client and contract.
+export const INTERFACE_MTU_MIN = 68;
+export const INTERFACE_MTU_MAX = 65536;
+export const INTERFACE_SPEED_MAX = INT4_MAX;
+export const INTERFACE_MTU_MESSAGE = `MTU must be between ${INTERFACE_MTU_MIN} and ${INTERFACE_MTU_MAX}`;
 export const INTERFACE_NAME_MESSAGE =
   'Name must be 1–15 chars: start with a letter/digit, then letters, digits, or ._@:-';
-const macAddressSchema = z
+export const macAddressSchema = z
   .string()
   .trim()
   .refine((v) => v === '' || MAC_ADDRESS_REGEX.test(v), 'MAC must be six hex octets separated by ":" or "-"');
@@ -284,11 +287,10 @@ export const CreateDcimInterfaceRequestSchema = z.object({
   enabled: z.boolean().optional().describe('Whether the interface is enabled'),
   mtu: z.number().int().optional().describe('Maximum transmission unit'),
   macAddress: macAddressSchema.optional().describe('MAC address'),
-  speed: z.number().int().optional().describe('Link speed in Kbps'),
+  speed: z.number().int().positive().max(INTERFACE_SPEED_MAX).optional().describe('Positive link speed in Kbps'),
   mgmtOnly: z.boolean().optional().describe('Whether this is management-only'),
   markConnected: z.boolean().optional().describe('Whether the interface is treated as connected without a live link'),
   mode: DcimInterfaceModeSchema.optional().describe('VLAN mode'),
-  untagged: z.boolean().optional().describe('Switch port untags VLAN traffic, so netplan skips VLAN sub-interfaces'),
   description: z.string().trim().optional().describe('Interface description'),
   linkType: DcimInterfaceLinkTypeSchema.optional().describe('Link type'),
   guid: z.string().optional().describe('InfiniBand GUID'),
@@ -311,11 +313,17 @@ export const UpdateDcimInterfaceRequestSchema = z.object({
   enabled: z.boolean().optional().describe('Whether the interface is enabled'),
   mtu: z.number().int().nullable().optional().describe('Maximum transmission unit'),
   macAddress: macAddressSchema.nullable().optional().describe('MAC address'),
-  speed: z.number().int().nullable().optional().describe('Link speed in Kbps'),
+  speed: z
+    .number()
+    .int()
+    .positive()
+    .max(INTERFACE_SPEED_MAX)
+    .nullable()
+    .optional()
+    .describe('Positive link speed in Kbps'),
   mgmtOnly: z.boolean().optional().describe('Whether this is management-only'),
   markConnected: z.boolean().optional().describe('Whether the interface is treated as connected without a live link'),
   mode: DcimInterfaceModeSchema.nullable().optional().describe('VLAN mode'),
-  untagged: z.boolean().optional().describe('Switch port untags VLAN traffic, so netplan skips VLAN sub-interfaces'),
   description: z.string().trim().nullable().optional().describe('Interface description'),
   linkType: DcimInterfaceLinkTypeSchema.nullable().optional().describe('Link type'),
   guid: z.string().nullable().optional().describe('InfiniBand GUID'),
@@ -459,8 +467,15 @@ export const DcimRackDetailSchema = DcimRackSchema.extend({
 });
 export type DcimRackDetail = z.infer<typeof DcimRackDetailSchema>;
 
+export const DcimRackNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Rack name is required')
+  .max(100, 'Rack name must be at most 100 characters')
+  .describe('Rack name, 1–100 characters once surrounding whitespace is trimmed');
+
 export const CreateDcimRackRequestSchema = z.object({
-  name: z.string().min(1).describe('Rack name'),
+  name: DcimRackNameSchema,
   facilityId: z
     .string()
     .trim()
@@ -480,7 +495,7 @@ export const CreateDcimRackRequestSchema = z.object({
 export type CreateDcimRackRequest = z.infer<typeof CreateDcimRackRequestSchema>;
 
 export const UpdateDcimRackRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Rack name'),
+  name: DcimRackNameSchema.optional(),
   facilityId: z
     .string()
     .trim()
@@ -512,7 +527,7 @@ export type DcimRackListResponse = z.infer<typeof DcimRackListResponseSchema>;
 
 export const DcimRackFaceSchema = zodEnumFromPrisma(RackFace);
 
-const RackPositionSchema = z
+export const DcimRackPositionSchema = z
   .number()
   .positive()
   .multipleOf(0.5)
@@ -542,7 +557,7 @@ export type DcimRackAssignmentListResponse = z.infer<typeof DcimRackAssignmentLi
 export const CreateDcimRackAssignmentRequestSchema = z.object({
   rackId: z.string().uuid().describe('Rack to place the device in'),
   deviceId: z.string().uuid().describe("Device to rack; must be in the rack's zone and not racked yet"),
-  position: RackPositionSchema.nullable().optional(),
+  position: DcimRackPositionSchema.nullable().optional(),
   face: DcimRackFaceSchema.optional().describe('Rack face, defaults to FRONT'),
   heightU: z
     .number()
@@ -565,7 +580,7 @@ export const RackableDeviceListResponseSchema = z.object({
 export type RackableDeviceListResponse = z.infer<typeof RackableDeviceListResponseSchema>;
 
 export const UpdateDcimRackAssignmentRequestSchema = z.object({
-  position: RackPositionSchema.nullable().optional(),
+  position: DcimRackPositionSchema.nullable().optional(),
   face: DcimRackFaceSchema.optional().describe('Rack face'),
   heightU: z.number().int().min(0).max(1000).optional().describe('Rack units the device spans'),
 });
@@ -664,14 +679,31 @@ const DcimCableTraceRelatedPathSchema = z
   .strict();
 export type DcimCableTraceRelatedPath = z.infer<typeof DcimCableTraceRelatedPathSchema>;
 
+const DcimCableTraceStopReasonSchema = z
+  .enum([
+    'endpoint',
+    'providerNetwork',
+    'notCabled',
+    'farEndMissing',
+    'split',
+    'noFrontPort',
+    'noCircuitPeer',
+    'loop',
+    'maxSegments',
+    'ambiguous',
+  ])
+  .describe(
+    'Why the trace stopped. endpoint: reached an interface, console or power port. providerNetwork: the circuit peer ends on a provider network. notCabled: a port on the path has no cable. farEndMissing: a cable has no far termination, or its far port is gone or not visible. split: a multi-position rear port was reached with no position to follow. noFrontPort: no front port maps to the rear port position. noCircuitPeer: the circuit has no termination on its other side. loop: the path came back to a cable it already crossed. maxSegments: the path reached 32 cables. ambiguous: a port on the path carries more than one live cable.',
+  );
+export type DcimCableTraceStopReason = z.infer<typeof DcimCableTraceStopReasonSchema>;
+
 export const DcimCableTraceSchema = z
   .object({
     origin: DcimCableTraceEndSchema.describe('Port the trace starts from'),
     complete: z
       .boolean()
-      .describe(
-        'True when the path ends at an endpoint port (interface, console or power) or a provider network, not a missing end',
-      ),
+      .describe('True when stopReason is endpoint or providerNetwork, so the last segment reaches the destination'),
+    stopReason: DcimCableTraceStopReasonSchema,
     segments: z.array(DcimCableTraceSegmentSchema).describe('Cables on the path in order, starting at the origin'),
     hops: z
       .array(DcimCableTraceHopSchema)
@@ -688,12 +720,52 @@ export const DcimCableTraceSchema = z
   .strict();
 export type DcimCableTrace = z.infer<typeof DcimCableTraceSchema>;
 
+export const CABLE_LABEL_BLANK_MESSAGE = 'Label cannot be blank';
+
+// The leading "#" is optional: the customer color picker and NetBox imports both store bare hex.
+export const CABLE_COLOR_PATTERN = /^#?[0-9a-fA-F]{6}$/;
+export const CABLE_COLOR_MESSAGE = 'Color must be a 6-digit hex value';
+
+// Generous in every unit the model offers (meters, centimeters, feet, inches), so no per-unit cap.
+export const CABLE_LENGTH_MAX = 100_000;
+export const CABLE_LENGTH_RANGE_MESSAGE = `Length must be a positive number no greater than ${CABLE_LENGTH_MAX}`;
+
+export const DcimCableLabelSchema = z.string().trim().min(1, CABLE_LABEL_BLANK_MESSAGE);
+export const DcimCableColorSchema = z.string().trim().regex(CABLE_COLOR_PATTERN, CABLE_COLOR_MESSAGE);
+export const DcimCableLengthSchema = z
+  .number()
+  .positive(CABLE_LENGTH_RANGE_MESSAGE)
+  .finite(CABLE_LENGTH_RANGE_MESSAGE)
+  .max(CABLE_LENGTH_MAX, CABLE_LENGTH_RANGE_MESSAGE);
+
+export const DcimCableLabelInputSchema = z
+  .string()
+  .refine((value) => value === '' || value.trim() !== '', CABLE_LABEL_BLANK_MESSAGE)
+  .transform((value) => value.trim())
+  .describe('Optional cable-label form input: empty, or a label that is more than whitespace');
+
+export const DcimCableColorInputSchema = z
+  .string()
+  .trim()
+  .refine((value) => value === '' || CABLE_COLOR_PATTERN.test(value), CABLE_COLOR_MESSAGE)
+  .describe('Optional cable-color form input: empty, or six hex digits with an optional leading "#"');
+
+export const DcimCableLengthInputSchema = z
+  .string()
+  .trim()
+  .refine((value) => {
+    if (value === '') return true;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 && parsed <= CABLE_LENGTH_MAX;
+  }, CABLE_LENGTH_RANGE_MESSAGE)
+  .describe(`Optional cable-length form input: empty, or a positive number up to ${CABLE_LENGTH_MAX}`);
+
 export const CreateDcimCableRequestSchema = z.object({
   type: DcimCableTypeSchema.optional().describe('Cable type'),
   status: DcimCableStatusSchema.optional().describe('Cable status'),
-  label: z.string().trim().optional().describe('Cable label'),
-  color: z.string().trim().optional().describe('Cable color (hex code)'),
-  length: z.number().optional().describe('Cable length'),
+  label: DcimCableLabelSchema.optional().describe('Cable label'),
+  color: DcimCableColorSchema.optional().describe('Cable color (hex code)'),
+  length: DcimCableLengthSchema.optional().describe('Cable length'),
   lengthUnit: DcimCableLengthUnitSchema.optional().describe('Unit for cable length'),
   description: z.string().trim().optional().describe('Cable description'),
   cableDetails: z.string().trim().optional().describe('Free-form cable details such as part number or vendor notes'),
@@ -705,9 +777,9 @@ export type CreateDcimCableRequest = z.infer<typeof CreateDcimCableRequestSchema
 export const UpdateDcimCableRequestSchema = z.object({
   type: DcimCableTypeSchema.nullable().optional().describe('Cable type'),
   status: DcimCableStatusSchema.optional().describe('Cable status'),
-  label: z.string().trim().nullable().optional().describe('Cable label'),
-  color: z.string().trim().nullable().optional().describe('Cable color (hex code)'),
-  length: z.number().nullable().optional().describe('Cable length'),
+  label: DcimCableLabelSchema.nullable().optional().describe('Cable label'),
+  color: DcimCableColorSchema.nullable().optional().describe('Cable color (hex code)'),
+  length: DcimCableLengthSchema.nullable().optional().describe('Cable length'),
   lengthUnit: DcimCableLengthUnitSchema.nullable().optional().describe('Unit for cable length'),
   description: z.string().trim().nullable().optional().describe('Cable description'),
   cableDetails: z
@@ -754,8 +826,15 @@ export const DcimConsolePortSchema = z.object({
 });
 export type DcimConsolePort = z.infer<typeof DcimConsolePortSchema>;
 
+export const DcimConsolePortNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Console port name is required')
+  .max(100, 'Console port name must be at most 100 characters')
+  .describe('Console port name, 1–100 characters once surrounding whitespace is trimmed');
+
 export const CreateDcimConsolePortRequestSchema = z.object({
-  name: z.string().min(1).describe('Console port name'),
+  name: DcimConsolePortNameSchema,
   type: DcimConsolePortTypeSchema.optional().describe('Console port connector type'),
   speed: z.number().int().optional().describe('Port speed in bps'),
   description: z.string().trim().optional().describe('Console port description'),
@@ -764,7 +843,7 @@ export const CreateDcimConsolePortRequestSchema = z.object({
 export type CreateDcimConsolePortRequest = z.infer<typeof CreateDcimConsolePortRequestSchema>;
 
 export const UpdateDcimConsolePortRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Console port name'),
+  name: DcimConsolePortNameSchema.optional(),
   type: DcimConsolePortTypeSchema.nullable().optional().describe('Console port connector type'),
   speed: z.number().int().nullable().optional().describe('Port speed in bps'),
   description: z.string().trim().nullable().optional().describe('Console port description'),
@@ -795,8 +874,15 @@ export const DcimConsoleServerPortSchema = z.object({
 });
 export type DcimConsoleServerPort = z.infer<typeof DcimConsoleServerPortSchema>;
 
+export const DcimConsoleServerPortNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Console server port name is required')
+  .max(100, 'Console server port name must be at most 100 characters')
+  .describe('Console server port name, 1–100 characters once surrounding whitespace is trimmed');
+
 export const CreateDcimConsoleServerPortRequestSchema = z.object({
-  name: z.string().min(1).describe('Console server port name'),
+  name: DcimConsoleServerPortNameSchema,
   type: DcimConsolePortTypeSchema.optional().describe('Console server port connector type'),
   speed: z.number().int().optional().describe('Port speed in bps'),
   description: z.string().trim().optional().describe('Console server port description'),
@@ -805,7 +891,7 @@ export const CreateDcimConsoleServerPortRequestSchema = z.object({
 export type CreateDcimConsoleServerPortRequest = z.infer<typeof CreateDcimConsoleServerPortRequestSchema>;
 
 export const UpdateDcimConsoleServerPortRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Console server port name'),
+  name: DcimConsoleServerPortNameSchema.optional(),
   type: DcimConsolePortTypeSchema.nullable().optional().describe('Console server port connector type'),
   speed: z.number().int().nullable().optional().describe('Port speed in bps'),
   description: z.string().trim().nullable().optional().describe('Console server port description'),
@@ -838,21 +924,35 @@ export const DcimPowerPortSchema = z.object({
 });
 export type DcimPowerPort = z.infer<typeof DcimPowerPortSchema>;
 
+export const DcimPowerPortNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Power port name is required')
+  .max(100, 'Power port name must be at most 100 characters');
+
+export const DcimPowerDrawSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .max(INT4_MAX, `Power draw must be at most ${INT4_MAX} watts`);
+
 export const CreateDcimPowerPortRequestSchema = z.object({
-  name: z.string().min(1).describe('Power port name'),
+  name: DcimPowerPortNameSchema.describe('Power port name, 1–100 characters once surrounding whitespace is trimmed'),
   type: DcimPowerPortTypeSchema.optional().describe('Power port connector type'),
-  maximumDraw: z.number().int().optional().describe('Maximum power draw in watts'),
-  allocatedDraw: z.number().int().optional().describe('Allocated power draw in watts'),
+  maximumDraw: DcimPowerDrawSchema.optional().describe('Maximum power draw in watts'),
+  allocatedDraw: DcimPowerDrawSchema.optional().describe('Allocated power draw in watts'),
   description: z.string().trim().optional().describe('Power port description'),
   deviceId: z.string().uuid().describe('Parent device UUID'),
 });
 export type CreateDcimPowerPortRequest = z.infer<typeof CreateDcimPowerPortRequestSchema>;
 
 export const UpdateDcimPowerPortRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Power port name'),
+  name: DcimPowerPortNameSchema.optional().describe(
+    'Power port name, 1–100 characters once surrounding whitespace is trimmed',
+  ),
   type: DcimPowerPortTypeSchema.nullable().optional().describe('Power port connector type'),
-  maximumDraw: z.number().int().nullable().optional().describe('Maximum power draw in watts'),
-  allocatedDraw: z.number().int().nullable().optional().describe('Allocated power draw in watts'),
+  maximumDraw: DcimPowerDrawSchema.nullable().optional().describe('Maximum power draw in watts'),
+  allocatedDraw: DcimPowerDrawSchema.nullable().optional().describe('Allocated power draw in watts'),
   description: z.string().trim().nullable().optional().describe('Power port description'),
 });
 export type UpdateDcimPowerPortRequest = z.infer<typeof UpdateDcimPowerPortRequestSchema>;
@@ -884,8 +984,16 @@ export const DcimPowerOutletSchema = z.object({
 });
 export type DcimPowerOutlet = z.infer<typeof DcimPowerOutletSchema>;
 
+export const DcimPowerOutletNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Power outlet name is required')
+  .max(100, 'Power outlet name must be at most 100 characters');
+
 export const CreateDcimPowerOutletRequestSchema = z.object({
-  name: z.string().min(1).describe('Power outlet name'),
+  name: DcimPowerOutletNameSchema.describe(
+    'Power outlet name, 1–100 characters once surrounding whitespace is trimmed',
+  ),
   type: DcimPowerOutletTypeSchema.optional().describe('Power outlet connector type'),
   feedLegPhase: DcimFeedLegPhaseSchema.optional().describe('Feed leg phase'),
   description: z.string().trim().optional().describe('Power outlet description'),
@@ -895,7 +1003,9 @@ export const CreateDcimPowerOutletRequestSchema = z.object({
 export type CreateDcimPowerOutletRequest = z.infer<typeof CreateDcimPowerOutletRequestSchema>;
 
 export const UpdateDcimPowerOutletRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Power outlet name'),
+  name: DcimPowerOutletNameSchema.optional().describe(
+    'Power outlet name, 1–100 characters once surrounding whitespace is trimmed',
+  ),
   type: DcimPowerOutletTypeSchema.nullable().optional().describe('Power outlet connector type'),
   feedLegPhase: DcimFeedLegPhaseSchema.nullable().optional().describe('Feed leg phase'),
   description: z.string().trim().nullable().optional().describe('Power outlet description'),
@@ -943,8 +1053,14 @@ export const DcimFrontPortSchema = z.object({
 });
 export type DcimFrontPort = z.infer<typeof DcimFrontPortSchema>;
 
+export const DcimFrontPortNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Front port name is required')
+  .max(100, 'Front port name must be at most 100 characters');
+
 export const CreateDcimFrontPortRequestSchema = z.object({
-  name: z.string().min(1).describe('Front port name'),
+  name: DcimFrontPortNameSchema.describe('Front port name, 1–100 characters once surrounding whitespace is trimmed'),
   type: DcimPortTypeSchema.describe('Front port connector type'),
   rearPortPosition: z.number().int().min(1).optional().describe('Position on the rear port'),
   description: z.string().trim().optional().describe('Front port description'),
@@ -954,7 +1070,9 @@ export const CreateDcimFrontPortRequestSchema = z.object({
 export type CreateDcimFrontPortRequest = z.infer<typeof CreateDcimFrontPortRequestSchema>;
 
 export const UpdateDcimFrontPortRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Front port name'),
+  name: DcimFrontPortNameSchema.optional().describe(
+    'Front port name, 1–100 characters once surrounding whitespace is trimmed',
+  ),
   type: DcimPortTypeSchema.optional().describe('Front port connector type'),
   rearPortPosition: z.number().int().min(1).optional().describe('Position on the rear port'),
   description: z.string().trim().nullable().optional().describe('Front port description'),
@@ -996,8 +1114,14 @@ export const DcimRearPortSchema = z.object({
 });
 export type DcimRearPort = z.infer<typeof DcimRearPortSchema>;
 
+export const DcimRearPortNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Rear port name is required')
+  .max(100, 'Rear port name must be at most 100 characters');
+
 export const CreateDcimRearPortRequestSchema = z.object({
-  name: z.string().min(1).describe('Rear port name'),
+  name: DcimRearPortNameSchema.describe('Rear port name, 1–100 characters once surrounding whitespace is trimmed'),
   type: DcimPortTypeSchema.describe('Rear port connector type'),
   positions: z.number().int().min(1).optional().describe('Number of front port positions'),
   description: z.string().trim().optional().describe('Rear port description'),
@@ -1006,7 +1130,9 @@ export const CreateDcimRearPortRequestSchema = z.object({
 export type CreateDcimRearPortRequest = z.infer<typeof CreateDcimRearPortRequestSchema>;
 
 export const UpdateDcimRearPortRequestSchema = z.object({
-  name: z.string().min(1).optional().describe('Rear port name'),
+  name: DcimRearPortNameSchema.optional().describe(
+    'Rear port name, 1–100 characters once surrounding whitespace is trimmed',
+  ),
   type: DcimPortTypeSchema.optional().describe('Rear port connector type'),
   positions: z.number().int().min(1).optional().describe('Number of front port positions'),
   description: z.string().trim().nullable().optional().describe('Rear port description'),

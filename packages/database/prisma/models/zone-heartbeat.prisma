@@ -44,6 +44,7 @@ model DeviceHealthCheck {
   bmcCredsValid       Boolean? // BMC credentials validated
   poweredOn           Boolean? // Device is powered on
   brokkrLiveRunning   Boolean? // Brokkr Live OS is running
+  pxeLinkClean        Boolean? // Last judged PXE TFTP transfer lost few or no packets
 
   // Metadata
   testedAt DateTime @default(now())

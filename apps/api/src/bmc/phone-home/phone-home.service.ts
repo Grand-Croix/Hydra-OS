@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { CreateDeviceDiagnosticsRequest } from '@repo/api-client';
 import { DeviceTokenContext, ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
 import { serverLifecycleToSlug, statusSlugToServerLifecycle } from '@repo/device-domain';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { getTelemetryMeter } from '@repo/telemetry';
 import { isRecord } from '@repo/utils';
 import { JobLogWriterService } from 'src/brokkr-bridge/job-logs/job-log-writer.service';
@@ -39,6 +40,7 @@ export class PhoneHomeService {
     private readonly configService: ConfigService,
     @Inject(PLUGIN_EVENT_BUS)
     private readonly eventBus: PluginEventBus,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {
     // HH_ENV is unset on self-hosted BOSS; non-'prod' skips managed failure-class emissions.
     this.hydraHostEnv = this.configService.get<string>('HH_ENV') ?? 'local';
@@ -128,6 +130,7 @@ export class PhoneHomeService {
       updatedDeviceStatus,
       ServerPowerStatus.On,
     );
+    this.deviceTelemetrySync.markDirty([device.id]);
 
     // Slug→enum conversion cannot throw here: updateDevice already applied it.
     const writtenLifecycleStatus = statusSlugToServerLifecycle(updatedDeviceStatus);

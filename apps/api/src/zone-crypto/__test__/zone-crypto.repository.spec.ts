@@ -1,4 +1,11 @@
-import { DeviceSecretActorType, DeviceSecretAuditEventType, DeviceSecretKind, DeviceSecretPurpose, Prisma } from '@repo/database';
+import {
+  DeviceSecretActorType,
+  DeviceSecretAuditEventType,
+  DeviceSecretKind,
+  DeviceSecretPurpose,
+  Prisma,
+  ZoneSecretPurpose,
+} from '@repo/database';
 import { Buffer } from 'node:buffer';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 
@@ -38,6 +45,7 @@ describe('ZoneCryptoRepository', () => {
     zoneRegistrationToken: { update: Mock };
     zoneEnrollment: { upsert: Mock };
     deviceSecret: { findMany: Mock; updateMany: Mock };
+    zoneSecret: { findMany: Mock; updateMany: Mock };
     deviceSecretAuditEvent: { createMany: Mock };
   };
   let prisma: { $transaction: Mock };
@@ -48,6 +56,7 @@ describe('ZoneCryptoRepository', () => {
       zoneRegistrationToken: { update: vi.fn().mockResolvedValue({}) },
       zoneEnrollment: { upsert: vi.fn().mockResolvedValue(ENROLLMENT) },
       deviceSecret: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      zoneSecret: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       deviceSecretAuditEvent: { createMany: vi.fn().mockResolvedValue({ count: 0 }) },
     };
     prisma = { $transaction: vi.fn(async (callback) => callback(tx)) };
@@ -108,7 +117,47 @@ describe('ZoneCryptoRepository', () => {
             kind: STALE_SECRET.kind,
             version: STALE_SECRET.version,
             actorType: DeviceSecretActorType.SYSTEM,
-            payload: { cause: 'ZONE_REENROLLED', sealedKeyGen: STALE_SECRET.keyGen, currentKeyGen: ENROLLMENT.generation },
+            payload: {
+              cause: 'ZONE_REENROLLED',
+              sealedKeyGen: STALE_SECRET.keyGen,
+              currentKeyGen: ENROLLMENT.generation,
+            },
+          },
+        ],
+      });
+    });
+
+    it('invalidates earlier-generation zone secrets with zone-scoped INVALIDATED rows in the same transaction', async () => {
+      const staleZoneSecret = {
+        id: 'zone-secret-uuid',
+        purpose: ZoneSecretPurpose.SNMP_DEFAULT,
+        kind: DeviceSecretKind.USER,
+        version: 3,
+        keyGen: 1,
+      };
+      tx.zoneSecret.findMany.mockResolvedValue([staleZoneSecret]);
+
+      await repo.consumeTokenAndUpsertEnrollment(INPUT);
+
+      expect(tx.zoneSecret.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { zoneId: INPUT.zoneId, keyGen: { lt: ENROLLMENT.generation }, invalidatedAt: null },
+        }),
+      );
+      expect(tx.zoneSecret.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: [staleZoneSecret.id] } },
+        data: { invalidatedAt: expect.any(Date) },
+      });
+      expect(tx.deviceSecretAuditEvent.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            zoneId: INPUT.zoneId,
+            event: DeviceSecretAuditEventType.INVALIDATED,
+            zoneSecretPurpose: staleZoneSecret.purpose,
+            kind: staleZoneSecret.kind,
+            version: staleZoneSecret.version,
+            actorType: DeviceSecretActorType.SYSTEM,
+            payload: { cause: 'ZONE_REENROLLED', sealedKeyGen: 1, currentKeyGen: ENROLLMENT.generation },
           },
         ],
       });
@@ -123,6 +172,7 @@ describe('ZoneCryptoRepository', () => {
         expect.objectContaining({ where: { zoneId: INPUT.zoneId, keyGen: { lt: 1 }, invalidatedAt: null } }),
       );
       expect(tx.deviceSecret.updateMany).not.toHaveBeenCalled();
+      expect(tx.zoneSecret.updateMany).not.toHaveBeenCalled();
       expect(tx.deviceSecretAuditEvent.createMany).not.toHaveBeenCalled();
     });
 

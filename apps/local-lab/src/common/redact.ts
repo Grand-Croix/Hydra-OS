@@ -197,7 +197,7 @@ function truncateToCap(json: string): string {
 export const secretDigest = (value: string): string =>
   value ? createHash('sha256').update(value).digest('hex').slice(0, 8) : '';
 
-// Even with `reveal`, a secret-keyed value is NEVER returned raw — the fingerprint confirms identity
-// without the credential leaving the box. The length is carried because two blanks are worth telling apart.
+// Even with `reveal`, a secret-keyed value is NEVER returned raw — the fingerprint confirms identity without the
+// credential leaving the box. An empty value carries its length too: a bare '***' reads as the unrevealed mask.
 export const fingerprintSecret = (value: string): string =>
-  value ? `***sha256:${secretDigest(value)} (len ${value.length})` : '***';
+  value ? `***sha256:${secretDigest(value)} (len ${value.length})` : '*** (len 0)';

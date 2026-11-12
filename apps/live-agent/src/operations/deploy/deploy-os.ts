@@ -1,4 +1,4 @@
-import type { OperationInput, OperationName, OperationOutput } from '@repo/bridge-agent-protocol';
+import type { DeviceOperationName, OperationInput, OperationOutput } from '@repo/bridge-agent-protocol';
 
 import { callHandler } from '../../dispatch/call-handler';
 import { registerOperation } from '../../dispatch/registry';
@@ -49,6 +49,7 @@ interface CloudInitVarsInput {
 interface GrubVarsInput {
   gpu_model?: string | undefined;
   pci_realloc_off: boolean;
+  ram_params?: Record<string, string> | undefined;
   serial_ports?: { port: string; baud?: number | undefined } | undefined;
   purge_ttys: boolean;
 }
@@ -89,7 +90,7 @@ export function registerDeployOS(): void {
     const i: DeployOsInput = input;
     assertTargetPathSafe(i.target_path);
 
-    const call = <N extends OperationName>(op: N, subInput: OperationInput<N>): Promise<OperationOutput<N>> =>
+    const call = <N extends DeviceOperationName>(op: N, subInput: OperationInput<N>): Promise<OperationOutput<N>> =>
       callHandler(op, subInput, ctx);
 
     const progress = (fraction: number, message: string): void => {
@@ -118,6 +119,7 @@ export function registerDeployOS(): void {
       grub: {
         gpuModel: i.grub_vars.gpu_model,
         pciReallocOff: i.grub_vars.pci_realloc_off,
+        ramParams: i.grub_vars.ram_params,
         serialPorts: i.grub_vars.serial_ports
           ? { port: i.grub_vars.serial_ports.port, baud: i.grub_vars.serial_ports.baud }
           : undefined,

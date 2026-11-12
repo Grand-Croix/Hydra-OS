@@ -16,6 +16,8 @@ import { promisify } from 'node:util';
 import { expect } from 'vitest';
 import { z } from 'zod';
 
+import { CORE_STEP_SPECS } from '@repo/local-lab-contract';
+
 import {
   bootMacFromEnv,
   buildDiskLayouts,
@@ -94,35 +96,10 @@ export function stepCatalog(): { id: string; label: string }[] {
 // Param schemas (plan params are external JSON)
 // ---------------------------------------------------------------------------
 
-// passthrough: a disk group carries free-form extra keys the picker round-trips.
-const diskGroupSchema = z
-  .object({
-    group: z.string().optional(),
-    config: z.string().optional(),
-    file_system: z.string().optional(),
-    mountpoint: z.string().optional(),
-  })
-  .passthrough();
-
-const diskLayoutSchema = z
-  .object({
-    label: z.string().optional(),
-    os: diskGroupSchema.optional(),
-    data: z.array(diskGroupSchema).optional(),
-  })
-  .strict();
+const diskLayoutSchema = CORE_STEP_SPECS.provision.with.shape.diskLayout;
 
 function provisionParamsSchema(defaultName: string) {
-  return z
-    .object({
-      deploymentName: z.string().min(1).default(defaultName),
-      osSlug: z.string().optional(),
-      customizations: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
-      cloudInit: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
-      ipxeUrl: z.string().optional(),
-      diskLayout: diskLayoutSchema.optional(),
-    })
-    .strict();
+  return CORE_STEP_SPECS.provision.with.extend({ deploymentName: z.string().min(1).default(defaultName) });
 }
 
 /**
@@ -273,7 +250,7 @@ function expectedOs(serverBody: unknown, slug: string): [string | null, string |
   return [null, null];
 }
 
-const verifyOsParamsSchema = z.object({ osSlug: z.string().optional() }).strict();
+const verifyOsParamsSchema = CORE_STEP_SPECS['verify-os'].with;
 type VerifyOsParams = z.infer<typeof verifyOsParamsSchema>;
 
 const verifyOsStep: Step<VerifyOsParams> = {
@@ -502,7 +479,7 @@ async function sshAsRootWithOnly(ip: string, keyPath: string): Promise<{ ok: boo
   }
 }
 
-const rescueActivateParamsSchema = z.object({ rescueOs: z.string().optional() }).strict();
+const rescueActivateParamsSchema = CORE_STEP_SPECS['rescue-activate'].with;
 type RescueActivateParams = z.infer<typeof rescueActivateParamsSchema>;
 
 const rescueActivateStep: Step<RescueActivateParams> = {
@@ -577,7 +554,7 @@ const CLOUD_INIT_CHECKS: [string, string, string, string][] = [
   ['brokkr-e2e.log', 'runcmd', 'sudo cat /var/log/brokkr-e2e.log', 'cloud-init-ran'],
 ];
 
-const verifyCloudInitParamsSchema = z.object({ user: z.string().optional() }).strict();
+const verifyCloudInitParamsSchema = CORE_STEP_SPECS['verify-cloud-init'].with;
 type VerifyCloudInitParams = z.infer<typeof verifyCloudInitParamsSchema>;
 
 const verifyCloudInitStep: Step<VerifyCloudInitParams> = {
@@ -629,7 +606,7 @@ const verifyCloudInitStep: Step<VerifyCloudInitParams> = {
 /** Passes the hub's trust check (https + *.hydrahost.com). Plumbing-only -- not fetched in the sim. */
 const TRUSTED_IPXE_URL = 'https://boot.hydrahost.com/rescue.ipxe';
 
-const ipxeCustomParamsSchema = z.object({ ipxeUrl: z.string().optional() }).strict();
+const ipxeCustomParamsSchema = CORE_STEP_SPECS['provision-ipxe-custom'].with;
 type IpxeCustomParams = z.infer<typeof ipxeCustomParamsSchema>;
 
 const ipxeCustomStep: Step<IpxeCustomParams> = {

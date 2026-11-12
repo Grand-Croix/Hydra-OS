@@ -128,14 +128,17 @@ describe('TagListQuerySchema', () => {
 
 describe('ObjectTagsResponseSchema', () => {
   it('carries assigned and available tag summaries', () => {
-    const tag = { id: A, name: 'oob', color: null, organizationId: null };
+    const tag = { id: A, name: 'oob', slug: 'oob', color: null, organizationId: null };
     expect(ObjectTagsResponseSchema.safeParse({ assigned: [tag], available: [tag, { ...tag, id: B }] }).success).toBe(
       true,
     );
     expect(ObjectTagsResponseSchema.safeParse({ assigned: [tag] }).success).toBe(false);
-    expect(ObjectTagsResponseSchema.safeParse({ assigned: [{ id: A, name: 'oob', color: null }], available: [] }).success).toBe(
-      false,
-    );
+    expect(
+      ObjectTagsResponseSchema.safeParse({
+        assigned: [{ id: A, name: 'oob', slug: 'oob', color: null }],
+        available: [],
+      }).success,
+    ).toBe(false);
   });
 });
 

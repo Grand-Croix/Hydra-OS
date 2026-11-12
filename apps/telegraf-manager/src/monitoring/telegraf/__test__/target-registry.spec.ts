@@ -3,10 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { TargetRegistry } from '../target-registry';
 
 describe('TargetRegistry', () => {
-  it('is not primed until the first mutation', () => {
+  it('stays unprimed on diff pushes until a full snapshot arrives', () => {
     const registry = new TargetRegistry();
     expect(registry.isPrimed()).toBe(false);
     registry.upsert({ device_id: 'a' });
+    registry.remove('b');
+    expect(registry.isPrimed()).toBe(false);
+    registry.replaceAll([{ device_id: 'a' }, { device_id: 'c' }]);
     expect(registry.isPrimed()).toBe(true);
   });
 
@@ -25,12 +28,13 @@ describe('TargetRegistry', () => {
     expect(registry.list()).toEqual([{ device_id: 'a', monitoring_tier: 'suspended' }]);
   });
 
-  it('remove deletes a device and primes', () => {
+  it('remove deletes a device without priming', () => {
     const registry = new TargetRegistry();
     registry.upsert({ device_id: 'a' });
     registry.upsert({ device_id: 'b' });
     registry.remove('a');
     expect(registry.list().map((d) => d.device_id)).toEqual(['b']);
+    expect(registry.isPrimed()).toBe(false);
   });
 
   it('replaceAll swaps the whole set', () => {
@@ -47,12 +51,12 @@ describe('TargetRegistry', () => {
     expect(registry.list()).toEqual([]);
   });
 
-  it('tierOf returns the pushed tier, defaulting to full for an unknown or untiered device', () => {
+  it('tierOf returns the pushed tier, and null for a device the bridge has no outcome for yet', () => {
     const registry = new TargetRegistry();
     registry.upsert({ device_id: 'a', monitoring_tier: 'unauthorized' });
     registry.upsert({ device_id: 'b' });
     expect(registry.tierOf('a')).toBe('unauthorized');
-    expect(registry.tierOf('b')).toBe('full');
-    expect(registry.tierOf('missing')).toBe('full');
+    expect(registry.tierOf('b')).toBeNull();
+    expect(registry.tierOf('missing')).toBeNull();
   });
 });

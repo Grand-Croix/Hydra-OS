@@ -1,11 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { LifecycleJobRecord } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
 import { DeviceTestRunsService } from 'src/device-test-runs/device-test-runs.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
+import { JOB_BLOCKED_DETAIL, jobBlockedResult } from 'src/lifecycle/__test__/test-helpers';
 import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
@@ -85,6 +87,10 @@ describe('BridgeResultsConsumer — job log writes', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         BridgeResultsConsumer,
         {
           provide: SealedEnvelopeService,
@@ -98,6 +104,7 @@ describe('BridgeResultsConsumer — job log writes', () => {
               findUnique: deviceFindUnique,
             },
             server: {
+              findUnique: vi.fn().mockResolvedValue(null),
               updateMany: vi.fn().mockResolvedValue({ count: 1 }),
               createMany: vi.fn().mockResolvedValue({ count: 0 }),
             },
@@ -194,17 +201,21 @@ describe('BridgeResultsConsumer — job log writes', () => {
       );
     });
 
-    it('writes an info line on job_blocked before the early return', async () => {
-      await processResult(makeStepResultJob({ event_type: 'job_blocked', status: 'blocked' }));
+    it('writes the lock holder on job_blocked and hands the event to the lifecycle engine', async () => {
+      const blocked = jobBlockedResult({ plan_id: PLAN, device_id: DEVICE_UUID, zone_prefix: ZONE });
+
+      await processResult({ name: 'job.result', data: blocked });
 
       expect(jobLogWriter.write).toHaveBeenCalledWith(
         ZONE,
         PLAN,
         'info',
-        'Step deploy_os: blocked',
+        `Step lock_wait: ${JOB_BLOCKED_DETAIL}`,
         'BridgeResultsConsumer',
       );
-      expect(lifecycleInbound.applyStepResult).not.toHaveBeenCalled();
+      expect(lifecycleInbound.applyStepResult).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ plan_id: PLAN, event_type: 'job_blocked', result: blocked.result }),
+      );
     });
   });
 
@@ -265,22 +276,22 @@ describe('BridgeResultsConsumer — job log writes', () => {
       expect(findByIdUnscoped).not.toHaveBeenCalled();
     });
 
-    it('keeps the step and completion lines for the benchmarks saga', async () => {
-      await processResult(makeStepResultJob({ action_type: 'benchmarks', step_name: 'run_gpu_burn' }));
-      await processResult(makeJobCompletedJob({ saga_name: 'benchmarks' }));
+    it('keeps the step and completion lines for the gpu_validation saga', async () => {
+      await processResult(makeStepResultJob({ action_type: 'gpu_validation', step_name: 'run_gpuval' }));
+      await processResult(makeJobCompletedJob({ saga_name: 'gpu_validation' }));
 
       expect(jobLogWriter.write).toHaveBeenCalledWith(
         ZONE,
         PLAN,
         'info',
-        'Step run_gpu_burn: running',
+        'Step run_gpuval: running',
         'BridgeResultsConsumer',
       );
       expect(jobLogWriter.write).toHaveBeenCalledWith(
         ZONE,
         PLAN,
         'info',
-        'Saga benchmarks completed: complete',
+        'Saga gpu_validation completed: complete',
         'BridgeResultsConsumer',
       );
     });

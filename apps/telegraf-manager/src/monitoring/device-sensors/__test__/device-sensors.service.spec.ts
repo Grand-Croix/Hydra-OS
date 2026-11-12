@@ -1,11 +1,15 @@
+import { Logger } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CHASSIS_STATUS_MEASUREMENTS, KIND_CDU, KIND_SERVER } from '@repo/monitoring-common';
 
-import { EmptyDeviceVendorHints } from '../../common/device-vendor-hints';
+import { EmptyDeviceVendorHints, defaultVendorHints } from '../../common/device-vendor-hints';
+import { IPMI_CHASSIS_MEASUREMENTS, IPMI_INVENTORY_MEASUREMENTS } from '../../common/ipmi-sensors';
+import { extractPoints } from '../../common/scrape-plan.service';
 import { DeviceSensorsService } from '../device-sensors.service';
 import type {
-  ChassisStatusReader,
+  DeviceVendorHints,
+  IpmiReader,
   MeasurementPoints,
   RedfishProbeClient,
   ScrapeGroup,
@@ -40,6 +44,10 @@ function makeProbe(get?: RedfishProbeClient['get']): RedfishProbeClient {
 }
 
 const hints = new EmptyDeviceVendorHints();
+
+function vendor(name: string): DeviceVendorHints {
+  return { get: async () => ({ ...defaultVendorHints(), vendor: name }) };
+}
 
 describe('DeviceSensorsService', () => {
   it('merges points from every probe into the measurement document', async () => {
@@ -83,13 +91,31 @@ describe('DeviceSensorsService', () => {
     expect(points.temp).toEqual([{ sensor: 'cpu', value: 40 }]);
   });
 
-  it('derives chassis_power_watts from the PSU readings when the chassis total is missing', async () => {
+  it('reads every page of a paged collection, keeping the expand that ami drops from its next link', async () => {
+    const pages: Record<string, Record<string, unknown>> = {
+      '/Sensors?$expand=.($levels=1)': { Members: [{ Id: 'a' }], 'Members@odata.nextLink': '/Sensors?$skip=1' },
+      '/Sensors?$skip=1&$expand=.($levels=1)': { Members: [{ Id: 'b' }], 'Members@odata.nextLink': '/Sensors?$skip=2' },
+      '/Sensors?$skip=2&$expand=.($levels=1)': { Members: [{ Id: 'c' }] },
+    };
+    const svc = new DeviceSensorsService(hints, makeProbe(vi.fn(async (_bmcIp, path) => pages[path] ?? null)), {
+      ...makeScrapePlan({ probes: [probeSpec('/Sensors?$expand=.($levels=1)')], allMeasurements: ['members'] }),
+      extractPoints: (body) => ({
+        members: [{ value: Array.isArray(body['Members']) ? body['Members'].length : 0 }],
+      }),
+    });
+
+    const { points } = await svc.collect('dev1', KIND_SERVER, 'all');
+
+    expect(points.members).toEqual([{ value: 3 }]);
+  });
+
+  it('derives bmc_chassis_power_watts from the PSU readings when the chassis total is missing', async () => {
     const svc = new DeviceSensorsService(
       hints,
       makeProbe(),
       makeScrapePlan({
         probes: [probeSpec('/psu')],
-        allMeasurements: ['sensor_psu_watts', 'chassis_power_watts'],
+        allMeasurements: ['sensor_psu_watts', 'bmc_chassis_power_watts'],
         pointsByUrl: {
           '/psu': {
             sensor_psu_watts: [
@@ -103,7 +129,7 @@ describe('DeviceSensorsService', () => {
 
     const { points } = await svc.collect('dev1', KIND_SERVER, 'all');
 
-    expect(points.chassis_power_watts).toEqual([{ sensor: 'psu_sum', value: 100 }]);
+    expect(points.bmc_chassis_power_watts).toEqual([{ value: 100 }]);
   });
 
   it('resets auth before collecting and surfaces the probe auth-rejection afterward', async () => {
@@ -123,16 +149,154 @@ describe('DeviceSensorsService', () => {
     expect(authRejected).toBe(true);
   });
 
-  it('routes the chassis_status group through the IPMI reader and skips Redfish probes', async () => {
-    const reader: ChassisStatusReader = { read: vi.fn(async () => null) };
-    const probe = makeProbe();
-    const svc = new DeviceSensorsService(hints, probe, makeScrapePlan({}), { chassisStatus: reader });
+  it('takes power state and intrusion from redfish over ipmi, keeping chassis status only for the flags redfish lacks', async () => {
+    const reader: IpmiReader = {
+      read: vi.fn(async (_id: string, command: readonly string[]) =>
+        command[0] === 'chassis'
+          ? 'System Power         : off\nChassis Intrusion    : active\nPower Interlock      : inactive\n'
+          : null,
+      ),
+    };
+    const probe = makeProbe(
+      vi.fn(async (_ip: string, path: string) =>
+        path === '/redfish/v1/Systems/1'
+          ? { PowerState: 'On' }
+          : path === '/redfish/v1/Chassis/1'
+            ? { PhysicalSecurity: { IntrusionSensor: 'Normal' } }
+            : null,
+      ),
+    );
+    const svc = new DeviceSensorsService(vendor('supermicro'), probe, makeScrapePlan({}), { ipmi: reader });
 
     const { points: doc } = await svc.collect('dev1', KIND_SERVER, 'chassis_status');
 
-    expect(reader.read).toHaveBeenCalledWith('dev1');
+    expect(doc.bmc_chassis_power_status).toEqual([expect.objectContaining({ value: 'on' })]);
+    expect(doc.chassis_intrusion).toEqual([{ value: 0 }]);
+    expect(doc.power_interlock).toEqual([{ value: 0 }]);
+    expect(Object.keys(doc)).toEqual(expect.arrayContaining([...CHASSIS_STATUS_MEASUREMENTS]));
+  });
+
+  it('still walks the sdr on a vendor with redfish sensors, keeping only the readings redfish does not supply', async () => {
+    const reader: IpmiReader = {
+      read: vi.fn(async (_id: string, command: readonly string[]) =>
+        command[0] === 'sensor'
+          ? 'PS1 Current,2.400,Amps,ok,na,na,na,na,na,na\nDIMM A1 Temp,41.000,degrees C,ok,na,na,na,na,na,na'
+          : null,
+      ),
+    };
+    const probe = makeProbe(
+      vi.fn(async (_ip: string, path: string) =>
+        path.includes('/Sensors')
+          ? { Members: [{ Name: 'PS1 Current 1', ReadingType: 'Current', ReadingUnits: 'A', Reading: 2.2 }] }
+          : null,
+      ),
+    );
+    const svc = new DeviceSensorsService(vendor('dell'), probe, makeScrapePlan({}), { ipmi: reader });
+
+    const { points: doc } = await svc.collect('dev1', KIND_SERVER, 'chassis_status');
+
+    expect(reader.read).toHaveBeenCalledWith('dev1', ['sensor', 'list']);
+    expect(doc.bmc_current_amps).toEqual([expect.objectContaining({ sensor: 'PS1 Current 1', value: 2.2 })]);
+    expect(doc.bmc_temperature_celsius).toEqual([expect.objectContaining({ sensor: 'DIMM A1 Temp', value: 41 })]);
+  });
+
+  it('sends no IPMI command when the zone switched IPMI off, so the BMC carries only Redfish load', async () => {
+    const reader: IpmiReader = { read: vi.fn(async () => null) };
+    const probe = makeProbe();
+    const svc = new DeviceSensorsService(
+      hints,
+      probe,
+      makeScrapePlan({ grouped: { inventory: [probeSpec('/inv')] } }),
+      { ipmi: reader, sourceDisabled: (source) => source === 'ipmi' },
+    );
+
+    await svc.collect('dev1', KIND_SERVER, 'chassis_status');
+    await svc.collect('dev1', KIND_SERVER, 'inventory');
+
+    expect(reader.read).not.toHaveBeenCalled();
+    expect(probe.get).toHaveBeenCalled();
+  });
+
+  it('still runs every ipmi command on the default all group when the zone switched Redfish off', async () => {
+    const reader: IpmiReader = { read: vi.fn(async () => null) };
+    const probe = makeProbe();
+    const vendorHints = { get: vi.fn(async (deviceId: string) => hints.get(deviceId)) };
+    const svc = new DeviceSensorsService(vendorHints, probe, makeScrapePlan({ probes: [probeSpec('/a')] }), {
+      ipmi: reader,
+      sourceDisabled: (source) => source === 'redfish',
+    });
+
+    const { points } = await svc.collect('dev1', KIND_SERVER, 'all');
+
+    expect(vendorHints.get).not.toHaveBeenCalled();
     expect(probe.get).not.toHaveBeenCalled();
-    expect(Object.keys(doc).sort()).toEqual([...CHASSIS_STATUS_MEASUREMENTS].sort());
+    expect(vi.mocked(reader.read).mock.calls.map(([, command]) => command[0])).toEqual(['chassis', 'sensor', 'fru']);
+    expect(Object.keys(points).sort()).toEqual(
+      [
+        ...new Set([
+          ...CHASSIS_STATUS_MEASUREMENTS,
+          ...[...IPMI_CHASSIS_MEASUREMENTS, ...IPMI_INVENTORY_MEASUREMENTS].map((m) => m.name),
+        ]),
+      ].sort(),
+    );
+  });
+
+  it('warns about an empty collection only when something was asked for', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const svc = new DeviceSensorsService(hints, makeProbe(), makeScrapePlan({}), {
+      ipmi: { read: vi.fn(async () => null) },
+      sourceDisabled: (source) => source === 'redfish',
+    });
+
+    await svc.collect('cdu1', KIND_CDU, 'sensors');
+    expect(warn).not.toHaveBeenCalled();
+
+    await svc.collect('dev1', KIND_SERVER, 'all');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no sensor readings collected from 3 probes'));
+    warn.mockRestore();
+  });
+
+  it('sends no Redfish request, vendor hints included, when the zone switched Redfish off', async () => {
+    const reader: IpmiReader = { read: vi.fn(async () => null) };
+    const probe = makeProbe();
+    const vendorHints = { get: vi.fn(async (deviceId: string) => hints.get(deviceId)) };
+    const svc = new DeviceSensorsService(
+      vendorHints,
+      probe,
+      makeScrapePlan({ grouped: { inventory: [probeSpec('/inv')] } }),
+      { ipmi: reader, sourceDisabled: (source) => source === 'redfish' },
+    );
+
+    await svc.collect('dev1', KIND_SERVER, 'inventory');
+    await svc.collect('cdu1', KIND_CDU, 'sensors');
+
+    expect(vendorHints.get).not.toHaveBeenCalled();
+    expect(probe.get).not.toHaveBeenCalled();
+    expect(reader.read).toHaveBeenCalledWith('dev1', ['fru', 'print']);
+  });
+
+  it('takes fru identity from redfish and only the fields redfish lacks from fru print', async () => {
+    const reader: IpmiReader = {
+      read: vi.fn(async (_id: string, command: readonly string[]) =>
+        command[0] === 'fru'
+          ? 'FRU Device Description : Builtin FRU Device (ID 0)\n Product Serial        : IPMI-SERIAL\n Board Serial          : B456\n'
+          : null,
+      ),
+    };
+    const probe = makeProbe(
+      vi.fn(async (_ip: string, path: string) =>
+        path === '/redfish/v1/Systems/1' ? { Manufacturer: 'Supermicro', SerialNumber: 'S123' } : null,
+      ),
+    );
+    const svc = new DeviceSensorsService(vendor('supermicro'), probe, makeScrapePlan({}), { ipmi: reader });
+
+    const { points: doc } = await svc.collect('dev1', KIND_SERVER, 'inventory');
+
+    expect(doc.bmc_fru?.map((point) => [point.field, point.value])).toEqual([
+      ['Product Manufacturer', 'Supermicro'],
+      ['Product Serial', 'S123'],
+      ['Board Serial', 'B456'],
+    ]);
   });
 
   it('collects nothing for a CDU when the group excludes sensors', async () => {
@@ -145,12 +309,45 @@ describe('DeviceSensorsService', () => {
     expect(doc).toEqual({});
   });
 
+  it('reads cdu cooling capacity off the cooling unit itself, where supermicro cdus publish it', async () => {
+    const root = { CoolingCapacityWatts: 100, Status: { State: 'Enabled', Health: 'OK', HealthRollup: 'OK' } };
+    const probe = makeProbe(
+      vi.fn(async (_ip: string, url: string) => (url === '/redfish/v1/ThermalEquipment/CDUs/1' ? root : {})),
+    );
+    const svc = new DeviceSensorsService(hints, probe, { ...makeScrapePlan({}), extractPoints });
+
+    const { points } = await svc.collect('cdu1', KIND_CDU, 'sensors');
+
+    expect(points.cdu_cooling_capacity_watts).toEqual([expect.objectContaining({ value: 100 })]);
+  });
+
+  it('polls cdu leak detectors, pumps, reservoirs and psus on the fast tier only', async () => {
+    const probe = makeProbe();
+    const svc = new DeviceSensorsService(hints, probe, makeScrapePlan({}));
+    const urlsFor = async (group: 'chassis_status' | 'sensors'): Promise<string[]> => {
+      vi.mocked(probe.get).mockClear();
+      await svc.collect('cdu1', KIND_CDU, group);
+      return vi.mocked(probe.get).mock.calls.map(([, url]) => url);
+    };
+
+    const fast = await urlsFor('chassis_status');
+    const slow = await urlsFor('sensors');
+
+    expect(fast.some((url) => url.includes('/LeakDetection/LeakDetectors'))).toBe(true);
+    expect(fast.some((url) => url.includes('/Pumps'))).toBe(true);
+    expect(fast.some((url) => url.includes('/Reservoirs'))).toBe(true);
+    expect(fast.some((url) => url.includes('/PowerSupplies'))).toBe(true);
+    expect(fast.some((url) => url.includes('/EnvironmentMetrics'))).toBe(false);
+    expect(slow.some((url) => url.includes('/EnvironmentMetrics'))).toBe(true);
+    expect(slow.some((url) => url.includes('/LeakDetection/LeakDetectors'))).toBe(false);
+  });
+
   it('drops a probe that exceeds the timeout without failing the collection', async () => {
     const svc = new DeviceSensorsService(
       hints,
       makeProbe(vi.fn(() => new Promise<Record<string, unknown> | null>(() => {}))),
       makeScrapePlan({ probes: [probeSpec('/slow')], allMeasurements: ['temp'] }),
-      { probeTimeoutSeconds: 0.01 },
+      { probeTimeoutSeconds: () => 0.01 },
     );
 
     const { points } = await svc.collect('dev1', KIND_SERVER, 'all');
@@ -180,7 +377,7 @@ describe('DeviceSensorsService tier enforcement', () => {
     const probe = makeProbe();
     const svc = new DeviceSensorsService(hints, probe, makeScrapePlan({ grouped: { sensors: [probeSpec('/x')] } }), {
       tierOf: () => 'degraded',
-      groupIntervalSeconds: { sensors: 300 },
+      groupIntervalSeconds: () => ({ sensors: 300 }),
       now: () => now,
     });
 
@@ -203,7 +400,7 @@ describe('DeviceSensorsService tier enforcement', () => {
       hints,
       probe,
       makeScrapePlan({ grouped: { sensors: [probeSpec('/x')], health: [probeSpec('/y')] } }),
-      { tierOf: () => 'degraded', groupIntervalSeconds: { sensors: 300, health: 600 }, now: () => now },
+      { tierOf: () => 'degraded', groupIntervalSeconds: () => ({ sensors: 300, health: 600 }), now: () => now },
     );
 
     await svc.collect('dev1', KIND_SERVER, 'sensors');

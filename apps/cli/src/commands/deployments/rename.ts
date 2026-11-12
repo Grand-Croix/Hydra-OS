@@ -25,7 +25,7 @@ Examples:
   brokkr deployments:rename <id> --name "my-server" --json`,
     )
     .action(async (idArg: string | undefined, flags: { name?: string; json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('deployment:update');
       const client = getAuthenticatedClient();
       const id = await resolveDeploymentId(client, idArg);
 

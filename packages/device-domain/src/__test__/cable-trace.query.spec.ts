@@ -8,6 +8,7 @@ interface Port {
   name: string;
   device: string;
   supplierId?: string;
+  deviceDeleted?: boolean;
 }
 
 interface Cable {
@@ -16,6 +17,7 @@ interface Cable {
   b?: Port;
   length?: number;
   lengthUnit?: CableLengthUnit;
+  deleted?: boolean;
 }
 
 interface Panel {
@@ -47,7 +49,7 @@ function fixtureClient(cables: Cable[], panels: Panel[] = [], ports: Port[] = []
     $queryRaw: vi.fn(async (_strings: TemplateStringsArray, ...values: unknown[]) => {
       const side = circuitSides.find((candidate) => values.includes(candidate.id));
       if (side) return [side];
-      const port = allPorts.find((candidate) => values.includes(candidate.id));
+      const port = allPorts.find((candidate) => values.includes(candidate.id) && !candidate.deviceDeleted);
       return port
         ? [
             {
@@ -62,28 +64,38 @@ function fixtureClient(cables: Cable[], panels: Panel[] = [], ports: Port[] = []
         : [];
     }),
     cableTermination: {
-      findUnique: vi.fn(async ({ where }) => {
-        const { terminationType, terminationId } = where.terminationType_terminationId;
-        for (const cable of cables) {
-          const end = ends(cable).find(
-            (t) => t.terminationType === terminationType && t.terminationId === terminationId,
-          );
-          if (!end) continue;
-          return {
-            cableSide: end.cableSide,
-            cable: {
-              id: cable.id,
-              label: null,
-              status: 'CONNECTED',
-              type: 'CAT6',
-              length: cable.length === undefined ? null : new Prisma.Decimal(cable.length),
-              lengthUnit: cable.lengthUnit ?? null,
-              terminations: ends(cable),
-            },
-          };
-        }
-        return null;
-      }),
+      findMany: vi.fn(
+        async ({
+          where,
+          take,
+        }: {
+          where: { terminationType: string; terminationId: string; cable?: { deletedAt: null } };
+          take: number;
+        }) =>
+          cables
+            .filter((cable) => !(where.cable?.deletedAt === null && cable.deleted))
+            .flatMap((cable) => {
+              const end = ends(cable).find(
+                (t) => t.terminationType === where.terminationType && t.terminationId === where.terminationId,
+              );
+              if (!end) return [];
+              return [
+                {
+                  cableSide: end.cableSide,
+                  cable: {
+                    id: cable.id,
+                    label: null,
+                    status: 'CONNECTED',
+                    type: 'CAT6',
+                    length: cable.length === undefined ? null : new Prisma.Decimal(cable.length),
+                    lengthUnit: cable.lengthUnit ?? null,
+                    terminations: ends(cable),
+                  },
+                },
+              ];
+            })
+            .slice(0, take),
+      ),
     },
     frontPort: {
       findUnique: vi.fn(async ({ where }) => {
@@ -162,6 +174,7 @@ describe('traceCable', () => {
     expect(trace).toMatchObject({
       origin: { device: { name: 'gpu-01' }, port: { id: 'eth0', type: 'INTERFACE' } },
       complete: true,
+      stopReason: 'endpoint',
       hops: [],
       totalLengthM: 3,
       lengthDefinitive: true,
@@ -177,12 +190,22 @@ describe('traceCable', () => {
 
   it('marks a one-ended cable incomplete with no far end', async () => {
     const trace = await traceCable(fixtureClient([{ id: 'c1', a: eth0 }]).client, 'org-1', eth0);
-    expect(trace).toMatchObject({ complete: false, segments: [{ cable: { id: 'c1' }, far: null }] });
+    expect(trace).toMatchObject({
+      complete: false,
+      stopReason: 'farEndMissing',
+      segments: [{ cable: { id: 'c1' }, far: null }],
+    });
   });
 
   it('returns an empty incomplete path for a port without a cable', async () => {
     const trace = await traceCable(fixtureClient([], [], [eth0]).client, 'org-1', eth0);
-    expect(trace).toMatchObject({ complete: false, segments: [], hops: [], totalLengthM: null });
+    expect(trace).toMatchObject({
+      complete: false,
+      stopReason: 'notCabled',
+      segments: [],
+      hops: [],
+      totalLengthM: null,
+    });
   });
 
   it('passes through a 24-port patch panel from front port 7 to its rear port', async () => {
@@ -224,8 +247,22 @@ describe('traceCable', () => {
   it('stops incomplete at a multi-position rear port reached without a position', async () => {
     const { client } = fixtureClient([{ id: 'c2', a: ppA.rear, b: ppB.rear }], [ppA, ppB]);
     const trace = await traceCable(client, 'org-1', ppA.rear);
-    expect(trace).toMatchObject({ complete: false, hops: [] });
+    expect(trace).toMatchObject({ complete: false, stopReason: 'split', hops: [] });
     expect(trace?.segments).toHaveLength(1);
+  });
+
+  it('stops at a rear port position that no front port maps to', async () => {
+    const unmapped = patchPanel('pp-u', 24, [8]);
+    const { client } = fixtureClient(
+      [
+        { id: 'c1', a: eth0, b: front7 },
+        { id: 'c2', a: ppA.rear, b: unmapped.rear },
+      ],
+      [ppA, unmapped],
+    );
+    const trace = await traceCable(client, 'org-1', eth0);
+    expect(trace).toMatchObject({ complete: false, stopReason: 'noFrontPort', hops: [{ position: 7 }] });
+    expect(trace?.segments).toHaveLength(2);
   });
 
   it('crosses a single-position rear port without a position on the stack', async () => {
@@ -244,7 +281,11 @@ describe('traceCable', () => {
   it('stops at a far end on another supplier and hides a foreign start port', async () => {
     const foreign = port('INTERFACE', 'swp9', 'leaf-x', 'org-2');
     const { client } = fixtureClient([{ id: 'c1', a: eth0, b: foreign }]);
-    expect(await traceCable(client, 'org-1', eth0)).toMatchObject({ complete: false, segments: [{ far: null }] });
+    expect(await traceCable(client, 'org-1', eth0)).toMatchObject({
+      complete: false,
+      stopReason: 'farEndMissing',
+      segments: [{ far: null }],
+    });
     expect(await traceCable(client, 'org-1', foreign)).toBeNull();
     expect((await traceCable(client, null, eth0))?.complete).toBe(true);
   });
@@ -253,7 +294,7 @@ describe('traceCable', () => {
     const loop = patchPanel('pp-l', 1, [1]);
     const { client } = fixtureClient([{ id: 'c1', a: loop.fronts[0], b: loop.rear }], [loop]);
     const trace = await traceCable(client, 'org-1', loop.fronts[0]);
-    expect(trace).toMatchObject({ complete: false, hops: [{ position: 1 }] });
+    expect(trace).toMatchObject({ complete: false, stopReason: 'loop', hops: [{ position: 1 }] });
     expect(trace?.segments).toHaveLength(1);
   });
 
@@ -266,7 +307,7 @@ describe('traceCable', () => {
     }));
     const { client } = fixtureClient(cables, panels);
     const trace = await traceCable(client, 'org-1', eth0);
-    expect(trace?.complete).toBe(false);
+    expect(trace).toMatchObject({ complete: false, stopReason: 'maxSegments' });
     expect(trace?.segments).toHaveLength(32);
     expect(trace?.hops).toHaveLength(31);
   });
@@ -316,8 +357,8 @@ describe('traceCable', () => {
       ['eth0', 'swp7', 3],
       ['eth8', 'swp1', 3],
     ]);
-    const rearReads = mocks.cableTermination.findUnique.mock.calls.filter(
-      ([{ where }]) => where.terminationType_terminationId.terminationId === 'pp-a-rear',
+    const rearReads = mocks.cableTermination.findMany.mock.calls.filter(
+      ([{ where }]) => where.terminationId === 'pp-a-rear',
     );
     expect(rearReads).toHaveLength(1);
   });
@@ -348,9 +389,8 @@ describe('traceCable', () => {
 
     const trace = await traceCable(client, 'org-1', eth0);
 
-    expect(trace?.complete).toBe(true);
+    expect(trace).toMatchObject({ complete: true, stopReason: 'providerNetwork', hops: [] });
     expect(trace?.segments).toHaveLength(1);
-    expect(trace?.hops).toEqual([]);
   });
 
   it('stops incomplete at a circuit without a peer side', async () => {
@@ -359,7 +399,7 @@ describe('traceCable', () => {
 
     const trace = await traceCable(client, 'org-1', eth0);
 
-    expect(trace?.complete).toBe(false);
+    expect(trace).toMatchObject({ complete: false, stopReason: 'noCircuitPeer' });
   });
 
   it('hides a circuit side of another organization', async () => {
@@ -369,5 +409,35 @@ describe('traceCable', () => {
     const trace = await traceCable(client, 'org-1', eth0);
 
     expect(trace?.segments[0].far).toBeNull();
+  });
+
+  it('stops ambiguous without a segment when the start port carries two live cables', async () => {
+    const { client } = fixtureClient([
+      { id: 'c1', a: eth0, b: swp1 },
+      { id: 'c2', a: eth0, b: swp7 },
+    ]);
+
+    const trace = await traceCable(client, 'org-1', eth0);
+
+    expect(trace).toMatchObject({ complete: false, stopReason: 'ambiguous', segments: [] });
+  });
+
+  it('traces through the live cable when the port also holds a soft-deleted one', async () => {
+    const { client } = fixtureClient([
+      { id: 'dead', a: eth0, b: swp7, deleted: true },
+      { id: 'live', a: eth0, b: swp1 },
+    ]);
+
+    const trace = await traceCable(client, 'org-1', eth0);
+
+    expect(trace).toMatchObject({ complete: true, stopReason: 'endpoint', segments: [{ cable: { id: 'live' } }] });
+  });
+
+  it('stops at farEndMissing when the far port sits on a soft-deleted device', async () => {
+    const { client } = fixtureClient([{ id: 'c1', a: eth0, b: { ...swp1, deviceDeleted: true } }]);
+
+    const trace = await traceCable(client, 'org-1', eth0);
+
+    expect(trace).toMatchObject({ complete: false, stopReason: 'farEndMissing', segments: [{ far: null }] });
   });
 });

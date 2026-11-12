@@ -9,65 +9,41 @@ import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { Card, CardContent } from '@repo/ui/components/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@repo/ui/components/dropdown-menu';
+import { PageHeader } from '@repo/ui/components/page-header';
 import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
 import { capitalizeFirstLetter, getBridgeStatusBadgeVariant, getBridgeTypeBadgeVariant } from '@repo/utils';
+import { deviceCoreColumns, useDeviceFilterFields } from '~/components/devices/device-list-table';
+import { EntityChip } from '~/components/entity-chip';
+import { EntityPanel } from '~/components/entity-panel';
+import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
 import { tsr } from '~/lib/api';
 
-function useBridgeFilterFields(): FilterFieldConfig[] {
-  return useMemo(
-    () => [
-      { field: 'status', label: 'Status', type: 'string' as const },
-      {
-        field: 'type',
-        label: 'Type',
-        type: 'enum' as const,
-        options: ['managed', 'self-hosted'],
-      },
-      { field: 'zoneName', label: 'Zone', type: 'string' as const },
-    ],
-    [],
-  );
-}
+const NO_EXTRA_FILTERS: FilterFieldConfig[] = [];
+const core = deviceCoreColumns<BridgeResponse>();
 
 export const Route = createFileRoute('/_app/dcim/bridges/')({
-  staticData: {
-    breadcrumb: 'Bridges',
-    description: 'Manage network bridge connections between zones',
-  },
   component: BridgesPage,
 });
 
 function BridgesPage() {
-  const filterFields = useBridgeFilterFields();
+  const filterFields = useDeviceFilterFields(NO_EXTRA_FILTERS);
 
   const bridgeColumns = useMemo(
     (): ServerColumnDef<BridgeResponse>[] => [
       {
-        accessorKey: 'id',
-        header: 'ID',
-        cell: ({ row }) => <span className="font-mono">{row.getValue('id')}</span>,
-      },
-      {
         accessorKey: 'name',
         header: 'Name',
         sortField: 'name',
-        cell: ({ row }) => (
-          <Link
-            to="/dcim/bridges/$bridgeId"
-            params={{ bridgeId: String(row.original.id) }}
-            preload="intent"
-            className="hover:text-primary font-semibold underline"
-          >
-            {row.getValue('name')}
-          </Link>
-        ),
+        size: 220,
+        enableHiding: false,
+        cell: ({ row }) => <EntityChip kind="bridge" id={row.original.id} label={row.original.name} />,
       },
       {
         accessorKey: 'status',
@@ -103,7 +79,6 @@ function BridgesPage() {
       {
         accessorKey: 'type',
         header: 'Type',
-        sortField: 'type',
         cell: ({ row }) => {
           const type = row.original.type;
           if (!type) return '-';
@@ -119,27 +94,10 @@ function BridgesPage() {
         header: 'Interfaces',
         cell: ({ row }) => row.original.interfaces?.length ?? 0,
       },
-      {
-        id: 'zone',
-        header: 'Zone',
-        cell: ({ row }) => {
-          const zone = row.original.zone;
-          if (!zone?.name) return '-';
-          if (zone.id) {
-            return (
-              <Link
-                to="/dcim/zones/$zoneId"
-                params={{ zoneId: zone.id }}
-                preload="intent"
-                className="hover:text-primary underline"
-              >
-                {zone.name}
-              </Link>
-            );
-          }
-          return <span>{zone.name}</span>;
-        },
-      },
+      core.zone,
+      core.model,
+      core.rack,
+      core.tags,
       {
         id: 'actions',
         header: '',
@@ -165,6 +123,8 @@ function BridgesPage() {
   );
 
   const table = useServerTable<BridgeResponse>({ name: 'dcim-bridges', columns: bridgeColumns, filterFields });
+  const tagId = useTagIdParam();
+  const query = { ...table.query, tagId: tagId.length ? tagId : undefined };
 
   const {
     data: response,
@@ -172,18 +132,27 @@ function BridgesPage() {
     isLoading,
     isFetching,
   } = tsr.getBridges.useQuery({
-    queryKey: ['bridges', table.query],
-    queryData: { query: table.query },
+    queryKey: ['bridges', query],
+    queryData: { query },
     placeholderData: keepPreviousData,
   });
 
   const bridges = response?.status === 200 ? response.body.data : [];
   const meta = response?.status === 200 ? response.body.meta : undefined;
 
+  const isBlankSlate =
+    !isLoading &&
+    !isFetching &&
+    meta?.totalItems === 0 &&
+    !table.search &&
+    !table.activeFilters.length &&
+    !tagId.length;
+
   return (
     <div className="space-y-6">
-      {!isLoading && !isFetching && bridges.length === 0 && !table.search && !table.activeFilters.length ? (
-        <Card>
+      <PageHeader title="Bridges" description="Bridges connect the devices in each zone to the network." />
+      <Card>
+        {isBlankSlate ? (
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Cable className="text-muted-foreground mb-4 h-12 w-12" />
             <h3 className="mb-2 text-lg font-semibold">No bridges found</h3>
@@ -191,15 +160,7 @@ function BridgesPage() {
               Bridges are used to connect devices to the network.
             </p>
           </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-6">
-            <div className="space-y-1">
-              <CardTitle>Bridges</CardTitle>
-              <CardDescription>Bridges are used to connect devices to the network.</CardDescription>
-            </div>
-          </CardHeader>
+        ) : (
           <CardContent>
             <ServerDataTable
               table={table}
@@ -210,10 +171,18 @@ function BridgesPage() {
               searchPlaceholder="Search bridges..."
               searchLabel="Search bridges"
               emptyMessage="No bridges found"
+              toolbar={<TableTagFilter objectType="DEVICE" updateSearch={table.updateSearch} />}
+              onRowClick={(bridge) => table.openPanel(bridge.id)}
             />
           </CardContent>
-        </Card>
-      )}
+        )}
+      </Card>
+      <EntityPanel
+        kind="bridge"
+        id={table.panelId}
+        onClose={table.closePanel}
+        onStep={(delta) => table.stepPanel(bridges, delta)}
+      />
     </div>
   );
 }

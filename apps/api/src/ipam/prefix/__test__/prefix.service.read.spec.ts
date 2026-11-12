@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PrefixRepository } from '../prefix.repository';
 import { PrefixService } from '../prefix.service';
 
-const TAG = { id: 'tag-1', name: 'uplink', color: null };
+const TAG = { id: 'tag-1', name: 'uplink', slug: 'uplink', color: null };
 
 function treeRow(id: string, prefix: string, parentId: string | null) {
   return {

@@ -63,16 +63,54 @@ class FakeQueue implements BullmqQueue {
     return {};
   }
 
-  async remove(): Promise<void> {}
+  async remove(jobId: string): Promise<void> {
+    const index = this.added.findIndex((entry) => entry.opts.jobId === jobId);
+    if (index !== -1) this.added.splice(index, 1);
+  }
 
-  async getJobState(): Promise<string | null> {
-    return null;
+  async getJobState(jobId: string): Promise<string | null> {
+    return this.added.some((entry) => entry.opts.jobId === jobId) ? 'active' : null;
   }
 
   async close(): Promise<void> {}
 }
 
 const ZONE_PRIV = Buffer.alloc(32, 1);
+const BRIDGE_LOCAL_ROOT = Buffer.alloc(32, 5);
+
+async function bootstrapIpxeModule(activateZone: boolean) {
+  const queue = new FakeQueue();
+  const client: SharedOpsClient = { aclose: async () => {} };
+  const factory: BullmqQueueFactory = {
+    createSharedOpsClient: () => client,
+    createQueue: () => queue,
+  };
+
+  const moduleRef = await Test.createTestingModule({
+    imports: [
+      TestInfraModule,
+      BridgeNetworkModule.forRoot(),
+      IpxeModule.forRoot({ enqueueRenderRequest: async () => true }),
+    ],
+  })
+    .overrideProvider(RedisService)
+    .useValue(stubRedis)
+    .overrideProvider(BULLMQ_QUEUE_FACTORY)
+    .useValue(factory)
+    .compile();
+
+  if (activateZone) {
+    new ZoneCryptoService().set({
+      zonePriv: ZONE_PRIV,
+      zonePub: Buffer.alloc(32, 2),
+      hubPub: Buffer.alloc(32, 3),
+      bridgeLocalRoot: BRIDGE_LOCAL_ROOT,
+      enrolledAt: Date.now(),
+    });
+  }
+
+  return { queue, moduleRef };
+}
 
 describe('IpxeModule wiring IPXE_INVENTORY_TRIGGER seals bridge-local jobs', () => {
   beforeEach(() => {
@@ -84,32 +122,7 @@ describe('IpxeModule wiring IPXE_INVENTORY_TRIGGER seals bridge-local jobs', () 
   });
 
   it('enqueues a sealed envelope, not a bare bridge-local flag, when the zone is activated', async () => {
-    const queue = new FakeQueue();
-    const client: SharedOpsClient = { aclose: async () => {} };
-    const factory: BullmqQueueFactory = {
-      createSharedOpsClient: () => client,
-      createQueue: () => queue,
-    };
-
-    const moduleRef = await Test.createTestingModule({
-      imports: [
-        TestInfraModule,
-        BridgeNetworkModule.forRoot(),
-        IpxeModule.forRoot({ enqueueRenderRequest: async () => true }),
-      ],
-    })
-      .overrideProvider(RedisService)
-      .useValue(stubRedis)
-      .overrideProvider(BULLMQ_QUEUE_FACTORY)
-      .useValue(factory)
-      .compile();
-
-    new ZoneCryptoService().set({
-      zonePriv: ZONE_PRIV,
-      zonePub: Buffer.alloc(32, 2),
-      hubPub: Buffer.alloc(32, 3),
-      enrolledAt: Date.now(),
-    });
+    const { queue, moduleRef } = await bootstrapIpxeModule(true);
 
     const trigger = moduleRef.get<InventoryTrigger>(IPXE_INVENTORY_TRIGGER);
     const planId = await trigger('device-1', 'job-1');
@@ -120,14 +133,14 @@ describe('IpxeModule wiring IPXE_INVENTORY_TRIGGER seals bridge-local jobs', () 
     const { data, opts } = queue.added[0];
     expect(data.__bridge_local).toBe(true);
     expect(data.__bridge_local_ts).toMatch(/^\d+$/);
-    expect(data.__bridge_local_sig).toMatch(/^[a-f0-9]{64}$/);
+    expect(data).not.toHaveProperty('__bridge_local_sig');
     expect(typeof data.__bridge_local_nonce).toBe('string');
     expect(typeof data.__bridge_local_ciphertext).toBe('string');
     expect(typeof data.__bridge_local_tag).toBe('string');
     expect(data).not.toHaveProperty('payload');
     expect(data).not.toHaveProperty('plan_id');
 
-    const opened = openBridgeLocalJob(ZONE_PRIV, data, {
+    const opened = openBridgeLocalJob(BRIDGE_LOCAL_ROOT, data, {
       job_id: opts.jobId,
       job_name: JOB_NAME.SAGA_RUN,
       queue_name: getBullmqConfig().bullmqQueueName,
@@ -137,6 +150,19 @@ describe('IpxeModule wiring IPXE_INVENTORY_TRIGGER seals bridge-local jobs', () 
       device_id: 'device-1',
       payload: { device_id: 'device-1' },
     });
+
+    await moduleRef.close();
+  });
+
+  it('coalesces repeated chain hits onto a single live collection job', async () => {
+    const { queue, moduleRef } = await bootstrapIpxeModule(false);
+
+    const trigger = moduleRef.get<InventoryTrigger>(IPXE_INVENTORY_TRIGGER);
+    await trigger('device-1', 'job-1');
+    await trigger('device-1', 'job-2');
+
+    expect(queue.added).toHaveLength(1);
+    expect(queue.added[0].opts.jobId).toBe('device-1-inventory_collection-ipxe');
 
     await moduleRef.close();
   });

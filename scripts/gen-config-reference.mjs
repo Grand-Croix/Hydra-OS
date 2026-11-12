@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 // the built contract, not a copy of its rules: this is the one place the live catalog and the
 // classifier meet, so a knob added to a .nix module is gated against the same tables the lab uses.
-import { applyClassFor, unclassifiedWritableKnobs } from '../packages/local-lab-contract/dist/index.js';
+import { applyClassFor, unclassifiedWritableKnobs, writableFor } from '../packages/local-lab-contract/dist/index.js';
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..');
 const README = join(ROOT, 'devenv', 'README.md');
@@ -126,6 +126,7 @@ function pinRefusalList(refusals) {
 }
 
 const applyCostCell = (entry) => {
+  if (!writableFor(entry.path, entry.editable)) return 'read-only';
   const applyClass = applyClassFor(entry.path);
   return applyClass ? code(applyClass) : 'read-only';
 };

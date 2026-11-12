@@ -1,0 +1,157 @@
+{
+  "version": "redis-url-sanitize-v1",
+  "comment": "Cross-language test-vector corpus for bridge/config/redis.py::_sanitize_redis_url. Locks the percent-encoding of the password portion of a Redis URL so the TS port and Python both produce byte-identical sanitized URLs for every input. Drift = bridge silently fails to connect to Redis (or double-encodes an already-encoded password).",
+  "rules": {
+    "no_scheme_separator": "If url.find('://') == -1, the URL is returned unchanged.",
+    "no_credentials": "If there is no '@' in the post-scheme remainder (rfind), the URL is returned unchanged.",
+    "no_password_colon": "If the credentials segment has no ':' (find), the URL is returned unchanged.",
+    "rfind_at_for_split": "rfind('@') is used so passwords containing '@' work — the rightmost '@' is the creds/host boundary.",
+    "find_colon_for_split": "find(':') (leftmost) is used so passwords containing ':' work — additional colons stay in the password.",
+    "encoder": "Python urllib.parse.quote(password, safe=''): UTF-8 encode, then percent-encode every byte except A-Z a-z 0-9 - _ . ~.",
+    "output_shape": "On the encode path: `{scheme}://{username}:{encoded_password}@{host_part}` — the host portion (including db path) is preserved verbatim."
+  },
+  "cross_runtime_gotchas": {
+    "js_encodeuricomponent_divergence": "JS encodeURIComponent leaves ! * ' ( ) unencoded, but Python's quote(safe='') encodes them. The TS port must NOT use encodeURIComponent directly — it must emulate Python's RFC 3986 unreserved set.",
+    "double_encoding": "Callers must pass the RAW password (not already percent-encoded). Passing an encoded password produces double-encoding ('%40' becomes '%2540')."
+  },
+  "vectors": [
+    {
+      "name": "no_scheme_separator",
+      "input": "no-scheme-here",
+      "expected": "no-scheme-here",
+      "notes": "scheme_end == -1: input lacks '://' so the function returns it unchanged."
+    },
+    {
+      "name": "empty_string",
+      "input": "",
+      "expected": "",
+      "notes": "Empty input: no '://' found, returned unchanged."
+    },
+    {
+      "name": "no_credentials_no_path",
+      "input": "redis://localhost:6379",
+      "expected": "redis://localhost:6379",
+      "notes": "Host-only URL: rest has no '@' so it is returned unchanged."
+    },
+    {
+      "name": "no_credentials_with_db",
+      "input": "redis://localhost:6379/0",
+      "expected": "redis://localhost:6379/0",
+      "notes": "Host + DB path, no credentials: rest has no '@', returned unchanged."
+    },
+    {
+      "name": "username_only_no_password",
+      "input": "redis://default@localhost:6379/0",
+      "expected": "redis://default@localhost:6379/0",
+      "notes": "creds has no ':' (username only), so the URL is returned unchanged."
+    },
+    {
+      "name": "simple_alpha_password",
+      "input": "redis://default:simplepw@localhost:6379/0",
+      "expected": "redis://default:simplepw@localhost:6379/0",
+      "notes": "Password is pure ASCII unreserved: encoder is a no-op but the rewrite path still runs."
+    },
+    {
+      "name": "empty_password_after_colon",
+      "input": "redis://default:@localhost:6379",
+      "expected": "redis://default:@localhost:6379",
+      "notes": "creds has a ':' but the password is empty: encoder produces empty string, URL rewritten verbatim."
+    },
+    {
+      "name": "empty_username_with_password",
+      "input": "redis://:secretpw@host:6379",
+      "expected": "redis://:secretpw@host:6379",
+      "notes": "Empty username before colon, real password — sanitizer keeps the leading colon."
+    },
+    {
+      "name": "hash_in_password",
+      "input": "redis://default:p#word@localhost:6379/0",
+      "expected": "redis://default:p%23word@localhost:6379/0",
+      "notes": "'#' becomes %23 — without sanitization urlparse treats it as fragment start."
+    },
+    {
+      "name": "question_mark_in_password",
+      "input": "redis://default:p?word@localhost:6379/0",
+      "expected": "redis://default:p%3Fword@localhost:6379/0",
+      "notes": "'?' becomes %3F — without sanitization urlparse treats it as query start."
+    },
+    {
+      "name": "at_sign_in_password",
+      "input": "redis://default:p@ss@localhost:6379",
+      "expected": "redis://default:p%40ss@localhost:6379",
+      "notes": "Embedded '@' inside the password — rfind picks the rightmost '@' as the creds/host separator, so the embedded one stays in the password and is encoded."
+    },
+    {
+      "name": "colon_in_password",
+      "input": "redis://default:p:ss@localhost:6379",
+      "expected": "redis://default:p%3Ass@localhost:6379",
+      "notes": "Embedded ':' inside the password — find picks the LEFTMOST ':' as the username/password separator, so subsequent ':' chars stay in the password and are encoded."
+    },
+    {
+      "name": "many_special_chars_password",
+      "input": "redis://default:complex#?@:/&%@host:6379/5",
+      "expected": "redis://default:complex%23%3F%40%3A%2F%26%25@host:6379/5",
+      "notes": "Kitchen-sink: every char that breaks urlparse — # ? @ : / & % — appears inside the password."
+    },
+    {
+      "name": "rediss_tls_scheme_with_specials",
+      "input": "rediss://default:p#?w@host:6380/2",
+      "expected": "rediss://default:p%23%3Fw@host:6380/2",
+      "notes": "TLS scheme ('rediss') with #/? in the password — sanitizer works on any scheme."
+    },
+    {
+      "name": "plus_sign_in_password",
+      "input": "redis://user:foo+bar@host:6379",
+      "expected": "redis://user:foo%2Bbar@host:6379",
+      "notes": "'+' is sub-delim and must be encoded as %2B; bare '+' in a query position decodes to space."
+    },
+    {
+      "name": "dollar_sign_in_password",
+      "input": "redis://:pa$$word@host:6379/1",
+      "expected": "redis://:pa%24%24word@host:6379/1",
+      "notes": "'$' encodes to %24."
+    },
+    {
+      "name": "js_divergence_chars_in_password",
+      "input": "redis://default:!*'()@host:6379",
+      "expected": "redis://default:%21%2A%27%28%29@host:6379",
+      "notes": "GOTCHA: Python's quote(safe='') encodes ! * ' ( ) but JS encodeURIComponent does not. Generator emulates Python explicitly."
+    },
+    {
+      "name": "unicode_accented_password",
+      "input": "rediss://default:café@host:6379/1",
+      "expected": "rediss://default:caf%C3%A9@host:6379/1",
+      "notes": "Non-ASCII 'é' (0xC3 0xA9) becomes %C3%A9 — each byte percent-encoded, not the codepoint."
+    },
+    {
+      "name": "unicode_cjk_password",
+      "input": "redis://user:日本@host:6379",
+      "expected": "redis://user:%E6%97%A5%E6%9C%AC@host:6379",
+      "notes": "3-byte UTF-8 CJK characters each expand to %XX%XX%XX."
+    },
+    {
+      "name": "already_percent_encoded_double_encodes",
+      "input": "redis://user:p%40@host:6379",
+      "expected": "redis://user:p%2540@host:6379",
+      "notes": "Already-encoded password gets double-encoded ('%' itself becomes '%25'). Callers must pass the RAW password."
+    },
+    {
+      "name": "multiple_at_signs_rfind_picks_rightmost",
+      "input": "redis://default:@@@@@host:6379",
+      "expected": "redis://default:%40%40%40%40@host:6379",
+      "notes": "Five '@' chars after the colon: rfind picks the last one as the separator, so four embedded '@'s are encoded as %40."
+    },
+    {
+      "name": "host_looks_like_creds_but_no_password",
+      "input": "redis://host:6379@otherhost:6379",
+      "expected": "redis://host:6379@otherhost:6379",
+      "notes": "rfind('@') splits at the real '@', creds='host:6379'. find(':') picks the colon, so '6379' is treated as the password and re-emitted unchanged (pure digits)."
+    },
+    {
+      "name": "leading_slash_in_password",
+      "input": "redis://user:a/b@host:6379/0",
+      "expected": "redis://user:a%2Fb@host:6379/0",
+      "notes": "'/' inside the password encodes to %2F (safe='' means even slashes get encoded)."
+    }
+  ]
+}

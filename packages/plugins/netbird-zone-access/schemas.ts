@@ -1,27 +1,35 @@
+import { envDefault } from '@hydrahost/plugin-sdk';
 import { z } from 'zod';
 
 export const NetbirdZoneAccessConfigSchema = z
   .object({
-    apiBaseUrl: z.string().url().default('https://api.netbird.io').describe('Base URL of the NetBird management API.'),
+    apiBaseUrl: z
+      .string()
+      .url()
+      .default(envDefault('NETBIRD_API_URL', 'https://api.netbird.io'))
+      .describe('Base URL of the NetBird management API.'),
     apiToken: z
       .string()
       .min(1, 'apiToken must be set — provide a NetBird personal access token')
+      .default(envDefault('NETBIRD_API_TOKEN'))
       .describe('NetBird personal access token used to authenticate management API calls.'),
     sharedGroupBridges: z
       .string()
-      .default('Brokkr Bridges')
+      .default(envDefault('NETBIRD_GROUP_BRIDGES', 'Brokkr Bridges'))
       .describe('Name of the shared NetBird group that all bridge peers belong to.'),
     sharedGroupSupport: z
       .string()
-      .default('Support Agents')
-      .describe('Name of the shared NetBird group for support agents granted JIT access.'),
+      .default(envDefault('NETBIRD_GROUP_SUPPORT', 'Support Agents,support'))
+      .describe(
+        'Comma-separated names of the shared NetBird groups whose peers reach every zone bridge and host and hold the route to every zone subnet.',
+      ),
     sharedGroupHosts: z
       .string()
-      .default('Marketplace Hosts')
+      .default(envDefault('NETBIRD_GROUP_HOSTS', 'Marketplace Hosts'))
       .describe('Name of the shared NetBird group for marketplace hosts.'),
     sharedGroupHydraAdmins: z
       .string()
-      .default('Hydra-Admins')
+      .default(envDefault('NETBIRD_GROUP_HYDRA_ADMINS', 'Hydra-Admins'))
       .describe('Name of the shared NetBird group for Hydra administrators.'),
   })
   .describe('netbird-zone-access plugin settings.');
@@ -94,7 +102,14 @@ export type ReconcileResult = z.infer<typeof ReconcileResultSchema>;
 export const GrantRequestSchema = z
   .object({
     zoneId: z.string().uuid().describe('Zone to grant just-in-time access to.'),
-    ttlHours: z.number().int().min(1).max(168).describe('Lifetime of the grant in hours, from 1 up to 168 (7 days).'),
+    ttlHours: z
+      .number()
+      .int()
+      .min(24, 'ttlHours must be at least 24 — NetBird setup keys require a minimum 24-hour expiration')
+      .max(168)
+      .describe(
+        'Lifetime of the grant in hours, from 24 (NetBird setup keys reject a shorter expires_in) up to 168 (7 days).',
+      ),
   })
   .describe('Request to mint a just-in-time zone-access grant.');
 
@@ -158,6 +173,21 @@ const NetbirdObjectRefSchema = z
   .union([z.string(), z.object({ id: z.string() })])
   .describe('Reference to a NetBird object, returned either as a bare ID or as an object carrying its ID.');
 
+export const NetbirdAccountSchema = z
+  .object({
+    id: z.string().describe('NetBird account ID.'),
+    settings: z
+      .object({
+        network_range: z.string().nullish().describe('CIDR the account allocates peer overlay addresses from.'),
+      })
+      .describe('Account settings.'),
+  })
+  .describe('NetBird account as returned by the management API.');
+
+export type NetbirdAccount = z.infer<typeof NetbirdAccountSchema>;
+
+export const NetbirdAccountListSchema = z.array(NetbirdAccountSchema).describe('List of NetBird accounts.');
+
 export const NetbirdGroupSchema = z
   .object({
     id: z.string().describe('NetBird group ID.'),
@@ -204,7 +234,12 @@ export type NetbirdRouter = z.infer<typeof NetbirdRouterSchema>;
 export const NetbirdNetworkResourceSchema = z
   .object({
     id: z.string().describe('NetBird network resource ID.'),
+    name: z.string().optional().describe('NetBird network resource name.'),
     address: z.string().describe('CIDR or host address exposed by this resource.'),
+    groups: z
+      .array(z.object({ id: z.string().describe('NetBird group ID.') }))
+      .nullish()
+      .describe('Access groups whose peers reach this resource. Self-hosted NetBird returns null when empty.'),
   })
   .describe('NetBird network resource as returned by the management API.');
 

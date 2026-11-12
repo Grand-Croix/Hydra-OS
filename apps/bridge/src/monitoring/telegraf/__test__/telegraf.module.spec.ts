@@ -38,7 +38,7 @@ function stubOptions(): TelegrafModuleOptions {
   };
   const activeDevices: ActiveDevicesPort = {
     iterActiveDeviceIds: async function* () {},
-    getCachedDeviceData: async () => null,
+    getCachedDeviceTelemetry: async () => null,
   };
   const infraTargets: InfraTargetsPort = {
     extractRole: () => null,
@@ -47,29 +47,22 @@ function stubOptions(): TelegrafModuleOptions {
   const pduClassifier: PduVendorClassifierPort = {
     classifyPduVendor: () => null,
   };
-  const runtimeConfig: TelegrafRuntimeConfig = {
-    outputPath: '/tmp/telegraf-test.conf',
-    renderConfig: {
-      bridgeApiUrl: 'http://127.0.0.1:80',
-      pollInterval: '30s',
-      timeout: '10s',
-      intervals: {
-        icmp: '60s',
-        chassis_status: '120s',
-        sensors: '300s',
-        health: '600s',
-        inventory: '3600s',
-        pdu_snmp: '300s',
-      },
-    },
-    debounceSeconds: 30,
-    pollIntervalSeconds: 10,
-  };
+  const runtimeConfig: TelegrafRuntimeConfig = { outputPath: '/tmp/telegraf-test.conf' };
   const publisherConfig = {
     managerUrl: null,
     pushIntervalSeconds: 10,
     snapshotEveryTicks: 6,
     timeoutMs: 5000,
+    timing: {
+      activeDeviceRescanMs: 1_800_000,
+      unresolvedRetryMs: 60_000,
+      snmpProbeMs: 60_000,
+      stateRefreshMs: 300_000,
+      stateTtlMs: 900_000,
+      halfOpenCooldownMs: 300_000,
+      targetRefreshMs: 300_000,
+    },
+    tierThresholds: { degradeAfter: 2, unauthorizedAfter: 3, suspendAfter: 3, recoverSuccesses: 3 },
   };
   return {
     partitioner,

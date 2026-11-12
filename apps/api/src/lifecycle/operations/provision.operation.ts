@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundEx
 import { OperatingSystemSlugSchema, provisionDiskLayoutSchema } from '@repo/api-client';
 import { DeploymentType, LayerKind, RequestSource } from '@repo/database';
 import { DEFAULT_INTERRUPTIBLE_NOTICE_MS } from '@repo/lifecycle';
+import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -54,6 +55,7 @@ export class ProvisionOperation {
     private readonly provisionDispatcher: ProvisionDispatcher,
     private readonly provisionValidator: ProvisionValidatorService,
     private readonly reservationProvisioning: ReservationProvisioningService,
+    private readonly deviceContext: DeviceContextService,
     @Logger(ProvisionOperation.name) private readonly logger: LoggerService,
   ) {}
 
@@ -138,6 +140,7 @@ export class ProvisionOperation {
     }
     this.provisionValidator.validateDiskGroupHomogeneity(input.diskLayouts, device.storageDrives);
     this.provisionValidator.validateDiskGroupSizeLimits(input.diskLayouts, device.storageDrives);
+    await this.deviceContext.resolve(input.deviceId);
 
     return {
       baseLayerId: baseLayer.id,

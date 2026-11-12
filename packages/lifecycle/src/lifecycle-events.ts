@@ -50,7 +50,7 @@ declare module '@hydrahost/plugin-sdk' {
     };
 
     'provision.completed': LifecycleOutcome;
-    'provision.failed': LifecycleOutcome & { error: string; cause?: string };
+    'provision.failed': LifecycleOutcome & { error: string; customerNotified?: boolean };
     'reprovision.completed': LifecycleOutcome;
     'deprovision.completed': LifecycleOutcome;
     'deprovision.failed': LifecycleOutcome & { error: string };
@@ -98,6 +98,8 @@ declare module '@hydrahost/plugin-sdk' {
       reason: string;
       /** The authorize gate parked the job (an approval), or an east-west fabric write has yet to verify. */
       cause: 'gate' | 'fabric';
+      /** Plugin id the host gate bus attested for a gate deferral; null for a fabric hold. */
+      deferredBy: string | null;
     };
   }
 }

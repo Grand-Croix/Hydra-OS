@@ -2,6 +2,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { SummaryRow } from '@repo/ui/components/detail-section';
 import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { entityIcon } from '~/components/entity-chip';
+import { useProvider } from '../-panel';
 
 const parentRoute = getRouteApi('/_app/circuits/providers/$providerId');
 
@@ -12,7 +13,9 @@ export const Route = createFileRoute('/_app/circuits/providers/$providerId/')({
 });
 
 function ProviderOverview() {
-  const provider = parentRoute.useLoaderData();
+  const { providerId } = parentRoute.useParams();
+  const { item: provider } = useProvider(providerId);
+  if (!provider) return null;
 
   return (
     <Card>

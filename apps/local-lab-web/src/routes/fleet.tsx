@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
   AnsiLogPane,
@@ -13,6 +13,8 @@ import {
 import { FleetStatusCard } from '@/components/fleet-status';
 import { PendingBanner } from '@/components/pending-banner';
 import { VmConsole } from '@/components/terminal';
+import { IconButton } from '@/components/ui/icon-button';
+import { Modal, ModalCancel } from '@/components/ui/modal';
 import { Pill } from '@/components/ui/pill';
 import {
   streamPaths,
@@ -23,20 +25,19 @@ import {
   type StackOp,
   type VerifyFinding,
 } from '@/contract';
+import { FLEET_OP } from '@/features/config/apply-model';
 import { groupFindingsByNode } from '@/features/config/baremetal-status';
 import { ErrorBanner, errText } from '@/features/datastore/shared/error-banner';
 import { BootTrailLine } from '@/features/fleet/boot-trail-line';
-import { bmcPill, hubPill } from '@/features/fleet/machine-pills';
+import { bmcPill, hubPill, seedPill } from '@/features/fleet/machine-pills';
 import { VERIFY_CARD_ID, VerifyFindingsCard } from '@/features/fleet/verify-findings-card';
 import { ZoneRuntimeSection } from '@/features/runtime';
 import { tsr } from '@/lib/api';
-import { useApplyPending } from '@/lib/apply-run';
 import { deviceQueuesSearch } from '@/lib/datastore-search';
 import { errorMessage } from '@/lib/errors';
 import { deviceTokensSearch } from '@/lib/hub-search';
 import { reportControl } from '@/lib/report-control';
 import { useToast } from '@/lib/toast';
-import { useApplyConfirm } from '@/lib/use-apply-confirm';
 import { useHostToken } from '@/lib/use-host-token';
 import { awaitFleetRun, useLogStream } from '@/lib/use-log-stream';
 import { OPS_POLL_MS, useOps } from '@/lib/use-ops';
@@ -45,7 +46,7 @@ import { usePoll } from '@/lib/use-poll';
 /** Pure so the spec asserts on strings; one sentence per plane the rosters carry. */
 export const planeCopy = (planes: FleetPlanes): { hardware: string; noMachines: ReactNode } => ({
   hardware: [
-    planes.vm ? 'The simulated hardware (libvirt VMs + vbmc + sushy).' : null,
+    planes.vm ? 'The simulated hardware (libvirt VMs + ipmi_sim + sushy).' : null,
     planes.baremetal ? 'Real machines PXE-booted from this stack (DHCP proxy + BMC power over Redfish).' : null,
   ]
     .filter((s) => s !== null)
@@ -76,7 +77,6 @@ const ACTIONS_BY_KIND: Record<NodeKind, { console: string | null; exec: string |
 export function FleetPage() {
   const stream = useLogStream();
   const toast = useToast();
-  const { confirmApply } = useApplyConfirm();
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
   const [activeProc, setActiveProc] = useState<string | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -85,21 +85,9 @@ export function FleetPage() {
     (_opId, runId) => {
       setActiveProc(null);
       setSelectedRun(runId);
-      stream.open(streamPaths.run(runId));
     },
     (msg) => toast.error(msg),
-  );
-  const {
-    apply: applyPending,
-    isPending: applyBusy,
-    hostTokenDialog: applyHostDialog,
-  } = useApplyPending(
-    (runId) => {
-      setActiveProc(null);
-      setSelectedRun(runId);
-      stream.open(streamPaths.run(runId));
-    },
-    (msg) => toast.error(msg),
+    stream,
   );
 
   const machines = tsr.listMachines.useQuery({ queryKey: ['machines'], refetchInterval: usePoll(4000) });
@@ -271,19 +259,9 @@ export function FleetPage() {
   };
 
   const gatedText = (_op: StackOp) => null;
-  // fleet-apply can wipe a node disk; the op-list button must go through the same confirm as the banner/Settings.
-  const launchOp = async (op: StackOp) => {
-    if (op.id === 'fleet-apply') {
-      const { proceed, allowDataLoss } = await confirmApply();
-      if (!proceed) return;
-      ops.onOpClick(op, allowDataLoss);
-      return;
-    }
-    ops.onOpClick(op);
-  };
   const byGroup = (g: StackOp['group']) => ops.opList.filter((o) => o.group === g);
   const opsFailure = ops.allOps.length === 0 ? errText(ops.opsData, ops.opsError) : null;
-  const opListProps = { activeOp: ops.activeOp, disabled: ops.isPending, gatedText, onOpClick: launchOp };
+  const opListProps = { activeOp: ops.activeOp, disabled: ops.isPending, gatedText, onOpClick: ops.onOpClick };
 
   return (
     <div className="relative grid grid-cols-1 gap-6 lg:h-full lg:grid-cols-[320px_1fr]">
@@ -320,7 +298,6 @@ export function FleetPage() {
       {execNode && <ExecModal key={execNode} node={execNode} exec={exec} onClose={() => setExecNode(null)} />}
       <div className="space-y-4 pr-1 lg:min-h-0 lg:overflow-auto">
         {ops.hostTokenDialog}
-        {applyHostDialog}
         <SectionHeading>Fleet</SectionHeading>
         <p className="text-text-dim text-[11px]">
           {planeCopy(planes).hardware} Fleet up needs the stack running first (fleet:init seeds against the live hub).
@@ -340,8 +317,8 @@ export function FleetPage() {
         {fleetPending && (
           <PendingBanner
             pending={fleetPending}
-            busy={applyBusy || !!ops.activeRun}
-            onApply={() => void applyPending(fleetPending.severity === 'planes-change')}
+            busy={ops.isPending || !!ops.activeRun}
+            onApply={() => void ops.launch(FLEET_OP[fleetPending.severity])}
           />
         )}
         {allFindings.length > 0 && (
@@ -489,6 +466,7 @@ export function MachineCard({
   const statusText = bringup ? (bringup.label ?? bringup.state) : machine.power;
   const locked = busy || !!bringup;
   const gate = ACTIONS_BY_KIND[machine.kind];
+  const seed = seedPill(machine.seed);
   return (
     <div className="border-border-dim rounded-md border px-3 py-2 text-sm">
       <div className="flex items-center justify-between gap-2">
@@ -518,6 +496,11 @@ export function MachineCard({
           {statusText}
         </span>
       </div>
+      {seed && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px]">
+          <Pill label="seed" {...seed} />
+        </div>
+      )}
       {machine.kind === 'baremetal' && (
         <>
           <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px]">
@@ -598,6 +581,7 @@ function ExecModal({
   const [command, setCommand] = useState('');
   const [user, setUser] = useState('');
   const [timeoutS, setTimeoutS] = useState('');
+  const commandRef = useRef<HTMLInputElement>(null);
 
   const run = () => {
     // guard the Enter path too (the button is disabled while pending) so a second keypress can't
@@ -637,15 +621,15 @@ function ExecModal({
     'border-border-dim bg-bg-primary text-text-primary focus:border-accent/50 w-full rounded-md border px-2 py-1.5 text-sm outline-none';
 
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="border-border-dim bg-bg-secondary max-h-full w-[560px] space-y-3 overflow-auto rounded-lg border p-5">
+    <Modal open onClose={onClose} label={`Exec on ${node}`} initialFocus={commandRef}>
+      <div className="w-[560px] max-w-full space-y-3 p-5">
         <div className="flex items-center justify-between">
           <div className="text-text-primary text-sm font-semibold">
             Exec on <span className="font-mono">{node}</span>
           </div>
-          <button onClick={onClose} className="text-text-dim hover:text-text-primary text-sm">
+          <IconButton label="Close" onClick={onClose} className="text-text-dim hover:text-text-primary text-sm">
             ✕
-          </button>
+          </IconButton>
         </div>
         <p className="text-text-dim text-[11px]">
           Runs one SSH command with the operator key and blocks until it finishes. Defaults to the root (brokkr-live)
@@ -653,7 +637,7 @@ function ExecModal({
         </p>
         {hostGate.dialog}
         <input
-          autoFocus
+          ref={commandRef}
           value={command}
           onChange={(e) => setCommand(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && run()}
@@ -678,9 +662,7 @@ function ExecModal({
         {reqError && <div className="text-status-offline text-xs">{reqError}</div>}
         {result && <ExecResultView result={result} />}
         <div className="flex justify-end gap-2 pt-1">
-          <button onClick={onClose} className="text-text-muted hover:bg-hover-bg rounded-md px-3 py-1.5 text-sm">
-            Close
-          </button>
+          <ModalCancel onClick={onClose}>Close</ModalCancel>
           <button
             onClick={run}
             disabled={exec.isPending || !command.trim()}
@@ -690,7 +672,7 @@ function ExecModal({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 

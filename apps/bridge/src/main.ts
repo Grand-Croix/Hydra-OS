@@ -24,7 +24,7 @@ import { getBridgeVersion } from './bridge-status/bridge.config';
 import { getErrorMessage } from './common/error-utils';
 import { buildStartupArgs } from './composition/startup-args';
 import { NIL_JOB_ID } from './constants';
-import { logError, logInfo } from './logger/logger.service';
+import { logError, logInfo, logWarning } from './logger/logger.service';
 import { syncLogError, syncLogInfo } from './logger/sync-log';
 
 import { activeResourceCount, describeActiveHandles } from './startup/active-handles';
@@ -35,6 +35,7 @@ import { runStartup } from './startup/run-startup';
 import { startServer, type SyncLogger } from './startup/start-server';
 import { VrrpReconcilerService } from './vrrp/vrrp-reconciler.service';
 
+import { describeClientBindingMode, resolveClientBindingMode } from './device-record/client-device-binding';
 import { resolveListenHost, resolveListenPort, resolveTrustProxy } from './startup/listen-target';
 export {
   DEFAULT_HOST,
@@ -89,6 +90,9 @@ export async function startProductionServer(
   if (gate === 'unset') {
     throw new OrchestratorGateUnsetError(env.BRIDGE_ORCHESTRATOR_ENABLED);
   }
+  // Before Nest DI: a bad PORT thrown there is logged by Nest's ExceptionHandler, which exits before startServer reports it.
+  const host = resolveListenHost(env);
+  const port = resolveListenPort(env);
   await logInfo(`bridge version ${getBridgeVersion()}`, { jobId, appClassName: 'main' });
 
   const runStartupFn = deps.runStartup ?? runStartup;
@@ -111,9 +115,8 @@ export async function startProductionServer(
     (async (): Promise<INestApplication> => {
       const { AppModule } = await import('./app.module');
       const rootModule = await AppModule.withPluginBackends();
-      // trustProxy so req.ip is the client's real IP from nginx's X-Forwarded-For, not the loopback peer
-      // — bridge-IP resolution and the initrd/chain ownership checks key off it. Scoped to the co-located
-      // proxy (H17): trusting every peer let a direct caller forge req.ip with its own X-Forwarded-For.
+      // req.ip must be the client's IP from nginx's X-Forwarded-For (bridge-IP resolution and initrd/chain ownership key off it);
+      // trust only the co-located proxy (H17), since trusting every peer lets a direct caller forge req.ip.
       return NestFactory.create<NestFastifyApplication>(
         rootModule,
         new FastifyAdapter({ trustProxy: resolveTrustProxy(env) }),
@@ -123,8 +126,9 @@ export async function startProductionServer(
   const app = await createApp();
   // Do NOT call app.enableShutdownHooks() — see file-level comment.
 
-  const host = resolveListenHost(env);
-  const port = resolveListenPort(env);
+  const bindingNotice = describeClientBindingMode(resolveClientBindingMode(env));
+  if (bindingNotice !== null) await logWarning(bindingNotice, { jobId, appClassName: 'main' });
+
   await app.listen(port, host);
   await logInfo(`bridge-ts listening on ${host}:${port}`, { jobId, appClassName: 'main' });
   await logInfo('Brokkr Bridge application ready', { jobId });

@@ -45,6 +45,39 @@ Grouped the way the nav rail groups them. `SECTIONS` in `src/components/app-side
 
 Three guided decks live in `src/lib/tour-steps.ts`: an orientation tour of the cockpit, a **Guided Deploy** that drives the real controls, and an operations walkthrough started from the wiki. A step targets a `data-tour` anchor or an `id`, and a step that names a tab carries it in `search`. `src/lib/tour-anchors.spec.tsx` resolves every selector and route against the app, so a step cannot outlive the element it points at.
 
+## Applying fleet changes
+
+A fleet change takes two steps: save, then apply.
+
+1. Edit `/config/fleet` and click **Save config**. Before you save, **Preview apply cost** asks the engine planner what the draft costs. The preview changes nothing, and it does not classify bare-metal roster or BMC-default edits.
+2. Apply from the **fleet row** in the apply panel at the top of every `/config` page. This row is the only fleet apply on `/config`. Saved `fleet.network.*` and node-count paths fold into it, because one fleet apply clears them too.
+
+The row label comes from the live apply plan: `Apply`, `Apply (full rebuild)`, or `Apply (wipes <node>'s disk)`. When the plan is not loaded, the label comes from the severity. A destructive apply always opens the plan modal, and the run carries `allowDataLoss` only when you confirm it. A network change, `dhcp` included, still costs a full rebuild.
+
+**Rebuild fleet** is a reset, not an apply. It nukes every VM and rebuilds the fleet from the saved config. It ignores the apply plan and skips the iPXE re-bake and the bare-metal steps. You can start it from two places:
+
+- **Advanced: reset the fleet**, at the end of `/config/fleet`.
+- The notice under the fleet row after a fleet apply failed while the fleet is still out of sync.
+
+Both run the same `fleet-rebuild` op through the panel's launcher, destructive gate, and run tracker.
+
+The panel reads server state only. The failure notice and the lane checks read the stack run ledger (`listRuns`, section `stack`), so they survive a page reload. A button is disabled while a running op shares a run lane with it, because the server refuses that run with a 409. Each op in `listStackOps` publishes its `lanes`.
+
+```mermaid
+flowchart LR
+  save[Save config] --> row[Fleet row in the apply panel]
+  row -->|destructive plan| modal[Plan modal + allowDataLoss]
+  row -->|safe plan| run[fleet-apply run]
+  modal --> run
+  run --> ledger[(Run ledger)]
+  ledger -->|failed, still out of sync| notice[Failure notice]
+  notice --> reset[Rebuild fleet]
+  adv[Advanced reset] --> reset
+  reset --> gate[Destructive gate] --> ledger
+```
+
+These specs pin the behavior: `src/lib/fleet-lane.spec.ts`, `src/features/config/apply-model.spec.ts`, `src/components/config/-apply-panel.spec.tsx` and `src/features/config/-fleet-page.spec.tsx`.
+
 ## How it talks to the API
 
 Vite proxies `/api` (including the `/api/fleet/shell` WebSocket for interactive VM consoles) to the lab API:

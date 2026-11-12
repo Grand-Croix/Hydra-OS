@@ -1,11 +1,11 @@
 import type { DcimInterfaceDetail } from '@repo/api-client';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { INTERFACE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { SummaryRow } from '@repo/ui/components/detail-section';
-import { MetadataCard } from '@repo/ui/components/metadata-card';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/table';
@@ -33,6 +33,9 @@ const yesNo = (value: boolean | null) => (value === null ? null : value ? 'Yes' 
 
 export function InterfaceDetailLayout({ interfaceId, children }: { interfaceId: string; children: ReactNode }) {
   const { item: iface, isPending } = useInterface(interfaceId);
+  const { gate } = usePermissions();
+  const edit = gate('dcim', 'update');
+  const remove = gate('dcim', 'delete');
   useDocumentTitle(iface?.name ?? 'Interface');
 
   if (isPending) {
@@ -59,7 +62,6 @@ export function InterfaceDetailLayout({ interfaceId, children }: { interfaceId: 
         meta={
           <div className="flex flex-wrap items-center gap-2">
             <DeviceChip summary={iface.device} />
-            <ClickToCopyString value={iface.id} />
             {typeLabel ? <Badge variant="outline">{typeLabel}</Badge> : null}
             <EnabledBadge enabled={iface.enabled} />
             {isConnected(iface) ? (
@@ -77,22 +79,35 @@ export function InterfaceDetailLayout({ interfaceId, children }: { interfaceId: 
         tags={<TagsEditor key={iface.id} objectType="INTERFACE" objectId={iface.id} />}
         actions={
           <>
-            <ButtonLink variant="outline" size="sm" to="/dcim/interfaces/$interfaceId/edit" params={{ interfaceId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink
-              variant="destructive"
-              size="sm"
-              to="/dcim/interfaces/$interfaceId/delete"
-              params={{ interfaceId }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </ButtonLink>
+            {edit.visible ? (
+              <ButtonLink
+                variant="outline"
+                size="sm"
+                disabled={edit.disabled}
+                to="/dcim/interfaces/$interfaceId/edit"
+                params={{ interfaceId }}
+              >
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </ButtonLink>
+            ) : null}
+            {remove.visible ? (
+              <ButtonLink
+                variant="destructive"
+                size="sm"
+                disabled={remove.disabled}
+                to="/dcim/interfaces/$interfaceId/delete"
+                params={{ interfaceId }}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </ButtonLink>
+            ) : null}
           </>
         }
-      />
+      >
+        <DetailTabs basePath={`/dcim/interfaces/${interfaceId}`} tabs={INTERFACE_TABS} />
+      </PageHeader>
       {children}
     </div>
   );
@@ -216,7 +231,6 @@ export function InterfaceDetailOverview({ interfaceId }: { interfaceId: string }
             <SummaryRow label="MTU">{iface.mtu}</SummaryRow>
             <SummaryRow label="Enabled">{yesNo(iface.enabled)}</SummaryRow>
             <SummaryRow label="Management only">{yesNo(iface.mgmtOnly)}</SummaryRow>
-            <SummaryRow label="Untagged">{yesNo(iface.untagged)}</SummaryRow>
             <SummaryRow label="Mode">{iface.mode}</SummaryRow>
             <SummaryRow label="MAC">{iface.macAddress}</SummaryRow>
             <SummaryRow label="Description">{iface.description}</SummaryRow>
@@ -259,7 +273,6 @@ export function InterfaceDetailOverview({ interfaceId }: { interfaceId: string }
           <IpAddressesCard iface={iface} />
         </div>
       </div>
-      <MetadataCard id={iface.id} createdAt={iface.createdAt} updatedAt={iface.updatedAt} />
     </div>
   );
 }

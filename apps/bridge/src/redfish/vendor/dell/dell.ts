@@ -1,4 +1,4 @@
-import { isEmptyRecord, logger } from '../base/base.js';
+import { asRecord, isEmptyRecord, logger } from '../base/base.js';
 import { DellRedfishLib, JobOutcome } from './lib.js';
 
 const APP_CLASS = 'adapters-redfish';
@@ -31,5 +31,35 @@ export class RedfishDellHandler extends DellRedfishLib {
     if (jobClean && rebootOutcome === 'os_running') {
       this.device.rebootNeeded = false;
     }
+  }
+
+  // iDRAC rejects every BIOS PATCH while a BIOS job is committed, so run it before staging new values
+  async applyCommittedBiosJob(): Promise<boolean> {
+    const jobUrl = await this.findPendingBiosJobUrl();
+    if (!jobUrl) return true;
+
+    logger.warning(`committed bios job ${jobUrl} blocks bios writes; rebooting to apply it first`, {
+      jobId: this.jobId,
+      appClassName: APP_CLASS,
+    });
+    const baseline = await this.getLastResetTime();
+    await this.issueNormalReboot();
+    this.device.lastHostResetAt = Date.now() / 1000;
+    const jobOutcome = await this.waitForBiosJobTerminal(jobUrl);
+    const rebootOutcome = await this.waitForHostReboot(baseline);
+    if (jobOutcome !== 'completed' || rebootOutcome !== 'os_running') {
+      logger.error(`committed bios job did not apply (job=${jobOutcome}, reboot=${rebootOutcome})`, {
+        jobId: this.jobId,
+        appClassName: APP_CLASS,
+      });
+      return false;
+    }
+
+    if (this.device.biosGetEndpoint) {
+      this.device.biosParams = asRecord((await this.fetch('GET', this.device.biosGetEndpoint, {}))['Attributes']);
+    }
+    this.device.biosPendingParams = {};
+    this.device.rebootNeeded = false;
+    return true;
   }
 }

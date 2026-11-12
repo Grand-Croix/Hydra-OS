@@ -10,6 +10,9 @@ export interface RunSink {
    *  and a persisted pid is the only thing a later boot can reconcile an orphan against. */
   onSpawn(run: RunState): void;
   onOutput(run: RunState, chunk: string): void;
+  /** The run is about to do something that can recreate this process; a boot that finds it still
+   *  running finalizes it as cut short instead of orphaning it. */
+  onExpectRestart(run: RunState): void;
   onFinalize(run: RunState): void;
 }
 
@@ -17,5 +20,6 @@ export const NULL_RUN_SINK: RunSink = {
   onCreate: () => undefined,
   onSpawn: () => undefined,
   onOutput: () => undefined,
+  onExpectRestart: () => undefined,
   onFinalize: () => undefined,
 };

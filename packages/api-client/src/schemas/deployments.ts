@@ -7,6 +7,7 @@ import { LifecycleRequestResponseSchema } from './lifecycle-requests';
 import { zodEnumFromPrisma } from './prisma-enum';
 import {
   customizationsField,
+  DeploymentNameSchema,
   isValidMountpoint,
   provisionCommonFields,
   SUPPORTED_DISK_FORMATS,
@@ -38,36 +39,43 @@ const deploymentCustomerSchema = z.object({
 
 const deploymentNetworkingSchema = z.object({
   ipv4: z.string().nullable().optional().describe('Primary IPv4 address'),
+  privateIpv4: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      'Private (NAT inside) IPv4 address. Set only for NAT-classified devices with an IPv4 on a data interface, where `ipv4` carries the public (NAT outside) address. Null otherwise: for a non-NAT-classified device `ipv4` carries the interface address as-is; for a NAT device with no data-interface IPv4, `ipv4` is empty too',
+    ),
   ipv6: z.string().nullable().optional().describe('Primary IPv6 address'),
   mac: z.string().nullable().optional().describe('MAC address of the primary network interface'),
 });
 
 const deploymentCpuSchema = z.object({
-  coresPerCpu: z.number().describe('Number of physical cores per CPU socket'),
-  count: z.number().describe('Number of CPU sockets'),
-  model: z.string().describe('CPU model name'),
-  threadsPerCore: z.number().describe('Number of threads per physical core'),
-  threadsPerCpu: z.number().describe('Number of threads per CPU socket'),
-  totalCores: z.number().describe('Total physical cores across all sockets'),
-  totalThreads: z.number().describe('Total threads across all sockets'),
+  coresPerCpu: z.number().nullable().describe('Number of physical cores per CPU socket'),
+  count: z.number().nullable().describe('Number of CPU sockets'),
+  model: z.string().nullable().describe('CPU model name'),
+  threadsPerCore: z.number().nullable().describe('Number of threads per physical core'),
+  threadsPerCpu: z.number().nullable().describe('Number of threads per CPU socket'),
+  totalCores: z.number().nullable().describe('Total physical cores across all sockets'),
+  totalThreads: z.number().nullable().describe('Total threads across all sockets'),
 });
 
 const deploymentGpuSchema = z.object({
-  count: z.number().describe('Number of GPUs installed'),
-  model: z.string().describe('GPU model name'),
+  count: z.number().nullable().describe('Number of GPUs installed'),
+  model: z.string().nullable().describe('GPU model name'),
 });
 
 const deploymentMemorySchema = z.object({
-  total: z.number().describe('Total memory in GB'),
+  total: z.number().nullable().describe('Total memory in GB'),
 });
 
 const deploymentStorageSchema = z.object({
-  hddCount: z.number().describe('Number of HDD drives'),
-  hddSize: z.number().describe('Total HDD storage in bytes'),
-  nvmeCount: z.number().describe('Number of NVMe drives'),
-  nvmeSize: z.number().describe('Total NVMe storage in bytes'),
-  ssdCount: z.number().describe('Number of SSD drives'),
-  ssdSize: z.number().describe('Total SSD storage in bytes'),
+  hddCount: z.number().nullable().describe('Number of HDD drives'),
+  hddSize: z.number().nullable().describe('Total HDD storage in bytes'),
+  nvmeCount: z.number().nullable().describe('Number of NVMe drives'),
+  nvmeSize: z.number().nullable().describe('Total NVMe storage in bytes'),
+  ssdCount: z.number().nullable().describe('Number of SSD drives'),
+  ssdSize: z.number().nullable().describe('Total SSD storage in bytes'),
   total: z.number().describe('Total storage capacity in bytes'),
 });
 
@@ -155,6 +163,14 @@ const deploymentDeviceDiagnosticsSchema = z.object({
   id: z.string().uuid().describe('Unique identifier for the diagnostics record'),
   type: DeviceDiagnosticsTypeSchema.describe('Category of diagnostics collected'),
   data: z.record(z.string(), z.unknown()).nullable().describe('Diagnostics payload data'),
+  acknowledgedAt: z
+    .string()
+    .nullable()
+    .describe('ISO 8601 timestamp when support viewed these diagnostics, or null if not yet acknowledged'),
+  completedAt: z
+    .string()
+    .nullable()
+    .describe('ISO 8601 timestamp when support marked these diagnostics completed, or null while still open'),
   createdAt: z.string().describe('ISO 8601 timestamp when the diagnostics were collected'),
 });
 
@@ -196,12 +212,14 @@ export const DeploymentSchema = z.object({
   deviceDiagnostics: z
     .array(deploymentDeviceDiagnosticsSchema)
     .describe('Device diagnostics records for this deployment'),
+  createdAt: z.string().describe('ISO 8601 timestamp when the deployment was created'),
+  updatedAt: z.string().nullable().describe('ISO 8601 timestamp when the deployment was last updated'),
 });
 
 export type Deployment = z.infer<typeof DeploymentSchema>;
 
 export const UpdateDeploymentRequestSchema = z.object({
-  name: z.string().describe('New display name for the deployment'),
+  name: DeploymentNameSchema.describe('New display name for the deployment, 1–100 characters once trimmed'),
 });
 
 export type UpdateDeploymentRequest = z.infer<typeof UpdateDeploymentRequestSchema>;

@@ -19,4 +19,7 @@ export const membersPaginationConfig = createPaginationConfig<MemberField>({
     { field: 'role', direction: 'asc' },
     { field: 'name', direction: 'asc' },
   ],
+  advancedFilterFields: {
+    role: { prismaField: 'assignedRole.name', type: 'string' },
+  },
 });

@@ -59,7 +59,7 @@ export const asnRoutes = c.router({
     method: 'DELETE',
     path: '/asns/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Delete ASN',
     description: 'Deletes an Autonomous System Number by its UUID.',

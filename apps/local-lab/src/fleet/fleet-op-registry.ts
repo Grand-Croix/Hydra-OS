@@ -1,5 +1,6 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
 
+import { OP_LEASE_GATE, type OpLeaseGate } from '../runner/op-lease-gate';
 import { RunnerService } from '../runner/runner.service';
 
 // Kept in lockstep with the stack op catalog by fleet-op-guard.spec.ts's parity spec: every op whose
@@ -36,9 +37,13 @@ interface LeaseRecord {
 export class FleetOpRegistry {
   private readonly leases = new Map<string, LeaseRecord>();
 
-  constructor(private readonly runner: RunnerService) {}
+  constructor(
+    private readonly runner: RunnerService,
+    @Inject(OP_LEASE_GATE) private readonly leaseGate: OpLeaseGate,
+  ) {}
 
-  acquire(scope: FleetOpScope, label: string): FleetOpLease {
+  acquire(scope: FleetOpScope, label: string, leaseOwner?: string): FleetOpLease {
+    this.leaseGate.assertStackFree(label, leaseOwner);
     const stackOp = this.runner
       .list('stack')
       .find((r) => r.status === 'running' && FLEET_MUTATING_STACK_OP_IDS.has(r.opId));

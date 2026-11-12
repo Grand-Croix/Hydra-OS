@@ -3,6 +3,16 @@ import { getErrorMessage } from '@repo/utils';
 import { RequestValidationError } from '@ts-rest/nest';
 import type { Response } from 'express';
 
+const LISTED_ISSUES = 3;
+
+// a banner line, so unlike the fleet service's zodSummary it caps the list; the payload beside it keeps every issue
+function issueSummary(e: RequestValidationError): string {
+  const issues = [e.pathParams, e.headers, e.query, e.body].flatMap((err) => err?.issues ?? []);
+  const listed = issues.slice(0, LISTED_ISSUES).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`);
+  const more = issues.length - listed.length;
+  return more > 0 ? `${listed.join('; ')} (+${more} more)` : listed.join('; ');
+}
+
 // Global catch-all rendering every escaped exception as the contract's { error: string } body:
 // HttpExceptions keep their own status, everything else becomes a 500.
 @Catch()
@@ -17,10 +27,13 @@ export class LabExceptionFilter implements ExceptionFilter {
       this.log.error(getErrorMessage(exception), exception instanceof Error ? exception.stack : undefined);
       return;
     }
-    // ts-rest request validation carries structured zod issues the client can
-    // render field-by-field — pass its payload through instead of flattening.
+    // ts-rest request validation carries structured zod issues a client can render field-by-field: pass
+    // that payload through, plus the { error } line every client reads, naming the failing fields.
     if (exception instanceof RequestValidationError) {
-      res.status(exception.getStatus()).json(exception.getResponse());
+      const payload = exception.getResponse();
+      res
+        .status(exception.getStatus())
+        .json({ ...(typeof payload === 'object' ? payload : {}), error: issueSummary(exception) });
       return;
     }
     if (exception instanceof HttpException) {

@@ -33,6 +33,8 @@ export interface SagaRunOutcome {
 }
 
 export const SAGA_PLAN_STEP_NAME = '__plan__';
+export const BROKKR_LIVE_CHECK_STEP = 'brokkr_live_check';
+export const BROKKR_LIVE_CHECK_OPERATION = 'Check Brokkr Live readiness';
 
 /** Rows that close a saga instead of describing a step: the job.completed row and the plan-level failure. */
 export const SAGA_OUTCOME_STEP_NAMES: ReadonlySet<string> = new Set(['(saga)', SAGA_PLAN_STEP_NAME]);

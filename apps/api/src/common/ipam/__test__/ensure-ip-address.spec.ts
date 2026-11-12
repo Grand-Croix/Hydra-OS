@@ -1,3 +1,4 @@
+import { Prisma } from '@repo/database';
 import { describe, expect, it, vi } from 'vitest';
 import { ensureIpAddress, isValidInetString } from '../ensure-ip-address';
 
@@ -11,7 +12,13 @@ const makeTx = (existing: ExistingRow | null) => ({
   },
 });
 
-const params = { address: '10.0.0.5/24', interfaceId: 'iface-1', deviceId: 'dev-1', organizationId: 'org-1' };
+const params = {
+  address: '10.0.0.5/24',
+  interfaceId: 'iface-1',
+  deviceId: 'dev-1',
+  organizationId: 'org-1',
+  zoneId: 'zone-1',
+};
 
 describe('isValidInetString', () => {
   it.each(['10.0.0.5', '10.0.0.5/24', '10.0.0.5/32', '2001:db8::1', '2001:db8::1/64', '2001:db8::1/128'])(
@@ -67,5 +74,28 @@ describe('ensureIpAddress', () => {
     expect(await ensureIpAddress(tx, params)).toBe('assigned-elsewhere');
     expect(tx.ipAddress.update).not.toHaveBeenCalled();
     expect(tx.ipAddress.create).not.toHaveBeenCalled();
+  });
+
+  it("records the VRF of the zone's most specific prefix on a new row", async () => {
+    const tx = makeTx(null);
+    tx.$queryRaw.mockResolvedValueOnce([{ scopeVrfId: 'vrf-a', id: null, interfaceId: null, deviceId: null }]);
+    expect(await ensureIpAddress(tx, params)).toBe('created');
+    expect(tx.ipAddress.create).toHaveBeenCalledWith({ data: expect.objectContaining({ vrfId: 'vrf-a' }) });
+  });
+
+  it('creates an unscoped row when no zone prefix covers the host', async () => {
+    const tx = makeTx(null);
+    expect(await ensureIpAddress(tx, params)).toBe('created');
+    expect(tx.ipAddress.create.mock.calls[0]?.[0].data.vrfId).toBeNull();
+  });
+
+  it('resolves scope and match in a single statement keyed by zone and device', async () => {
+    const tx = makeTx(null);
+    await ensureIpAddress(tx, params);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const query: unknown = tx.$queryRaw.mock.calls[0]?.[0];
+    expect(query).toBeInstanceOf(Prisma.Sql);
+    if (!(query instanceof Prisma.Sql)) return;
+    expect(query.values).toEqual(expect.arrayContaining(['zone-1', 'dev-1']));
   });
 });

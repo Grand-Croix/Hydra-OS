@@ -8,9 +8,12 @@ import {
   AlertDialogTitle,
 } from '@repo/ui/components/alert-dialog';
 import { Button } from '@repo/ui/components/button';
+import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useEffect } from 'react';
+import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/dcim/facilities/$facilityId/delete')({
@@ -18,10 +21,11 @@ export const Route = createFileRoute('/_app/dcim/facilities/$facilityId/delete')
   component: DeleteFacilityRoute,
 });
 
-function DeleteFacilityRoute() {
+export function DeleteFacilityRoute() {
   const { facilityId } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { isInstanceOperator, isPending: isCapabilityPending } = useIsInstanceOperator();
   const { data } = tsr.getFacility.useQuery({
     queryKey: ['facility', facilityId],
     queryData: { params: { facilityId } },
@@ -34,6 +38,14 @@ function DeleteFacilityRoute() {
   });
 
   const onClose = () => navigate({ to: '/dcim/facilities/$facilityId', params: { facilityId } });
+
+  useEffect(() => {
+    if (!isCapabilityPending && !isInstanceOperator) {
+      navigate({ to: '/dcim/facilities/$facilityId', params: { facilityId } });
+    }
+  }, [isCapabilityPending, isInstanceOperator, navigate, facilityId]);
+
+  if (isCapabilityPending || !isInstanceOperator) return <Skeleton className="h-64" />;
 
   const onDelete = async () => {
     await deleteFacility({ params: { facilityId }, body: {} });

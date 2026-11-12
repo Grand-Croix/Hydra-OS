@@ -1,5 +1,7 @@
+import { NotFoundException } from '@nestjs/common';
 import { BillingFrequency, Prisma } from '@repo/database';
 import { HOURS_IN_WEEK } from '@repo/utils';
+import { createLoggerMock } from 'src/common/logger-test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReservationInviteRecord } from '../invites/reservation-invite.record';
 import { ReservationProvisioningService } from '../reservation-provisioning.service';
@@ -21,8 +23,9 @@ function makeService() {
     organization: { findUnique: vi.fn() },
   };
   const reservationsService = { createReservation: vi.fn().mockResolvedValue({ id: 'res-1' }) };
-  const service = new ReservationProvisioningService(prisma as never, reservationsService as never);
-  return { service, prisma, reservationsService };
+  const logger = createLoggerMock();
+  const service = new ReservationProvisioningService(prisma as never, reservationsService as never, logger as never);
+  return { service, prisma, reservationsService, logger };
 }
 
 function noInvite(prisma: ReturnType<typeof makeService>['prisma']) {
@@ -173,14 +176,22 @@ describe('ReservationProvisioningService.createForProvision', () => {
     );
   });
 
-  it('throws when a non-invite, non-internal provision has no hourly price', async () => {
+  // Missing pricing is a refusal (4xx), not an invariant breach (500). The DB column name is
+  // internal detail: it goes to the application log, never into the HTTP response body.
+  it('refuses with NotFoundException when a non-invite, non-internal provision has no hourly price', async () => {
     ctx.prisma.server.findUnique.mockImplementation((args: { select: Record<string, unknown> }) =>
       'serversInReservationInvite' in args.select
         ? Promise.resolve({ serversInReservationInvite: [] })
         : Promise.resolve({ hourlyPrice: null, floorHourlyPrice: null }),
     );
 
-    await expect(ctx.service.createForProvision(baseInput)).rejects.toThrow(/no hourly price/);
+    const error = await ctx.service.createForProvision(baseInput).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(NotFoundException);
+    expect((error as NotFoundException).message).toBe('Device with id device-1 has no pricing configured');
+    expect((error as NotFoundException).message).not.toContain('hourlyPrice');
+    expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('hourlyPrice'));
+    expect(ctx.reservationsService.createReservation).not.toHaveBeenCalled();
   });
 });
 

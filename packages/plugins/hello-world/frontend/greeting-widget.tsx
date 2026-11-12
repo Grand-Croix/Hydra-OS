@@ -30,16 +30,7 @@ export function GreetingWidget({ pluginId }: { pluginId: string }) {
   }, []);
 
   return (
-    <div
-      style={{
-        border: '1px solid var(--border, #d4d4d8)',
-        borderRadius: '0.5rem',
-        padding: '1rem',
-        background: 'var(--card, #fafafa)',
-        color: 'var(--card-foreground, #18181b)',
-        fontFamily: 'system-ui, sans-serif',
-      }}
-    >
+    <>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
         <span
           style={{
@@ -52,7 +43,6 @@ export function GreetingWidget({ pluginId }: { pluginId: string }) {
           plugin · {pluginId}
         </span>
       </div>
-      <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: 0, marginBottom: '0.5rem' }}>Greetings</h3>
       {error ? (
         <p style={{ color: 'crimson', fontSize: '0.875rem', margin: 0 }}>Failed to load: {error}</p>
       ) : greetings === null ? (
@@ -68,6 +58,6 @@ export function GreetingWidget({ pluginId }: { pluginId: string }) {
           ))}
         </ul>
       )}
-    </div>
+    </>
   );
 }

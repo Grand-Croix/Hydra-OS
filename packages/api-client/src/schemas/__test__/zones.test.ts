@@ -1,9 +1,14 @@
 import { DhcpMode, IpamRole, ZoneNetworkType } from '@repo/database/enums';
 import { describe, expect, it } from 'vitest';
 import {
+  AddressInputSchema,
+  CreateZoneRequestSchema,
+  UpdateZoneNameSchema,
   ZoneDhcpPrefixSummarySchema,
+  ZoneInventorySchema,
   ZoneListQuerySchema,
   ZoneNetworkTypeSchema,
+  ZoneSchema,
   ZoneVrrpPrefixSummarySchema,
 } from '../zones';
 
@@ -144,5 +149,168 @@ describe('ZoneListQuerySchema', () => {
 
     expect(ZoneListQuerySchema.parse({ regionId }).regionId).toBe(regionId);
     expect(ZoneListQuerySchema.safeParse({ colocationId: 'not-a-uuid' }).success).toBe(false);
+  });
+});
+
+describe('ZoneSchema', () => {
+  const zone = {
+    id: 'zone-1',
+    name: 'DC1',
+    organizationId: 'org-1',
+    organization: { id: '11111111-1111-4111-8111-111111111111', name: 'Acme' },
+    region: null,
+    colocation: null,
+    primaryAddress: null,
+    shippingAddress: null,
+    bridges: [],
+    createdAt: '2026-10-01T00:00:00.000Z',
+    updatedAt: '2026-10-02T00:00:00.000Z',
+  };
+
+  it('accepts a zone with its organization and no region or colocation', () => {
+    const result = ZoneSchema.parse(zone);
+    expect(result.organization.name).toBe('Acme');
+    expect(result.region).toBeNull();
+    expect(result.colocation).toBeNull();
+  });
+
+  it('rejects a zone without its organization', () => {
+    const { organization: _organization, ...withoutOrganization } = zone;
+    expect(ZoneSchema.safeParse(withoutOrganization).success).toBe(false);
+  });
+
+  it('accepts a colocation with its facility', () => {
+    const colocation = {
+      id: '22222222-2222-4222-8222-222222222222',
+      name: 'Cage 4',
+      facility: { id: '33333333-3333-4333-8333-333333333333', name: 'Equinix DC5' },
+    };
+    expect(ZoneSchema.parse({ ...zone, colocation }).colocation?.facility?.name).toBe('Equinix DC5');
+  });
+});
+
+describe('ZoneInventorySchema', () => {
+  const inventory = {
+    devicesByRole: [{ role: 'Server', count: 3 }],
+    unrackedByRole: [{ role: null, count: 1 }],
+    racks: 2,
+    cables: 4,
+    interfaces: 8,
+    prefixes: 1,
+    vlans: 1,
+    ipRanges: 0,
+    circuits: 0,
+    bgpSessions: 0,
+    clusters: 0,
+  };
+
+  it('accepts every count', () => {
+    expect(ZoneInventorySchema.parse(inventory)).toEqual(inventory);
+  });
+
+  it('rejects a non-integer count', () => {
+    expect(ZoneInventorySchema.safeParse({ ...inventory, racks: 1.5 }).success).toBe(false);
+  });
+});
+
+const CREATE_ZONE_REQUEST = {
+  primaryAddress: {
+    addressLineOne: '1 Main St',
+    city: 'Phoenix',
+    countryCode: 'US',
+    latitude: 33.45,
+    longitude: -112.07,
+    timezone: 'America/Phoenix',
+  },
+  contacts: [
+    {
+      name: 'Jo',
+      title: 'Ops',
+      email: 'jo@acme.test',
+      phone: '+12125551234',
+      contactType: 'Main',
+      isShippingContact: true,
+    },
+  ],
+};
+
+function createZoneNameIssues(name: string): string[] {
+  const result = CreateZoneRequestSchema.safeParse({ ...CREATE_ZONE_REQUEST, name });
+  return result.success ? [] : result.error.issues.map((issue) => issue.message);
+}
+
+function updateZoneNameIssues(name: string): string[] {
+  const result = UpdateZoneNameSchema.safeParse({ name });
+  return result.success ? [] : result.error.issues.map((issue) => issue.message);
+}
+
+describe('CreateZoneRequestSchema.name', () => {
+  it('trims surrounding whitespace', () => {
+    expect(CreateZoneRequestSchema.parse({ ...CREATE_ZONE_REQUEST, name: '  Austin  ' }).name).toBe('Austin');
+  });
+
+  it.each([
+    ['empty', ''],
+    ['whitespace only', '   '],
+  ])('rejects an %s name as required', (_label, name) => {
+    expect(createZoneNameIssues(name)).toEqual(['Zone name is required']);
+  });
+
+  it('accepts 100 characters', () => {
+    expect(createZoneNameIssues('a'.repeat(100))).toEqual([]);
+  });
+
+  it('accepts 100 characters with surrounding whitespace', () => {
+    expect(createZoneNameIssues(` ${'a'.repeat(100)} `)).toEqual([]);
+  });
+
+  it('rejects 101 characters with the limit in the message', () => {
+    expect(createZoneNameIssues('a'.repeat(101))).toEqual(['Zone name must be at most 100 characters']);
+  });
+});
+
+describe('UpdateZoneNameSchema.name', () => {
+  it('trims surrounding whitespace', () => {
+    expect(UpdateZoneNameSchema.parse({ name: '  Austin  ' }).name).toBe('Austin');
+  });
+
+  it('rejects a whitespace-only name as required', () => {
+    expect(updateZoneNameIssues('   ')).toEqual(['Zone name is required']);
+  });
+
+  it('accepts 100 characters and rejects 101', () => {
+    expect(updateZoneNameIssues('a'.repeat(100))).toEqual([]);
+    expect(updateZoneNameIssues('a'.repeat(101))).toEqual(['Zone name must be at most 100 characters']);
+  });
+});
+
+describe('AddressInputSchema', () => {
+  const address = {
+    addressLineOne: '1 Main St',
+    city: 'Phoenix',
+    countryCode: 'US',
+    latitude: 33.45,
+    longitude: -112.07,
+    timezone: 'America/Phoenix',
+  };
+
+  it('accepts a known country code', () => {
+    expect(AddressInputSchema.safeParse(address).success).toBe(true);
+  });
+
+  it('an empty countryCode is a field issue, not a throw', () => {
+    const result = AddressInputSchema.safeParse({ ...address, countryCode: '' });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path)).toContainEqual(['countryCode']);
+  });
+
+  it('a malformed countryCode is a field issue, not a throw', () => {
+    const result = AddressInputSchema.safeParse({ ...address, countryCode: 'u$' });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path)).toContainEqual(['countryCode']);
+  });
+
+  it('rejects an unknown alpha-2 code', () => {
+    expect(AddressInputSchema.safeParse({ ...address, countryCode: 'QQ' }).success).toBe(false);
   });
 });

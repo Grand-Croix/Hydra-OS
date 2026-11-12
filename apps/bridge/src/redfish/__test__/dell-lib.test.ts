@@ -1,8 +1,9 @@
 import type { Mock } from 'vitest';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resetOobConfigForTests } from '../../oob/oob.config.js';
 import type { RedfishHttpResponse, RedfishRequestParams } from '../vendor/base/base.js';
-import { RedfishDevice } from '../vendor/base/base.js';
+import { logger, RedfishDevice } from '../vendor/base/base.js';
 import { RedfishDellHandler } from '../vendor/dell/dell.js';
 
 delete process.env.BROKKR_ENV;
@@ -55,6 +56,103 @@ describe('waitForBiosJobTerminal', () => {
     const outcome = await handler.waitForBiosJobTerminal('/jobs/JID_2');
 
     expect(outcome).toBe('failed');
+  });
+});
+
+describe('waitForBiosJobTerminal deadlines', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubEnv('DELL_BIOS_JOB_STALL_TIMEOUT_SECONDS', '5');
+    vi.stubEnv('DELL_BIOS_JOB_ABSOLUTE_TIMEOUT_SECONDS', '20');
+    resetOobConfigForTests();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    resetOobConfigForTests();
+  });
+
+  function startPolling(rebootTimeout: number, respond: (poll: number) => unknown) {
+    const { handler, requester } = makeHandler();
+    handler.device.rebootTimeout = rebootTimeout;
+    let poll = 0;
+    requester.mockImplementation(() => Promise.resolve(jsonResponse(respond(poll++))));
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const state: { outcome: string | undefined } = { outcome: undefined };
+    void handler.waitForBiosJobTerminal('/jobs/JID_DEADLINE').then((o) => {
+      state.outcome = o;
+    });
+    return { requester, errorSpy, state };
+  }
+
+  it('stalls a job whose progress never rises', async () => {
+    const { requester, errorSpy, state } = startPolling(1, () => ({ JobState: 'Running', PercentComplete: 10 }));
+
+    await vi.advanceTimersByTimeAsync(6_000);
+
+    expect(state.outcome).toBe('stalled');
+    expect(requester.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy.mock.calls[0]?.[0]).toMatch(/stalled at 10\.0% for 5s/);
+  });
+
+  it('stalls a job whose progress oscillates instead of resetting the stall clock on every change', async () => {
+    const { requester, errorSpy, state } = startPolling(1, (poll) => ({
+      JobState: 'Running',
+      PercentComplete: poll % 2 === 0 ? 10 : 11,
+    }));
+
+    await vi.advanceTimersByTimeAsync(7_000);
+
+    expect(state.outcome).toBe('stalled');
+    expect(requester.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(errorSpy.mock.calls[0]?.[0]).toMatch(/stalled at 11\.0%/);
+  });
+
+  it('times out a job that keeps creeping forward at the absolute deadline', async () => {
+    const { errorSpy, state } = startPolling(1, (poll) => ({
+      JobState: 'Running',
+      PercentComplete: 10 + poll * 0.001,
+    }));
+
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(state.outcome).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state.outcome).toBe('timed_out');
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy.mock.calls[0]?.[0]).toMatch(/exceeded absolute timeout of 20s/);
+  });
+
+  it('returns completed on the first poll without waiting for any deadline', async () => {
+    const { requester, state } = startPolling(1, () => ({ JobState: 'Completed', PercentComplete: 100 }));
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(state.outcome).toBe('completed');
+    expect(requester).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns failed on a terminal failure state without waiting for any deadline', async () => {
+    const { requester, state } = startPolling(1, () => ({ JobState: 'Failed', PercentComplete: 10, Message: 'boom' }));
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(state.outcome).toBe('failed');
+    expect(requester).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the 20-minute stall under default env', async () => {
+    vi.unstubAllEnvs();
+    resetOobConfigForTests();
+    const { state } = startPolling(45, () => ({ JobState: 'Running', PercentComplete: 10 }));
+
+    await vi.advanceTimersByTimeAsync(45_000 + 1_199_000);
+    expect(state.outcome).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state.outcome).toBe('stalled');
   });
 });
 

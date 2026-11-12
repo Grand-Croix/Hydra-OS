@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 
-import type { BootReadinessFinding, CommissioningProgressItem, ScannedDevice } from '@repo/api-client';
+import {
+  DEVICE_NAME_PREFIXES,
+  type BootReadinessFinding,
+  type CommissioningProgressItem,
+  type ScannedDevice,
+} from '@repo/api-client';
 
 import { OnboardingAttemptPanel } from '@repo/domain-ui/components/onboarding-attempt-panel';
 import { OnboardingStatusCell } from '@repo/domain-ui/components/onboarding-status-cell';
@@ -23,20 +28,25 @@ import { Button } from '@repo/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@repo/ui/components/dialog';
 import { Input } from '@repo/ui/components/input';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@repo/ui/components/select';
+import { Switch } from '@repo/ui/components/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@repo/ui/components/tooltip';
 import { cn } from '@repo/ui/utils';
 import { bootCodeSpec, formatDuration, type BootCode } from '@repo/utils';
 import { tsr } from '~/lib/api';
+import { ipxeTargetOptions } from '~/lib/enum-options';
 
 import { CredentialsPopover, hasCredentials } from './credentials-popover';
 import {
+  BootDeviceChoiceSchema,
   buildPhases,
   COMMISSION_COLUMNS,
   compareSortCell,
+  DeviceCredentialsSchema,
   formatMacInput,
   getPhaseStatus,
   identityKey,
+  IpxeTargetChoiceSchema,
   lastFailedStep,
   liveOsChoices,
   LiveOsChoiceSchema,
@@ -52,6 +62,14 @@ import {
   type SortDir,
 } from './model';
 import { isAttemptInFlight, rowSortValue, type UnifiedRow } from './row-state';
+
+const BOOT_DEVICE_LABELS = { pxe: 'Network (PXE)', cdrom: 'Virtual CD (BMC media)' } as const;
+
+// radix select items cannot carry an empty value, so the inherit entry takes the model sentinel
+const IPXE_TARGET_CHOICES = ipxeTargetOptions('Inherit from prefix').map((option) => ({
+  label: option.label,
+  value: option.value || 'inherit',
+}));
 
 export const STALLED_REMEDY = 'Check that the zone bridge is online and the BMC is reachable.';
 
@@ -344,6 +362,8 @@ function ScannedRow({
   });
   const zoneLiveOs = zoneLiveOsQuery.data?.status === 200 ? zoneLiveOsQuery.data.body : null;
   const liveOsText = liveOsLabel(creds.liveOs, zoneLiveOs);
+  const ipxeTargetText =
+    IPXE_TARGET_CHOICES.find((choice) => choice.value === creds.ipxeBuildTarget)?.label ?? creds.ipxeBuildTarget;
   const d = row.device;
   const subject = d.bmcIp || d.bmcMac || 'device';
   const attempt = row.state.kind === 'enrich' ? row.state.attempt : null;
@@ -553,6 +573,108 @@ function ScannedRow({
                     <p id={`live-os-help-${row.key}`} className="text-muted-foreground mt-1">
                       Light for a simulated machine, full for real hardware
                     </p>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">
+                    <label htmlFor={`ipxe-target-${row.key}`}>iPXE boot target</label>
+                  </dt>
+                  <dd>
+                    <Select
+                      value={creds.ipxeBuildTarget}
+                      onValueChange={(value) =>
+                        setCred(row.key, { ipxeBuildTarget: IpxeTargetChoiceSchema.parse(value) })
+                      }
+                    >
+                      <SelectTrigger
+                        id={`ipxe-target-${row.key}`}
+                        aria-describedby={`ipxe-target-help-${row.key}`}
+                        className="h-8 w-48"
+                      >
+                        <span>{ipxeTargetText}</span>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {IPXE_TARGET_CHOICES.map((choice) => (
+                          <SelectItem key={choice.value} value={choice.value}>
+                            {choice.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p id={`ipxe-target-help-${row.key}`} className="text-muted-foreground mt-1">
+                      Try SNP when the box stalls at &ldquo;initialising devices&rdquo;
+                    </p>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">
+                    <label htmlFor={`boot-device-${row.key}`}>Boot device</label>
+                  </dt>
+                  <dd>
+                    <Select
+                      value={creds.bootDevice}
+                      onValueChange={(value) => setCred(row.key, { bootDevice: BootDeviceChoiceSchema.parse(value) })}
+                    >
+                      <SelectTrigger
+                        id={`boot-device-${row.key}`}
+                        aria-describedby={`boot-device-help-${row.key}`}
+                        className="h-8 w-48"
+                      >
+                        <span>{BOOT_DEVICE_LABELS[creds.bootDevice]}</span>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {BootDeviceChoiceSchema.options.map((choice) => (
+                          <SelectItem key={choice} value={choice}>
+                            {BOOT_DEVICE_LABELS[choice]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p id={`boot-device-help-${row.key}`} className="text-muted-foreground mt-1">
+                      Virtual CD boots the ISO mapped through the BMC on every lifecycle reboot
+                    </p>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">
+                    <label htmlFor={`purge-ttys-${row.key}`}>Serial console option in kernel</label>
+                  </dt>
+                  <dd>
+                    <Switch
+                      id={`purge-ttys-${row.key}`}
+                      aria-describedby={`purge-ttys-help-${row.key}`}
+                      checked={!creds.purgeTtys}
+                      onCheckedChange={(checked) => setCred(row.key, { purgeTtys: !checked })}
+                    />
+                    <p id={`purge-ttys-help-${row.key}`} className="text-muted-foreground mt-1">
+                      Turn off if the serial port hangs during the live boot
+                    </p>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">
+                    <label htmlFor={`name-prefix-${row.key}`}>Internal name prefix</label>
+                  </dt>
+                  <dd>
+                    <Select
+                      value={creds.internalNamePrefix}
+                      onValueChange={(value) =>
+                        setCred(row.key, {
+                          internalNamePrefix: DeviceCredentialsSchema.shape.internalNamePrefix.parse(value),
+                        })
+                      }
+                    >
+                      <SelectTrigger id={`name-prefix-${row.key}`} className="h-8 w-48">
+                        <span>{creds.internalNamePrefix}</span>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {DEVICE_NAME_PREFIXES.Server.map((prefix) => (
+                          <SelectItem key={prefix} value={prefix}>
+                            {prefix}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </dd>
                 </div>
               </dl>

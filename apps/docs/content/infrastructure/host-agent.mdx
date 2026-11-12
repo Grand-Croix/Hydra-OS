@@ -48,6 +48,10 @@ The agent reads `/opt/brokkr/agent.yaml` and validates it against a schema at st
 | `agent.work_timeout_default_ms`      | `300000`                      | Applied when a dispatch omits `timeout_ms`                                                                   |
 | `agent.max_concurrent_dispatches`    | `96`                          | Excess work is rejected `THROTTLED`                                                                          |
 | `agent.token_renew_interval_ms`      | `3600000`                     | `RenewToken` cadence; keep well under the 24 h TTL                                                           |
+| `agent.keepalive_interval_ms`        | `15000`                       | HTTP/2 PING interval per bridge connection (gRPC `keepalive_time_ms`); detects a black-holed link            |
+| `agent.keepalive_timeout_ms`         | `5000`                        | Unanswered-PING budget before the connection and its streams close (gRPC `keepalive_timeout_ms`)             |
+| `agent.keepalive_without_calls`      | `true`                        | PING idle connections too (gRPC `keepalive_permit_without_calls`)                                            |
+| `agent.rpc_deadline_ms`              | `10000`                       | Per-call deadline on result/progress reporting; a dead link fails fast and the result parks in the outbox    |
 | `agent.log_level`                    | `info`                        | Structured JSON log threshold; `AGENT_LOG_LEVEL` env overrides                                               |
 | `agent.collection_snapshot_path`     | `/var/lib/brokkr/collections` | Per-collector JSON snapshots from inventory collection                                                       |
 | `telemetry.traces_enabled`           | `false`                       | Ship operation spans to the Bridge's OTLP relay                                                              |

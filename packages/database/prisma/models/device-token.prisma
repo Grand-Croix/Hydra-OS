@@ -6,6 +6,7 @@ enum DeviceTokenContext {
 enum DeviceTokenStatus {
   ACTIVE
   REVOKED
+  PENDING
 }
 
 enum DeviceTokenRevocationReason {
@@ -22,6 +23,7 @@ enum DeviceTokenAuditEventType {
   ROTATED
   USED_AFTER_REVOKE
   USED_AFTER_EXPIRY
+  PROMOTED
 }
 
 model DeviceToken {
@@ -42,13 +44,15 @@ model DeviceToken {
   revokedReason      DeviceTokenRevocationReason?
   revokedNote        String?
   issuedBy           String?
+  jobId              String?
   createdAt          DateTime                     @default(now())
   updatedAt          DateTime                     @updatedAt
   auditEvents        DeviceTokenAuditEvent[]
 
-  // Migration adds a partial unique index (WHERE status='ACTIVE') enforcing one active token per device+context+deployment.
+  // Partial unique indexes live in SQL migrations only: one ACTIVE per device+context+deployment, one PENDING per device+context.
   @@index([deviceId, context, status])
   @@index([deploymentId])
+  @@index([jobId])
   @@index([status, expiresAt])
 }
 

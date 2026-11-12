@@ -25,4 +25,11 @@ describe('prefixTreeRowsSql', () => {
     expect(sql).toContain('c.prefix >> p.prefix');
     expect(sql).toContain('ORDER BY masklen(c.prefix) DESC');
   });
+
+  it('counts used addresses by host, so a wide stored mask does not hide them from the tree usedCount', () => {
+    const { sql } = prefixTreeRowsSql({ organizationId: null, zoneId: 'zone-1' });
+
+    expect(sql).toContain('host(ip.address)::inet <<= p.prefix');
+    expect(sql).not.toContain('ip.address <<= p.prefix');
+  });
 });

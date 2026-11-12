@@ -12,7 +12,16 @@ import {
 } from '../device-record/atom/atom-fetcher';
 import { getActiveZoneCryptoSnapshot } from './zone-crypto.service';
 
-import { forwardedSecretSchema, openBmcSecret, type OpenedBmcSecret } from './device-secret-open';
+import type { SnmpV3Credentials } from '@repo/monitoring-common';
+
+import {
+  forwardedSecretSchema,
+  openBmcSecret,
+  openSnmpV2cSecret,
+  openSnmpV3Secret,
+  type ForwardedSecret,
+  type OpenedBmcSecret,
+} from './device-secret-open';
 
 export { DEFAULT_TIMEOUT_S };
 
@@ -42,6 +51,24 @@ export class DeviceSecretAtomFetcher {
     kind: string,
     options: GetBmcSecretOptions = {},
   ): Promise<OpenedBmcSecret | null> {
+    return this.getOpened(deviceId, purpose, kind, openBmcSecret, options);
+  }
+
+  async getSnmpV3Secret(deviceId: string, options: GetBmcSecretOptions = {}): Promise<SnmpV3Credentials | null> {
+    return this.getOpened(deviceId, 'SNMP', 'SNMP_V3', openSnmpV3Secret, options);
+  }
+
+  async getSnmpV2cCommunity(deviceId: string, options: GetBmcSecretOptions = {}): Promise<string | null> {
+    return this.getOpened(deviceId, 'SNMP', 'SNMP_V2C', openSnmpV2cSecret, options);
+  }
+
+  private async getOpened<T>(
+    deviceId: string,
+    purpose: string,
+    kind: string,
+    open: (blob: ForwardedSecret) => T,
+    options: GetBmcSecretOptions,
+  ): Promise<T | null> {
     const { jobId = '', timeoutS = DEFAULT_TIMEOUT_S } = options;
     const logger = this.logger ?? FORWARDING_LOGGER;
     const atomKey = deviceSecret(deviceId, purpose, kind);
@@ -60,7 +87,7 @@ export class DeviceSecretAtomFetcher {
     });
     if (blob === null) return null;
     try {
-      return openBmcSecret(blob);
+      return open(blob);
     } catch (error) {
       // Degrade to null so one bad device never aborts a batch sweep; crypto-not-loaded means the SAME blob opens later (keep cached), otherwise it's stale/tampered (delete so the next lookup re-renders a fresh seal).
       const cryptoLoaded = getActiveZoneCryptoSnapshot() !== null;

@@ -1,22 +1,38 @@
+import { envDefault } from '@hydrahost/plugin-sdk';
 import { z } from 'zod';
 
 export const RedisCloudZoneAclConfigSchema = z
   .object({
-    apiKey: z.string().describe('RedisCloud account API key used to authenticate management calls.'),
-    apiSecret: z.string().describe('RedisCloud account secret key paired with the API key.'),
+    apiKey: z
+      .string()
+      .min(1)
+      .default(envDefault('REDISCLOUD_API_KEY'))
+      .describe('RedisCloud account API key used to authenticate management calls.'),
+    apiSecret: z
+      .string()
+      .min(1)
+      .default(envDefault('REDISCLOUD_API_SECRET'))
+      .describe('RedisCloud account secret key paired with the API key.'),
     apiBaseUrl: z
       .string()
       .url()
       .refine((value) => value.startsWith('https://'), 'apiBaseUrl must use https')
-      .default('https://api.redislabs.com/v1')
+      .default(envDefault('REDISCLOUD_API_BASE_URL', 'https://api.redislabs.com/v1'))
       .describe('Base URL of the RedisCloud REST management API.'),
     subscriptionName: z
       .string()
+      .min(1)
+      .default(envDefault('REDISCLOUD_SUBSCRIPTION_NAME'))
       .describe('Name of the target RedisCloud subscription under which the ACL user is created.'),
-    databaseName: z.string().describe('Name of the target RedisCloud database the ACL rule is scoped to.'),
+    databaseName: z
+      .string()
+      .min(1)
+      .default(envDefault('REDISCLOUD_DATABASE_NAME'))
+      .describe('Name of the target RedisCloud database the ACL rule is scoped to.'),
     kek: z
       .string()
       .regex(/^[0-9a-fA-F]{64}$/, 'KEK must be 64 hex characters (32 bytes)')
+      .default(envDefault('REDISCLOUD_ZONE_ACL_KEK'))
       .describe(
         'Hex-encoded 32-byte key-encryption key used to wrap the spoke password and per-zone encryption key at rest.',
       ),

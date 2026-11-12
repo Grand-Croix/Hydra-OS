@@ -12,4 +12,7 @@ export const tagsPaginationConfig = createPaginationConfig<TagField>({
     createdAt: 'createdAt',
   },
   defaultSort: [{ field: 'name', direction: 'asc' }],
+  advancedFilterFields: {
+    organization: { prismaField: 'organization.name', type: 'string', optionalRelation: true },
+  },
 });

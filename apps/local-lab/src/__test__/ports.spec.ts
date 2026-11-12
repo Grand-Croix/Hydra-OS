@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const CLEAR = [
@@ -181,5 +183,84 @@ describe('URLS — the three audiences', () => {
     const { URLS } = await freshUrls();
 
     expect(URLS.browser.hubApi).toBe(URLS.local.hubApi);
+  });
+});
+
+describe('stackEnv', () => {
+  beforeEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('points the hub, lab and spoke urls at this slot, not at the slot 0 defaults', async () => {
+    const ports = await freshPorts();
+    vi.stubEnv('HUB_API_PORT_BASE', '20000');
+    vi.stubEnv('LAB_PORT', '20002');
+    vi.stubEnv('SPOKE_PORT_BASE', '20010');
+
+    expect(ports.stackEnv()).toMatchObject({
+      SIM_HUB_URL: 'http://127.0.0.1:20000',
+      LOCAL_BROKKR_URL: 'http://127.0.0.1:20002',
+      SIM_BRIDGE_URL: 'http://127.0.0.1:20010',
+    });
+  });
+
+  it('stackEnv resolves SIM_HUB_URL to URLS.dial.hubApi and SIM_BRIDGE_URL to the spoke base', async () => {
+    const ports = await freshPorts();
+    vi.stubEnv('HUB_API_PORT_BASE', '21100');
+    vi.stubEnv('SPOKE_PORT_BASE', '21020');
+
+    const env = ports.stackEnv();
+
+    expect(env.SIM_HUB_URL).toBe('http://127.0.0.1:21100');
+    expect(env.SIM_HUB_URL).toBe(ports.URLS.dial.hubApi);
+    expect(env.SIM_BRIDGE_URL).toBe('http://127.0.0.1:21020');
+  });
+
+  it('tells the engine the spoke and hub of this slot instead of its :8000 and :3000 defaults', async () => {
+    const ports = await freshPorts();
+    vi.stubEnv('HUB_API_PORT_BASE', '21100');
+    vi.stubEnv('SPOKE_PORT_BASE', '21020');
+
+    expect(ports.stackEnv()).toMatchObject({
+      BRIDGE_ENDPOINT: 'http://127.0.0.1:21020',
+      HUB_ENDPOINT: 'http://127.0.0.1:21100',
+    });
+  });
+
+  it('hands every child the state root and fleet file this lab runs against', async () => {
+    const ports = await freshPorts();
+    vi.stubEnv('LOCAL_STATE', '/home/dev/.local/share/local-s2');
+    vi.stubEnv('LOCAL_FLEET_PATH', '/repo/.devenv/state/fleet.yaml');
+
+    expect(ports.stackEnv()).toMatchObject({
+      LOCAL_STATE: '/home/dev/.local/share/local-s2',
+      LOCAL_FLEET_PATH: '/repo/.devenv/state/fleet.yaml',
+    });
+  });
+
+  it('hands the engine slot 0 its legacy storage tree', async () => {
+    vi.stubEnv('STACK_SLOT', '0');
+    const ports = await freshPorts();
+
+    expect(ports.stackEnv().BRIDGE_PERSISTENT_STORAGE).toBe('/tmp/brokkr-dev');
+  });
+
+  it('hands the engine a slot-suffixed storage tree so it never builds into slot 0', async () => {
+    vi.stubEnv('STACK_SLOT', '3');
+    const ports = await freshPorts();
+
+    expect(ports.stackEnv().BRIDGE_PERSISTENT_STORAGE).toBe('/tmp/brokkr-dev-s3');
+  });
+
+  it('falls back to the engine state root and the devenv fleet file when the lab names neither', async () => {
+    const ports = await freshPorts();
+    vi.stubEnv('LOCAL_STATE', '');
+    vi.stubEnv('LOCAL_FLEET_PATH', '');
+    vi.stubEnv('DEVENV_STATE', '/repo/.devenv/state');
+
+    expect(ports.stackEnv()).toMatchObject({
+      LOCAL_STATE: join(homedir(), '.local/share/local'),
+      LOCAL_FLEET_PATH: '/repo/.devenv/state/fleet.yaml',
+    });
   });
 });

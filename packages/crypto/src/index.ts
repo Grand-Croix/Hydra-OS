@@ -25,3 +25,5 @@ export {
 } from './zone-bridge-setup-aad';
 
 export { SealKeyUnknownError, SealOpenError, type SealDirection, type SealErrorContext } from './errors';
+
+export { KEK_WRAP_KEY_BYTES, deriveKekWrappingKey, unwrapWithKek, wrapWithKek } from './kek-wrap';

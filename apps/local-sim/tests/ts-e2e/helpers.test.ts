@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 
-import { loadFleet } from './helpers';
+import { hubSeededNodes, loadFleet } from './helpers';
 
 describe('loadFleet', () => {
   const prev = process.env.LOCAL_FLEET_PATH;
@@ -33,8 +33,47 @@ describe('loadFleet', () => {
     );
     const fleet = loadFleet();
     expect(fleet.nodes).toHaveLength(1);
-    expect(fleet.nodes[0]).toEqual({ name: 'cpu-1', ipmi_mac: 'aa', data_mac: 'bb', ip: null, bmc_ip: null });
+    expect(fleet.nodes[0]).toEqual({
+      name: 'cpu-1',
+      ipmi_mac: 'aa',
+      data_mac: 'bb',
+      ip: null,
+      bmc_ip: null,
+      seed: 'server',
+    });
     expect(fleet.nodes[0]).not.toHaveProperty('bogus');
+  });
+
+  it("loadFleet keeps each node's seed mode, defaulting to server", () => {
+    writeFleet(
+      JSON.stringify({
+        network: { name: 'brokkr-net', cidr: '192.168.200.0/24', domain: 'sim', bmc_cidr: '192.168.105.0/24' },
+        nodes: [
+          { name: 'cpu-1', ipmi_mac: 'aa', data_mac: 'bb' },
+          { name: 'commission-1', ipmi_mac: 'cc', data_mac: 'dd', seed: 'commissioning' },
+          { name: 'scan-1', ipmi_mac: 'ee', data_mac: 'ff', seed: 'none' },
+        ],
+      }),
+    );
+    expect(loadFleet().nodes.map((node) => node.seed)).toEqual(['server', 'commissioning', 'none']);
+  });
+
+  it('hubSeededNodes skips seed:none nodes and keeps their roster index', () => {
+    writeFleet(
+      JSON.stringify({
+        network: { name: 'brokkr-net', cidr: '192.168.200.0/24', domain: 'sim', bmc_cidr: '192.168.105.0/24' },
+        nodes: [
+          { name: 'cpu-1', ipmi_mac: 'aa', data_mac: 'bb', seed: 'server' },
+          { name: 'scan-1', ipmi_mac: 'cc', data_mac: 'dd', seed: 'none' },
+          { name: 'commission-1', ipmi_mac: 'ee', data_mac: 'ff', seed: 'commissioning' },
+        ],
+      }),
+    );
+    const seeded = hubSeededNodes(loadFleet());
+    expect(seeded.map(({ node, index }) => ({ name: node.name, index }))).toEqual([
+      { name: 'cpu-1', index: 0 },
+      { name: 'commission-1', index: 2 },
+    ]);
   });
 
   it('derives a vm-only plane set and a null baremetal block when the key is absent', () => {

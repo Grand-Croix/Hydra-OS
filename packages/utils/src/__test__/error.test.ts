@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ensureError, getErrorMessage, isError, unwrapErrorMessage } from '../error';
+import { describeError, ensureError, getErrorMessage, isError, unwrapErrorMessage } from '../error';
 
 describe('isError', () => {
   it('returns true for Error instances and subclasses', () => {
@@ -121,5 +121,30 @@ describe('unwrapErrorMessage', () => {
 
   it('ignores a body that is not an object (JSON-ish string body)', () => {
     expect(unwrapErrorMessage({ body: '{"message":"still json"}' }, 'default')).toBe('default');
+  });
+
+  describe('describeError', () => {
+    it('returns the plain message when there is no cause', () => {
+      expect(describeError(new Error('boom'))).toBe('boom');
+      expect(describeError('text')).toBe('text');
+    });
+
+    it('appends the cause chain with codes, deepest last', () => {
+      const tls = Object.assign(new Error('unable to verify the first certificate'), {
+        code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      });
+      const fetchFailed = Object.assign(new TypeError('fetch failed'), { cause: tls });
+      expect(describeError(fetchFailed)).toBe(
+        'fetch failed: unable to verify the first certificate [UNABLE_TO_VERIFY_LEAF_SIGNATURE]',
+      );
+    });
+
+    it('reads causes off plain objects and stops at a bounded depth', () => {
+      let chain: Record<string, unknown> = { message: 'leaf' };
+      for (let i = 0; i < 10; i += 1) chain = { message: `level${i}`, cause: chain };
+      const described = describeError(chain);
+      expect(described.startsWith('level9: level8: level7: level6: level5: level4')).toBe(true);
+      expect(described.split(': ')).toHaveLength(6);
+    });
   });
 });

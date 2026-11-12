@@ -43,9 +43,17 @@ export class VrfController {
 
   @TsRestHandler(contract.archiveVrf)
   async archiveVrf() {
-    return tsRestHandler(contract.archiveVrf, async ({ params }) => ({
+    return tsRestHandler(contract.archiveVrf, async ({ params, query }) => ({
       status: 200,
-      body: await this.vrfService.archiveVrf(params.id),
+      body: await this.vrfService.archiveVrf(params.id, query.force),
+    }));
+  }
+
+  @TsRestHandler(contract.getVrfDeleteImpact)
+  async deleteImpact() {
+    return tsRestHandler(contract.getVrfDeleteImpact, async ({ params }) => ({
+      status: 200,
+      body: await this.vrfService.deleteImpact(params.id),
     }));
   }
 }

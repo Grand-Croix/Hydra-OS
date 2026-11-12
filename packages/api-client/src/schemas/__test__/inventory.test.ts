@@ -1,3 +1,4 @@
+import { inventoryRoutes } from '../../contract/inventory';
 import { InventoryReservationInvitesSchema } from '../inventory';
 
 describe('InventoryReservationInvitesSchema.inviteeOrganization', () => {
@@ -29,5 +30,14 @@ describe('InventoryReservationInvitesSchema.inviteeOrganization', () => {
     for (const field of INTERNAL_ORG_FIELDS) {
       expect(parsed.inviteeOrganization).not.toHaveProperty(field);
     }
+  });
+});
+
+describe('inventory provision route', () => {
+  it('declares 409 for a request refused while a bridge saga still holds the device', () => {
+    expect(
+      inventoryRoutes.provisionDevice.responses[409].safeParse({ statusCode: 409, message: 'still being processed' })
+        .success,
+    ).toBe(true);
   });
 });

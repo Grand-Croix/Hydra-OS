@@ -1,4 +1,5 @@
 import { createPrismaClient, PrismaClient } from '@repo/database';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import type { LoggerService } from 'src/logger/logger.service';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyMutations } from '../apply-mutations';
@@ -13,11 +14,10 @@ import { StorageLayoutsComposer } from '../composers/storage-layouts.composer';
 import { TeeComposer } from '../composers/tee.composer';
 import { DiscoveryEventsService } from '../discovery-events.service';
 import { DiscoveryOrchestratorService } from '../discovery-orchestrator.service';
-import type { DiscoveryS3UploadService } from '../discovery-s3-upload.service';
 import { DiscoveryRunIssueRecorder } from '../discovery-run-issue.recorder';
+import type { DiscoveryS3UploadService } from '../discovery-s3-upload.service';
 import { loadProdSamples } from './load-prod-samples';
 import { cleanupSeededDevices, seedDevices } from './seed-devices';
-
 
 const samples = loadProdSamples();
 const skip = samples.length === 0 || !process.env.DATABASE_URL;
@@ -90,6 +90,7 @@ beforeAll(async () => {
     eventsService,
     recorder,
     silentLogger,
+    createDeviceTelemetrySyncMock(),
   );
   void applyMutations;
 }, 60000);

@@ -55,6 +55,9 @@ enum TeeCapability {
 model Server {
   id String @id @default(uuid())
 
+  // compute-server | storage-server | marketplace-hosts | ufm | … (NetBox role slugs, free text)
+  serverRole String?
+
   // ── Lifecycle ──────────────────────────────────────────────────────
   // Granular operational state driven by the provisioning / discovery /
   // health pipeline. Independent of the base `Device.status` (the coarse
@@ -71,6 +74,8 @@ model Server {
   ipxeBuildVersion String?
   // Wipe leftover serial-console tty entries before/after install.
   purgeTtys        Boolean?
+  // allowlisted kernel args (@repo/utils ram-params) appended to the installed grub cmdline.
+  ramParams        Json?
   // Live OS this server boots for commission, discovery, provision, wipe and rescue. Null = the zone default.
   liveLayerId      String?
   liveLayer        Layer?           @relation("serverLiveLayer", fields: [liveLayerId], references: [id], onDelete: Restrict)

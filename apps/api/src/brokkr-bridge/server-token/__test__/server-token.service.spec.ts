@@ -1,6 +1,7 @@
 import { BadRequestException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
+import { createLoggerMock } from 'src/common/logger-test-utils';
 import { ConfigAtomWriter } from 'src/common/redis';
 import { DeviceSecretAtomSchema } from 'src/device-secret/device-secret-atom.schema';
 import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
@@ -55,7 +56,7 @@ describe('ServerTokenService', () => {
   let mockIssueDeploymentOsToken: Mock;
   let mockWriteAtomJson: Mock;
   let mockSealEphemeral: Mock;
-  let mockLogger: { log: Mock; warn: Mock; error: Mock; debug: Mock; verbose: Mock; setContext: Mock };
+  let mockLogger: ReturnType<typeof createLoggerMock>;
 
   beforeEach(async () => {
     mockResolveZoneContext = vi.fn().mockResolvedValue(makeCtx());
@@ -78,14 +79,7 @@ describe('ServerTokenService', () => {
       (zoneId: string, deviceId: string, purpose: DeviceSecretPurpose, kind: DeviceSecretKind) =>
         Promise.resolve(fakeEnvelope(zoneId, deviceId, purpose, kind)),
     );
-    mockLogger = {
-      log: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-      debug: vi.fn(),
-      verbose: vi.fn(),
-      setContext: vi.fn().mockReturnThis(),
-    };
+    mockLogger = createLoggerMock();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [

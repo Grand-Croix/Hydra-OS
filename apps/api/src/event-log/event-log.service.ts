@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { EventLogEntry, EventLogQuery } from '@repo/api-client';
 import type { EventLog, Prisma } from '@repo/database';
-import type { PaginatedResult } from '@repo/database/pagination';
+import { parseFiltersString, queryPillValues, type PaginatedResult } from '@repo/database/pagination';
 import { isRecord } from '@repo/utils';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -40,17 +40,20 @@ export class EventLogService {
 
     // Compiled through the shared builder rather than the pagination helper's `filters` string: these
     // are named contract params, and the export path must resolve them identically.
+    const systemActivity = queryPillValues(paginationQuery.filters, 'systemActivity', ['Yes', 'No']);
+    // A pill on the same enum would AND with the named param and match nothing, so the pill wins.
+    const pillFields = new Set(parseFiltersString(paginationQuery.filters ?? '').map(({ field }) => field));
     const filter = toEventLogFilter(organizationId, {
       from,
       to,
-      includeSystemActors,
+      includeSystemActors: includeSystemActors || systemActivity?.includes('Yes'),
       actionKey,
       resource,
-      tier,
+      tier: pillFields.has('tier') ? undefined : tier,
       durability,
       actorId,
       actorType,
-      outcome,
+      outcome: pillFields.has('outcome') ? undefined : outcome,
       targetId,
     });
 

@@ -1,5 +1,18 @@
-import { ForbiddenException, HttpException, HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import type { ApiKeyWithCreator, CreatedApiKey } from '@repo/api-client';
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE,
+  API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE,
+  type ApiKeyWithCreator,
+  type CreatedApiKey,
+} from '@repo/api-client';
 import {
   AuthClient,
   isGrantableApiKeyPermission as isDelegableApiKeyPermission,
@@ -39,6 +52,14 @@ interface ApiKeyEvent {
 function displayRole(role: ({ name: string } & RolePermissionSource) | null | undefined): string {
   if (!role) return 'Member';
   return roleBelongsToCatalog(MAIN_APP_PERMISSIONS, role) ? role.name : 'Managed role';
+}
+
+/** An explicit empty scope used to collapse to "inherit", which silently handed a key every permission
+ *  its owner holds. Absent (create) and null (update) are the only ways to ask for inheritance. */
+function assertNonEmptyScope(permissions: string[] | null | undefined, emptyMessage: string): string[] | null {
+  if (permissions == null) return null;
+  if (permissions.length === 0) throw new BadRequestException(emptyMessage);
+  return permissions;
 }
 
 function publicApiKeyPermissions(value: string | null): string[] | null {
@@ -190,13 +211,27 @@ export class OrganizationApiKeysService {
     const handle = this.contextService.requirePermission('api-key', 'create');
 
     const organizationId = this.contextService.organizationId;
-    const role = this.contextService.role;
 
-    const permissions = data.permissions?.length ? data.permissions : null;
+    const permissions = assertNonEmptyScope(data.permissions, API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE);
     if (permissions) {
       this.assertPermissionsWithinActor(permissions);
       this.assertDelegablePermissions(permissions);
     }
+
+    // The legacy enum on the context is not updated by role assignments, so derive the role as the reads do.
+    // Resolved before the Better Auth write so a failed lookup cannot leave a created key behind a 500.
+    const ownerMember = await this.prisma.member.findUnique({
+      where: { userId_organizationId: { userId: this.contextService.userId, organizationId } },
+      select: {
+        assignedRole: {
+          select: {
+            name: true,
+            rolePermissions: { select: { permission: { select: { resource: true, action: true } } } },
+          },
+        },
+      },
+    });
+    const role = displayRole(ownerMember?.assignedRole);
 
     const result = await this.authClient.api.createApiKey({
       body: {
@@ -275,7 +310,7 @@ export class OrganizationApiKeysService {
     }
 
     const handle = this.assertCanManageKey(key.userId, 'update');
-    const requestedPermissions = permissions?.length ? permissions : null;
+    const requestedPermissions = assertNonEmptyScope(permissions, API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE);
     if (requestedPermissions) {
       if (key.userId === this.contextService.userId) {
         this.assertPermissionsWithinActor(requestedPermissions);

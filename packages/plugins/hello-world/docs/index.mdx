@@ -1,0 +1,26 @@
+---
+title: 'Hello World plugin'
+description: 'The reference plugin: a Postgres schema, a typed endpoint, a dashboard widget, and its own documentation.'
+order: 1
+---
+
+The `hello-world` plugin is the reference for new plugins. It owns the `plugin_hello_world` schema, serves `GET /plugins/hello-world/greetings`, and adds a dashboard widget and two sidebar entries.
+
+## Settings
+
+| Setting         | Purpose                                     |
+| --------------- | ------------------------------------------- |
+| `messagePrefix` | Text the plugin prepends to every greeting. |
+
+## Documenting your own plugin
+
+This page ships in the plugin package. The `docs` key in the package's `hydraos` block points the docs site at the folder:
+
+```json
+"hydraos": {
+  "id": "hello-world",
+  "docs": { "dir": "./docs", "label": "Hello World" }
+}
+```
+
+Every `.mdx` file in that folder becomes a page under `/docs/plugins/hello-world`. `index.mdx` is the landing page. A docs build that has this plugin enabled includes the pages.

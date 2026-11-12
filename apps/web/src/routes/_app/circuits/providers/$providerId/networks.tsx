@@ -1,11 +1,13 @@
 import type { ProviderNetwork } from '@repo/api-client';
+import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { DataTable } from '@repo/ui/components/data-table';
 import { Skeleton } from '@repo/ui/components/skeleton';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { EntityPanel } from '~/components/entity-panel';
 import { tsr } from '~/lib/api';
 
 const ProviderNetworkIcon = entityIcon('providerNetwork');
@@ -34,7 +36,7 @@ export const Route = createFileRoute('/_app/circuits/providers/$providerId/netwo
 
 function ProviderNetworks() {
   const { providerId } = Route.useParams();
-  const navigate = useNavigate();
+  const panel = useUrlPanel();
   const { data, isPending } = tsr.listProviderNetworks.useQuery({
     queryKey: ['provider-networks', { providerId }],
     queryData: { query: { providerId, pageSize: 100 } },
@@ -58,12 +60,16 @@ function ProviderNetworks() {
             columns={networkColumns}
             data={rows}
             emptyMessage="No provider networks"
-            onRowClick={(row) =>
-              void navigate({ to: '/circuits/provider-networks/$networkId', params: { networkId: row.id } })
-            }
+            onRowClick={(row) => panel.openPanel(row.id)}
           />
         )}
       </CardContent>
+      <EntityPanel
+        kind="providerNetwork"
+        id={panel.panelId}
+        onClose={panel.closePanel}
+        onStep={(delta) => panel.stepPanel(rows, delta)}
+      />
     </Card>
   );
 }

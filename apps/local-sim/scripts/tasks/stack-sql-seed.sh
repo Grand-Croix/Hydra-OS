@@ -6,8 +6,9 @@
 set -euo pipefail
 shopt -s nullglob
 cd "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)" # sim/ — sql-seed/* globs are sim-relative
+. scripts/tasks/seed-apply.sh
 DSN="${HUB_DATABASE_URL:-postgresql://brokkr:password@127.0.0.1:5432/brokkr}"
 for f in $(ls sql-seed/*.sql 2>/dev/null | sort); do
   echo "  → $f"
-  psql "$DSN" -v ON_ERROR_STOP=1 -q -f "$f" || exit 1
+  seed_apply "$DSN" "$f" || exit 1
 done

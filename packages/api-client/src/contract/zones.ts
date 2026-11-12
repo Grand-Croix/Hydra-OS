@@ -11,6 +11,7 @@ import {
   UpdateZoneNameSchema,
   ZoneContactSchema,
   ZoneDhcpPrefixSummarySchema,
+  ZoneInventorySchema,
   ZoneListItemSchema,
   ZoneListQuerySchema,
   ZoneRedisCredentialSchema,
@@ -64,6 +65,21 @@ export const zonesRoutes = c.router({
     description:
       'Returns the full zone record including addresses and contacts. Returns 404 if not found or not owned by the current organization.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
+  getZoneInventory: {
+    method: 'GET',
+    path: '/zones/:zoneId/inventory',
+    pathParams: z.object({ zoneId: z.string() }),
+    responses: {
+      ...authedErrorResponses,
+      200: ZoneInventorySchema,
+      404: ErrorResponseSchema,
+    },
+    summary: 'Get zone inventory counts',
+    description:
+      'Returns how many devices (per role, and unracked per role), racks, cables, interfaces, prefixes, VLANs, IP ranges, circuits, BGP sessions and clusters the zone holds, scoped like their lists.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
   updateZoneName: {
@@ -127,7 +143,7 @@ export const zonesRoutes = c.router({
     },
     summary: "Rotate a zone's Redis ACL credential",
     description:
-      "Generates a fresh password for the zone's Redis ACL user (brokkr-spoke-<zoneId>), applies it to Redis, and returns it EXACTLY ONCE — the hub stores only the password hash. Available only when the hub runs with REDIS_ACL_MANAGEMENT_ENABLED=true (returns 503 otherwise). Use this to recover a credential that was lost or never captured (e.g. zones created before the flag was enabled). Bridges using the old password lose access immediately.",
+      "Generates a fresh password for the zone's Redis ACL user (brokkr-spoke-<zoneId>), applies it to Redis, and returns it EXACTLY ONCE — the hub stores only the password hash. Available only when the hub runs with REDIS_ACL_MANAGEMENT_ENABLED=true (returns 503 with error `RedisAclManagementDisabled` otherwise). Use this to recover a credential that was lost or never captured (e.g. zones created before the flag was enabled). Bridges using the old password lose access immediately.",
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -139,9 +155,10 @@ export const zonesRoutes = c.router({
       ...authedErrorResponses,
       204: z.void(),
       404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
     summary: 'Delete a zone',
-    description: 'Soft-deletes a zone.',
+    description: 'Soft-deletes a zone. Rejected with 409 while live devices still belong to it.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

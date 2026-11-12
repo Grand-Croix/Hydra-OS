@@ -9,25 +9,32 @@ useDefault = true
 paths = [
   '''node_modules''',
   '''\.pnpm''',
-  '''dist''',
+  '''(^|/)dist/''',
   '''\.next''',
-  '''coverage''',
+  '''(^|/)coverage/''',
   '''\.husky/_''',
   '''pnpm-lock\.yaml''',
   '''package-lock\.json''',
   # synthetic test fixtures — explicit audited roots only, NOT a blanket __test__/fixtures glob
   '''apps/api/src/brokkr-bridge/discovery/__test__/fixtures/''',
   '''apps/live-agent/src/render/__test__/fixtures/''',
+  # recorded (VCR-style) HTTP interaction cassettes for the packages/verify E2E harness; synthetic tokens
+  '''packages/verify/\.e2e/cache/''',
+  # a throwaway self-signed bmc certificate for the REDFISH_TLS_VERIFY test
+  '''apps/telegraf-manager/src/monitoring/__test__/fixtures/bmc-self-signed-key\.txt''',
   # known-answer crypto test vectors (base64, not secrets)
   '''packages/crypto/test-vectors''',
   # synthetic-credential files
   '''apps/api/src/webhook/__test__/webhook-delivery\.service\.spec\.ts''',
-  '''apps/admin-api/src/ssh-keys/__test__/ssh-keys\.service\.spec\.ts''',
-  '''apps/api/src/sshkeys/__test__/sshkeys\.service\.spec\.ts''',
+  # one spec file name under any app, on purpose: audit each new file that this entry matches
+  '''apps/[^/]+/src/ssh-?keys/__test__/ssh-?keys\.service\.spec\.ts''',
   '''apps/bridge/test/live/provision/__test__/live-verify-tee-blast-radius\.spec\.ts''',
+  # self-signed TLS cert/key pair generated for the hub-probe test suite (localhost CN, no real use)
+  # one test file name under any app, on purpose: audit each new file that this entry matches
+  '''apps/[^/]+/src/operations/setup/__test__/hub-probe\.test\.ts''',
   # storybook demo value (fake sk_live key used to demo truncation)
   '''apps/storybook/src/stories/data-display/click-to-copy-string\.stories\.tsx''',
-  # local-dev secrets (gitignored); NOT apps/api/env.sh — its history secret is tracked separately
+  # local-dev secrets (gitignored)
   '''apps/api/\.env''',
 ]
 
@@ -36,7 +43,7 @@ regexes = [
   '''(?i)^"?(example|placeholder|your[-_]?api[-_]?key|x{3,}|password)"?$''',
   # base64 of "placeholder-not-for-real-use" (hub.env.example / helm values placeholder webhook secret)
   '''^whsec_cGxhY2Vob2xkZXItbm90LWZvci1yZWFsLXVzZQ==$''',
-  # deploy/nomad/hub sample HCL placeholder (quoted literal "password")
+  # fixtures/nomad/hub sample HCL placeholder (quoted literal "password")
   '''^"password"$''',
   # base64 of "not-a-real-key-just-for-linting=" (scripts/ci/helm-lint.sh synthetic key)
   '''^bm90LWEtcmVhbC1rZXktanVzdC1mb3ItbGludGluZz0=$''',
@@ -44,4 +51,11 @@ regexes = [
   '''^sk_live_51OqX8mF2eZvKYlo2C9dGxT4bN7wJpRuA6sHhVcMnEyLQiD0KbWgUjPrT3aXs$''',
   # shared synthetic BRIDGE_AT_REST_KEY fixture in apps/bridge redis-client specs
   '''^wmjZhYLXlEQTYtwCVFNg1Q4k\+5yQEQHLa87eDmf0Tmo=$''',
+  # synthetic BMC/IPMI test passwords in the agent bootstrap specs
+  '''^Zq7mP2vX9kLw$''',
+  '''^Hb3nT8rQ1sYd$''',
+  # synthetic test VLAN id in packages/database vlan-tag-flags.integration.test.ts
+  '''^22de3f84-46a6-4fab-9431-1f3ae03959c7$''',
+  # synthetic agent-token-hash-v1.json test-vector token
+  '''^tokhexabcdef0123456789$''',
 ]

@@ -1,6 +1,7 @@
 import { IpamRoleSchema, VlanStatusSchema, type Vlan, type VlanListQuery } from '@repo/api-client';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import { enumFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { Card, CardContent } from '@repo/ui/components/card';
@@ -10,6 +11,7 @@ import { useMemo, type ReactNode } from 'react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
+import { useVlanGroupFilter, useVrfFilter, useZoneFilter } from '~/components/filter-fields';
 import { SummaryChip } from '~/components/summary-chips';
 import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
 import { tsr } from '~/lib/api';
@@ -17,8 +19,6 @@ import { IpamRoleBadge, IpamStatusBadge } from './vlan-cells';
 
 /** A column the embedding page already stands for, dropped with its filter. */
 type VlanParent = 'vlanGroup' | 'vrf';
-
-const OPTION_QUERY = { query: { pageSize: 100 } };
 
 const columns: ServerColumnDef<Vlan>[] = [
   {
@@ -98,27 +98,20 @@ const columns: ServerColumnDef<Vlan>[] = [
 ];
 
 function useVlanFilterFields(hide: VlanParent | undefined): FilterFieldConfig[] {
-  const zones = tsr.getZones.useQuery({ queryKey: ['zones', 'filter-options'], queryData: OPTION_QUERY });
-  const groups = tsr.listVlanGroups.useQuery({
-    queryKey: ['vlan-groups', 'filter-options'],
-    queryData: OPTION_QUERY,
-    enabled: hide !== 'vlanGroup',
-  });
-  const vrfs = tsr.listVrfs.useQuery({
-    queryKey: ['vrfs', 'filter-options'],
-    queryData: OPTION_QUERY,
-    enabled: hide !== 'vrf',
-  });
-  return useMemo(() => {
-    const fields: FilterFieldConfig[] = [
-      { field: 'zone', label: 'Zone', type: 'enum', options: zones.data?.body.data.map((row) => row.name) },
-      { field: 'vlanGroup', label: 'Group', type: 'enum', options: groups.data?.body.data.map((row) => row.name) },
-      { field: 'vrf', label: 'VRF', type: 'enum', options: vrfs.data?.body.data.map((row) => row.name) },
-      { field: 'status', label: 'Status', type: 'enum', options: [...VlanStatusSchema.options] },
-      { field: 'role', label: 'Role', type: 'enum', options: [...IpamRoleSchema.options] },
-    ];
-    return fields.filter((field) => field.field !== hide);
-  }, [zones.data, groups.data, vrfs.data, hide]);
+  const zone = useZoneFilter();
+  const group = useVlanGroupFilter({ enabled: hide !== 'vlanGroup' });
+  const vrf = useVrfFilter({ enabled: hide !== 'vrf' });
+  return useMemo(
+    () =>
+      [
+        zone,
+        group,
+        vrf,
+        enumFilter('status', 'Status', VlanStatusSchema.options),
+        enumFilter('role', 'Role', IpamRoleSchema.options),
+      ].filter((field) => field.field !== hide),
+    [zone, group, vrf, hide],
+  );
 }
 
 interface VlansTableProps {
@@ -143,7 +136,7 @@ export function VlansTable({ filter, hide, blankSlate }: VlansTableProps) {
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
   const hasFilters = Boolean(table.search) || table.activeFilters.length > 0 || tagId.length > 0;
-  const isBlankSlate = blankSlate && !isLoading && !isFetching && rows.length === 0 && !hasFilters;
+  const isBlankSlate = blankSlate && !isLoading && !isFetching && meta?.totalItems === 0 && !hasFilters;
 
   return (
     <>

@@ -11,6 +11,8 @@ export class HostPluginNetplanRenderer implements PluginNetplanRenderer {
   constructor(private readonly netplanService: NetplanService) {}
 
   async renderForDevice(input: PluginRenderNetplanRequest): Promise<PluginRenderNetplanResult> {
-    return { yaml: await this.netplanService.renderForDevice(input.deviceId, input.phase) };
+    return {
+      yaml: await this.netplanService.renderForDevice(input.deviceId, input.phase, input.ignoreOverride ?? false),
+    };
   }
 }

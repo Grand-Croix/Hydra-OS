@@ -1,7 +1,8 @@
+import { filterPills, INTERFACE_TABLE } from '@repo/device-domain';
 import { Prisma } from '@repo/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { listPortPage } from '../../connected-endpoint/port-page.query';
-import { INTERFACE_TABLE, interfaceListConditions } from '../interface-list.query';
+import { interfaceListConditions } from '../interface-list.query';
 import { interfacePaginationConfig } from '../interface.pagination';
 
 function sqlText(sql: Prisma.Sql): string {
@@ -10,8 +11,8 @@ function sqlText(sql: Prisma.Sql): string {
 
 describe('interfaceListConditions', () => {
   it('reads virtual as VIRTUAL or BOND, with an untyped interface counted physical', () => {
-    const [virtual] = interfaceListConditions({ kind: 'virtual' });
-    const [physical] = interfaceListConditions({ kind: 'physical' });
+    const [virtual] = interfaceListConditions({ kind: 'virtual' }, []);
+    const [physical] = interfaceListConditions({ kind: 'physical' }, []);
 
     expect(sqlText(virtual)).toBe('COALESCE(p."type"::text IN ($1,$2), false)');
     expect(virtual.values).toEqual(['VIRTUAL', 'BOND']);
@@ -19,8 +20,8 @@ describe('interfaceListConditions', () => {
   });
 
   it('matches has-IP through a live address and its negation', () => {
-    const [hasIp] = interfaceListConditions({ hasIp: true });
-    const [noIp] = interfaceListConditions({ hasIp: false });
+    const [hasIp] = interfaceListConditions({ hasIp: true }, []);
+    const [noIp] = interfaceListConditions({ hasIp: false }, []);
 
     expect(sqlText(hasIp)).toBe(
       'EXISTS ( SELECT 1 FROM "IpAddress" ip WHERE ip."interfaceId" = p."id" AND ip."deletedAt" IS NULL )',
@@ -29,17 +30,26 @@ describe('interfaceListConditions', () => {
   });
 
   it('filters by the fabric and role of the parent switch', () => {
-    const conditions = interfaceListConditions({ fabric: 'east-west', switchRole: 'leaf' });
+    const conditions = interfaceListConditions({ fabric: 'east-west', switchRole: 'leaf' }, []);
 
-    expect(conditions.map(sqlText)).toEqual([
-      'EXISTS (SELECT 1 FROM "Switch" s WHERE s."deviceId" = d."id" AND s."fabric" = $1)',
-      'EXISTS (SELECT 1 FROM "Switch" s WHERE s."deviceId" = d."id" AND s."switchRole" = $1)',
-    ]);
+    expect(conditions.map(sqlText)).toEqual(['s."fabric" = $1', 's."switchRole" = $1']);
     expect(conditions.map((sql) => sql.values)).toEqual([['east-west'], ['leaf']]);
   });
 
+  it('reads the kind and has-IP pills', () => {
+    const conditions = interfaceListConditions(
+      {},
+      filterPills({ filters: 'kind:eq:virtual|hasIp:eq:No|kind:eq:wireless' }),
+    );
+
+    expect(conditions.map(sqlText)).toEqual([
+      '(COALESCE(p."type"::text IN ($1,$2), false))',
+      'NOT EXISTS ( SELECT 1 FROM "IpAddress" ip WHERE ip."interfaceId" = p."id" AND ip."deletedAt" IS NULL )',
+    ]);
+  });
+
   it('adds nothing when no interface-only filter is set', () => {
-    expect(interfaceListConditions({})).toEqual([]);
+    expect(interfaceListConditions({}, [])).toEqual([]);
   });
 });
 
@@ -88,5 +98,17 @@ describe('listPortPage for interfaces', () => {
     expect(sqlText(pageSql())).toContain('d."deviceModelId"::text = $2');
     expect(sqlText(pageSql())).toContain('p."mgmtOnly"::text = $3');
     expect(pageSql().values.slice(1, 3)).toEqual(['model-1', 'true']);
+  });
+
+  it('matches the switch, device model and flag pills through the joined relations', async () => {
+    await run({ filters: 'fabric:eq:east-west|switchRole:neq:spine|deviceModel:contains:H100|enabled:eq:No' });
+    const text = sqlText(pageSql());
+
+    expect(text).toContain('LEFT JOIN "Switch" s ON s."deviceId" = d."id"');
+    expect(text).toContain('lower(s."switchRole"::text) IS DISTINCT FROM $2');
+    expect(text).toContain(`dm."model"::text ILIKE $3 ESCAPE '\\'`);
+    expect(text).toContain('(lower(s."fabric"::text) = $4)');
+    expect(text).toContain('(p."enabled" = $5)');
+    expect(pageSql().values.slice(1, 5)).toEqual(['spine', '%H100%', 'east-west', false]);
   });
 });

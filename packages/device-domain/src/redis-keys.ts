@@ -1,5 +1,7 @@
-// Spoke-written boot markers keyed by the canonical PXE MAC; segments mirror apps/bridge/src/common/redis/redis-keys.ts
+// Spoke-written keys the hub and admin read; segments mirror apps/bridge/src/common/redis/redis-keys.ts
 export const deviceRedisKeys = {
+  dhcpLease: (zoneId: string, ip: string): string => `${zoneId}:dhcp:lease:${ip}`,
+  dhcpLeaseRevoke: (zoneId: string, ip: string): string => `${zoneId}:dhcp:lease-revoke:${ip}`,
   dhcpPxeDecision: (zoneId: string, mac: string): string => `${zoneId}:dhcp:pxe:${mac}`,
   ipxeChainHit: (zoneId: string, mac: string): string => `${zoneId}:ipxe:chain:${mac}`,
   ipxeGiveUp: (zoneId: string, mac: string): string => `${zoneId}:ipxe:giveup:${mac}`,

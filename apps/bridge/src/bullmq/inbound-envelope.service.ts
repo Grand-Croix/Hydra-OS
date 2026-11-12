@@ -77,7 +77,7 @@ export class InboundEnvelopeOpenerService implements InboundEnvelopeOpener {
     let createdAtMs = typeof job.timestamp === 'number' ? job.timestamp : Date.now();
     if (isBridgeLocal && zone !== null && isRecord(job.data)) {
       try {
-        const payload = openBridgeLocalJob(zone.zonePriv, job.data, {
+        const payload = openBridgeLocalJob(zone.bridgeLocalRoot, job.data, {
           job_id: job.id ?? '',
           job_name: job.name,
           queue_name: job.queue.name,
@@ -85,7 +85,7 @@ export class InboundEnvelopeOpenerService implements InboundEnvelopeOpener {
         createdAtMs = Number(job.data.__bridge_local_ts) * 1_000;
         return { payload, createdAtMs, isBridgeLocal: true };
       } catch (error) {
-        await this.logger.error(`bridge-local signature rejected: ${getErrorMessage(error)}`);
+        await this.logger.error(`bridge-local envelope rejected: ${getErrorMessage(error)}`);
         throw error;
       }
     }

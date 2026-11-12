@@ -194,6 +194,26 @@ describe('startProductionServer', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses an empty PORT before startup tasks or Nest DI run', async () => {
+    const shutdownTrigger = new Promise<void>(() => undefined);
+    const createApp = vi.fn(async () => {
+      throw new Error('createApp should not be called');
+    });
+    const runStartup = vi.fn(async () => ({ stopAll: vi.fn(async () => undefined) }) as never);
+    const startupArgsFactory = vi.fn(buildStartupArgsWithStubBmcCache);
+    await expect(
+      startProductionServer(shutdownTrigger, {
+        env: { PORT: '', BRIDGE_ORCHESTRATOR_ENABLED: 'true' },
+        createApp,
+        runStartup,
+        startupArgsFactory,
+      }),
+    ).rejects.toThrow('Invalid PORT environment variable: "" (must be an integer)');
+    expect(startupArgsFactory).not.toHaveBeenCalled();
+    expect(runStartup).not.toHaveBeenCalled();
+    expect(createApp).not.toHaveBeenCalled();
+  });
+
   it('throws OrchestratorGateUnsetError when BRIDGE_ORCHESTRATOR_ENABLED is unset', async () => {
     const shutdownTrigger = new Promise<void>(() => undefined);
     await expect(

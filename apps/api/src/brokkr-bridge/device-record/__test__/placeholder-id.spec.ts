@@ -87,6 +87,18 @@ describe('placeholderIdFromBundle', () => {
     expect(id).toBe(placeholderIdFromBundle({}));
   });
 
+  it('ignores BIOS placeholder fields so filler cannot change a placeholder id', () => {
+    const mac = 'aa:bb:cc:dd:ee:ff';
+    expect(
+      placeholderIdFromBundle({
+        mac,
+        serial: 'To Be Filled By O.E.M.',
+        chassis_serial: 'Default string',
+        system_uuid: 'Unknown',
+      }),
+    ).toBe(placeholderIdFromBundle({ mac }));
+  });
+
   it('never collides with the nil UUID sentinel', () => {
     expect(placeholderIdFromBundle({ mac: 'aa:bb:cc:dd:ee:ff' })).not.toBe(NIL_UUID);
   });

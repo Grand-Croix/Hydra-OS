@@ -1,0 +1,688 @@
+{
+  "version": "bridge-registry-match-v1",
+  "comment": "Cross-language test-vector corpus for the bridge registry subnet matcher (bridge/services/network/bridge_registry_reader.py::subnet_match_entries + _pick_interface_ip_for_subnet). Locks the per-client /etc/hosts routing decision: for a given snapshot of (hostname, [interface_dict, ...]) and a client IP, the function returns [(matched_ip, hostname), ...] preserving snapshot order, picking the first interface whose subnet contains the client. Both runtimes must produce identical output for every vector.",
+  "rules": {
+    "snapshot_order_preserved": "Output order matches snapshot order — function does not sort by hostname.",
+    "first_match_wins_per_bridge": "For each bridge, iteration of interfaces stops at the first entry whose subnet contains the client; the entry's 'ip' (str-coerced) is emitted.",
+    "skip_non_dict_entry": "Interface entries that are not dicts (None, str, list, int, ...) are skipped without failing the bridge.",
+    "skip_missing_or_falsy_subnet_or_ip": "Entries with falsy 'subnet' or 'ip' (None, '', missing key) are skipped via Python's `if not subnet or not ip` guard.",
+    "skip_invalid_subnet": "Subnets that cannot be parsed by ipaddress.ip_network (default strict=True — host bits must be zero) raise ValueError, are caught, and the entry is skipped.",
+    "cross_family_no_match": "An IPv4 client never matches an IPv6 subnet (and vice versa) — Python's `addr in network` returns False across families.",
+    "bridge_with_no_match_dropped": "If no interface matches for a bridge, the bridge is silently omitted from the output (not an error).",
+    "ip_coerced_to_str": "The matched 'ip' is returned via `str(ip)` in Python; non-string IPs would be stringified. All corpus vectors use strings to keep the contract simple."
+  },
+  "vectors": [
+    {
+      "name": "single_bridge_single_iface_match",
+      "client_ip": "192.168.1.50",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "mac": "aa:bb",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Baseline: one bridge, one interface, client inside subnet."
+    },
+    {
+      "name": "single_bridge_first_iface_wins",
+      "client_ip": "10.0.0.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "mac": "aa:bb",
+              "subnet": "10.0.0.0/24",
+              "ip": "10.0.0.1"
+            },
+            {
+              "iface": "eth1",
+              "mac": "cc:dd",
+              "subnet": "10.0.0.0/24",
+              "ip": "10.0.0.2"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "10.0.0.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "When multiple interfaces match the client subnet, the first one wins (loop returns on first hit)."
+    },
+    {
+      "name": "multi_bridge_preserves_snapshot_order",
+      "client_ip": "172.16.5.10",
+      "snapshot": [
+        [
+          "bridge-b",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "172.16.5.0/24",
+              "ip": "172.16.5.1"
+            }
+          ]
+        ],
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "172.16.5.0/24",
+              "ip": "172.16.5.2"
+            }
+          ]
+        ],
+        [
+          "bridge-c",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "172.16.5.0/24",
+              "ip": "172.16.5.3"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "172.16.5.1",
+          "bridge-b"
+        ],
+        [
+          "172.16.5.2",
+          "bridge-a"
+        ],
+        [
+          "172.16.5.3",
+          "bridge-c"
+        ]
+      ],
+      "notes": "Snapshot order is preserved verbatim — function does not re-sort by hostname."
+    },
+    {
+      "name": "bridge_with_no_matching_iface_skipped",
+      "client_ip": "192.168.10.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "10.0.0.0/24",
+              "ip": "10.0.0.1"
+            }
+          ]
+        ],
+        [
+          "bridge-b",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "192.168.10.0/24",
+              "ip": "192.168.10.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.10.1",
+          "bridge-b"
+        ]
+      ],
+      "notes": "Bridge with no interface in the client's subnet is omitted (not error)."
+    },
+    {
+      "name": "no_bridges_match_returns_empty",
+      "client_ip": "10.99.99.99",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ],
+        [
+          "bridge-b",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "10.0.0.0/24",
+              "ip": "10.0.0.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [],
+      "notes": "No bridge matches → empty list."
+    },
+    {
+      "name": "second_iface_matches_when_first_does_not",
+      "client_ip": "172.20.0.42",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "10.0.0.0/24",
+              "ip": "10.0.0.1"
+            },
+            {
+              "iface": "eth1",
+              "subnet": "172.20.0.0/24",
+              "ip": "172.20.0.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "172.20.0.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "First interface mismatches → loop continues → second interface matches."
+    },
+    {
+      "name": "empty_snapshot_returns_empty",
+      "client_ip": "192.168.1.1",
+      "snapshot": [],
+      "expected": [],
+      "notes": "Empty snapshot trivially yields empty list."
+    },
+    {
+      "name": "empty_interfaces_list_skips_bridge",
+      "client_ip": "192.168.1.1",
+      "snapshot": [
+        [
+          "bridge-a",
+          []
+        ]
+      ],
+      "expected": [],
+      "notes": "Bridge with no interfaces is silently dropped."
+    },
+    {
+      "name": "ipv4_slash_32_exact_match",
+      "client_ip": "10.1.1.1",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "subnet": "10.1.1.1/32",
+              "ip": "10.1.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "10.1.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "/32 single-host subnet matches only the exact address."
+    },
+    {
+      "name": "ipv4_slash_32_non_match",
+      "client_ip": "10.1.1.2",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "subnet": "10.1.1.1/32",
+              "ip": "10.1.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [],
+      "notes": "/32 subnet excludes adjacent host."
+    },
+    {
+      "name": "ipv4_default_route_matches_everything",
+      "client_ip": "8.8.8.8",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "subnet": "0.0.0.0/0",
+              "ip": "192.0.2.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.0.2.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "0.0.0.0/0 contains every IPv4 address — catch-all bridge."
+    },
+    {
+      "name": "ipv4_broadcast_address_in_subnet",
+      "client_ip": "192.168.1.255",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Broadcast address is considered 'in' the subnet by ipaddress.ip_network."
+    },
+    {
+      "name": "ipv4_network_address_in_subnet",
+      "client_ip": "192.168.1.0",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Network address itself counts as 'in' the subnet."
+    },
+    {
+      "name": "ipv6_global_match",
+      "client_ip": "2001:db8::beef",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "subnet": "2001:db8::/64",
+              "ip": "2001:db8::1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "2001:db8::1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "IPv6 /64 global prefix matches client in same prefix."
+    },
+    {
+      "name": "ipv6_mismatch_across_prefix",
+      "client_ip": "2001:db8:1::5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "subnet": "2001:db8::/64",
+              "ip": "2001:db8::1"
+            }
+          ]
+        ]
+      ],
+      "expected": [],
+      "notes": "IPv6 address outside the /64 prefix is not matched."
+    },
+    {
+      "name": "ipv4_client_vs_ipv6_only_bridge_skipped",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "subnet": "fe80::/64",
+              "ip": "fe80::1"
+            }
+          ]
+        ]
+      ],
+      "expected": [],
+      "notes": "Cross-family subnet check: IPv4 client never matches IPv6 subnet (Python returns False)."
+    },
+    {
+      "name": "ipv6_client_with_mixed_family_ifaces_picks_v6",
+      "client_ip": "fe80::42",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            },
+            {
+              "iface": "eth1",
+              "subnet": "fe80::/64",
+              "ip": "fe80::1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "fe80::1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Mixed-family interface list: IPv6 client skips v4 entries and matches the v6 one."
+    },
+    {
+      "name": "entry_not_dict_skipped_string",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            "not-a-dict",
+            {
+              "iface": "eth0",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Non-dict entries are skipped (isinstance check), loop continues."
+    },
+    {
+      "name": "entry_not_dict_skipped_null",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            null,
+            {
+              "iface": "eth0",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "null entries fail isinstance(dict) and are skipped."
+    },
+    {
+      "name": "entry_missing_subnet_skipped",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "ip": "192.168.1.99"
+            },
+            {
+              "iface": "eth1",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Entry without 'subnet' key fails `not subnet` check and is skipped."
+    },
+    {
+      "name": "entry_missing_ip_skipped",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "192.168.1.0/24"
+            },
+            {
+              "iface": "eth1",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Entry without 'ip' key fails `not ip` check and is skipped."
+    },
+    {
+      "name": "entry_empty_string_subnet_skipped",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "",
+              "ip": "192.168.1.99"
+            },
+            {
+              "iface": "eth1",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Empty-string subnet is falsy → skipped."
+    },
+    {
+      "name": "entry_null_subnet_skipped",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": null,
+              "ip": "192.168.1.99"
+            },
+            {
+              "iface": "eth1",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "null subnet is falsy → skipped (mirrors Python's `if not subnet`)."
+    },
+    {
+      "name": "entry_invalid_subnet_skipped",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "not-a-subnet",
+              "ip": "192.168.1.99"
+            },
+            {
+              "iface": "eth1",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "Unparseable subnet raises ValueError in ip_network → caught → skipped."
+    },
+    {
+      "name": "entry_subnet_with_host_bits_set_skipped",
+      "client_ip": "192.168.1.5",
+      "snapshot": [
+        [
+          "bridge-a",
+          [
+            {
+              "iface": "eth0",
+              "subnet": "192.168.1.5/24",
+              "ip": "192.168.1.99"
+            },
+            {
+              "iface": "eth1",
+              "subnet": "192.168.1.0/24",
+              "ip": "192.168.1.1"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "192.168.1.1",
+          "bridge-a"
+        ]
+      ],
+      "notes": "strict=True (default): host bits set rejects the subnet → skipped."
+    },
+    {
+      "name": "realistic_multi_bridge_dual_homed",
+      "client_ip": "10.20.0.50",
+      "snapshot": [
+        [
+          "bridge-zone-a",
+          [
+            {
+              "iface": "eth0",
+              "mac": "02:00:00:00:01:00",
+              "subnet": "10.10.0.0/16",
+              "ip": "10.10.0.10"
+            },
+            {
+              "iface": "eth1",
+              "mac": "02:00:00:00:01:01",
+              "subnet": "10.20.0.0/16",
+              "ip": "10.20.0.10"
+            }
+          ]
+        ],
+        [
+          "bridge-zone-b",
+          [
+            {
+              "iface": "eth0",
+              "mac": "02:00:00:00:02:00",
+              "subnet": "10.30.0.0/16",
+              "ip": "10.30.0.20"
+            }
+          ]
+        ],
+        [
+          "bridge-zone-c",
+          [
+            {
+              "iface": "eth0",
+              "mac": "02:00:00:00:03:00",
+              "subnet": "10.20.0.0/16",
+              "ip": "10.20.0.30"
+            }
+          ]
+        ]
+      ],
+      "expected": [
+        [
+          "10.20.0.10",
+          "bridge-zone-a"
+        ],
+        [
+          "10.20.0.30",
+          "bridge-zone-c"
+        ]
+      ],
+      "notes": "Realistic multi-bridge dual-homed setup: zone-a's eth1 and zone-c match the client's /16; zone-b skipped."
+    }
+  ]
+}

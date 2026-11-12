@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 
-import { describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import type { AuthSubject, BridgeSubject, DeviceSubject, DiscoverySubject } from '../../auth-subject';
+import type { AuthSubject, BootstrapSubject, BridgeSubject, DeviceSubject, DiscoverySubject } from '../../auth-subject';
 import { NIL_DEVICE_ID } from '../../constants';
 import { ConnectionRegistry } from '../../registry/connection-registry.service';
 import { buildEndpoints } from '../../topology/endpoints';
@@ -17,12 +17,16 @@ import {
   type AgentRegistrationRequest,
   type AgentServicerDeps,
   type BundleRequestMsg,
+  type ConsoleFrameEnvelopeMsg,
+  type ConsoleStreamPort,
+  type DeviceCredentialMsg,
   type LogBatchRequest,
   type LogEntryRequest,
   type PartialResultRequest,
   type PhoneHomeRequestMsg,
   type ResultPublisherPort,
   type ServicerContextLike,
+  type SessionLiveEvent,
   type WorkProgressRequest,
   type WorkResponseRequest,
 } from '../agent.servicer.types';
@@ -121,6 +125,7 @@ interface DepsOverrides {
   grpcConfig?: AgentServicerDeps['grpcConfig'];
   leaderConfig?: AgentServicerDeps['leaderConfig'];
   traceRelay?: AgentServicerDeps['traceRelay'];
+  consoleStream?: AgentServicerDeps['consoleStream'];
 }
 
 function buildServicer(overrides: DepsOverrides = {}): {
@@ -192,6 +197,7 @@ function buildServicer(overrides: DepsOverrides = {}): {
       }),
     logger,
     traceRelay: overrides.traceRelay ?? traceRelay,
+    consoleStream: overrides.consoleStream,
     buildSessionAcceptedMessage: overrides.buildSessionAcceptedMessage ?? (() => ({ sessionAccepted: {} })),
     buildTopologyUpdateMessage: overrides.buildTopologyUpdateMessage ?? ((args) => ({ topologyUpdate: args })),
     buildBundleChunk: overrides.buildBundleChunk ?? (({ data }) => ({ data })),
@@ -232,6 +238,41 @@ function regReq(args: Partial<AgentRegistrationRequest> = {}): AgentRegistration
     deviceId: args.deviceId ?? 'dev-1',
     agentVersion: args.agentVersion ?? '1.0.0',
     readiness: args.readiness ?? Readiness.READINESS_READY,
+    ...(args.nomadCertsPresent === undefined ? {} : { nomadCertsPresent: args.nomadCertsPresent }),
+  };
+}
+
+function bootstrap(grants: BootstrapSubject['grants'] = 'device', subjectId = 'dev-boot'): BootstrapSubject {
+  return { kind: 'bootstrap', grants, subjectId, tokenHash: 'h'.repeat(64), issuedAt: 1, expiresAt: 2 };
+}
+
+interface BootstrapExchangeMock {
+  consumeBootstrapHash: Mock<(tokenHash: string) => Promise<BootstrapSubject | null>>;
+  rotate: Mock<(kind: BootstrapSubject['grants'], subjectId: string) => Promise<DeviceCredentialMsg>>;
+  isTransientRotateError: Mock<(error: unknown) => boolean>;
+}
+
+interface BootstrapTokenServiceMock {
+  slideDeviceTtl: Mock<(deviceId: string) => Promise<boolean>>;
+  deviceTtlS: number;
+  bootstrapExchange: BootstrapExchangeMock;
+}
+
+function bootstrapTokenService(overrides: Partial<BootstrapExchangeMock> = {}): BootstrapTokenServiceMock {
+  return {
+    slideDeviceTtl: vi.fn(async (_deviceId: string) => true),
+    deviceTtlS: 3600,
+    bootstrapExchange: {
+      consumeBootstrapHash: vi.fn(async (_tokenHash: string): Promise<BootstrapSubject | null> => bootstrap()),
+      rotate: vi.fn(
+        async (_kind: BootstrapSubject['grants'], _subjectId: string): Promise<DeviceCredentialMsg> => ({
+          token: 'fresh-token',
+          expiresInS: 86_400,
+        }),
+      ),
+      isTransientRotateError: vi.fn((_error: unknown) => false),
+      ...overrides,
+    },
   };
 }
 
@@ -639,6 +680,38 @@ describe('AgentServicer.OpenSession — bridge subjects and the session-live hoo
     expect(slideDeviceTtl).not.toHaveBeenCalled();
 
     await iterator.return?.();
+  });
+
+  it('forwards the nomad_certs_present fact to onSessionLive only when the agent set it', async () => {
+    for (const [sent, expected] of [
+      [false, { nomadCertsPresent: false }],
+      [true, { nomadCertsPresent: true }],
+      [undefined, {}],
+    ] as const) {
+      const registry = new ConnectionRegistry();
+      const onSessionLive = vi.fn(async (_event: SessionLiveEvent) => undefined);
+      const { servicer, authContext } = buildServicer({
+        registry: registry as unknown as AgentServicerDeps['registry'],
+        onSessionLive,
+      });
+      authContext.subject = bridge(BRIDGE_ID);
+      const { context } = abortContext();
+
+      const iterator = servicer
+        .OpenSession(regReq({ deviceId: BRIDGE_ID, nomadCertsPresent: sent }), context)
+        [Symbol.asyncIterator]();
+      await iterator.next();
+      await flushFireAndForget();
+      expect(onSessionLive).toHaveBeenCalledExactlyOnceWith({
+        deviceId: BRIDGE_ID,
+        subjectKind: 'bridge',
+        agentVersion: '1.0.0',
+        ...expected,
+      });
+      // An unset fact must be absent, not an explicit undefined key.
+      expect('nomadCertsPresent' in onSessionLive.mock.calls[0]![0]!).toBe(sent !== undefined);
+      await iterator.return?.();
+    }
   });
 
   it('rejects a bridge registering as a device_id other than its bridge UUID', async () => {
@@ -1502,5 +1575,311 @@ describe('classifyCollectorPartial', () => {
 describe('NIL_DEVICE_ID constant', () => {
   it('is the canonical zero-UUID', () => {
     expect(NIL_DEVICE_ID).toBe('00000000-0000-0000-0000-000000000000');
+  });
+});
+
+describe('AgentServicer — bootstrap subjects outside RenewToken', () => {
+  async function expectDenied(call: (context: ServicerContextLike) => Promise<unknown>): Promise<void> {
+    const { context, abort } = abortContext();
+    await expect(call(context)).rejects.toBeInstanceOf(AbortError);
+    expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.PERMISSION_DENIED);
+  }
+
+  it.each(['device', 'discovery'] as const)('OpenSession rejects a %s-granting bootstrap subject', async (grants) => {
+    const register = vi.fn();
+    const { servicer, authContext } = buildServicer({
+      registry: { register, unregister: vi.fn(async () => undefined) },
+    });
+    authContext.subject = bootstrap(grants, NIL_DEVICE_ID);
+    await expectDenied((context) => drainSession(servicer.OpenSession(regReq({ deviceId: NIL_DEVICE_ID }), context)));
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('ReportResult rejects a bootstrap subject', async () => {
+    const { servicer, authContext, publisher } = buildServicer();
+    authContext.subject = bootstrap();
+    await expectDenied((context) => servicer.ReportResult(workResponseReq({ workId: 'w-1' }), context));
+    expect(publisher.publishResult).not.toHaveBeenCalled();
+  });
+
+  it('ReportProgress rejects a bootstrap subject', async () => {
+    const { servicer, authContext } = buildServicer();
+    authContext.subject = bootstrap();
+    await expectDenied((context) => servicer.ReportProgress(workProgressReq('w-1'), context));
+  });
+
+  it('ReportPartialResult rejects a bootstrap subject', async () => {
+    const { servicer, authContext } = buildServicer();
+    authContext.subject = bootstrap();
+    await expectDenied((context) => servicer.ReportPartialResult(partialResultReq({ workId: 'w-1' }), context));
+  });
+
+  it('ReportLogs rejects a bootstrap subject', async () => {
+    const { servicer, authContext } = buildServicer();
+    authContext.subject = bootstrap();
+    await expectDenied((context) => servicer.ReportLogs(logBatchReq('dev-boot'), context));
+  });
+
+  it('ReportTraces rejects a bootstrap subject', async () => {
+    const { servicer, authContext, traceRelay } = buildServicer();
+    authContext.subject = bootstrap();
+    await expectDenied((context) =>
+      servicer.ReportTraces({ deviceId: 'dev-boot', otlpTraces: new Uint8Array(4) }, context),
+    );
+    expect(traceRelay.forward).not.toHaveBeenCalled();
+  });
+
+  it('PhoneHome rejects a bootstrap subject', async () => {
+    const { servicer, authContext } = buildServicer();
+    authContext.subject = bootstrap();
+    await expectDenied((context) => servicer.PhoneHome({ bootId: 'boot-1' }, context));
+  });
+
+  it('FetchBundle rejects a bootstrap subject', async () => {
+    const { servicer, authContext } = buildServicer();
+    authContext.subject = bootstrap();
+    await expectDenied((context) => drainSession(servicer.FetchBundle(bundleReq('a'.repeat(64)), context)));
+  });
+});
+
+describe('AgentServicer.RenewToken — bootstrap exchange', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('consumes the bootstrap token and returns a rotated credential', async () => {
+    const tokenService = bootstrapTokenService();
+    const { servicer, authContext } = buildServicer({ tokenService });
+    authContext.subject = bootstrap('device', 'dev-boot');
+    const { context, abort } = abortContext();
+
+    const ack = await servicer.RenewToken({}, context);
+
+    expect(abort).not.toHaveBeenCalled();
+    expect(tokenService.bootstrapExchange.consumeBootstrapHash).toHaveBeenCalledExactlyOnceWith('h'.repeat(64));
+    expect(tokenService.bootstrapExchange.rotate).toHaveBeenCalledExactlyOnceWith('device', 'dev-boot');
+    expect(tokenService.slideDeviceTtl).not.toHaveBeenCalled();
+    expect(ack).toEqual({ newExpiresInS: 86_400, credential: { token: 'fresh-token', expiresInS: 86_400 } });
+  });
+
+  it('rotates the granted class from the consumed record', async () => {
+    const tokenService = bootstrapTokenService({
+      consumeBootstrapHash: vi.fn(
+        async (_h: string): Promise<BootstrapSubject | null> => bootstrap('discovery', 'aa:bb:cc:dd:ee:ff'),
+      ),
+    });
+    const { servicer, authContext } = buildServicer({ tokenService });
+    authContext.subject = bootstrap('discovery', 'aa:bb:cc:dd:ee:ff');
+    const { context } = abortContext();
+
+    await servicer.RenewToken({}, context);
+
+    expect(tokenService.bootstrapExchange.rotate).toHaveBeenCalledExactlyOnceWith('discovery', 'aa:bb:cc:dd:ee:ff');
+  });
+
+  it('rejects a replayed bootstrap token with UNAUTHENTICATED and does not rotate', async () => {
+    const tokenService = bootstrapTokenService({
+      consumeBootstrapHash: vi.fn(async (_h: string): Promise<BootstrapSubject | null> => null),
+    });
+    const { servicer, authContext } = buildServicer({ tokenService });
+    authContext.subject = bootstrap();
+    const { context, abort } = abortContext();
+
+    await expect(servicer.RenewToken({}, context)).rejects.toBeInstanceOf(AbortError);
+
+    expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.UNAUTHENTICATED);
+    expect(tokenService.bootstrapExchange.rotate).not.toHaveBeenCalled();
+  });
+
+  it('only the first of two exchanges with the same token succeeds', async () => {
+    let remaining = 1;
+    const tokenService = bootstrapTokenService({
+      consumeBootstrapHash: vi.fn(
+        async (_h: string): Promise<BootstrapSubject | null> => (remaining-- > 0 ? bootstrap() : null),
+      ),
+    });
+    const { servicer, authContext } = buildServicer({ tokenService });
+    authContext.subject = bootstrap();
+
+    const results = await Promise.allSettled([
+      servicer.RenewToken({}, abortContext().context),
+      servicer.RenewToken({}, abortContext().context),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(tokenService.bootstrapExchange.rotate).toHaveBeenCalledOnce();
+  });
+
+  it('returns INTERNAL when consuming fails', async () => {
+    const tokenService = bootstrapTokenService({
+      consumeBootstrapHash: vi.fn(async (_h: string): Promise<BootstrapSubject | null> => {
+        throw new Error('redis down');
+      }),
+    });
+    const { servicer, authContext } = buildServicer({ tokenService });
+    authContext.subject = bootstrap();
+    const { context, abort } = abortContext();
+
+    await expect(servicer.RenewToken({}, context)).rejects.toBeInstanceOf(AbortError);
+
+    expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.INTERNAL);
+    expect(tokenService.bootstrapExchange.rotate).not.toHaveBeenCalled();
+  });
+
+  it('returns INTERNAL when rotation fails', async () => {
+    const tokenService = bootstrapTokenService({
+      rotate: vi.fn(async (_k: BootstrapSubject['grants'], _s: string): Promise<DeviceCredentialMsg> => {
+        throw new Error('encryption key missing');
+      }),
+    });
+    const { servicer, authContext } = buildServicer({ tokenService });
+    authContext.subject = bootstrap();
+    const { context, abort } = abortContext();
+
+    await expect(servicer.RenewToken({}, context)).rejects.toBeInstanceOf(AbortError);
+
+    expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.INTERNAL);
+    expect(tokenService.bootstrapExchange.rotate).toHaveBeenCalledOnce();
+  });
+
+  it('retries a transient rotate failure and returns the credential', async () => {
+    vi.useFakeTimers();
+    const rotate = vi
+      .fn<(kind: BootstrapSubject['grants'], subjectId: string) => Promise<DeviceCredentialMsg>>()
+      .mockRejectedValueOnce(new Error('lock contended'))
+      .mockRejectedValueOnce(new Error('redis timeout'))
+      .mockResolvedValue({ token: 'fresh-token', expiresInS: 86_400 });
+    const tokenService = bootstrapTokenService({ rotate, isTransientRotateError: vi.fn((_error: unknown) => true) });
+    const { servicer, authContext } = buildServicer({ tokenService });
+    authContext.subject = bootstrap();
+    const { context, abort } = abortContext();
+
+    const pending = servicer.RenewToken({}, context);
+    await vi.runAllTimersAsync();
+    const ack = await pending;
+
+    expect(abort).not.toHaveBeenCalled();
+    expect(rotate).toHaveBeenCalledTimes(3);
+    expect(ack).toEqual({ newExpiresInS: 86_400, credential: { token: 'fresh-token', expiresInS: 86_400 } });
+  });
+
+  it('gives up with INTERNAL after three transient rotate failures', async () => {
+    vi.useFakeTimers();
+    const rotate = vi
+      .fn<(kind: BootstrapSubject['grants'], subjectId: string) => Promise<DeviceCredentialMsg>>()
+      .mockRejectedValue(new Error('lock contended'));
+    const tokenService = bootstrapTokenService({ rotate, isTransientRotateError: vi.fn((_error: unknown) => true) });
+    const { servicer, authContext } = buildServicer({ tokenService });
+    authContext.subject = bootstrap();
+    const { context, abort } = abortContext();
+
+    const outcome = expect(servicer.RenewToken({}, context)).rejects.toBeInstanceOf(AbortError);
+    await vi.runAllTimersAsync();
+    await outcome;
+
+    expect(rotate).toHaveBeenCalledTimes(3);
+    expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.INTERNAL);
+  });
+
+  it('rejects a bootstrap subject with PERMISSION_DENIED when the host has no exchange port', async () => {
+    const slideDeviceTtl = vi.fn(async () => true);
+    const { servicer, authContext } = buildServicer({ tokenService: { slideDeviceTtl, deviceTtlS: 3600 } });
+    authContext.subject = bootstrap();
+    const { context, abort } = abortContext();
+
+    await expect(servicer.RenewToken({}, context)).rejects.toBeInstanceOf(AbortError);
+
+    expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.PERMISSION_DENIED);
+    expect(slideDeviceTtl).not.toHaveBeenCalled();
+  });
+
+  it('never logs the issued token', async () => {
+    const tokenService = bootstrapTokenService();
+    const { servicer, authContext, logger } = buildServicer({ tokenService });
+    authContext.subject = bootstrap();
+
+    await servicer.RenewToken({}, abortContext().context);
+
+    const logged = [...logger.info.mock.calls, ...logger.warning.mock.calls, ...logger.debug.mock.calls].flat();
+    expect(logged.some((entry) => String(entry).includes('fresh-token'))).toBe(false);
+  });
+});
+
+describe('ConsoleStream', () => {
+  const BRIDGE: BridgeSubject = { kind: 'bridge', bridgeId: 'bridge-7', issuedAt: 1 };
+
+  async function* frames(...bytes: number[][]): AsyncIterable<ConsoleFrameEnvelopeMsg> {
+    for (const b of bytes) yield { frame: Uint8Array.from(b) };
+  }
+
+  async function drain(iterable: AsyncIterable<unknown>): Promise<unknown[]> {
+    const out: unknown[] = [];
+    for await (const item of iterable) out.push(item);
+    return out;
+  }
+
+  it('aborts PERMISSION_DENIED for a device-kind token before consulting the relay port', async () => {
+    const attach = vi.fn();
+    const { servicer, authContext } = buildServicer({ consoleStream: { attach } });
+    authContext.subject = { kind: 'device', deviceId: 'dev-1' } as DeviceSubject;
+    const { context, abort } = abortContext();
+    await expect(drain(servicer.ConsoleStream(frames([1]), context))).rejects.toBeInstanceOf(AbortError);
+    expect(abort).toHaveBeenCalledWith(GrpcStatusCode.PERMISSION_DENIED, 'bridge-kind token required');
+    expect(attach).not.toHaveBeenCalled();
+  });
+
+  it('aborts PERMISSION_DENIED for a discovery token', async () => {
+    const { servicer, authContext } = buildServicer({ consoleStream: { attach: vi.fn() } });
+    authContext.subject = { kind: 'discovery', discoveryId: 'disc-1' } as DiscoverySubject;
+    const { context, abort } = abortContext();
+    await expect(drain(servicer.ConsoleStream(frames(), context))).rejects.toBeInstanceOf(AbortError);
+    expect(abort).toHaveBeenCalledWith(GrpcStatusCode.PERMISSION_DENIED, 'bridge-kind token required');
+  });
+
+  it('aborts UNIMPLEMENTED when the host injected no relay port', async () => {
+    const { servicer, authContext } = buildServicer();
+    authContext.subject = BRIDGE;
+    const { context, abort } = abortContext();
+    await expect(drain(servicer.ConsoleStream(frames([1]), context))).rejects.toBeInstanceOf(AbortError);
+    expect(abort).toHaveBeenCalledWith(
+      GrpcStatusCode.UNIMPLEMENTED,
+      'console streams are not served by this channel host',
+    );
+  });
+
+  it('hands the authenticated bridge id, the inbound frames and the context to the injected port', async () => {
+    const port: ConsoleStreamPort = {
+      attach: vi.fn(async function* (args) {
+        for await (const msg of args.inbound) {
+          yield { frame: Uint8Array.from([...msg.frame, 0xff]) };
+        }
+      }),
+    };
+    const { servicer, authContext, logger } = buildServicer({ consoleStream: port });
+    authContext.subject = BRIDGE;
+    const { context, abort } = abortContext();
+    const out = await drain(servicer.ConsoleStream(frames([1], [2]), context));
+    expect(out).toEqual([{ frame: Uint8Array.from([1, 0xff]) }, { frame: Uint8Array.from([2, 0xff]) }]);
+    expect(abort).not.toHaveBeenCalled();
+    expect(port.attach).toHaveBeenCalledTimes(1);
+    const args = (port.attach as Mock).mock.calls[0]![0] as { bridgeId: string; context: unknown };
+    expect(args.bridgeId).toBe('bridge-7');
+    expect(args.context).toBe(context);
+    expect(logger.info).toHaveBeenCalledWith('console stream opened bridge_id=bridge-7');
+    expect(logger.info).toHaveBeenCalledWith('console stream closed bridge_id=bridge-7');
+  });
+
+  it('logs the close even when the port throws mid-stream, and propagates the error', async () => {
+    const port: ConsoleStreamPort = {
+      // eslint-disable-next-line require-yield
+      attach: async function* () {
+        throw new Error('relay gone');
+      },
+    };
+    const { servicer, authContext, logger } = buildServicer({ consoleStream: port });
+    authContext.subject = BRIDGE;
+    const { context } = abortContext();
+    await expect(drain(servicer.ConsoleStream(frames(), context))).rejects.toThrow('relay gone');
+    expect(logger.info).toHaveBeenCalledWith('console stream closed bridge_id=bridge-7');
   });
 });

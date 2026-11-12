@@ -33,6 +33,13 @@ import { createPaginatedResponseSchema, PaginationQuerySchema } from '../schemas
 import { type RouteMetadata } from './metadata';
 import { authedErrorResponses, authedRoleGatedErrorResponses } from './responses';
 
+/** Shared by every route behind organizations/members/sso-role-lock.ts's `assertRoleNotLocked`. */
+const roleLockedByIdpErrorResponses = {
+  400: ErrorResponseSchema.describe(
+    "Rejected because this member's role is managed by the organization's SSO provider role mapping",
+  ),
+} as const;
+
 const c = initContract();
 
 export const organizationRoutes = c.router({
@@ -48,7 +55,7 @@ export const organizationRoutes = c.router({
     },
     summary: 'Create a new organization',
     description:
-      'Creates a new organization and assigns the current user as its owner. Returns 409 if the organization name already exists, or 403 if the requested tenant type is not permitted on this instance.',
+      'Creates a new organization and assigns the current user as its owner. Returns 409 if the organization name already exists or the user already owns the maximum number of organizations, or 403 if the requested tenant type is not permitted on this instance.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -160,6 +167,7 @@ export const organizationRoutes = c.router({
     body: UpdateOrganizationMemberRoleRequestSchema,
     responses: {
       ...authedRoleGatedErrorResponses,
+      ...roleLockedByIdpErrorResponses,
       200: OrganizationMemberWithUserSchema,
       404: ErrorResponseSchema,
     },
@@ -384,6 +392,7 @@ export const organizationRoutes = c.router({
     body: AssignRoleRequestSchema,
     responses: {
       ...authedRoleGatedErrorResponses,
+      ...roleLockedByIdpErrorResponses,
       200: z.object({ success: z.boolean().describe('Whether the role was successfully assigned') }),
       404: ErrorResponseSchema,
     },

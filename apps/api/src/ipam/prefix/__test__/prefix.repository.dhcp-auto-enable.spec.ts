@@ -5,6 +5,14 @@ import type { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrefixRepository } from '../prefix.repository';
 
+// The raw-query error shape Prisma 7's PrismaPg adapter raises, as probed against Postgres on the sim.
+const adapterError = (originalCode: string, originalMessage: string) =>
+  new Prisma.PrismaClientKnownRequestError('raw query failed', {
+    code: 'P2010',
+    clientVersion: 'test',
+    meta: { driverAdapterError: { name: 'DriverAdapterError', cause: { originalCode, originalMessage } } },
+  });
+
 const PREFIX_ID = 'prefix-1';
 const ZONE_ID = 'zone-1';
 
@@ -88,7 +96,10 @@ describe('PrefixRepository.autoEnableAuthoritativeDhcp', () => {
   });
 
   it('returns not-found when the prefix is missing or soft-deleted', async () => {
-    queryRaw.mockResolvedValueOnce([{ id: ZONE_ID }]).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    queryRaw
+      .mockResolvedValueOnce([{ id: ZONE_ID }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
 
     const outcome = await repo.autoEnableAuthoritativeDhcp(PREFIX_ID, ZONE_ID);
 
@@ -96,14 +107,21 @@ describe('PrefixRepository.autoEnableAuthoritativeDhcp', () => {
     expect(changelogCreate).not.toHaveBeenCalled();
   });
 
-  it('returns ineligible when the eligibility CHECK constraint trips (racing zone/role change)', async () => {
-    queryRaw.mockResolvedValueOnce([{ id: ZONE_ID }]).mockRejectedValueOnce(
-      new Prisma.PrismaClientKnownRequestError('constraint violation', {
-        code: 'P2010',
-        clientVersion: 'test',
-        meta: { code: '23514', message: 'Prefix_dhcp_requires_zone_check' },
-      }),
-    );
+  it.each([
+    [
+      'the eligibility CHECK (racing zone/role change)',
+      '23514',
+      'violates check constraint "Prefix_dhcp_requires_zone_check"',
+    ],
+    [
+      'the relay agent IP unique index',
+      '23505',
+      'duplicate key value violates unique constraint "Prefix_zone_dhcpRelayAgentIp_enabled_key"',
+    ],
+  ])('returns ineligible when %s trips', async (_case, originalCode, originalMessage) => {
+    queryRaw
+      .mockResolvedValueOnce([{ id: ZONE_ID }])
+      .mockRejectedValueOnce(adapterError(originalCode, originalMessage));
 
     const outcome = await repo.autoEnableAuthoritativeDhcp(PREFIX_ID, ZONE_ID);
 

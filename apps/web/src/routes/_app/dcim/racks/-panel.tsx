@@ -8,8 +8,18 @@ import { formatShortDateTime } from '@repo/utils';
 import { linkOptions } from '@tanstack/react-router';
 import { Clock, Info, MapPin } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
-import { useRack } from '~/components/racks/use-rack';
+import { useRack, useRackActions } from '~/components/racks/use-rack';
 import { SummaryChip } from '~/components/summary-chips';
+
+function RackEditLink({ rackId }: { rackId: string }) {
+  const actions = useRackActions();
+  if (!actions.showsEdit) return null;
+  return (
+    <ButtonLink variant="outline" to="/dcim/racks/$rackId/edit" params={{ rackId }} disabled={actions.disabled}>
+      Edit
+    </ButtonLink>
+  );
+}
 
 export const rackPanel = definePanel<DcimRackDetail>(entityIcon('rack'), {
   useItem: useRack,
@@ -50,10 +60,6 @@ export const rackPanel = definePanel<DcimRackDetail>(entityIcon('rack'), {
       </DetailSection>
     </>
   ),
-  actions: (rack) => (
-    <ButtonLink variant="outline" to="/dcim/racks/$rackId/edit" params={{ rackId: rack.id }}>
-      Edit
-    </ButtonLink>
-  ),
+  actions: (rack) => <RackEditLink rackId={rack.id} />,
   fullPage: (rack) => linkOptions({ to: '/dcim/racks/$rackId', params: { rackId: rack.id } }),
 });

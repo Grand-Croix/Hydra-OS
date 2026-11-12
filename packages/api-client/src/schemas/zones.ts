@@ -9,6 +9,13 @@ import { z } from 'zod';
 import { DhcpModeSchema, IpamRoleSchema } from './ipam';
 import { PaginationQuerySchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
+import {
+  ColocationSummarySchema,
+  DeviceRoleCountSchema,
+  FacilitySummarySchema,
+  OrganizationSummarySchema,
+  RegionSummarySchema,
+} from './summaries';
 
 export const E164PhoneSchema = z
   .string()
@@ -83,6 +90,14 @@ export const ZoneSchema = z.object({
   id: z.string().describe('Unique identifier for the zone'),
   name: z.string().describe('Display name of the zone'),
   organizationId: z.string().describe('ID of the organization that owns this zone'),
+  // Every zone read must load the organization relation; the hub api's loose null checks won't flag a missing one.
+  organization: OrganizationSummarySchema.describe('Organization that owns this zone'),
+  region: RegionSummarySchema.nullable().describe('Region the zone belongs to; null when unassigned'),
+  colocation: ColocationSummarySchema.extend({
+    facility: FacilitySummarySchema.nullable().describe('Facility the colocation sits in; null when unset'),
+  })
+    .nullable()
+    .describe('Colocation the zone is attached to, with its facility; null when unattached'),
   primaryAddress: ZoneAddressSchema.nullable().describe('Primary physical address of the zone'),
   shippingAddress: ZoneAddressSchema.nullable().describe('Shipping address for the zone'),
   bridges: z.array(ZoneBridgeSchema).describe('Bridge devices assigned to this zone'),
@@ -96,6 +111,7 @@ export const ZoneListItemSchema = z.object({
   id: z.string().describe('Unique identifier for the zone'),
   name: z.string().describe('Display name of the zone'),
   organizationId: z.string().describe('ID of the organization that owns this zone'),
+  region: RegionSummarySchema.nullable().describe('Region the zone belongs to; null when unassigned'),
   primaryAddress: ZoneAddressSchema.nullable().describe('Primary physical address of the zone'),
   contactCount: z.number().describe('Number of active contacts for this zone'),
   deviceCount: z.number().int().nonnegative().describe('Live devices in the zone'),
@@ -112,8 +128,40 @@ export const ZoneListQuerySchema = PaginationQuerySchema.extend({
 
 export type ZoneListQuery = z.infer<typeof ZoneListQuerySchema>;
 
-const IANA_TIMEZONES = new Set(Intl.supportedValuesOf('timeZone'));
+export const ZoneInventorySchema = z.object({
+  devicesByRole: z
+    .array(DeviceRoleCountSchema)
+    .describe('Live devices in the zone counted per role, in role order; roles with none are omitted'),
+  unrackedByRole: z
+    .array(DeviceRoleCountSchema)
+    .describe('Live devices in the zone that sit in no rack, counted per role'),
+  racks: z.number().int().describe('Racks in the zone'),
+  cables: z.number().int().describe('Cables with at least one end on a device in the zone'),
+  interfaces: z.number().int().describe('Live interfaces on devices in the zone'),
+  prefixes: z.number().int().describe('Prefixes scoped to the zone'),
+  vlans: z.number().int().describe('VLANs scoped to the zone'),
+  ipRanges: z.number().int().describe('IP ranges scoped to the zone'),
+  circuits: z.number().int().describe('Circuits with a termination in the zone'),
+  bgpSessions: z.number().int().describe('BGP sessions on devices in the zone'),
+  clusters: z.number().int().describe('Live clusters in the zone'),
+});
+
+export type ZoneInventory = z.infer<typeof ZoneInventorySchema>;
+
+// Intl.supportedValuesOf omits these valid ids, and a browser on a UTC clock resolves its zone to 'UTC'
+const UTC_TIMEZONES = ['UTC', 'Etc/UTC', 'GMT', 'Etc/GMT'];
+const IANA_TIMEZONES = new Set([...Intl.supportedValuesOf('timeZone'), ...UTC_TIMEZONES]);
 const regionDisplayNames = new Intl.DisplayNames(['en'], { type: 'region' });
+
+// zod 3 still runs a refine after the regex check fails, and Intl throws a RangeError on a malformed code
+function isKnownRegionCode(code: string): boolean {
+  try {
+    return regionDisplayNames.of(code) !== code;
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
+}
 
 export const AddressInputSchema = z.object({
   addressLineOne: z.string().min(1, 'Address is required').describe('Street address'),
@@ -124,7 +172,7 @@ export const AddressInputSchema = z.object({
   countryCode: z
     .string()
     .regex(/^[A-Z]{2}$/, 'Must be an uppercase ISO 3166-1 alpha-2 code')
-    .refine((c) => regionDisplayNames.of(c) !== c, 'Unknown ISO 3166-1 country code')
+    .refine(isKnownRegionCode, 'Unknown ISO 3166-1 country code')
     .describe('ISO 3166-1 alpha-2 country code'),
   latitude: z.number().min(-90).max(90).finite().describe('Geographic latitude'),
   longitude: z.number().min(-180).max(180).finite().describe('Geographic longitude'),
@@ -147,8 +195,15 @@ export const ContactInputSchema = z.object({
 
 export type ContactInput = z.infer<typeof ContactInputSchema>;
 
+export const ZoneNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Zone name is required')
+  .max(100, 'Zone name must be at most 100 characters')
+  .describe('Zone name, 1–100 characters once surrounding whitespace is trimmed');
+
 export const CreateZoneRequestSchema = z.object({
-  name: z.string().min(1, 'Zone name is required').describe('Name for the new zone'),
+  name: ZoneNameSchema.describe('Name for the new zone (1–100 characters, trimmed)'),
   primaryAddress: AddressInputSchema.describe('Primary physical address of the zone'),
   shippingAddress: AddressInputSchema.optional().describe('Optional separate shipping address for the zone'),
   contacts: z
@@ -166,6 +221,9 @@ export const ZoneRedisCredentialSchema = z.object({
 
 export type ZoneRedisCredential = z.infer<typeof ZoneRedisCredentialSchema>;
 
+/** `error` on the rotate 503 when the hub runs without Redis ACL management, so clients can tell it from a transient outage 503. */
+export const REDIS_ACL_MANAGEMENT_DISABLED_ERROR = 'RedisAclManagementDisabled';
+
 export const CreateZoneResponseSchema = z.object({
   id: z.string().describe('Unique identifier of the newly created zone'),
   name: z.string().describe('Name of the newly created zone'),
@@ -177,7 +235,7 @@ export const CreateZoneResponseSchema = z.object({
 export type CreateZoneResponse = z.infer<typeof CreateZoneResponseSchema>;
 
 export const UpdateZoneNameSchema = z.object({
-  name: z.string().min(1, 'Name is required').describe('Updated name for the zone'),
+  name: ZoneNameSchema.describe('Updated name for the zone (1–100 characters, trimmed)'),
 });
 
 export type UpdateZoneName = z.infer<typeof UpdateZoneNameSchema>;

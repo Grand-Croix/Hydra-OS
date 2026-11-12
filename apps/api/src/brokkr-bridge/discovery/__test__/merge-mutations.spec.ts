@@ -102,3 +102,29 @@ describe('mergeMutations — pciDevicesPartial', () => {
     expect(buffered.pciDevicesPartial).toBeUndefined();
   });
 });
+
+describe('mergeMutations — resetLifecycle', () => {
+  it('keeps the reset request when a later mutation omits it', () => {
+    const buffered: DeviceMutation = { resetLifecycle: true };
+
+    mergeMutations(buffered, { warnings: ['x'] });
+
+    expect(buffered.resetLifecycle).toBe(true);
+  });
+
+  it('raises the reset request when any merged mutation sets it', () => {
+    const buffered: DeviceMutation = { deviceUpdate: { architecture: 'x86_64' } };
+
+    mergeMutations(buffered, { resetLifecycle: true });
+
+    expect(buffered.resetLifecycle).toBe(true);
+  });
+
+  it('leaves the reset request unset when no mutation sets it', () => {
+    const buffered: DeviceMutation = {};
+
+    mergeMutations(buffered, { warnings: ['x'] });
+
+    expect(buffered.resetLifecycle).toBeUndefined();
+  });
+});

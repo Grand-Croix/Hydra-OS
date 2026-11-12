@@ -58,6 +58,8 @@ async function main(): Promise<void> {
   registerCoreOperations({
     agentVersion: AGENT_VERSION,
     collectionSnapshotDir: config.agent.collection_snapshot_path,
+    deviceId: config.device_id,
+    stacksEnabled: config.stacks?.enabled === true,
   });
 
   await registerAgentPlugins(agentPluginsConfig);
@@ -80,7 +82,6 @@ async function main(): Promise<void> {
     zoneId: config.zone_id,
     sender: manager.traceSender,
   });
-  manager.start();
 
   const shutdown = (signal: NodeJS.Signals) => {
     logger.info('shutdown signal received', { signal });
@@ -93,6 +94,8 @@ async function main(): Promise<void> {
 
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+
+  await manager.start();
 }
 
 main().catch((error) => {

@@ -4,6 +4,9 @@ export const KIND_SERVER = 'server';
 export const KIND_PDU = 'pdu';
 export const KIND_CDU = 'cdu';
 export const KIND_SWITCH = 'switch';
+// the switch os profiles telegraf-manager can poll; the bridge detects one per switch from its device type
+export const SWITCH_NOS = ['cumulus', 'nvos', 'sonic'] as const;
+export type SwitchNos = (typeof SWITCH_NOS)[number];
 
 export const ROLE_TO_KIND: Record<string, string> = {
   pdu: KIND_PDU,
@@ -53,7 +56,7 @@ export interface InfraTargetsCache {
 
 export interface InfraTargetsDeps {
   iterActiveDeviceIds(cache: InfraTargetsCache, jobId?: string): AsyncIterable<string>;
-  getCachedDeviceData(
+  getCachedDeviceTelemetry(
     cache: InfraTargetsCache,
     deviceId: string,
     jobId?: string,
@@ -66,7 +69,7 @@ export async function* iterClassifiedTargets(
   jobId = '',
 ): AsyncIterableIterator<ClassifiedTarget> {
   for await (const deviceId of deps.iterActiveDeviceIds(cache, jobId)) {
-    const data = await deps.getCachedDeviceData(cache, deviceId, jobId);
+    const data = await deps.getCachedDeviceTelemetry(cache, deviceId, jobId);
     const role = extractRole(data);
     yield { deviceId, role, kind: classifyRole(role) };
   }

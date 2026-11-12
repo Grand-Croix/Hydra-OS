@@ -15,6 +15,7 @@ const NOMAD_ROUTE_KEYS = [
   'nomadPlan',
   'nomadSubmit',
   'nomadStatus',
+  'nomadVarUpsert',
 ] as const;
 
 const NOMAD_PATHS = [
@@ -23,6 +24,7 @@ const NOMAD_PATHS = [
   `${API_PREFIX}/plugins/nomad/plan`,
   `${API_PREFIX}/plugins/nomad/submit`,
   `${API_PREFIX}/plugins/nomad/status`,
+  `${API_PREFIX}/plugins/nomad/var-upsert`,
 ] as const;
 
 const NOMAD_SRC_PATTERN = /plugin-nomad|NomadClient|@hydrahost\/plugin-nomad|\/nomad\//;
@@ -48,10 +50,10 @@ function scanForNomadRefs(dir: string, hits: string[] = []): string[] {
 }
 
 describe('nomad plugin fail-closed (enabled: false)', () => {
-  it('stays disabled when NOMAD_PLUGIN_ENABLED is unset (CI assumption)', () => {
+  it('stays disabled when HYDRAOS_PLUGIN_NOMAD_ENABLED is unset (CI assumption)', () => {
     expect(
-      process.env.NOMAD_PLUGIN_ENABLED,
-      'this suite requires NOMAD_PLUGIN_ENABLED unset so fail-closed assertions stay meaningful',
+      process.env.HYDRAOS_PLUGIN_NOMAD_ENABLED,
+      'this suite requires HYDRAOS_PLUGIN_NOMAD_ENABLED unset so fail-closed assertions stay meaningful',
     ).not.toBe('true');
     const entry = pluginsConfig.find((e) => e.plugin.id === 'nomad');
     expect(entry).toBeDefined();

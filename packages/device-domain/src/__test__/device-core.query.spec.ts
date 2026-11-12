@@ -1,10 +1,13 @@
 import { DeviceRole, DeviceStatus, type PrismaClient, RackFace } from '@repo/database';
+import { paginateQuery } from '@repo/database/pagination';
 import { describe, expect, it, vi } from 'vitest';
 import {
   type DeviceCoreRow,
   deviceCableCounts,
   deviceCountsByRole,
+  deviceListPaginationConfig,
   deviceListWhere,
+  narrowsByDeviceFilters,
   presentDeviceCore,
 } from '../device-core.query';
 
@@ -14,9 +17,9 @@ const row: DeviceCoreRow = {
   serial: 'LEGACY-1',
   assetTag: 'AT-7',
   description: 'Feeds row 3',
-  zone: { id: 'zone-1', name: 'Andromeda', region: { id: 'region-1', name: 'US East' } },
+  zone: { id: 'zone-1', name: 'Andromeda', uuidSuffix: 'abcde', region: { id: 'region-1', name: 'US East' } },
   supplier: { id: 'org-1', name: 'Hydra' },
-  deviceModel: { id: 'model-1', manufacturer: 'Vertiv', model: 'VP4N6037', heightU: 0 },
+  deviceModel: { id: 'model-1', manufacturer: { id: 'mfr-1', name: 'Vertiv' }, model: 'VP4N6037', heightU: 0 },
   rackAssignment: { position: null, face: RackFace.FRONT, heightU: 0, rack: { id: 'rack-1', name: 'R15' } },
   primaryIp4: null,
   primaryIp6: null,
@@ -34,16 +37,16 @@ const row: DeviceCoreRow = {
 
 describe('presentDeviceCore', () => {
   it('nests zone, region, rack, model and supplier, and merges the cable count into counts', () => {
-    const tags = [{ id: 'tag-1', name: 'feed-a', color: null }];
+    const tags = [{ id: 'tag-1', name: 'feed-a', slug: 'feed-a', color: null }];
 
     expect(presentDeviceCore(row, tags, 3)).toEqual({
       status: DeviceStatus.ACTIVE,
       serial: 'LEGACY-1',
       assetTag: 'AT-7',
       description: 'Feeds row 3',
-      zone: { id: 'zone-1', name: 'Andromeda', region: { id: 'region-1', name: 'US East' } },
+      zone: { id: 'zone-1', name: 'Andromeda', uuidSuffix: 'abcde', region: { id: 'region-1', name: 'US East' } },
       rackAssignment: { rack: { id: 'rack-1', name: 'R15' }, position: null, face: RackFace.FRONT, heightU: 0 },
-      deviceModel: { id: 'model-1', manufacturer: 'Vertiv', model: 'VP4N6037', heightU: 0 },
+      deviceModel: { id: 'model-1', manufacturer: { id: 'mfr-1', name: 'Vertiv' }, model: 'VP4N6037', heightU: 0 },
       supplier: { id: 'org-1', name: 'Hydra' },
       primaryIp4: null,
       primaryIp6: null,
@@ -60,6 +63,12 @@ describe('presentDeviceCore', () => {
         cables: 3,
       },
     });
+  });
+
+  it('keeps a null zone suffix null, so a zone that never had one is not rendered as a blank suffix', () => {
+    const zone = { id: 'zone-1', name: 'Andromeda', uuidSuffix: null, region: null };
+
+    expect(presentDeviceCore({ ...row, zone }, [], 0).zone?.uuidSuffix).toBeNull();
   });
 
   it('prefers the system serial over the legacy column', () => {
@@ -94,7 +103,7 @@ describe('deviceListWhere', () => {
       zoneId: 'zone-1',
       deviceModelId: 'model-1',
       status: DeviceStatus.PLANNED,
-      deviceModel: { manufacturer: { equals: 'vertiv', mode: 'insensitive' } },
+      deviceModel: { manufacturer: { name: { equals: 'vertiv', mode: 'insensitive' } } },
     });
   });
 
@@ -159,5 +168,42 @@ describe('deviceCableCounts', () => {
 
     expect(counts.get('device-1')).toBe(5);
     expect(counts.has('device-2')).toBe(false);
+  });
+});
+
+describe('narrowsByDeviceFilters', () => {
+  it.each([
+    [{}, false],
+    [{ zoneId: 'z' }, true],
+    [{ unracked: false }, true],
+    [{ filters: 'zone:eq:Andromeda' }, true],
+    [{ filters: 'gpuModel:eq:H100' }, false],
+  ])('%j → %s', (query, narrows) => {
+    expect(narrowsByDeviceFilters(query)).toBe(narrows);
+  });
+
+  it('only counts the pills it is given', () => {
+    expect(narrowsByDeviceFilters({ filters: 'zoneName:eq:A' }, ['zoneName'])).toBe(true);
+    expect(narrowsByDeviceFilters({ filters: 'status:eq:ACTIVE' }, ['zoneName'])).toBe(false);
+  });
+});
+
+describe('deviceListPaginationConfig status pill', () => {
+  const paginate = async (filters: string) => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    const count = vi.fn().mockResolvedValue(0);
+    await paginateQuery({ findMany, count }, { page: 1, pageSize: 25, filters }, deviceListPaginationConfig);
+    return findMany.mock.calls[0][0].where;
+  };
+
+  it.each(['status:eq:REVOKED', 'status:neq:REVOKED'])(
+    'drops %s rather than handing Prisma a value DeviceStatus does not have',
+    async (filters) => {
+      expect(await paginate(filters)).toEqual({});
+    },
+  );
+
+  it.each(Object.values(DeviceStatus))('still narrows by %s', async (status) => {
+    expect(await paginate(`status:eq:${status}`)).toEqual({ AND: [{ status }] });
   });
 });

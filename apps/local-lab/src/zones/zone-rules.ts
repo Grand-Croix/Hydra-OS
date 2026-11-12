@@ -3,8 +3,34 @@ import {
   ZONE_INDEX_MAX,
   ZONE_INDEX_MIN,
   ZONE_NAME_RE,
+  type ZoneApplyPlan,
   type ZoneWrite,
 } from '@repo/local-lab-contract';
+
+/** A new or moved index means a new zone uuid that nothing downstream has been told about: the hub
+ *  has no Zone row for it, redis no brokkr-spoke-<uuid> user, and the mint no token. */
+export const ZONE_SEED_STEPS: ZoneApplyPlan['steps'] = [
+  {
+    id: 'sim:seed',
+    label: 'Seed the hub zone',
+    why: 'the uuid derives from the index, so a new or moved index has no Zone row yet, and a moved one leaves the row at its old uuid behind',
+  },
+  {
+    id: 'redis-acl:seed',
+    label: 'Provision the Redis ACL',
+    why: 'the acl user is brokkr-spoke-<uuid>, so a new uuid has no user for the bridge to authenticate as',
+  },
+  {
+    id: 'zone-crypto:mint-tokens',
+    label: 'Mint the zone token',
+    why: 'the bridge needs a registration token issued for this zone before it can enroll',
+  },
+  {
+    id: 'restart the bridges',
+    label: 'Restart the bridges',
+    why: 'running this before the three above leaves the bridge dialling an acl user that does not exist yet',
+  },
+];
 
 export interface ZoneRulesInput {
   desired: ZoneWrite[];

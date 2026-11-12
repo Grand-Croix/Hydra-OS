@@ -239,6 +239,68 @@ describe('enqueueSagaJob', () => {
     expect(queue.added).toHaveLength(1);
   });
 
+  it('uses an explicit jobId when provided', async () => {
+    const queue = new FakeQueue();
+    const { factory } = makeFactory(queue);
+    const service = new BullmqQueueService(factory);
+
+    const result = await service.enqueueSagaJob({
+      planId: 'plan-3',
+      sagaName: 'inventory_collection',
+      payload: { device_id: 'device-1' },
+      deviceId: 'device-1',
+      jobId: 'device-1-inventory_collection-ipxe',
+    });
+
+    expect(result).toBe(true);
+    expect(queue.added).toHaveLength(1);
+    expect(queue.added[0].opts.jobId).toBe('device-1-inventory_collection-ipxe');
+  });
+
+  it('dedups against a live job stored under the explicit jobId', async () => {
+    const queue = new FakeQueue();
+    const existing = new FakeJob('active');
+    queue.jobs.set('device-1-inventory_collection-ipxe', existing);
+    const { factory } = makeFactory(queue);
+    const service = new BullmqQueueService(factory);
+
+    const result = await service.enqueueSagaJob({
+      planId: 'plan-4',
+      sagaName: 'inventory_collection',
+      payload: { device_id: 'device-1' },
+      deviceId: 'device-1',
+      jobId: 'device-1-inventory_collection-ipxe',
+    });
+
+    expect(result).toBe(true);
+    expect(existing.removed).toBe(0);
+    expect(queue.added).toHaveLength(0);
+  });
+
+  it.each(['completed', 'failed'])(
+    'removes an existing %s job stored under the explicit jobId before adding',
+    async (state) => {
+      const queue = new FakeQueue();
+      const existing = new FakeJob(state);
+      queue.jobs.set('device-1-inventory_collection-ipxe', existing);
+      const { factory } = makeFactory(queue);
+      const service = new BullmqQueueService(factory);
+
+      const result = await service.enqueueSagaJob({
+        planId: 'plan-4',
+        sagaName: 'inventory_collection',
+        payload: { device_id: 'device-1' },
+        deviceId: 'device-1',
+        jobId: 'device-1-inventory_collection-ipxe',
+      });
+
+      expect(result).toBe(true);
+      expect(existing.removed).toBe(1);
+      expect(queue.added).toHaveLength(1);
+      expect(queue.added[0].opts.jobId).toBe('device-1-inventory_collection-ipxe');
+    },
+  );
+
   it('uses the aggressive retention tier for ephemeral sagas', async () => {
     const queue = new FakeQueue();
     const { factory } = makeFactory(queue);

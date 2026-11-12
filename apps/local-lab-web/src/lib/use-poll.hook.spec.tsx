@@ -15,18 +15,27 @@ const wrap = (apiDown: boolean) =>
   };
 
 describe('apiIsDown', () => {
-  it('is false with no banner', () => {
-    expect(apiIsDown(null)).toBe(false);
+  it('is false with no banner while the api answers', () => {
+    expect(apiIsDown(null, 'online')).toBe(false);
   });
 
-  it('is true for every variant that means the API is not answering', () => {
-    expect(apiIsDown({ variant: 'pending' })).toBe(true);
-    expect(apiIsDown({ variant: 'stale' })).toBe(true);
-    expect(apiIsDown({ variant: 'unreachable' })).toBe(true);
+  it('is true while the restart-state poll fails, whatever the banner', () => {
+    expect(apiIsDown(null, 'offline')).toBe(true);
+    expect(apiIsDown({ variant: 'stale' }, 'offline')).toBe(true);
+    expect(apiIsDown({ variant: 'unreachable' }, 'offline')).toBe(true);
   });
 
-  it('is false for a failed recreation — the marker was read back over HTTP', () => {
-    expect(apiIsDown({ variant: 'failed' })).toBe(false);
+  it('is true for a pending marker read over HTTP', () => {
+    expect(apiIsDown({ variant: 'pending' }, 'online')).toBe(true);
+  });
+
+  it('is true for an unreachable banner even before the link reads offline', () => {
+    expect(apiIsDown({ variant: 'unreachable' }, 'online')).toBe(true);
+  });
+
+  it('is false for a stale or failed marker read over HTTP', () => {
+    expect(apiIsDown({ variant: 'stale' }, 'online')).toBe(false);
+    expect(apiIsDown({ variant: 'failed' }, 'online')).toBe(false);
   });
 });
 

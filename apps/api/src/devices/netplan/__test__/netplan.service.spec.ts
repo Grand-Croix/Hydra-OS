@@ -1,17 +1,23 @@
+/**
+ * Golden tests for the in-process netplan renderer.
+ *
+ * Each test builds a synthetic `DeviceContext` and asserts the rendered YAML
+ * byte-for-byte. The fixtures mirror real device shapes pulled from prod/dev.
+ */
 import { Test, TestingModule } from '@nestjs/testing';
 import { DeviceRole, InterfaceType, ZoneNetworkType } from '@repo/database';
 import { load } from 'js-yaml';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { Mock, vi } from 'vitest';
-import { z } from 'zod';
 import { DeviceContextBuilder } from '../../device-context/device-context.builder';
 import type { DeviceContext } from '../../device-context/device-context.types';
-import * as netplanConsolidated from '../netplan-consolidated';
-import { pickGateway } from '../netplan-planner';
 import { NetplanService } from '../netplan.service';
 
 const CALLER_ORG_ID = 'org-caller-1';
+// ---------------------------------------------------------------------------
+// Fixture helpers
+// ---------------------------------------------------------------------------
 
 interface IfaceFixture {
   name: string;
@@ -19,33 +25,26 @@ interface IfaceFixture {
   type?: InterfaceType;
   enabled?: boolean;
   markConnected?: boolean;
-  untagged?: boolean;
   mtu?: number | null;
   ips?: IpFixture[];
 }
 
 interface IpFixture {
+  /** "192.0.2.6/25" — host/mask format Prisma stores. */
   address: string;
+  /** Prefix the IP resolves to. If omitted, no containing prefix is registered. */
   prefixId?: string;
-  vrfId?: string | null;
-}
-
-interface L3RouteFixture {
-  containingPrefixId: string;
-  routingPrefix: string;
-  address: string;
+  noVrf?: boolean;
 }
 
 interface PrefixFixture {
   id: string;
   cidr: string;
+  /** Gateway host IP (no mask). If unset, prefix has no gateway. */
   gatewayIp?: string;
   gatewayRoutingPriority?: number;
-  gatewayVrfId?: string | null;
-  vrfId?: string | null;
   vlanVid?: number;
   vlanName?: string;
-  enableVlanTag?: boolean;
   bondParameters?: Record<string, unknown> | null;
   roleSlug?: string;
 }
@@ -56,42 +55,34 @@ interface ContextFixture {
   netplanOverride?: string | null;
   interfaces: IfaceFixture[];
   prefixes?: PrefixFixture[];
-  l3RouteIps?: L3RouteFixture[];
+  /** Default: a single VRF named "10". */
   vrfName?: string;
   zoneNetworkType?: ZoneNetworkType;
+  /** Deployment rows on the Server extension. Any row marks the device as deployed. */
+  deployments?: Array<{ startDate: string }>;
 }
 
 function buildContext(fix: ContextFixture): DeviceContext {
-  const vrfs = [
-    {
-      id: 'vrf-1',
-      name: fix.vrfName ?? 'zone-vrf',
-      organizationId: 'org-1',
-    },
-    {
-      id: 'vrf-2',
-      name: 'tenant-vpc-vrf',
-      organizationId: 'org-1',
-    },
-  ] as unknown as DeviceContext['ipam']['vrfs'];
-  const defaultVrf = vrfs[0];
-  const vrfById = new Map(vrfs.map((vrf) => [vrf.id, vrf]));
+  const vrfName = fix.vrfName ?? '10';
+  const vrf = {
+    id: 'vrf-1',
+    name: vrfName,
+    organizationId: 'org-1',
+  } as unknown as DeviceContext['ipam']['vrfs'][number];
 
   const prefixes = (fix.prefixes ?? []).map((p, idx) => {
-    const prefixVrfId = p.vrfId === undefined ? defaultVrf.id : p.vrfId;
-    const gatewayVrfId = p.gatewayVrfId === undefined ? prefixVrfId : p.gatewayVrfId;
     const gateway = p.gatewayIp
       ? [
           {
             id: `gw-${idx}`,
-            vrfId: gatewayVrfId,
+            vrfId: vrf.id,
             routingPriority: p.gatewayRoutingPriority ?? null,
             gatewayIp: {
               id: `gw-ip-${idx}`,
               address: `${p.gatewayIp}/${p.cidr.split('/')[1]}`,
               routingPrefix: null,
             },
-            vrf: gatewayVrfId ? (vrfById.get(gatewayVrfId) ?? null) : null,
+            vrf,
           },
         ]
       : [];
@@ -100,12 +91,19 @@ function buildContext(fix: ContextFixture): DeviceContext {
       prefix: p.cidr,
       organizationId: 'org-1',
       bondParameters: p.bondParameters ?? null,
-      enableVlanTag: p.enableVlanTag ?? false,
-      vlan: p.vlanVid ? { id: `vlan-${p.vlanVid}`, vid: p.vlanVid, name: p.vlanName ?? `vlan${p.vlanVid}` } : null,
+      vlan: p.vlanVid
+        ? {
+            id: `vlan-${p.vlanVid}`,
+            vid: p.vlanVid,
+            name: p.vlanName ?? `vlan${p.vlanVid}`,
+            tagServers: true,
+            tagBridges: true,
+          }
+        : null,
       prefixRole: p.roleSlug ? { id: `role-${p.roleSlug}`, slug: p.roleSlug, name: p.roleSlug } : null,
       gateways: gateway,
-      vrf: prefixVrfId ? (vrfById.get(prefixVrfId) ?? null) : null,
-      vrfId: prefixVrfId,
+      vrf,
+      vrfId: vrf.id,
     } as unknown as DeviceContext['ipam']['prefixes'][number];
   });
 
@@ -116,20 +114,16 @@ function buildContext(fix: ContextFixture): DeviceContext {
     macAddress: iface.macAddress,
     enabled: iface.enabled ?? true,
     markConnected: iface.markConnected ?? false,
-    untagged: iface.untagged ?? false,
     mtu: iface.mtu ?? null,
     lag: null,
     parent: null,
-    ipAddresses: (iface.ips ?? []).map((ip, ipIdx) => {
-      const vrfId = ip.vrfId === undefined ? defaultVrf.id : ip.vrfId;
-      return {
-        id: `ip-${idx}-${ipIdx}`,
-        address: ip.address,
-        routingPrefix: null,
-        vrfId,
-        vrf: vrfId ? (vrfById.get(vrfId) ?? null) : null,
-      };
-    }),
+    ipAddresses: (iface.ips ?? []).map((ip, ipIdx) => ({
+      id: `ip-${idx}-${ipIdx}`,
+      address: ip.address,
+      routingPrefix: null,
+      vrfId: ip.noVrf ? null : vrf.id,
+      vrf: ip.noVrf ? null : vrf,
+    })),
   }));
 
   const device = {
@@ -137,9 +131,21 @@ function buildContext(fix: ContextFixture): DeviceContext {
     name: fix.deviceName ?? 'dev1',
     role: fix.role ?? DeviceRole.Server,
     supplierId: 'org-1',
-    zone: fix.zoneNetworkType ? { id: 'zone-1', networkType: fix.zoneNetworkType } : null,
+    // `netplanOverride` is canonical on the Server extension post-MTI — the
+    // renderer reads `device.server.netplanOverride`. Only attach a `server`
+    // when the fixture supplies an override so non-override tests keep the
+    // `server: undefined` shape (non-server-role devices have no Server row).
     netplanOverride: fix.netplanOverride ?? null,
     ...(fix.netplanOverride != null ? { server: { netplanOverride: fix.netplanOverride, deployments: [] } } : {}),
+    ...(fix.deployments != null
+      ? {
+          server: {
+            netplanOverride: fix.netplanOverride ?? null,
+            deployments: fix.deployments.map((d) => ({ startDate: new Date(d.startDate) })),
+          },
+        }
+      : {}),
+    zone: fix.zoneNetworkType != null ? { networkType: fix.zoneNetworkType } : null,
     interfaces,
   } as unknown as DeviceContext['device'];
 
@@ -149,21 +155,19 @@ function buildContext(fix: ContextFixture): DeviceContext {
       prefixes,
       gateways: [],
       vlans: [],
-      vrfs,
-      l3RouteIps: (fix.l3RouteIps ?? []).map((r, i) => ({
-        id: `l3-${i}`,
-        address: r.address,
-        routingPrefix: r.routingPrefix,
-        containingPrefixId: r.containingPrefixId,
-      })) as unknown as DeviceContext['ipam']['l3RouteIps'],
-      bridgeDeviceIps: [],
-      vrfPrefixes: [],
+      vrfs: [vrf],
+      l3RouteIps: [],
+      vrfPrefixes: prefixes,
     },
     tagAssignments: [],
     cabledInterfaceIds: [],
     prefixByIpId: {},
   };
 }
+
+// ---------------------------------------------------------------------------
+// Test wiring
+// ---------------------------------------------------------------------------
 
 describe('NetplanService', () => {
   let service: NetplanService;
@@ -186,7 +190,9 @@ describe('NetplanService', () => {
         },
         {
           provide: PrismaClient,
-          useValue: { device: { findUnique: mockDeviceFindUnique } },
+          useValue: {
+            device: { findUnique: mockDeviceFindUnique },
+          },
         },
         {
           provide: `LoggerService${NetplanService.name}`,
@@ -204,6 +210,10 @@ describe('NetplanService', () => {
     service = module.get(NetplanService);
   });
 
+  // -------------------------------------------------------------------------
+  // Override branch
+  // -------------------------------------------------------------------------
+
   it('returns the verbatim override when set', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
@@ -215,27 +225,84 @@ describe('NetplanService', () => {
     expect(yaml).toBe('network:\n  bonds:\n    bond0:\n      interfaces: [eth0]\n');
   });
 
-  it('returns 422 when the renderer produces empty YAML', async () => {
-    const renderSpy = vi.spyOn(netplanConsolidated, 'renderNetplanYaml').mockReturnValueOnce('   ');
+  it('renders the generated config instead of a stored override when ignoreOverride is set', async () => {
+    const override = 'network:\n  bonds:\n    bond0:\n      interfaces: [eth0]\n';
     mockBuild.mockResolvedValue(
       buildContext({
-        interfaces: [{ name: 'eno1', macAddress: 'aa:bb:cc:00:00:01' }],
+        netplanOverride: override,
+        interfaces: [{ name: 'eth0', macAddress: 'aa:bb:cc:dd:ee:ff' }],
+      }),
+    );
+    const yaml = await service.renderForDevice('device-1', 'live', true);
+    expect(yaml).not.toBe(override);
+    expect(load(yaml)).toMatchObject({ network: { version: 2 } });
+  });
+
+  it('renders VPC devices in-process', async () => {
+    mockBuild.mockResolvedValue(
+      buildContext({
+        zoneNetworkType: ZoneNetworkType.VPC,
+        interfaces: [{ name: 'eno1', macAddress: 'aa:bb:cc:00:00:01', ips: [{ address: '10.0.0.5/24' }] }],
+        prefixes: [{ id: 'p1', cidr: '10.0.0.0/24', gatewayIp: '10.0.0.1' }],
       }),
     );
 
-    await expect(service.renderForDevice('device-1')).rejects.toMatchObject({
-      status: 422,
-      message: expect.stringContaining('Unable to render live netplan'),
-    });
-    renderSpy.mockRestore();
+    const yaml = await service.renderForDevice('device-1', 'live');
+
+    expect(yaml).toContain('ethernets:');
+    expect(yaml).toContain('10.0.0.5/24');
+    expect(yaml).toMatch(/^network:\n {2}ethernets:\n {4}eno1:/);
+    expect(yaml.endsWith('\n')).toBe(false);
   });
+
+  // bridge-sans-vrf emits a ten-space indent; served netplan must still be uniformly two-space
+  it('normalizes a VPC bridge render to two-space indentation', async () => {
+    mockBuild.mockResolvedValue(
+      buildContext({
+        role: DeviceRole.Bridge,
+        zoneNetworkType: ZoneNetworkType.VPC,
+        interfaces: [{ name: 'eno1', macAddress: 'aa:bb:cc:00:00:01', ips: [{ address: '10.0.0.5/24' }] }],
+        prefixes: [{ id: 'p1', cidr: '10.0.0.0/24', gatewayIp: '10.0.0.1' }],
+      }),
+    );
+
+    const yaml = await service.renderForDevice('device-1', 'live');
+
+    expect(yaml).toMatch(/^network:\n {2}ethernets:\n {4}eno1:\n {6}match:\n {8}macaddress: aa:bb:cc:00:00:01\n/);
+  });
+
+  it('emits every block in one key order, with no trailing newline', async () => {
+    mockBuild.mockResolvedValue(
+      buildContext({
+        role: DeviceRole.Bridge,
+        interfaces: [
+          {
+            name: 'eno1',
+            macAddress: 'aa:bb:cc:00:00:01',
+            mtu: 9000,
+            ips: [{ address: '10.0.0.5/24' }],
+          },
+        ],
+        prefixes: [{ id: 'p1', cidr: '10.0.0.0/24' }],
+      }),
+    );
+
+    const yaml = await service.renderForDevice('device-1', 'live');
+
+    expect(yaml).toMatch(/ {6}dhcp4: false\n {6}mtu: 9000\n {6}addresses:\n {8}- 10\.0\.0\.5\/24\n/);
+    expect(yaml.endsWith('\n')).toBe(false);
+  });
+
+  // -------------------------------------------------------------------------
+  // Fallback DHCP branch
+  // -------------------------------------------------------------------------
 
   it('emits the wildcard DHCP fallback when no eligible interface has IPs', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
         interfaces: [
           { name: 'eno1', macAddress: 'aa:bb:cc:00:00:01' },
-          { name: 'IPMI', macAddress: 'aa:bb:cc:00:00:02' },
+          { name: 'IPMI', macAddress: 'aa:bb:cc:00:00:02' }, // ineligible
         ],
       }),
     );
@@ -249,338 +316,101 @@ describe('NetplanService', () => {
         '        name: "*"',
         '      dhcp4: true',
         '      optional: true',
+        '  renderer: networkd',
         '  version: 2',
-        '',
       ].join('\n'),
     );
   });
 
-  it('falls back to DHCP when a vrf-less device only has gateways inside a vrf', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          { name: 'eth0', macAddress: 'aa:bb:cc:00:00:03', ips: [{ address: '192.168.200.14/24', vrfId: null }] },
-        ],
-        prefixes: [
-          { id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', vrfId: null, gatewayVrfId: 'vrf-1' },
-        ],
-      }),
-    );
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toBe(
-      [
-        'network:',
-        '  ethernets:',
-        '    all-interfaces:',
-        '      match:',
-        '        name: "*"',
-        '      dhcp4: true',
-        '      optional: true',
-        '  version: 2',
-        '',
-      ].join('\n'),
-    );
-  });
+  // -------------------------------------------------------------------------
+  // Real-device golden: dev device 956
+  // -------------------------------------------------------------------------
 
-  it('falls back to DHCP when an IP and its gateway have different vrfs', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          {
-            name: 'eth0',
-            macAddress: 'aa:bb:cc:00:00:03',
-            ips: [{ address: '192.168.200.14/24', vrfId: 'vrf-1' }],
-          },
-        ],
-        prefixes: [
-          {
-            id: 'p1',
-            cidr: '192.168.200.0/24',
-            gatewayIp: '192.168.200.1',
-            vrfId: 'vrf-1',
-            gatewayVrfId: 'vrf-2',
-          },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('dhcp4: true');
-    expect(yaml).not.toContain('via: 192.168.200.1');
-  });
-
-  it('falls back to DHCP when a vrf IP only matches a global prefix', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          {
-            name: 'eth0',
-            macAddress: 'aa:bb:cc:00:00:03',
-            ips: [{ address: '192.168.200.14/24', vrfId: 'vrf-1' }],
-          },
-        ],
-        prefixes: [{ id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', vrfId: null }],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('dhcp4: true');
-    expect(yaml).not.toContain('192.168.200.14/24');
-  });
-
-  it('selects a gateway for each IP vrfId', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          {
-            name: 'eth0',
-            macAddress: 'aa:bb:cc:00:00:03',
-            ips: [{ address: '192.168.100.14/24', vrfId: 'vrf-1' }],
-          },
-          {
-            name: 'eth1',
-            macAddress: 'aa:bb:cc:00:00:04',
-            ips: [{ address: '192.168.200.14/24', vrfId: 'vrf-2' }],
-          },
-        ],
-        prefixes: [
-          { id: 'p1', cidr: '192.168.100.0/24', gatewayIp: '192.168.100.1', vrfId: 'vrf-1' },
-          { id: 'p2', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', vrfId: 'vrf-2' },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    const netplan = z
-      .object({
-        network: z.object({
-          ethernets: z.record(
-            z.object({
-              addresses: z.array(z.string()),
-              routes: z.array(z.object({ to: z.string(), via: z.string(), metric: z.number() })),
-            }),
-          ),
-        }),
-      })
-      .parse(load(yaml));
-
-    expect(netplan.network.ethernets.eth0?.addresses).toEqual(['192.168.100.14/24']);
-    expect(netplan.network.ethernets.eth0?.routes).toEqual([{ to: '0.0.0.0/0', via: '192.168.100.1', metric: 100 }]);
-    expect(netplan.network.ethernets.eth1?.addresses).toEqual(['192.168.200.14/24']);
-    expect(netplan.network.ethernets.eth1?.routes).toEqual([{ to: '0.0.0.0/0', via: '192.168.200.1', metric: 101 }]);
-  });
-
-  it('uses Prefix.vrfId when the IP vrfId is null', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          { name: 'eth0', macAddress: 'aa:bb:cc:00:00:03', ips: [{ address: '192.168.200.14/24', vrfId: null }] },
-        ],
-        prefixes: [{ id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', vrfId: 'vrf-2' }],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).not.toContain('dhcp4: true');
-    expect(yaml).toContain('via: 192.168.200.1');
-  });
-
-  it('uses the most-specific prefix before selecting a gateway for a vrf-less IP', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          { name: 'eth0', macAddress: 'aa:bb:cc:00:00:03', ips: [{ address: '192.168.200.14/24', vrfId: null }] },
-        ],
-        prefixes: [
-          { id: 'p1', cidr: '192.168.0.0/16', gatewayIp: '192.168.0.1', vrfId: 'vrf-2' },
-          { id: 'p2', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', vrfId: null },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('via: 192.168.200.1');
-    expect(yaml).not.toContain('via: 192.168.0.1');
-  });
-
-  it('uses a global prefix when equal-length prefixes from other vrfs also match', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          { name: 'eth0', macAddress: 'aa:bb:cc:00:00:03', ips: [{ address: '192.168.200.14/24', vrfId: null }] },
-        ],
-        prefixes: [
-          { id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.2', vrfId: 'vrf-2' },
-          { id: 'p2', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', vrfId: null },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('via: 192.168.200.1');
-    expect(yaml).not.toContain('via: 192.168.200.2');
-  });
-
-  it('falls back to DHCP for equal-length prefix matches across multiple vrfs', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          { name: 'eth0', macAddress: 'aa:bb:cc:00:00:03', ips: [{ address: '192.168.200.14/24', vrfId: null }] },
-        ],
-        prefixes: [
-          { id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', vrfId: 'vrf-1' },
-          { id: 'p2', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.2', vrfId: 'vrf-2' },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('dhcp4: true');
-  });
-
-  // Dropped with the cutover: asserted flat-family resolution for a VPC-zone device, which now
-  // dispatches to the VPC family. Covered by render/__test__/vpc*.spec.ts.
-
-  it('resolves a default route from a global-table gateway when the device IPs have no vrf', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [
-          { name: 'eth0', macAddress: 'aa:bb:cc:00:00:03', ips: [{ address: '192.168.200.14/24', vrfId: null }] },
-        ],
-        prefixes: [{ id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', vrfId: null }],
-      }),
-    );
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).not.toContain('dhcp4: true');
-    expect(yaml).toContain('192.168.200.14/24');
-    expect(yaml).toContain('via: 192.168.200.1');
-  });
-
-  it('applies the most-specific gateway-bearing prefix when parent and child both carry gateways', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [{ name: 'eth0', macAddress: 'aa:bb:cc:00:00:03', ips: [{ address: '10.9.5.7/24' }] }],
-        prefixes: [
-          { id: 'parent', cidr: '10.9.0.0/16', gatewayIp: '10.9.0.1' },
-          { id: 'child', cidr: '10.9.5.0/24', gatewayIp: '10.9.5.1' },
-        ],
-      }),
-    );
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('via: 10.9.5.1');
-    expect(yaml).not.toContain('via: 10.9.0.1');
-    expect(yaml).toContain('10.9.5.7/24');
-  });
-
-  it('does not give a vrf-assigned device a global-table gateway (vrf isolation)', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [{ name: 'eth0', macAddress: 'aa:bb:cc:00:00:03', ips: [{ address: '192.168.200.14/24' }] }],
-        prefixes: [{ id: 'p1', cidr: '192.168.200.0/24', gatewayIp: '192.168.200.1', gatewayVrfId: null }],
-      }),
-    );
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('dhcp4: true');
-  });
-
-  it('renders a static config (not DHCP) when the only route is a synthesized L3 static route', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        interfaces: [{ name: 'eth0', macAddress: 'aa:bb:cc:00:00:04', ips: [{ address: '192.168.200.14/24' }] }],
-        prefixes: [{ id: 'p1', cidr: '192.168.200.0/24' }],
-        l3RouteIps: [{ containingPrefixId: 'p1', routingPrefix: '10.0.0.0/8', address: '192.168.200.254' }],
-      }),
-    );
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).not.toContain('dhcp4: true');
-    expect(yaml).toContain('192.168.200.14/24');
-    expect(yaml).toContain('10.0.0.0/8');
-  });
-
-  it('matches the NetBox Jinja output for the dev device-956 shape', async () => {
+  it('renders unaddressed server interfaces unconfigured, with nameservers only where a gateway exists', async () => {
+    // Two configured interfaces:
+    //   eno2 — 192.0.2.6/25 in a prefix WITHOUT a gateway in the device VRF.
+    //   eno7 — 192.0.2.134/25 in a prefix WITH gateway 192.0.2.129; no prefix role ranks as secondary, so 100 + 500.
+    // Six unconfigured interfaces (eno1, eno3-6, eno8) — just MAC, no IPs.
     mockBuild.mockResolvedValue(
       buildContext({
         role: DeviceRole.Server,
         interfaces: [
-          { name: 'eno1', macAddress: '7c:c2:55:e0:b7:04' },
+          { name: 'eno1', macAddress: '02:00:00:00:00:01' },
           {
             name: 'eno2',
-            macAddress: '7c:c2:55:e0:b7:05',
-            ips: [{ address: '172.16.28.6/22' }],
+            macAddress: '02:00:00:00:00:02',
+            ips: [{ address: '192.0.2.6/25' }],
           },
-          { name: 'eno3', macAddress: '7c:c2:55:e0:b7:06' },
-          { name: 'eno4', macAddress: '7c:c2:55:e0:b7:07' },
-          { name: 'eno5', macAddress: '7c:c2:55:e0:b7:08' },
-          { name: 'eno6', macAddress: '7c:c2:55:e0:b7:09' },
+          { name: 'eno3', macAddress: '02:00:00:00:00:03' },
+          { name: 'eno4', macAddress: '02:00:00:00:00:04' },
+          { name: 'eno5', macAddress: '02:00:00:00:00:05' },
+          { name: 'eno6', macAddress: '02:00:00:00:00:06' },
           {
             name: 'eno7',
-            macAddress: '7c:c2:55:e0:b8:6a',
-            ips: [{ address: '172.16.12.6/22' }],
+            macAddress: '02:00:00:00:00:07',
+            ips: [{ address: '192.0.2.134/25' }],
           },
-          { name: 'eno8', macAddress: '7c:c2:55:e0:b8:6b' },
+          { name: 'eno8', macAddress: '02:00:00:00:00:08' },
         ],
         prefixes: [
-          { id: 'pfx-mgmt', cidr: '172.16.28.0/22' },
+          { id: 'pfx-mgmt', cidr: '192.0.2.0/25' }, // no gateway
           {
             id: 'pfx-data',
-            cidr: '172.16.12.0/22',
-            gatewayIp: '172.16.12.1',
+            cidr: '192.0.2.128/25',
+            gatewayIp: '192.0.2.129',
           },
         ],
       }),
     );
 
     const yaml = await service.renderForDevice('device-1');
+    // the six unaddressed NICs come up unaddressed
     expect(yaml).toBe(
       [
         'network:',
         '  ethernets:',
         '    eno1:',
         '      match:',
-        '        macaddress: 7c:c2:55:e0:b7:04',
+        '        macaddress: 02:00:00:00:00:01',
         '      dhcp4: false',
         '      optional: true',
         '    eno2:',
         '      match:',
-        '        macaddress: 7c:c2:55:e0:b7:05',
+        '        macaddress: 02:00:00:00:00:02',
         '      dhcp4: false',
         '      addresses:',
-        '        - 172.16.28.6/22',
-        '      nameservers:',
-        '        addresses:',
-        '          - 1.1.1.1',
-        '          - 8.8.8.8',
+        '        - 192.0.2.6/25',
         '      optional: false',
         '    eno3:',
         '      match:',
-        '        macaddress: 7c:c2:55:e0:b7:06',
+        '        macaddress: 02:00:00:00:00:03',
         '      dhcp4: false',
         '      optional: true',
         '    eno4:',
         '      match:',
-        '        macaddress: 7c:c2:55:e0:b7:07',
+        '        macaddress: 02:00:00:00:00:04',
         '      dhcp4: false',
         '      optional: true',
         '    eno5:',
         '      match:',
-        '        macaddress: 7c:c2:55:e0:b7:08',
+        '        macaddress: 02:00:00:00:00:05',
         '      dhcp4: false',
         '      optional: true',
         '    eno6:',
         '      match:',
-        '        macaddress: 7c:c2:55:e0:b7:09',
+        '        macaddress: 02:00:00:00:00:06',
         '      dhcp4: false',
         '      optional: true',
         '    eno7:',
         '      match:',
-        '        macaddress: 7c:c2:55:e0:b8:6a',
+        '        macaddress: 02:00:00:00:00:07',
         '      dhcp4: false',
         '      addresses:',
-        '        - 172.16.12.6/22',
+        '        - 192.0.2.134/25',
         '      routes:',
         '        - to: 0.0.0.0/0',
-        '          via: 172.16.12.1',
-        '          metric: 100',
+        '          via: 192.0.2.129',
+        '          metric: 600',
         '      nameservers:',
         '        addresses:',
         '          - 1.1.1.1',
@@ -588,16 +418,110 @@ describe('NetplanService', () => {
         '      optional: false',
         '    eno8:',
         '      match:',
-        '        macaddress: 7c:c2:55:e0:b8:6b',
+        '        macaddress: 02:00:00:00:00:08',
         '      dhcp4: false',
         '      optional: true',
+        '  renderer: networkd',
         '  version: 2',
-        '',
       ].join('\n'),
     );
   });
 
-  it('does not tag VLAN for marketplace-hosts role even when prefix has a VLAN', async () => {
+  // -------------------------------------------------------------------------
+  // Tenant VRF (resolved via IpAddress.vrfId)
+  // -------------------------------------------------------------------------
+
+  it('routes a tenant-VRF prefix once per gateway, whatever the VRF is named', async () => {
+    mockBuild.mockResolvedValue(
+      buildContext({
+        vrfName: 'tenant-1743-316-222',
+        role: DeviceRole.Server,
+        interfaces: [
+          {
+            name: 'ens1np0',
+            macAddress: '02:00:00:00:00:01',
+            ips: [{ address: '10.5.0.45/16' }, { address: '10.5.0.47/16', noVrf: true }],
+          },
+        ],
+        prefixes: [{ id: 'pfx-tenant', cidr: '10.5.0.0/16', gatewayIp: '10.5.0.1' }],
+      }),
+    );
+
+    const yaml = await service.renderForDevice('device-1');
+    expect(yaml).toBe(
+      [
+        'network:',
+        '  ethernets:',
+        '    ens1np0:',
+        '      match:',
+        '        macaddress: 02:00:00:00:00:01',
+        '      dhcp4: false',
+        '      addresses:',
+        '        - 10.5.0.45/16',
+        '        - 10.5.0.47/16',
+        '      routes:',
+        '        - to: 0.0.0.0/0',
+        '          via: 10.5.0.1',
+        '          metric: 600',
+        '      nameservers:',
+        '        addresses:',
+        '          - 1.1.1.1',
+        '          - 8.8.8.8',
+        '      optional: false',
+        '  renderer: networkd',
+        '  version: 2',
+      ].join('\n'),
+    );
+  });
+
+  // -------------------------------------------------------------------------
+  // VLAN tagging: Bridge role
+  // -------------------------------------------------------------------------
+
+  it('tags VLAN sub-interfaces for the Bridge role when prefix has a VLAN', async () => {
+    mockBuild.mockResolvedValue(
+      buildContext({
+        role: DeviceRole.Bridge,
+        interfaces: [
+          {
+            name: 'enp1s0',
+            macAddress: 'aa:bb:cc:00:00:01',
+            ips: [{ address: '10.0.5.10/24' }],
+          },
+        ],
+        prefixes: [
+          {
+            id: 'pfx-vlan100',
+            cidr: '10.0.5.0/24',
+            gatewayIp: '10.0.5.1',
+            vlanVid: 100,
+            vlanName: 'mgmt',
+            roleSlug: 'primary',
+          },
+        ],
+      }),
+    );
+
+    const yaml = await service.renderForDevice('device-1', 'deploy');
+    // VLAN sub-interface exists, parent ethernet has no addresses.
+    expect(yaml).toContain('  vlans:');
+    expect(yaml).toContain('    enp1s0.100:');
+    expect(yaml).toContain('      id: 100');
+    expect(yaml).toContain('      link: enp1s0');
+    expect(yaml).toContain('        - 10.0.5.10/24');
+    expect(yaml).toContain('          via: 10.0.5.1');
+    // the parent only links the VLAN, so it carries no addresses and must come up
+    expect(yaml).toMatch(
+      /enp1s0:\n {6}match:\n {8}macaddress: aa:bb:cc:00:00:01\n {6}dhcp4: false\n {6}optional: false/,
+    );
+    expect(yaml).toContain('          - 8.8.8.8');
+  });
+
+  // -------------------------------------------------------------------------
+  // A prefix's VLAN relation is the tag signal on every role
+  // -------------------------------------------------------------------------
+
+  it('tags VLAN for the Server role whenever the prefix has a VLAN', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
         role: DeviceRole.Server,
@@ -621,68 +545,18 @@ describe('NetplanService', () => {
     );
 
     const yaml = await service.renderForDevice('device-1');
-    expect(yaml).not.toContain('vlans:');
+    // the VLAN relation alone must tag, or a server silently lands its
+    // address untagged on the parent NIC.
+    expect(yaml).toContain('  vlans:');
+    expect(yaml).toContain('    enp1s0.100:');
     expect(yaml).toContain('        - 10.0.5.10/24');
   });
 
-  it('tags VLAN when prefix.enableVlanTag is true, regardless of role', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'enp1s0',
-            macAddress: 'aa:bb:cc:00:00:01',
-            ips: [{ address: '10.0.5.10/24' }],
-          },
-        ],
-        prefixes: [
-          {
-            id: 'pfx-vlan',
-            cidr: '10.0.5.0/24',
-            gatewayIp: '10.0.5.1',
-            vlanVid: 100,
-            vlanName: 'mgmt',
-            enableVlanTag: true,
-          },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('  vlans:');
-    expect(yaml).toContain('    enp1s0.100:');
-  });
-
-  it('puts the IP on the interface itself when it is untagged, even if the prefix forces tagging', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'enp1s0',
-            macAddress: 'aa:bb:cc:00:00:01',
-            untagged: true,
-            ips: [{ address: '10.0.5.10/24' }],
-          },
-        ],
-        prefixes: [
-          {
-            id: 'pfx-vlan',
-            cidr: '10.0.5.0/24',
-            gatewayIp: '10.0.5.1',
-            vlanVid: 100,
-            vlanName: 'mgmt',
-            enableVlanTag: true,
-          },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).not.toContain('vlans:');
-    expect(yaml).toContain('10.0.5.10/24');
-  });
+  // -------------------------------------------------------------------------
+  // Bonded baremetal: two NICs on a prefix carrying `bondParameters`. The
+  // bond block carries the IP + default route; ethernets emit only the
+  // member MAC match.
+  // -------------------------------------------------------------------------
 
   it('bonds two same-type NICs sharing a prefix with bondParameters', async () => {
     mockBuild.mockResolvedValue(
@@ -716,6 +590,7 @@ describe('NetplanService', () => {
 
     const yaml = await service.renderForDevice('device-1');
 
+    // Bond block exists with both members + parameters + addresses + route.
     expect(yaml).toContain('  bonds:');
     expect(yaml).toContain('    bond0:');
     expect(yaml).toContain('      interfaces:');
@@ -734,54 +609,18 @@ describe('NetplanService', () => {
     expect(yaml).toContain('          via: 10.10.0.1');
     expect(yaml).toContain('          metric: 50');
 
-    expect(yaml).toMatch(/eno1:\n {6}match:\n {8}macaddress: aa:bb:cc:00:00:01\n {4}eno2:/);
-    expect(yaml).toMatch(/eno2:\n {6}match:\n {8}macaddress: aa:bb:cc:00:00:02\n {2}version: 2/);
-  });
-
-  it('uses a routable IP when the first bonded IP has no gateway', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'eno1',
-            macAddress: 'aa:bb:cc:00:00:01',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [
-              { address: '10.10.0.5/24', vrfId: 'vrf-1' },
-              { address: '10.20.0.5/24', vrfId: 'vrf-2' },
-            ],
-          },
-          {
-            name: 'eno2',
-            macAddress: 'aa:bb:cc:00:00:02',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [
-              { address: '10.10.0.6/24', vrfId: 'vrf-1' },
-              { address: '10.20.0.6/24', vrfId: 'vrf-2' },
-            ],
-          },
-        ],
-        prefixes: [
-          { id: 'pfx-no-route', cidr: '10.10.0.0/24', vrfId: 'vrf-1', bondParameters: { mode: '802.3ad' } },
-          {
-            id: 'pfx-route',
-            cidr: '10.20.0.0/24',
-            vrfId: 'vrf-2',
-            gatewayIp: '10.20.0.1',
-            bondParameters: { mode: '802.3ad' },
-          },
-        ],
-      }),
+    // Ethernet members emit ONLY match: macaddress (no addresses, no dhcp4, etc.).
+    expect(yaml).toMatch(/eno1:\n {6}match:\n {8}macaddress: aa:bb:cc:00:00:01\n {6}optional: true\n {4}eno2:/);
+    expect(yaml).toMatch(
+      /eno2:\n {6}match:\n {8}macaddress: aa:bb:cc:00:00:02\n {6}optional: true\n {2}renderer: networkd\n {2}version: 2/,
     );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).not.toContain('dhcp4: true');
-    expect(yaml).toContain('    bond0:');
-    expect(yaml).toContain('          via: 10.20.0.1');
   });
 
-  it('keeps a no-gateway bond anchor when another prefix has a gateway', async () => {
+  // -------------------------------------------------------------------------
+  // An incomplete bond falls back to unbonded interfaces.
+  // -------------------------------------------------------------------------
+
+  it('renders unbonded when fewer than 2 members share the bond prefix', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
         role: DeviceRole.Server,
@@ -792,214 +631,7 @@ describe('NetplanService', () => {
             type: InterfaceType.ETHERNET_10G,
             ips: [{ address: '10.10.0.5/24' }],
           },
-          {
-            name: 'eno2',
-            macAddress: 'aa:bb:cc:00:00:02',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.6/24' }],
-          },
-          {
-            name: 'eno3',
-            macAddress: 'aa:bb:cc:00:00:03',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.20.0.5/24' }],
-          },
-        ],
-        prefixes: [
-          { id: 'pfx-bond', cidr: '10.10.0.0/24', bondParameters: { mode: '802.3ad' } },
-          {
-            id: 'pfx-route',
-            cidr: '10.20.0.0/24',
-            gatewayIp: '10.20.0.1',
-            bondParameters: { mode: '802.3ad' },
-          },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    const bondBlock = yaml.slice(0, yaml.indexOf('  ethernets:'));
-
-    expect(bondBlock).toContain('    bond0:');
-    expect(bondBlock).toContain('        - eno1');
-    expect(bondBlock).toContain('        - eno2');
-    expect(bondBlock).not.toContain('        - eno3');
-    expect(bondBlock).not.toContain('10.20.0.1');
-  });
-
-  it('falls back to dhcp when the bond has no gateway and only a folded member ip carries a router', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'eno1',
-            macAddress: 'aa:bb:cc:00:00:01',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.5/24' }, { address: '10.30.0.5/24', vrfId: 'vrf-2' }],
-          },
-          {
-            name: 'eno2',
-            macAddress: 'aa:bb:cc:00:00:02',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.6/24' }],
-          },
-        ],
-        prefixes: [
-          { id: 'pfx-bond', cidr: '10.10.0.0/24', bondParameters: { mode: '802.3ad' } },
-          { id: 'pfx-mgmt', cidr: '10.30.0.0/24', vrfId: 'vrf-2', gatewayIp: '10.30.0.1' },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('dhcp4: true');
-    expect(yaml).not.toContain('bond0');
-  });
-
-  it('falls back to dhcp when bond vlans drop the bond gateway and the vlan ips have no router', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'eno1',
-            macAddress: 'aa:bb:cc:00:00:01',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.5/24' }, { address: '10.40.0.5/24' }],
-          },
-          {
-            name: 'eno2',
-            macAddress: 'aa:bb:cc:00:00:02',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.6/24' }],
-          },
-        ],
-        prefixes: [
-          { id: 'pfx-bond', cidr: '10.10.0.0/24', gatewayIp: '10.10.0.1', bondParameters: { mode: '802.3ad' } },
-          { id: 'pfx-vlan', cidr: '10.40.0.0/24', vlanVid: 100, enableVlanTag: true },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-    expect(yaml).toContain('dhcp4: true');
-    expect(yaml).not.toContain('bond0');
-  });
-
-  it('does NOT bond when bondParameters is invalid — no fail-open bond0 without a mode', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'eno1',
-            macAddress: 'aa:bb:cc:00:00:01',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.5/24' }],
-          },
-          {
-            name: 'eno2',
-            macAddress: 'aa:bb:cc:00:00:02',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.6/24' }],
-          },
-        ],
-        prefixes: [
-          {
-            id: 'pfx-bond',
-            cidr: '10.10.0.0/24',
-            gatewayIp: '10.10.0.1',
-            gatewayRoutingPriority: 50,
-            bondParameters: { mode: { nested: true } },
-          },
-        ],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-
-    expect(yaml).not.toContain('bonds:');
-    expect(yaml).not.toContain('bond0');
-  });
-
-  it('renders the static bond config when the only route is a synthesized L3 route on bond members', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'eno1',
-            macAddress: 'aa:bb:cc:00:00:01',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.5/24' }],
-          },
-          {
-            name: 'eno2',
-            macAddress: 'aa:bb:cc:00:00:02',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.6/24' }],
-          },
-        ],
-        prefixes: [{ id: 'pfx-bond', cidr: '10.10.0.0/24', bondParameters: { mode: '802.3ad' } }],
-        l3RouteIps: [{ containingPrefixId: 'pfx-bond', routingPrefix: '10.0.0.0/8', address: '10.10.0.254' }],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-
-    expect(yaml).not.toContain('dhcp4: true');
-    expect(yaml).toContain('    bond0:');
-    expect(yaml).toContain('      routes:');
-    expect(yaml).toContain('        - to: 10.0.0.0/8');
-    expect(yaml).toContain('          via: 10.10.0.254');
-    expect(yaml.match(/- to: 10\.0\.0\.0\/8/g)).toHaveLength(1);
-    expect(yaml).not.toContain('        - to: 0.0.0.0/0');
-  });
-
-  it("falls back to DHCP when a VLAN-trunk bond member's only route is a dropped non-VLAN L3 route", async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'eno1',
-            macAddress: 'aa:bb:cc:00:00:01',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.5/24' }, { address: '10.20.5.5/24' }],
-          },
-          {
-            name: 'eno2',
-            macAddress: 'aa:bb:cc:00:00:02',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.6/24' }],
-          },
-        ],
-        prefixes: [
-          { id: 'pfx-bond', cidr: '10.10.0.0/24', bondParameters: { mode: '802.3ad' } },
-          { id: 'pfx-vlan', cidr: '10.20.5.0/24', vlanVid: 200, vlanName: 'mgmt', enableVlanTag: true },
-        ],
-        l3RouteIps: [{ containingPrefixId: 'pfx-bond', routingPrefix: '10.0.0.0/8', address: '10.10.0.254' }],
-      }),
-    );
-
-    const yaml = await service.renderForDevice('device-1');
-
-    expect(yaml).toContain('dhcp4: true');
-    expect(yaml).not.toContain('10.0.0.0/8');
-  });
-
-  it('cancels bonding when fewer than 2 members share the bond prefix', async () => {
-    mockBuild.mockResolvedValue(
-      buildContext({
-        role: DeviceRole.Server,
-        interfaces: [
-          {
-            name: 'eno1',
-            macAddress: 'aa:bb:cc:00:00:01',
-            type: InterfaceType.ETHERNET_10G,
-            ips: [{ address: '10.10.0.5/24' }],
-          },
+          // Same type but different prefix → not a bond member.
           {
             name: 'eno2',
             macAddress: 'aa:bb:cc:00:00:02',
@@ -1020,16 +652,24 @@ describe('NetplanService', () => {
     );
 
     const yaml = await service.renderForDevice('device-1');
+
     expect(yaml).not.toContain('  bonds:');
     expect(yaml).toContain('        - 10.10.0.5/24');
     expect(yaml).toContain('        - 10.20.0.6/24');
   });
 
+  // -------------------------------------------------------------------------
+  // VLAN re-parent on bond — only bond members get re-parented to bond0;
+  // non-member interfaces keep their own name as the VLAN parent.
+  // Regression test for the bond-VLAN re-parenting scope bug.
+  // -------------------------------------------------------------------------
+
   it('only re-parents VLANs on bond-member interfaces, not other VLAN-tagged interfaces', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
-        role: DeviceRole.Server,
+        role: DeviceRole.Bridge, // tags VLANs by role default
         interfaces: [
+          // Two 10G NICs that will bond: same type, same bond prefix, no VLAN themselves.
           {
             name: 'eno1',
             macAddress: 'aa:bb:cc:00:00:01',
@@ -1042,6 +682,8 @@ describe('NetplanService', () => {
             type: InterfaceType.ETHERNET_10G,
             ips: [{ address: '10.10.0.6/24' }],
           },
+          // Standalone 1G NIC on its OWN VLAN-tagged prefix — not a bond member.
+          // Must keep `enp7s0` as its VLAN parent, not get rewritten to `bond0`.
           {
             name: 'enp7s0',
             macAddress: 'aa:bb:cc:00:00:07',
@@ -1062,7 +704,6 @@ describe('NetplanService', () => {
             gatewayIp: '10.20.5.1',
             vlanVid: 200,
             vlanName: 'mgmt',
-            enableVlanTag: true,
           },
         ],
       }),
@@ -1070,14 +711,23 @@ describe('NetplanService', () => {
 
     const yaml = await service.renderForDevice('device-1');
 
+    // Bond exists on eno1+eno2.
     expect(yaml).toContain('  bonds:');
     expect(yaml).toContain('    bond0:');
 
+    // The non-member's VLAN sub-interface is named `enp7s0.200`, linked to `enp7s0`,
+    // NOT `bond0.200` / linked to `bond0`.
     expect(yaml).toContain('    enp7s0.200:');
     expect(yaml).toContain('      link: enp7s0');
     expect(yaml).not.toContain('    bond0.200:');
     expect(yaml).not.toMatch(/enp7s0\.200:[\s\S]*link: bond0/);
   });
+
+  // -------------------------------------------------------------------------
+  // IPv6 IPs on a device are silently ignored — Brokkr is IPv4-only.
+  // Defense in depth for the planner; the SQL queries in the builder filter
+  // IPv6 at the source.
+  // -------------------------------------------------------------------------
 
   it('silently ignores IPv6 IPs on a device', async () => {
     mockBuild.mockResolvedValue(
@@ -1087,11 +737,16 @@ describe('NetplanService', () => {
           {
             name: 'eno1',
             macAddress: 'aa:bb:cc:00:00:01',
-            ips: [{ address: '10.0.0.5/24' }, { address: '2001:db8::5/64' }],
+            ips: [
+              { address: '10.0.0.5/24' },
+              // IPv6 IP on the same interface — must be ignored.
+              { address: '2001:db8::5/64' },
+            ],
           },
         ],
         prefixes: [
           { id: 'pfx-v4', cidr: '10.0.0.0/24', gatewayIp: '10.0.0.1' },
+          // IPv6 prefix exists in the org but should be ignored by the planner.
           { id: 'pfx-v6', cidr: '2001:db8::/64' },
         ],
       }),
@@ -1103,7 +758,22 @@ describe('NetplanService', () => {
     expect(yaml).not.toContain('::');
   });
 
+  // -------------------------------------------------------------------------
+  // renderForUserDevice — org-scoping for the public endpoint.
+  //
+  // The caller may render netplan iff they are the device's supplier OR a
+  // customer on at least one of the device's deployments. Mirrors
+  // DeviceMonitoringService.validateDeviceAccess.
+  // -------------------------------------------------------------------------
+
   describe('renderForUserDevice (org-scope)', () => {
+    // The service collapses existence + access into a single `findUnique`
+    // query. The mock returns whatever the resolved Prisma row would be:
+    // `{ id }` when the caller has access (supplier match or active
+    // deployment match), or `null` when they don't (or the device doesn't
+    // exist). All access-denied paths surface as a single 403 — we do not
+    // distinguish "missing" from "inaccessible" to avoid leaking existence.
+
     it('allows the supplier org to render', async () => {
       mockDeviceFindUnique.mockResolvedValue({ id: 'device-1' });
       mockBuild.mockResolvedValue(
@@ -1115,28 +785,19 @@ describe('NetplanService', () => {
       const yaml = await service.renderForUserDevice('device-1');
       expect(yaml).toContain('network:');
 
+      // The where clause must org-scope by supplier OR active deployment.
       const where = mockDeviceFindUnique.mock.calls[0][0].where;
       expect(where.id).toBe('device-1');
       expect(where.OR).toEqual([
         { supplierId: CALLER_ORG_ID },
+        // Deployments hang off server post-20260527213000_move_rentals_to_server.
         { server: { deployments: { some: { customerId: CALLER_ORG_ID, endDate: null } } } },
       ]);
     });
 
-    it('allows the owning organization to render bridge netplan', async () => {
-      mockDeviceFindUnique.mockResolvedValue({ id: 'device-1' });
-      mockBuild.mockResolvedValue(
-        buildContext({
-          role: DeviceRole.Bridge,
-          interfaces: [{ name: 'eno1', macAddress: 'aa:bb:cc:00:00:01' }],
-        }),
-      );
-
-      await expect(service.renderForUserDevice('device-1')).resolves.toContain('network:');
-      expect(mockDeviceFindUnique.mock.calls[0][0].where.OR).toContainEqual({ supplierId: CALLER_ORG_ID });
-    });
-
     it('allows the customer org of an active deployment to render', async () => {
+      // Same shape — the mock returns truthy when EITHER OR-branch matched.
+      // We're verifying the controller path here, not Prisma's filter logic.
       mockDeviceFindUnique.mockResolvedValue({ id: 'device-1' });
       mockBuild.mockResolvedValue(
         buildContext({
@@ -1149,16 +810,23 @@ describe('NetplanService', () => {
     });
 
     it('throws 403 when the caller is neither supplier nor active customer', async () => {
+      // findUnique returned null — covers both "device doesn't exist" and
+      // "device exists but caller has no supplier/active-deployment match".
+      // Includes the case of a past customer whose endDate is set.
       mockDeviceFindUnique.mockResolvedValue(null);
 
       await expect(service.renderForUserDevice('device-1')).rejects.toMatchObject({
         status: 403,
         message: expect.stringContaining('device-1'),
       });
+      // The context builder must not be called when access is denied.
       expect(mockBuild).not.toHaveBeenCalled();
     });
 
     it('filters deployments by endDate IS NULL so past customers do not retain access', async () => {
+      // This is the regression test for the active-deployment scoping bug:
+      // a past customer must NOT pass the access check. The proof is in the
+      // SQL filter we issue — verify it includes `endDate: null` exactly.
       mockDeviceFindUnique.mockResolvedValue(null);
 
       await expect(service.renderForUserDevice('device-1')).rejects.toMatchObject({
@@ -1170,37 +838,5 @@ describe('NetplanService', () => {
         server: { deployments: { some: { customerId: CALLER_ORG_ID, endDate: null } } },
       });
     });
-
-    it('returns 422 when accessible device data cannot produce a safe config', async () => {
-      mockDeviceFindUnique.mockResolvedValue({ id: 'device-1' });
-      mockBuild.mockResolvedValue(
-        buildContext({
-          interfaces: [{ name: 'eno1', macAddress: 'aa:bb:cc:00:00:01', ips: [{ address: '192.0.2.10/24' }] }],
-        }),
-      );
-
-      await expect(service.renderForUserDevice('device-1')).rejects.toMatchObject({
-        status: 422,
-        message: expect.stringContaining('Unable to render live netplan'),
-      });
-    });
-  });
-});
-
-describe('pickGateway', () => {
-  it('prefers the lowest routing priority with null treated as highest preference', () => {
-    const auto = { vrfId: null, routingPriority: 100 };
-    const operator = { vrfId: null, routingPriority: null };
-    expect(pickGateway([auto, operator], null)).toBe(operator);
-    expect(pickGateway([operator, auto], null)).toBe(operator);
-    const explicit = { vrfId: null, routingPriority: 10 };
-    expect(pickGateway([auto, explicit], null)).toBe(explicit);
-  });
-
-  it('only considers gateways in the device vrf', () => {
-    const otherVrf = { vrfId: 'vrf-1', routingPriority: null };
-    const auto = { vrfId: null, routingPriority: 100 };
-    expect(pickGateway([otherVrf, auto], null)).toBe(auto);
-    expect(pickGateway([auto], 'vrf-1')).toBeNull();
   });
 });

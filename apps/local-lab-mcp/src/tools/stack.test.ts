@@ -11,6 +11,7 @@ const OPS = [
     group: 'status',
     destructive: false,
     needsSudo: false,
+    lanes: ['stack'],
   },
   {
     id: 'up',
@@ -21,6 +22,7 @@ const OPS = [
     group: 'bringup',
     destructive: false,
     needsSudo: false,
+    lanes: ['stack'],
   },
   {
     id: 'nuke',
@@ -31,6 +33,7 @@ const OPS = [
     group: 'destructive',
     destructive: true,
     needsSudo: false,
+    lanes: ['stack'],
   },
 ];
 
@@ -117,12 +120,16 @@ describe('stack tools', () => {
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['GET http://lab.test/api/stack/ops']);
   });
 
-  it('lab_run_stack_op launches a destructive op when the flag is set', async () => {
+  it('lab_run_stack_op launches a destructive op when the flag is set, confirming it to the lab', async () => {
+    const calls: StubCall[] = [];
     const { client } = await createTestServer(
-      stubApi({
-        'GET /api/stack/ops': { status: 200, body: OPS },
-        'POST /api/stack/runs': { status: 200, body: { runId: 'r3' } },
-      }),
+      stubApi(
+        {
+          'GET /api/stack/ops': { status: 200, body: OPS },
+          'POST /api/stack/runs': { status: 200, body: { runId: 'r3' } },
+        },
+        calls,
+      ),
       { allowDestructive: true },
     );
     const result = await client.callTool({
@@ -130,6 +137,32 @@ describe('stack tools', () => {
       arguments: { opId: 'nuke', wait: false },
     });
     expect(result.content).toEqual([{ type: 'text', text: '{"runId":"r3"}' }]);
+    expect(calls[1]?.body).toMatchObject({ opId: 'nuke', confirmDestructive: true });
+  });
+
+  it('lab_run_stack_op names the destructive flag when the lab refuses an op the catalog did not list', async () => {
+    const calls: StubCall[] = [];
+    const { client } = await createTestServer(
+      stubApi(
+        {
+          'GET /api/stack/ops': { status: 200, body: OPS },
+          'POST /api/stack/runs': {
+            status: 412,
+            body: { error: "stack op 'fleet-rebuild' is destructive — resend it with confirmDestructive: true" },
+          },
+        },
+        calls,
+      ),
+    );
+    const result = await client.callTool({
+      name: 'lab_run_stack_op',
+      arguments: { opId: 'fleet-rebuild', wait: false },
+    });
+    expect(result.isError).toBe(true);
+    const text = result.content.map((c) => (c.type === 'text' ? c.text : '')).join('');
+    expect(text).toContain("stack op 'fleet-rebuild' is destructive");
+    expect(text).toContain('LAB_MCP_ALLOW_DESTRUCTIVE=1');
+    expect(calls[1]?.body).not.toHaveProperty('confirmDestructive', true);
   });
 
   it('lab_redeploy_stack refuses when the staged slot differs from the serving slot', async () => {

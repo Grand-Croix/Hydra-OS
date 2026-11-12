@@ -34,17 +34,16 @@ interface MatrixRevealProps {
 export function MatrixReveal({ lines, className, delay = 0, onComplete }: MatrixRevealProps) {
   const [displayLines, setDisplayLines] = useState<string[]>([]);
   const [done, setDone] = useState(false);
-  const generationRef = useRef(0);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
-    const gen = ++generationRef.current;
+    let cancelled = false;
 
     const run = async () => {
       if (delay > 0) {
         await sleep(delay);
-        if (generationRef.current !== gen) return;
+        if (cancelled) return;
       }
 
       const currentLines = lines.map((line) =>
@@ -61,11 +60,11 @@ export function MatrixReveal({ lines, className, delay = 0, onComplete }: Matrix
 
       const animateLine = async (lineIndex: number) => {
         await sleep(lineDelays[lineIndex]);
-        if (generationRef.current !== gen) return;
+        if (cancelled) return;
         const finalLine = lines[lineIndex];
 
         while (revealedIndex[lineIndex] < finalLine.length) {
-          if (generationRef.current !== gen) return;
+          if (cancelled) return;
 
           const charsToReveal = 1 + Math.floor(Math.random() * 2);
           for (let i = 0; i < charsToReveal && revealedIndex[lineIndex] < finalLine.length; i++) {
@@ -85,18 +84,21 @@ export function MatrixReveal({ lines, className, delay = 0, onComplete }: Matrix
           await sleep(lineSpeeds[lineIndex]);
         }
 
-        if (generationRef.current !== gen) return;
+        if (cancelled) return;
         currentLines[lineIndex] = finalLine;
         setDisplayLines([...currentLines]);
       };
 
       await Promise.all(lines.map((_, i) => animateLine(i)));
-      if (generationRef.current !== gen) return;
+      if (cancelled) return;
       setDone(true);
       onCompleteRef.current?.();
     };
 
     run();
+    return () => {
+      cancelled = true;
+    };
   }, [lines, delay]);
 
   const visibleLines = done ? lines : displayLines.length > 0 ? displayLines : lines;

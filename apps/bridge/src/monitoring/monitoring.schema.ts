@@ -5,8 +5,6 @@ import { isIP } from 'node:net';
 import { RE2JS } from 're2js';
 import { z } from 'zod';
 
-import { MONITORING_GROUPS } from './device-sensors/device-sensors.types';
-
 export function rejectPathTraversal(value: string, fieldName: string): string | null {
   if (value.includes('..') || value.toLowerCase().includes('%2e')) {
     return `Path traversal sequences are not allowed in ${fieldName}`;
@@ -494,19 +492,6 @@ export type RedfishMetricsRequest = z.infer<typeof redfishMetricsRequestSchema>;
 export const redfishMetricsResponseSchema = z.record(z.unknown());
 
 export type RedfishMetricsResponse = z.infer<typeof redfishMetricsResponseSchema>;
-
-export const deviceSensorsRequestSchema = z.object({
-  device_id: z.string(),
-  kind: z.enum(['server', 'cdu']).default('server'),
-  group: z.enum(MONITORING_GROUPS).default('all'),
-  job_id: z.string().nullish(),
-});
-
-export type DeviceSensorsRequest = z.infer<typeof deviceSensorsRequestSchema>;
-
-export const deviceSensorsResponseSchema = z.record(z.unknown());
-
-export type DeviceSensorsResponse = z.infer<typeof deviceSensorsResponseSchema>;
 
 export const prometheusMetricsRequestSchema = z.object({
   target_ip: z.string().regex(ipv4Pattern),

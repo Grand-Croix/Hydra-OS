@@ -1,0 +1,216 @@
+[
+  {
+    "env": "none",
+    "plugins": [
+      {
+        "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "nomad",
+        "enabled": false
+      },
+      {
+        "id": "radar-geocoding",
+        "enabled": false
+      },
+      {
+        "id": "rediscloud-zone-acl",
+        "enabled": false
+      },
+      {
+        "id": "webvm-terminal",
+        "enabled": true,
+        "settings": {}
+      }
+    ]
+  },
+  {
+    "env": "all",
+    "plugins": [
+      {
+        "id": "netbird-zone-access",
+        "enabled": true,
+        "settings": {
+          "apiBaseUrl": "https://netbird.example.test",
+          "apiToken": "netbird-token",
+          "sharedGroupBridges": "Golden Bridges",
+          "sharedGroupSupport": "Golden Support",
+          "sharedGroupHosts": "Golden Hosts",
+          "sharedGroupHydraAdmins": "Golden Admins"
+        }
+      },
+      {
+        "id": "nomad",
+        "enabled": true,
+        "settings": {
+          "address": "https://nomad.example.test:4646",
+          "token": "nomad-token",
+          "namespace": "golden",
+          "region": "golden-region",
+          "timeoutMs": 5000,
+          "tlsSkipVerify": true,
+          "adminOrganizationId": "admin-org"
+        }
+      },
+      {
+        "id": "radar-geocoding",
+        "enabled": true,
+        "settings": {
+          "secretKey": "prj_test_sk_golden",
+          "apiUrl": "https://radar.example.test"
+        }
+      },
+      {
+        "id": "rediscloud-zone-acl",
+        "enabled": true,
+        "settings": {
+          "apiKey": "api-key",
+          "apiSecret": "api-secret",
+          "apiBaseUrl": "https://rediscloud.example.test/v1",
+          "subscriptionName": "golden-subscription",
+          "databaseName": "golden-database",
+          "kek": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "id": "webvm-terminal",
+        "enabled": true,
+        "settings": {}
+      }
+    ]
+  },
+  {
+    "env": "only:netbird-zone-access",
+    "plugins": [
+      {
+        "id": "netbird-zone-access",
+        "enabled": true,
+        "settings": {
+          "apiBaseUrl": "https://netbird.example.test",
+          "apiToken": "netbird-token",
+          "sharedGroupBridges": "Golden Bridges",
+          "sharedGroupSupport": "Golden Support",
+          "sharedGroupHosts": "Golden Hosts",
+          "sharedGroupHydraAdmins": "Golden Admins"
+        }
+      },
+      {
+        "id": "nomad",
+        "enabled": false
+      },
+      {
+        "id": "radar-geocoding",
+        "enabled": false
+      },
+      {
+        "id": "rediscloud-zone-acl",
+        "enabled": false
+      },
+      {
+        "id": "webvm-terminal",
+        "enabled": true,
+        "settings": {}
+      }
+    ]
+  },
+  {
+    "env": "only:nomad",
+    "plugins": [
+      {
+        "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "nomad",
+        "enabled": true,
+        "settings": {
+          "address": "https://nomad.example.test:4646",
+          "token": "nomad-token",
+          "namespace": "golden",
+          "region": "golden-region",
+          "timeoutMs": 5000,
+          "tlsSkipVerify": true,
+          "adminOrganizationId": "admin-org"
+        }
+      },
+      {
+        "id": "radar-geocoding",
+        "enabled": false
+      },
+      {
+        "id": "rediscloud-zone-acl",
+        "enabled": false
+      },
+      {
+        "id": "webvm-terminal",
+        "enabled": true,
+        "settings": {}
+      }
+    ]
+  },
+  {
+    "env": "only:radar-geocoding",
+    "plugins": [
+      {
+        "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "nomad",
+        "enabled": false
+      },
+      {
+        "id": "radar-geocoding",
+        "enabled": true,
+        "settings": {
+          "secretKey": "prj_test_sk_golden",
+          "apiUrl": "https://radar.example.test"
+        }
+      },
+      {
+        "id": "rediscloud-zone-acl",
+        "enabled": false
+      },
+      {
+        "id": "webvm-terminal",
+        "enabled": true,
+        "settings": {}
+      }
+    ]
+  },
+  {
+    "env": "only:rediscloud-zone-acl",
+    "plugins": [
+      {
+        "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "nomad",
+        "enabled": false
+      },
+      {
+        "id": "radar-geocoding",
+        "enabled": false
+      },
+      {
+        "id": "rediscloud-zone-acl",
+        "enabled": true,
+        "settings": {
+          "apiKey": "api-key",
+          "apiSecret": "api-secret",
+          "apiBaseUrl": "https://rediscloud.example.test/v1",
+          "subscriptionName": "golden-subscription",
+          "databaseName": "golden-database",
+          "kek": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "id": "webvm-terminal",
+        "enabled": true,
+        "settings": {}
+      }
+    ]
+  }
+]

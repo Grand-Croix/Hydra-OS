@@ -10,18 +10,18 @@ describe('main.ts telemetry import order', () => {
     const telemetryIndex = source.search(/^import .*'\.\/telemetry\/init';?$/m);
     const pluginsIndex = source.search(/^import .*from '@hydrahost\/plugins-config';?$/m);
     const nestCoreIndex = source.search(/^import .*from '@nestjs\/core';?$/m);
-    const appModuleIndex = source.search(/^import .*from '\.\/app\.module';?$/m);
+    const hubModuleIndex = source.search(/^import .*from '\.\/hub-module';?$/m);
 
     expect(dotenvIndex).toBeGreaterThanOrEqual(0);
     expect(telemetryIndex).toBeGreaterThanOrEqual(0);
     expect(pluginsIndex).toBeGreaterThanOrEqual(0);
     expect(nestCoreIndex).toBeGreaterThanOrEqual(0);
-    expect(appModuleIndex).toBeGreaterThanOrEqual(0);
+    expect(hubModuleIndex).toBeGreaterThanOrEqual(0);
 
     expect(telemetryIndex).toBeGreaterThan(dotenvIndex);
     expect(telemetryIndex).toBeLessThan(pluginsIndex);
     expect(telemetryIndex).toBeLessThan(nestCoreIndex);
-    expect(telemetryIndex).toBeLessThan(appModuleIndex);
+    expect(telemetryIndex).toBeLessThan(hubModuleIndex);
   });
 
   it('init.ts imports only @repo/telemetry — anything else would load before instrumentation and escape tracing', () => {

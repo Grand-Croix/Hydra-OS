@@ -11,6 +11,7 @@ export interface NavigationShortcut {
   isExternal?: boolean;
 }
 
+// Keys must be unique (case-insensitive): the hook navigates to the first entry whose key matches.
 export const navigationShortcuts: Record<string, NavigationShortcut> = {
   'rentals.deployments': {
     key: 'p',
@@ -103,11 +104,11 @@ export const navigationShortcuts: Record<string, NavigationShortcut> = {
     display: '\u21e7\u2318J',
   },
   'org.members': {
-    key: 'm',
+    key: 'g',
     cmd: true,
     shift: true,
     route: '/organizations/members',
-    display: '\u21e7\u2318M',
+    display: '\u21e7\u2318G',
   },
   'org.api-keys': {
     key: '[',

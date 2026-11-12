@@ -1,9 +1,10 @@
 import type { PrefixTreeNode, PrefixTreeQuery } from '@repo/api-client';
+import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { PrefixTree, type PrefixTreeColumn } from '@repo/ui/components/prefix-tree';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { UtilizationBar } from '@repo/ui/components/utilization-bar';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
 import { SummaryChip } from '~/components/summary-chips';
@@ -54,7 +55,7 @@ interface PrefixTreeCardProps {
 /** Prefix hierarchy of a VRF, a zone or one subtree; a row opens the prefix side panel. */
 export function PrefixTreeCard({ scope, header, toolbar, activeId, emptyMessage }: PrefixTreeCardProps) {
   const { nodes, isPending } = usePrefixTree(scope, TREE_DEPTH);
-  const [panelId, setPanelId] = useState<string | undefined>();
+  const panel = useUrlPanel();
 
   return (
     <>
@@ -71,15 +72,15 @@ export function PrefixTreeCard({ scope, header, toolbar, activeId, emptyMessage 
               columns={COLUMNS}
               renderPrefix={(node) => <EntityChip kind="prefix" id={node.id} label={node.prefix} />}
               useChildren={useSubtree}
-              onSelect={(node) => setPanelId(node.id)}
-              activeId={activeId ?? panelId}
+              onSelect={(node) => panel.openPanel(node.id)}
+              activeId={activeId ?? panel.panelId}
               expandedDepth={2}
               emptyMessage={emptyMessage}
             />
           )}
         </CardContent>
       </Card>
-      <EntityPanel kind="prefix" id={panelId} onClose={() => setPanelId(undefined)} />
+      <EntityPanel kind="prefix" id={panel.panelId} onClose={panel.closePanel} />
     </>
   );
 }

@@ -64,7 +64,7 @@ export class TestController {
   purge() {
     return tsRestHandler(contract.purgeTestRuns, async ({ body }) => ({
       status: 200 as const,
-      body: { purged: this.tests.purge(body.runId) },
+      body: this.tests.purge(body.runId),
     }));
   }
 

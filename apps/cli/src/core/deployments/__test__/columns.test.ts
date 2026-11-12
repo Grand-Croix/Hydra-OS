@@ -21,10 +21,10 @@ const deployment: DeploymentDetail = {
   rescueOs: null,
   specs: {
     os: null,
-    gpu: { model: '', count: 0 },
-    cpu: { model: '', count: 0, totalCores: 0, totalThreads: 0 },
-    memory: { total: 0 },
-    storage: { nvmeCount: 0, nvmeSize: 0, ssdCount: 0, ssdSize: 0, hddCount: 0, hddSize: 0, total: 0 },
+    gpu: { model: null, count: null },
+    cpu: { model: null, count: null, totalCores: null, totalThreads: null },
+    memory: { total: null },
+    storage: { nvmeCount: null, nvmeSize: null, ssdCount: null, ssdSize: null, hddCount: null, hddSize: null, total: 0 },
   },
   networking: { ipv4: null, ipv6: null, mac: null, sshCommand: null },
   sshKeys: [],
@@ -50,8 +50,17 @@ describe('deploymentComputeFields', () => {
     expect(tb).toContainEqual({ label: 'Memory', value: '1 TB' });
   });
 
-  it('omits empty compute values', () => {
-    expect(deploymentComputeFields(deployment)).toEqual([]);
+  it('renders em-dash placeholders for a hardware-less deployment instead of omitting the section', () => {
+    expect(deploymentComputeFields(deployment)).toEqual([
+      { label: 'OS', value: '—' },
+      { label: 'GPU Model', value: '—' },
+      { label: 'GPU Count', value: '—' },
+      { label: 'CPU Model', value: '—' },
+      { label: 'Physical CPUs', value: '—' },
+      { label: 'Total Cores', value: '—' },
+      { label: 'Total Threads', value: '—' },
+      { label: 'Memory', value: '—' },
+    ]);
   });
 });
 
@@ -70,7 +79,16 @@ describe('deploymentDetailFields', () => {
 });
 
 describe('deploymentStorageFields', () => {
-  it('formats populated storage and omits empty drive types', () => {
+  it('renders em-dash placeholders for a hardware-less deployment instead of omitting the section', () => {
+    expect(deploymentStorageFields(deployment)).toEqual([
+      { label: 'NVMe', value: '—' },
+      { label: 'SSD', value: '—' },
+      { label: 'HDD', value: '—' },
+      { label: 'Total', value: '—' },
+    ]);
+  });
+
+  it('formats populated storage and placeholders empty drive types', () => {
     const fields = deploymentStorageFields({
       ...deployment,
       specs: {
@@ -78,16 +96,55 @@ describe('deploymentStorageFields', () => {
         storage: {
           ...deployment.specs.storage,
           nvmeCount: 2,
-          nvmeSize: 1_000_000_000_000,
-          total: 2_000_000_000_000,
+          nvmeSize: 1024,
+          total: 1024,
         },
       },
     });
 
     expect(fields).toEqual([
-      { label: 'NVMe', value: '2x 931 GB NVMe' },
-      { label: 'Total', value: '1.8 TB' },
+      { label: 'NVMe', value: '2x 512 GB NVMe' },
+      { label: 'SSD', value: '—' },
+      { label: 'HDD', value: '—' },
+      { label: 'Total', value: '1 TB' },
     ]);
+  });
+
+  it('divides summed drive capacity by count before formatting, and shows real sizes never 0', () => {
+    const fields = deploymentStorageFields({
+      ...deployment,
+      specs: {
+        ...deployment.specs,
+        storage: {
+          nvmeCount: 2,
+          nvmeSize: 8107,
+          ssdCount: 1,
+          ssdSize: 1788,
+          hddCount: 1,
+          hddSize: 18626,
+          total: 28521,
+        },
+      },
+    });
+
+    expect(fields).toEqual([
+      { label: 'NVMe', value: '2x 4 TB NVMe' },
+      { label: 'SSD', value: '1x 1.7 TB SSD' },
+      { label: 'HDD', value: '1x 18.2 TB HDD' },
+      { label: 'Total', value: '27.9 TB' },
+    ]);
+  });
+
+  it('divides a 2-drive 1 TB-each NVMe array correctly, not reporting it as 2x the per-drive size', () => {
+    const fields = deploymentStorageFields({
+      ...deployment,
+      specs: {
+        ...deployment.specs,
+        storage: { ...deployment.specs.storage, nvmeCount: 2, nvmeSize: 2000, total: 2000 },
+      },
+    });
+
+    expect(fields).toContainEqual({ label: 'NVMe', value: '2x 1000 GB NVMe' });
   });
 });
 

@@ -153,6 +153,7 @@ RUN corepack enable && corepack install -g pnpm@11.21.0
 # install mid-build that reaches the registry and prunes the layer below it. That layer is the
 # authority here; a build must never re-resolve dependencies.
 ENV pnpm_config_verify_deps_before_run=false
+ENV npm_config_nodedir=/usr/local
 # node-gyp toolchain for native workspace deps (no linux prebuilts); python 3.12 dropped
 # distutils, so setuptools provides the shim. Build stages only — release is a separate slim image.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -209,7 +210,7 @@ RUN pnpm --config.trustLockfile=true --filter bridge deploy --prod /bridge-deplo
     cp -R apps/bridge/assets /bridge-deploy/assets
 
 # AF_PACKET raw-Ethernet N-API addon (DHCP L2 unicast/broadcast send+recv). Pure-C, uses only
-# <node_api.h> from Node's headers (node-gyp fetches them) — no node-addon-api, so the build needs
+# <node_api.h> from the headers in the node image — no node-addon-api, so the build needs
 # just python3 + setuptools (node-gyp's distutils shim on Python 3.12, same as node-base) + make/g++.
 # Digest-pinned to the SAME image as node-base/release so the .node is compiled against the exact
 # Node runtime the release stage loads it on (no cross-stage ABI drift). No `--platform`, so buildx
@@ -222,6 +223,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # Pin node-gyp to an exact version in a dedicated layer so it is cached independently
 # of source changes, and use an npm cache mount for reproducible installs.
 RUN --mount=type=cache,target=/root/.npm npm install -g node-gyp@11.2.0
+ENV npm_config_nodedir=/usr/local
 WORKDIR /afpacket
 COPY apps/bridge/native/afpacket/ ./
 RUN node-gyp rebuild && test -f build/Release/afpacket.node

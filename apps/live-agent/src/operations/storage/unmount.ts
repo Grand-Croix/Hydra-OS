@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { registerOperation } from '../../dispatch/registry';
 import { getErrorMessage } from '../../errors';
 import { run } from '../../exec';
+import { releaseScratch, systemScratch } from './prepare-scratch';
 
 const INCLUDE_MAJORS = '8,9,65,66,67,68,69,70,71,128,129,130,131,132,133,134,135,259';
 
@@ -35,7 +36,8 @@ function collectMountpoints(nodes: LsblkNode[] | undefined, out: Set<string>): v
 }
 
 export function registerUnmounter(): void {
-  registerOperation('storage.unmountDisks', async () => {
+  registerOperation('storage.unmountDisks', async (_input, ctx) => {
+    await releaseScratch(systemScratch, ctx.signal);
     const lsblk = await run('lsblk', ['-J', '-o', 'NAME,MOUNTPOINTS', '-I', INCLUDE_MAJORS], {
       timeout_ms: 30_000,
     });

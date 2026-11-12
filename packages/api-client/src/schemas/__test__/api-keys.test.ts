@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE,
+  API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE,
   API_KEY_MAX_EXPIRES_IN_MILLISECONDS,
   API_KEY_MIN_EXPIRES_IN_MILLISECONDS,
   CreateApiKeyRequestSchema,
+  UpdateApiKeyRequestSchema,
 } from '../api-keys';
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
@@ -49,11 +52,64 @@ describe('CreateApiKeyRequestSchema.expiresIn', () => {
 });
 
 describe('CreateApiKeyRequestSchema.name', () => {
+  const nameIssues = (name: string): string[] => {
+    const result = CreateApiKeyRequestSchema.safeParse({ name });
+    return result.success ? [] : result.error.issues.map((issue) => issue.message);
+  };
+
+  it('trims surrounding whitespace', () => {
+    expect(CreateApiKeyRequestSchema.parse({ name: '  ci-key  ' }).name).toBe('ci-key');
+  });
+
+  it.each([
+    ['empty', ''],
+    ['whitespace only', '   '],
+  ])('rejects an %s name as required', (_label, name) => {
+    expect(nameIssues(name)).toEqual(['API key name is required']);
+  });
+
   it('accepts 32 characters', () => {
     expect(CreateApiKeyRequestSchema.safeParse({ name: 'a'.repeat(32) }).success).toBe(true);
   });
 
+  it('accepts 32 characters with surrounding whitespace', () => {
+    expect(nameIssues(` ${'a'.repeat(32)} `)).toEqual([]);
+  });
+
   it('rejects 33 characters', () => {
     expect(CreateApiKeyRequestSchema.safeParse({ name: 'a'.repeat(33) }).success).toBe(false);
+  });
+});
+
+// A key the caller flagged as restricted must never fall back to the owner's full permission set,
+// so the only ways to ask for inheritance are omitting the field (create) and sending null (update).
+describe('API key permission scope', () => {
+  const base = { name: 'ci-key' };
+
+  it('accepts an omitted scope on create as inheritance', () => {
+    expect(CreateApiKeyRequestSchema.parse(base).permissions).toBeUndefined();
+  });
+
+  it('accepts a null scope on update as inheritance', () => {
+    expect(UpdateApiKeyRequestSchema.parse({ permissions: null }).permissions).toBeNull();
+  });
+
+  it('accepts a non-empty scope on create and on update', () => {
+    expect(CreateApiKeyRequestSchema.parse({ ...base, permissions: ['device:read'] }).permissions).toEqual([
+      'device:read',
+    ]);
+    expect(UpdateApiKeyRequestSchema.parse({ permissions: ['device:read'] }).permissions).toEqual(['device:read']);
+  });
+
+  it('rejects an empty scope on create rather than silently inheriting', () => {
+    const result = CreateApiKeyRequestSchema.safeParse({ ...base, permissions: [] });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE]);
+  });
+
+  it('rejects an empty scope on update rather than silently inheriting', () => {
+    const result = UpdateApiKeyRequestSchema.safeParse({ permissions: [] });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE]);
   });
 });

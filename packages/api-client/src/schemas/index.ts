@@ -60,7 +60,9 @@ export {
 
 export {
   BooleanQueryParamSchema,
+  INT4_MAX,
   IPXE_CUSTOM_SLUGS,
+  OPERATING_SYSTEM_SLUG_PATTERN,
   OperatingSystemSlugSchema,
   isIpxeCustomOs,
   type IpxeCustomSlug,
@@ -70,11 +72,15 @@ export {
 export { ContractTypeSchema, SelectableContractTypeSchema, type SelectableContractTypeInput } from './contract-type';
 
 export {
+  API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE,
+  API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE,
+  API_KEY_EXPIRES_IN_MESSAGE,
   API_KEY_MAX_EXPIRES_IN_DAYS,
   API_KEY_MAX_EXPIRES_IN_MILLISECONDS,
   API_KEY_MIN_EXPIRES_IN_DAYS,
   API_KEY_MIN_EXPIRES_IN_MILLISECONDS,
   ApiKeyIdParamsSchema,
+  ApiKeyNameSchema,
   ApiKeySchema,
   ApiKeyWithCreatorSchema,
   ApiKeysQuerySchema,
@@ -88,6 +94,8 @@ export {
 } from './api-keys';
 
 export {
+  PAGINATION_MAX_PAGE,
+  PAGINATION_MAX_PAGE_SIZE,
   PaginationMetaSchema,
   PaginationQuerySchema,
   createPaginatedResponseSchema,
@@ -134,6 +142,7 @@ export {
   InventoryReservationInvitesSchema,
   ProvisionRequestSchema,
   RegionSchema,
+  StorageLayoutsSchema,
   type CategoryAvailability,
   type DeviceCategory,
   type DeviceStockStatus,
@@ -143,6 +152,7 @@ export {
   type InventoryReservationInvite,
   type ProvisionRequest,
   type Region,
+  type StorageLayouts,
 } from './inventory';
 
 export {
@@ -159,6 +169,7 @@ export {
   InvitationSchema,
   InvitationStatusSchema,
   InvitationWithOrganizationSchema,
+  OrganizationMetadataSchema,
   OrganizationNameSchema,
   OrganizationSchema,
   OrganizationWithRoleSchema,
@@ -177,6 +188,8 @@ export {
   type UpdateOrganizationRequest,
 } from './organizations';
 
+export { EMAIL_MAX_LENGTH, EmailSchema } from './email';
+
 export {
   OrganizationMemberRoleSummarySchema,
   OrganizationMemberSchema,
@@ -191,9 +204,29 @@ export {
   type OrganizationMembershipRole,
   type UpdateOrganizationMemberRoleRequest,
 } from './organization-members';
+export {
+  CheckSsoDomainResponseSchema,
+  LOWERCASE_HOSTNAME_REGEX,
+  OrganizationSsoProviderSchema,
+  SsoDomainVerificationBlockSchema,
+  SsoRoleMappingIdParamSchema,
+  SsoRoleMappingSchema,
+  TestSsoConnectionResponseSchema,
+  UpsertOrganizationSsoProviderRequestSchema,
+  UpsertSsoRoleMappingRequestSchema,
+  VerifySsoDomainResponseSchema,
+  type CheckSsoDomainResponse,
+  type OrganizationSsoProvider,
+  type SsoRoleMapping,
+  type TestSsoConnectionResponse,
+  type UpsertOrganizationSsoProviderRequest,
+  type UpsertSsoRoleMappingRequest,
+  type VerifySsoDomainResponse,
+} from './organization-sso';
 
 export {
   CreateSshKeyRequestSchema,
+  SSH_KEY_MAX_LENGTH,
   SshKeySchema,
   SshKeyTypeSchema,
   SshKeyWithUserSchema,
@@ -255,6 +288,8 @@ export {
 
 export {
   CreateDeploymentProjectRequestSchema,
+  DEPLOYMENT_PROJECT_NAME_MAX,
+  DeploymentProjectNameSchema,
   DeploymentProjectSchema,
   MoveDeploymentsToProjectRequestSchema,
   UpdateDeploymentProjectRequestSchema,
@@ -309,8 +344,10 @@ export {
   ZoneContactSchema,
   ZoneContactTypeSchema,
   ZoneDhcpPrefixSummarySchema,
+  ZoneInventorySchema,
   ZoneListItemSchema,
   ZoneListQuerySchema,
+  ZoneNameSchema,
   ZoneSchema,
   ZoneVrrpPrefixSummarySchema,
   type CreateZoneRequest,
@@ -324,18 +361,20 @@ export {
   type ContactInput as ZoneContactInput,
   type ZoneContactType,
   type ZoneDhcpPrefixSummary,
+  type ZoneInventory,
   type ZoneListItem,
   type ZoneListQuery,
   type ZoneVrrpPrefixSummary,
 } from './zones';
 
-export { InterfaceSchema, type Interface } from './interface';
+export { InterfaceIpPrefixSchema, InterfaceSchema, type Interface } from './interface';
 
 export { BridgeResponseSchema, BridgeTypeEnum, type BridgeResponse, type BridgeType } from './dcim-bridges';
 
 export {
   CommissionServerRequestSchema,
   CreateReservationInviteRequestSchema,
+  DiagnosticLogsStateSchema,
   EditReservationInviteRequestSchema,
   ProvisionServerRequestSchema,
   ServerFilterOptionsQuerySchema,
@@ -348,6 +387,7 @@ export {
   UpdateServerInfoRequestSchema,
   type CommissionServerRequest,
   type CreateReservationInviteRequest,
+  type DiagnosticLogsState,
   type EditReservationInviteRequest,
   type ProvisionServerRequest,
   type Server,
@@ -415,12 +455,14 @@ export {
   CLOUD_INIT_MAX_BYTES,
   CloudInitJsonSchema,
   CloudInitSchema,
+  DeploymentNameSchema,
   provisionDiskLayoutSchema,
   type CloudInit,
   type CloudInitJson,
 } from './provision';
 
 export {
+  CloudInitTemplateNameSchema,
   CloudInitTemplateSchema,
   UpdateCloudInitTemplateSchema,
   type CloudInitTemplate,
@@ -586,6 +628,11 @@ export {
   BulkCreateDcimInterfaceSchema,
   BulkUpdateDcimInterfaceSchema,
   BulkUpdateDeviceInterfacesRequestSchema,
+  CABLE_COLOR_MESSAGE,
+  CABLE_COLOR_PATTERN,
+  CABLE_LABEL_BLANK_MESSAGE,
+  CABLE_LENGTH_MAX,
+  CABLE_LENGTH_RANGE_MESSAGE,
   CreateDcimCableRequestSchema,
   CreateDcimConsolePortRequestSchema,
   CreateDcimConsoleServerPortRequestSchema,
@@ -596,6 +643,12 @@ export {
   CreateDcimRackAssignmentRequestSchema,
   CreateDcimRackRequestSchema,
   CreateDcimRearPortRequestSchema,
+  DcimCableColorInputSchema,
+  DcimCableColorSchema,
+  DcimCableLabelInputSchema,
+  DcimCableLabelSchema,
+  DcimCableLengthInputSchema,
+  DcimCableLengthSchema,
   DcimCableLengthUnitSchema,
   DcimCableListQuerySchema,
   DcimCableListResponseSchema,
@@ -608,15 +661,18 @@ export {
   DcimCableTypeSchema,
   DcimConsolePortListQuerySchema,
   DcimConsolePortListResponseSchema,
+  DcimConsolePortNameSchema,
   DcimConsolePortSchema,
   DcimConsolePortTypeSchema,
   DcimConsoleServerPortListQuerySchema,
   DcimConsoleServerPortListResponseSchema,
+  DcimConsoleServerPortNameSchema,
   DcimConsoleServerPortSchema,
   DcimFeedLegPhaseSchema,
   DcimFeedSideSchema,
   DcimFrontPortListQuerySchema,
   DcimFrontPortListResponseSchema,
+  DcimFrontPortNameSchema,
   DcimFrontPortSchema,
   DcimInterfaceDetailSchema,
   DcimInterfaceIpSchema,
@@ -628,13 +684,16 @@ export {
   DcimInterfaceSchema,
   DcimInterfaceTypeSchema,
   DcimPortTypeSchema,
+  DcimPowerDrawSchema,
   DcimPowerOutletInletSchema,
   DcimPowerOutletListQuerySchema,
   DcimPowerOutletListResponseSchema,
+  DcimPowerOutletNameSchema,
   DcimPowerOutletSchema,
   DcimPowerOutletTypeSchema,
   DcimPowerPortListQuerySchema,
   DcimPowerPortListResponseSchema,
+  DcimPowerPortNameSchema,
   DcimPowerPortSchema,
   DcimPowerPortTypeSchema,
   DcimRackAssignmentListQuerySchema,
@@ -644,14 +703,21 @@ export {
   DcimRackFaceSchema,
   DcimRackListQuerySchema,
   DcimRackListResponseSchema,
+  DcimRackNameSchema,
+  DcimRackPositionSchema,
   DcimRackSchema,
   DcimRackStatusSchema,
   DcimRearPortListQuerySchema,
   DcimRearPortListResponseSchema,
+  DcimRearPortNameSchema,
   DcimRearPortSchema,
   DeviceInterfacesResponseSchema,
+  INTERFACE_MTU_MAX,
+  INTERFACE_MTU_MESSAGE,
+  INTERFACE_MTU_MIN,
   INTERFACE_NAME_MESSAGE,
   INTERFACE_NAME_REGEX,
+  INTERFACE_SPEED_MAX,
   MAC_ADDRESS_REGEX,
   MAX_BULK_INTERFACE_OPS,
   RackZoneSummarySchema,
@@ -669,6 +735,7 @@ export {
   UpdateDcimRackRequestSchema,
   UpdateDcimRearPortRequestSchema,
   dcimFeedSideField,
+  macAddressSchema,
   type BulkCreateDcimInterface,
   type BulkUpdateDcimInterface,
   type BulkUpdateDeviceInterfacesRequest,
@@ -694,6 +761,7 @@ export {
   type DcimCableTraceHop,
   type DcimCableTraceRelatedPath,
   type DcimCableTraceSegment,
+  type DcimCableTraceStopReason,
   type DcimCableType,
   type DcimConsolePort,
   type DcimConsolePortListQuery,
@@ -777,6 +845,8 @@ export {
   PduPowerStatusSchema,
   PduPowerUtilizationResponseSchema,
   PduSchema,
+  PduVoltageTypeFormInputSchema,
+  PduVoltageTypeInputSchema,
   PdusQuerySchema,
   UpdatePduRequestSchema,
   type Pdu,
@@ -798,9 +868,11 @@ export {
   type UpdateRackBrushRequest,
 } from './rack-brushes';
 export {
+  ROUTER_TYPE_EXAMPLES,
   RouterListResponseSchema,
   RouterPowerStatusSchema,
   RouterSchema,
+  RouterTypeSchema,
   RoutersQuerySchema,
   UpdateRouterRequestSchema,
   type Router,
@@ -833,17 +905,30 @@ export {
   DeviceListFiltersSchema,
   DeviceRackAssignmentSummarySchema,
   DeviceStatusSchema,
+  ROLE_DESCRIPTOR_MAX_LENGTH,
+  RoleDescriptorFormInputSchema,
+  ZoneUuidSuffixSchema,
+  roleDescriptorSchema,
   type DeviceCore,
   type DeviceCounts,
   type DeviceListFilters,
 } from './device-core';
 
-export { type DcimRackRole, type DcimRackRoleListQuery, type DcimRackRoleListResponse } from './rack-roles';
+export {
+  RACK_ROLE_COLOR_MESSAGE,
+  RackRoleColorSchema,
+  RackRoleNameSchema,
+  RackRoleUpdateSlugSchema,
+  type DcimRackRole,
+  type DcimRackRoleListQuery,
+  type DcimRackRoleListResponse,
+} from './rack-roles';
 
 export {
   CreateRegionRequestSchema,
   DcimRegionSchema,
   GeoJsonMultiPolygonSchema,
+  RegionBoundaryInputSchema,
   RegionListQuerySchema,
   RegionListResponseSchema,
   UpdateRegionRequestSchema,
@@ -930,3 +1015,18 @@ export {
   type WebVitalName,
   type WebVitalRating,
 } from './telemetry';
+
+export {
+  PluginConfigLayerSchema,
+  PluginContractBindingSchema,
+  PluginNoticeSchema,
+  PluginStatusReasonSchema,
+  PluginStatusRowSchema,
+  PluginStatusSchema,
+  type PluginConfigLayer,
+  type PluginContractBinding,
+  type PluginNotice,
+  type PluginStatus,
+  type PluginStatusReason,
+  type PluginStatusRow,
+} from './plugins';

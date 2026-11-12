@@ -1,4 +1,6 @@
-export const IPXE_CUSTOM_SLUGS = ['ipxe-custom', 'ipxe-custom-tee'] as const;
+export const IPXE_CUSTOM_SLUG = 'ipxe-custom';
+
+export const IPXE_CUSTOM_SLUGS = [IPXE_CUSTOM_SLUG, 'ipxe-custom-tee'] as const;
 
 export type IpxeCustomSlug = (typeof IPXE_CUSTOM_SLUGS)[number];
 

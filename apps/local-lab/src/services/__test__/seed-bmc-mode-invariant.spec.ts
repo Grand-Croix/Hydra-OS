@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
-const SPOKE_NIX = join(__dirname, '..', '..', '..', '..', '..', 'devenv', 'modules', 'spoke.nix');
+import { execBodyFrom, SPOKE_NIX } from './spoke-nix';
+
 const TASK_KEY = '"zone-crypto:seed-bmc" = {';
 const MODE_FREE_INTERPOLATIONS = ['cdRepo "HUB_REPO_PATH"', 'exportSimTaskEnv', 'config.devenv.root'];
 
@@ -20,13 +20,7 @@ function seedBmcTaskSource(): string {
   throw new Error(`unterminated ${TASK_KEY} block`);
 }
 
-function execBody(): string {
-  const task = seedBmcTaskSource();
-  const open = task.indexOf("exec = ''");
-  const close = task.indexOf("'';", open);
-  if (open === -1 || close === -1) throw new Error('seed-bmc exec body not found');
-  return task.slice(open, close);
-}
+const execBody = (): string => execBodyFrom(seedBmcTaskSource());
 
 function interpolationsInExecBody(): string[] {
   return [...execBody().matchAll(/\$\{([^}]*)\}/g)].map((m) => m[1].trim());

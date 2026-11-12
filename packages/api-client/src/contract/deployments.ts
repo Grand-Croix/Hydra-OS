@@ -19,7 +19,7 @@ import { LifecycleJobEventsResponseSchema, LifecycleJobSummarySchema } from '../
 import { LifecycleRequestResponseSchema } from '../schemas/lifecycle-requests';
 import { createPaginatedResponseSchema, PaginationQuerySchema } from '../schemas/pagination';
 import { type RouteMetadata } from './metadata';
-import { authedErrorResponses, authedRoleGatedErrorResponses } from './responses';
+import { authedErrorResponses, authedRoleGatedErrorResponses, maintenanceGatedErrorResponses } from './responses';
 
 const c = initContract();
 
@@ -76,6 +76,7 @@ export const deploymentsRoutes = c.router({
       ...authedErrorResponses,
       200: DeploymentActionResponseSchema,
       404: ErrorResponseSchema,
+      ...maintenanceGatedErrorResponses,
     },
     summary: 'Reprovision deployment',
     description:
@@ -93,6 +94,7 @@ export const deploymentsRoutes = c.router({
       ...authedErrorResponses,
       200: DeploymentActionResponseSchema,
       404: ErrorResponseSchema,
+      ...maintenanceGatedErrorResponses,
     },
     summary: 'Reboot deployment',
     description: 'Deprecated: Use the power-cycle endpoint instead.',
@@ -108,6 +110,7 @@ export const deploymentsRoutes = c.router({
       ...authedErrorResponses,
       200: DeploymentActionResponseSchema,
       404: ErrorResponseSchema,
+      ...maintenanceGatedErrorResponses,
     },
     summary: 'Power cycle deployment',
     description:
@@ -124,6 +127,7 @@ export const deploymentsRoutes = c.router({
       ...authedErrorResponses,
       200: DeploymentActionResponseSchema,
       404: ErrorResponseSchema,
+      ...maintenanceGatedErrorResponses,
     },
     summary: 'Power control for deployment',
     description: 'Turns a device on or off via IPMI. Use "on" to power up and "off" to shut down.',
@@ -138,10 +142,11 @@ export const deploymentsRoutes = c.router({
       ...authedErrorResponses,
       200: DeploymentActionResponseSchema,
       404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
     summary: 'Deprovision deployment',
     description:
-      'Permanently deprovisions a deployment, releasing the device back to the supplier. This action is irreversible and the deployment must not be locked.',
+      'Permanently deprovisions a deployment, releasing the device back to the supplier. This action is irreversible and the deployment must not be locked. Answers 409 while another lifecycle operation on the device is still in flight, and when the data center or host lacks the default-host config the VPC unassign needs after tearing down the NAT rule and addresses; fix the config and retry.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

@@ -7,6 +7,8 @@ import { AccessLogMiddleware } from '../common/middleware/access-log.middleware.
 import { ClientIpMiddleware } from '../common/middleware/client-ip.middleware.js';
 import { JobIdMiddleware } from '../common/middleware/job-id.middleware.js';
 import { ResponseTimingMiddleware } from '../common/middleware/response-timing.middleware.js';
+import { clearSagaRegistry, getSagaDef } from '../saga-framework/saga-registry.js';
+import { SolWorkflowModule } from '../sol-workflow/sol-workflow.module.js';
 
 describe('AppModule', () => {
   it('compiles with every imported subsystem module resolvable', async () => {
@@ -53,5 +55,22 @@ describe('AppModule', () => {
     expect(recorded.routes).toEqual([{ path: '*', method: RequestMethod.ALL }]);
 
     await moduleRef.close();
+  });
+
+  it('mounts SolWorkflowModule so the sol saga is registered for the worker', async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    clearSagaRegistry();
+    try {
+      moduleRef.get(SolWorkflowModule, { strict: false }).onModuleInit();
+
+      expect(getSagaDef('sol')?.steps.map((step) => step.name)).toEqual([
+        'ensure_sol_enabled',
+        'deactivate_sol',
+        'sol_monitor',
+      ]);
+    } finally {
+      clearSagaRegistry();
+      await moduleRef.close();
+    }
   });
 });

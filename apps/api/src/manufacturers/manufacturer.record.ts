@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { createActiveRecord } from '@repo/active-record';
+import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
 import type { CreateManufacturerRequest, UpdateManufacturerRequest } from '@repo/api-client';
 import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
@@ -82,6 +82,10 @@ export class ManufacturerRecord extends createActiveRecord(ManufacturerPersisten
     const delegate = this._delegate();
     const existing = await delegate.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Manufacturer not found');
+    const deviceModels = await ActiveRecordRegistry.client.deviceModel.count({ where: { manufacturerId: id } });
+    if (deviceModels > 0) {
+      throw new ConflictException(`Manufacturer has ${deviceModels} device model(s); delete or reassign them first`);
+    }
     await delegate.delete({ where: { id } });
   }
 

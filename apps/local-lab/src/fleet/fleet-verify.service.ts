@@ -5,8 +5,10 @@ import { promisify } from 'node:util';
 import { FleetVerifyReportSchema, type FleetVerifyReport } from '@repo/local-lab-contract';
 import { getErrorMessage } from '@repo/utils';
 import { SingleFlightCache } from '../common/single-flight-cache';
+import { stackEnv } from '../ports';
 import type { RunState } from '../runner/runner.service';
 import { RunnerService } from '../runner/runner.service';
+import { RenderedConfigService } from '../services/rendered-config.service';
 import { FleetOpRegistry } from './fleet-op-registry';
 
 const execFileP = promisify(execFile);
@@ -34,6 +36,7 @@ export class FleetVerifyService {
   constructor(
     private readonly runner: RunnerService,
     private readonly opRegistry: FleetOpRegistry,
+    private readonly rendered: RenderedConfigService,
   ) {}
 
   verify(): Promise<FleetVerifyReport> {
@@ -47,6 +50,7 @@ export class FleetVerifyService {
     try {
       const { stdout } = await execFileP('python', [...VERIFY_ARGV, '--json'], {
         cwd: this.runner.repoRoot,
+        env: { ...process.env, ...stackEnv() },
         timeout: VERIFY_EXEC_TIMEOUT_MS,
       });
       return parse(stdout);
@@ -78,8 +82,7 @@ export class FleetVerifyService {
       throw e;
     }
     this.log.log('fleet heal: verify --heal');
-    void this.runner
-      .spawnPty(run, 'python', [...VERIFY_ARGV, '--heal'])
+    void this.spawnHeal(run)
       .then((code) => this.runner.finalize(run, code))
       .catch((e) => {
         this.runner.emit(run, `\r\n[heal] error: ${getErrorMessage(e)}\r\n`);
@@ -91,5 +94,18 @@ export class FleetVerifyService {
         lease.release();
       });
     return run.runId;
+  }
+
+  /** A saved config reaches the staged fleet.yaml only on apply, so the engine's drift refusal is handed
+   *  the saved render; without one it cannot tell a saved edit from none, so the heal refuses. */
+  private async spawnHeal(run: RunState): Promise<number | null> {
+    // the render can be a cold devenv eval right after a config save; say so, or the run looks hung.
+    this.runner.emit(run, '\r\n[heal] rendering the saved fleet config to check it for drift…\r\n');
+    const source = await this.rendered.renderDesiredFleetYaml();
+    if (!source) {
+      this.runner.emit(run, '\r\n[heal] refusing: could not render the saved fleet config to check it for drift\r\n');
+      return 1;
+    }
+    return this.runner.spawnPty(run, 'python', [...VERIFY_ARGV, '--heal', '--source', source], stackEnv());
   }
 }

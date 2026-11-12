@@ -109,6 +109,7 @@ const BULLMQ_CONFIG = {
   bullmqMaxStalledCount: 5,
   bullmqStalledIntervalMs: 30_000,
   resultsQueueName: 'inbox',
+  resultOffloadMinBytes: 0,
   resultsQueuePrefix: 'results',
   collectionQueueName: 'collection',
   collectionWorkerConcurrency: 1,
@@ -410,6 +411,7 @@ describe('createRenderRequestEnqueuer zone-crypto wiring', () => {
       zonePriv: Buffer.alloc(32, 1),
       zonePub: Buffer.alloc(32, 2),
       hubPub: Buffer.alloc(32, 3),
+      bridgeLocalRoot: Buffer.alloc(32, 6),
       enrolledAt: 1_700_000_000_000,
     });
     try {

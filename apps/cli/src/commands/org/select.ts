@@ -66,7 +66,13 @@ Examples:
       }
 
       await withSpinner('Switching organization...', () => setActiveOrganization(matched.id));
-      saveActiveOrg({ id: matched.id, name: matched.name, tenantType: matched.tenantType, role: matched.role });
+      saveActiveOrg({
+        id: matched.id,
+        name: matched.name,
+        tenantType: matched.tenantType,
+        role: matched.role,
+        permissions: matched.permissions,
+      });
 
       if (flags.json) {
         renderJson({ id: matched.id, name: matched.name, tenantType: matched.tenantType, role: matched.role });

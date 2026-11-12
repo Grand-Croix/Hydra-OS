@@ -3,7 +3,6 @@ import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
 
 import { ConnectionRegistry, Dispatcher } from '@repo/agent-channel-server';
-import { BenchmarksModule } from '../benchmarks/benchmarks.module';
 import { ATOM_FETCHER } from '../bridge-network/netplan-atom.service';
 import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
 import { BullmqQueueService } from '../bullmq/queue.service';
@@ -15,7 +14,7 @@ import { DeprovisionModule } from '../deprovision/deprovision.module';
 import { DeviceHealthCheckModule } from '../device-health-check/device-health-check.module';
 import { NetplanAtomService } from '../device-record/netplan/netplan-atom.service';
 import { EnrichViaPxeModule } from '../enrich-via-pxe/enrich-via-pxe.module';
-import { InferenceBenchmarksModule } from '../inference-benchmarks/inference-benchmarks.module';
+import { GpuValidationModule } from '../gpu-validation/gpu-validation.module';
 import { EFI_BOOT_DISPATCH } from '../lifecycle-deploy/efi-boot.service';
 import { LifecycleDeployModule } from '../lifecycle-deploy/lifecycle-deploy.module';
 import { ContextLogger } from '../logger/logger.service';
@@ -91,12 +90,8 @@ describe('saga workflow modules mount via AppModule-equivalent env', () => {
     await mount(LifecycleDeployModule);
   });
 
-  it('BenchmarksModule', async () => {
-    await mount(BenchmarksModule);
-  });
-
-  it('InferenceBenchmarksModule', async () => {
-    await mount(InferenceBenchmarksModule);
+  it('GpuValidationModule', async () => {
+    await mount(GpuValidationModule);
   });
 
   it('DeprovisionModule', async () => {

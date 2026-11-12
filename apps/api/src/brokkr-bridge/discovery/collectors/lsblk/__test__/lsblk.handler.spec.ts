@@ -38,4 +38,43 @@ describe('LsblkHandler', () => {
     expect(mutation.upserts?.storageDrives).toHaveLength(1);
     expect(mutation.warnings?.[0]).toMatch(/lsblk\[1\]/);
   });
+
+  it('keeps only type=disk rows, dropping LVM volumes reported under their mapper name', async () => {
+    const parsed = handler.schema.parse([
+      {
+        name: 'sda',
+        type: 'disk',
+        size: 800166076416,
+        rota: false,
+        serial: 'S1',
+        wwn: '0x3001438038db1c20',
+        model: 'VK0800GDJYA',
+      },
+      {
+        name: 'sdb',
+        type: 'disk',
+        size: 800166076416,
+        rota: false,
+        serial: 'S2',
+        wwn: '0x3001438038db1c21',
+        model: 'VK0800GDJYA',
+      },
+      { name: 'vg0-lv--0', type: 'lvm', size: 1598054989824, rota: false, serial: null, wwn: null, model: null },
+      { name: 'luks-0a1b', type: 'crypt', size: 100, rota: false, model: null },
+      { name: 'sda1', type: 'part', size: 100, rota: false, model: null },
+      { name: 'mpatha', type: 'mpath', size: 100, rota: false, model: null },
+    ]);
+    const mutation = await handler.handle(parsed);
+    expect(mutation.upserts!.storageDrives!.map((d) => d.name)).toEqual(['sda', 'sdb']);
+  });
+
+  it('still applies the name-prefix filter to rows without a type', async () => {
+    const parsed = handler.schema.parse([
+      { name: 'sda', size: 100, rota: false, model: 'x' },
+      { name: 'zram0', type: 'disk', size: 100, rota: false, model: null },
+      { name: 'dm-0', size: 100, rota: false, model: null },
+    ]);
+    const mutation = await handler.handle(parsed);
+    expect(mutation.upserts!.storageDrives!.map((d) => d.name)).toEqual(['sda']);
+  });
 });

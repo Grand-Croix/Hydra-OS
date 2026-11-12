@@ -1,3 +1,6 @@
+// Maximum PTY geometry dimension for cols/rows (matches console-protocol/MAX_CONSOLE_DIMENSION).
+export const MAX_CONSOLE_DIMENSION = 0xffff;
+
 export const HOURS_IN_MONTH = 744;
 
 export const HOURS_IN_MONTH_INDUSTRY_STANDARD = 730;

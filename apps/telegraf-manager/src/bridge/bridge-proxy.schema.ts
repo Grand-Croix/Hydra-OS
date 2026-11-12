@@ -1,8 +1,5 @@
 import { z } from 'zod';
 
-// Mirrors the bridge's redfishMetricsResponseSchema (monitoring.schema.ts): the raw Redfish JSON body.
-export const redfishMetricsResponseSchema = z.record(z.unknown());
-
 // Mirrors the bridge's ipmiMetricsResponseSchema: a single ipmitool command result.
 export const ipmiMetricsResponseSchema = z.object({
   result: z.enum(['success', 'failure']),

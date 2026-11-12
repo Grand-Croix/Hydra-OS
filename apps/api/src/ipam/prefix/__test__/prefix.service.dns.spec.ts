@@ -94,7 +94,7 @@ describe('PrefixService DNS override', () => {
 
     it('rejects DNS overrides on a zoneless prefix', async () => {
       const { service, repo } = makeService();
-      repo.restore.mockResolvedValue({ zoneId: null });
+      repo.restore.mockResolvedValue({ zoneId: null, prefix: '10.0.0.0/24' });
 
       await expect(service.updateDnsOverride(PREFIX_ID, { serveDns: true, upstreamOverride: [] })).rejects.toThrow(
         BadRequestException,
@@ -167,6 +167,7 @@ describe('PrefixService DNS override', () => {
       );
       expect(repo.updateDnsOverride).not.toHaveBeenCalled();
       expect(repo.updateDnsOverrideUnderZoneLock).not.toHaveBeenCalled();
+      expect(repo.requireLiveZone).not.toHaveBeenCalled();
     });
 
     it('allows non-enabling overrides on a non-IPv4 prefix', async () => {
@@ -177,6 +178,36 @@ describe('PrefixService DNS override', () => {
       await service.updateDnsOverride(PREFIX_ID, { serveDns: null, upstreamOverride: ['1.1.1.1'] });
 
       expect(repo.updateDnsOverrideUnderZoneLock).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports the IPv4 error, not zone not found, for an IPv6 prefix in a tombstoned zone', async () => {
+      const { service, repo } = makeService();
+      repo.restore.mockResolvedValue({ zoneId: 'zone-1', prefix: '2001:db8::/64' });
+      repo.requireLiveZone.mockRejectedValue(new NotFoundException('Zone not found'));
+
+      await expect(service.updateDnsOverride(PREFIX_ID, { serveDns: true, upstreamOverride: [] })).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(repo.requireLiveZone).not.toHaveBeenCalled();
+    });
+
+    it('reports the IPv4 error, not the zone-scoped error, for a zoneless IPv6 prefix', async () => {
+      const { service, repo } = makeService();
+      repo.restore.mockResolvedValue({ zoneId: null, prefix: '2001:db8::/64' });
+
+      await expect(service.updateDnsOverride(PREFIX_ID, { serveDns: true, upstreamOverride: [] })).rejects.toThrow(
+        /IPv4 prefix/,
+      );
+    });
+
+    it('still reports zone not found for an IPv4 prefix in a tombstoned zone', async () => {
+      const { service, repo } = makeService();
+      repo.restore.mockResolvedValue({ zoneId: 'zone-1', prefix: '10.0.0.0/24' });
+      repo.requireLiveZone.mockRejectedValue(new NotFoundException('Zone not found'));
+
+      await expect(service.updateDnsOverride(PREFIX_ID, { serveDns: true, upstreamOverride: [] })).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

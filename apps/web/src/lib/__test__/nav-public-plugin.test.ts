@@ -1,30 +1,30 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { getVisibleLeaves, type NavFlatSection } from '@repo/ui/lib/nav';
+import { getAllLeaves, type NavSection } from '@repo/ui/lib/nav';
 import { followInternalNavClick, mergeNavSections } from '../nav';
 
 const Icon = () => null;
 
 describe('mergeNavSections', () => {
   it('appends plugin leaves onto a host section with the same title', () => {
-    const host: NavFlatSection[] = [
+    const host: NavSection[] = [
       {
         title: 'Rentals',
         icon: Icon,
         items: [{ title: 'Servers Available', url: '/inventory/categories', icon: Icon }],
       },
     ];
-    const plugin: NavFlatSection[] = [
+    const plugin: NavSection[] = [
       { title: 'Rentals', icon: Icon, items: [{ title: 'Plugin Listings', url: '/ext/example/listings', icon: Icon }] },
     ];
     const merged = mergeNavSections(host, plugin);
     expect(merged).toHaveLength(1);
-    expect(merged[0]?.items.map((item) => item.title)).toEqual(['Servers Available', 'Plugin Listings']);
+    expect(getAllLeaves(merged).map((leaf) => leaf.title)).toEqual(['Servers Available', 'Plugin Listings']);
   });
 
   it('keeps an unmatched plugin section instead of dropping it', () => {
-    const host: NavFlatSection[] = [{ title: 'Rentals', icon: Icon, items: [] }];
-    const plugin: NavFlatSection[] = [
+    const host: NavSection[] = [{ title: 'Rentals', icon: Icon, items: [] }];
+    const plugin: NavSection[] = [
       { title: 'Plugins', icon: Icon, items: [{ title: 'Thing', url: '/plugins/thing', icon: Icon }] },
     ];
     expect(mergeNavSections(host, plugin).map((section) => section.title)).toEqual(['Rentals', 'Plugins']);
@@ -51,24 +51,24 @@ describe('followInternalNavClick', () => {
   });
 });
 
-describe('getVisibleLeaves', () => {
+describe('getAllLeaves', () => {
   it('stamps each leaf with its section title', () => {
-    const sections: NavFlatSection[] = [
+    const sections: NavSection[] = [
       { title: 'Rentals', icon: Icon, items: [{ title: 'Servers', url: '/servers', icon: Icon }] },
       { title: 'Account', icon: Icon, items: [{ title: 'Settings', url: '/settings', icon: Icon }] },
     ];
-    expect(getVisibleLeaves(sections).map((leaf) => [leaf.title, leaf.sectionTitle])).toEqual([
+    expect(getAllLeaves(sections).map((leaf) => [leaf.title, leaf.sectionTitle])).toEqual([
       ['Servers', 'Rentals'],
       ['Settings', 'Account'],
     ]);
   });
 
   it('returns an empty array for empty sections', () => {
-    expect(getVisibleLeaves([])).toEqual([]);
+    expect(getAllLeaves([])).toEqual([]);
   });
 
   it('skips sections with no items', () => {
-    const sections: NavFlatSection[] = [{ title: 'Empty', icon: Icon, items: [] }];
-    expect(getVisibleLeaves(sections)).toEqual([]);
+    const sections: NavSection[] = [{ title: 'Empty', icon: Icon, items: [] }];
+    expect(getAllLeaves(sections)).toEqual([]);
   });
 });

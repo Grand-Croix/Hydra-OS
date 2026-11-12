@@ -1,7 +1,9 @@
 import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { ServerLifecycleStatus } from '@repo/database';
 import { LayerRecord } from '@repo/layers';
 import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
+import { currentTransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { Mock, vi } from 'vitest';
 import { DeviceRecordPublisher } from '../../device-record/device-record-publisher.service';
@@ -32,6 +34,9 @@ describe('LifecyclePreparationService', () => {
   let mockDeploymentFindFirst: Mock;
   let mockDeploymentUpdate: Mock;
   let mockDelKey: Mock;
+  let mockServerUpdateMany: Mock;
+  let mockServerFindUnique: Mock;
+  let mockDeploymentUpdateMany: Mock;
 
   beforeEach(async () => {
     vi.stubEnv('LOCAL_SIMULATION_ENABLED', '');
@@ -43,6 +48,9 @@ describe('LifecyclePreparationService', () => {
     mockDeploymentFindFirst = vi.fn().mockResolvedValue(null);
     mockDeploymentUpdate = vi.fn().mockResolvedValue({});
     mockDelKey = vi.fn().mockResolvedValue(undefined);
+    mockServerUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    mockServerFindUnique = vi.fn().mockResolvedValue(null);
+    mockDeploymentUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
     mockLogger = {
       log: vi.fn(),
       warn: vi.fn(),
@@ -63,7 +71,12 @@ describe('LifecyclePreparationService', () => {
               findUnique: mockDeviceFindUnique,
               update: mockDeviceUpdate,
             },
-            deployment: { findFirst: mockDeploymentFindFirst, update: mockDeploymentUpdate },
+            deployment: {
+              findFirst: mockDeploymentFindFirst,
+              update: mockDeploymentUpdate,
+              updateMany: mockDeploymentUpdateMany,
+            },
+            server: { updateMany: mockServerUpdateMany, findUnique: mockServerFindUnique },
           },
         },
         {
@@ -307,6 +320,119 @@ describe('LifecyclePreparationService', () => {
         where: { id: 'deploy-1' },
         data: { rescueLayerId: null },
       });
+    });
+  });
+
+  describe('readServerLifecycle', () => {
+    it('reads the server lifecycle status by device id', async () => {
+      mockServerFindUnique.mockResolvedValueOnce({ lifecycleStatus: ServerLifecycleStatus.PROVISIONED });
+
+      await expect(service.readServerLifecycle(DEVICE_UUID)).resolves.toBe(ServerLifecycleStatus.PROVISIONED);
+      expect(mockServerFindUnique).toHaveBeenCalledWith({
+        where: { deviceId: DEVICE_UUID },
+        select: { lifecycleStatus: true },
+      });
+    });
+
+    it('returns null when the device has no server row', async () => {
+      await expect(service.readServerLifecycle(DEVICE_UUID)).resolves.toBeNull();
+    });
+  });
+
+  describe('readActiveRescueLayerId', () => {
+    it("reads the newest open deployment's rescue layer", async () => {
+      mockDeploymentFindFirst.mockResolvedValueOnce({ rescueLayerId: 'layer-1' });
+
+      await expect(service.readActiveRescueLayerId(DEVICE_UUID)).resolves.toBe('layer-1');
+      expect(mockDeploymentFindFirst).toHaveBeenCalledWith({
+        where: { server: { deviceId: DEVICE_UUID }, endDate: null },
+        orderBy: { startDate: 'desc' },
+        select: { rescueLayerId: true },
+      });
+    });
+
+    it('returns null when there is no open deployment', async () => {
+      await expect(service.readActiveRescueLayerId(DEVICE_UUID)).resolves.toBeNull();
+    });
+  });
+
+  describe('revertProvisionPreparation', () => {
+    it("restores the prior status only while the server is still PROVISIONING under this job's stamp", async () => {
+      await service.revertProvisionPreparation(DEVICE_UUID, JOB_ID, ServerLifecycleStatus.INVENTORY, null);
+
+      expect(mockServerUpdateMany).toHaveBeenCalledWith({
+        where: {
+          deviceId: DEVICE_UUID,
+          lifecycleStatus: ServerLifecycleStatus.PROVISIONING,
+          device: { lastJobId: JOB_ID, deletedAt: null },
+        },
+        data: { lifecycleStatus: ServerLifecycleStatus.INVENTORY },
+      });
+    });
+
+    it('restores the rescue layer only while it is still brokkr-discovery, before republishing device_record', async () => {
+      const callOrder: string[] = [];
+      mockDeploymentUpdateMany.mockImplementation(async () => {
+        callOrder.push('rescueRestore');
+        return { count: 1 };
+      });
+      mockWriteRecordForDevice.mockImplementation(async () => {
+        callOrder.push('republish');
+        return { written: true };
+      });
+
+      await service.revertProvisionPreparation(DEVICE_UUID, JOB_ID, ServerLifecycleStatus.PROVISIONED, 'layer-prior');
+
+      expect(mockDeploymentUpdateMany).toHaveBeenCalledWith({
+        where: { server: { deviceId: DEVICE_UUID }, endDate: null, rescueLayer: { slug: 'brokkr-discovery' } },
+        data: { rescueLayerId: 'layer-prior' },
+      });
+      expect(mockWriteRecordForDevice).toHaveBeenCalledWith(DEVICE_UUID, { requestId: JOB_ID });
+      expect(callOrder).toEqual(['rescueRestore', 'republish']);
+    });
+
+    it('leaves the deployment and device_record to a newer job when the status guard matches nothing', async () => {
+      mockServerUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+      await service.revertProvisionPreparation(DEVICE_UUID, JOB_ID, ServerLifecycleStatus.INVENTORY, null);
+
+      expect(mockDeploymentUpdateMany).not.toHaveBeenCalled();
+      expect(mockWriteRecordForDevice).not.toHaveBeenCalled();
+    });
+
+    it.each([null, ServerLifecycleStatus.PROVISIONING])('writes nothing when the prior status is %s', async (prior) => {
+      await service.revertProvisionPreparation(DEVICE_UUID, JOB_ID, prior, null);
+
+      expect(mockServerUpdateMany).not.toHaveBeenCalled();
+      expect(mockDeploymentUpdateMany).not.toHaveBeenCalled();
+      expect(mockWriteRecordForDevice).not.toHaveBeenCalled();
+    });
+
+    it("logs and resolves when a write fails, so the provision's own error is not masked", async () => {
+      mockServerUpdateMany.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(
+        service.revertProvisionPreparation(DEVICE_UUID, JOB_ID, ServerLifecycleStatus.INVENTORY, null),
+      ).resolves.toBeUndefined();
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('db down'), undefined, JOB_ID);
+    });
+
+    it('marks only the status restore as a revert, so its transition notifications are skipped', async () => {
+      let statusCause: unknown;
+      let rescueCause: unknown;
+      mockServerUpdateMany.mockImplementationOnce(async () => {
+        statusCause = currentTransitionCause();
+        return { count: 1 };
+      });
+      mockDeploymentUpdateMany.mockImplementationOnce(async () => {
+        rescueCause = currentTransitionCause();
+        return { count: 1 };
+      });
+
+      await service.revertProvisionPreparation(DEVICE_UUID, JOB_ID, ServerLifecycleStatus.INVENTORY, null);
+
+      expect(statusCause).toEqual({ jobId: JOB_ID, revert: true });
+      expect(rescueCause).toBeNull();
     });
   });
 });

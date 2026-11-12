@@ -6,9 +6,10 @@ import { Injectable, Optional } from '@nestjs/common';
 
 import { FleetProgressSchema, type FleetProgress } from '../common/pc-schemas';
 import type { Machine } from '../contract';
-import { deriveFleetStatus, type FleetStatus } from '../services/fleet-health';
+import { deriveFleetStatus, supervisorCrashed, type FleetStatus } from '../services/fleet-health';
+import { describeFailedInitTask, firstFailedInitTask } from '../services/init-task-facts';
 import { OverlayStoreService } from '../services/overlay-store';
-import { procIsUp, type PcProcess } from '../services/proc-health';
+import { procIsActive, procIsUp, type PcProcess } from '../services/proc-health';
 import { ProcessComposeClient } from '../services/process-compose.client';
 import { FleetPowerService } from './fleet-power.service';
 import { resolveRoster } from './fleet-roster';
@@ -18,6 +19,15 @@ export function fleetProgressPath(): string {
   const root = process.env.LOCAL_STATE || join(homedir(), '.local/share/local');
   return join(root, 'state/run/fleet-progress.json');
 }
+
+/** The init tasks the fleet process waits on; fleet:init stays so its own failure is still named. */
+export const FLEET_INIT_CLOSURE: readonly string[] = [
+  'sim:seed',
+  'redis-acl:seed',
+  'zone-crypto:mint-tokens',
+  'zone-crypto:seed-bmc',
+  'fleet:init',
+];
 
 export interface ProgressReader {
   readProgress(): FleetProgress | null;
@@ -42,6 +52,10 @@ export class FleetStatusService {
     } catch {
       return null;
     }
+  }
+
+  readProgress(): FleetProgress | null {
+    return this.reader.readProgress();
   }
 
   /** Named so the rollup can say which one; an empty process list is no evidence, so it claims nothing. */
@@ -76,9 +90,14 @@ export class FleetStatusService {
     const unreachable = list.filter((m) => m.configured && m.power === 'unknown').length;
     const prog = this.reader.readProgress();
     const status = (fleetProc?.status ?? '').toLowerCase();
-    const terminal = !!fleetProc && !['running', 'pending', 'disabled'].includes(status);
-    const lastError =
-      terminal && !prog?.error ? (this.pc.tailError('fleet') ?? this.pc.tailTaskLog('fleet:init')) : undefined;
+    const terminal = !!fleetProc && !procIsActive(fleetProc) && status !== 'disabled';
+    // a clean stop's last stderr line is its teardown chatter, never the reason it stopped
+    const crashed = terminal && supervisorCrashed(fleetProc);
+    let lastError: string | undefined;
+    if (crashed && !prog?.error) {
+      const task = firstFailedInitTask(this.pc, FLEET_INIT_CLOSURE);
+      lastError = task ? describeFailedInitTask(task) : this.pc.tailError('fleet');
+    }
     return deriveFleetStatus(
       fleetProc,
       prog,

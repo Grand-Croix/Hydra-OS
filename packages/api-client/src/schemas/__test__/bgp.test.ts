@@ -33,6 +33,7 @@ const baseSession = {
   peerGroupId: PEER_GROUP_ID,
   prefixListInId: PREFIX_LIST_ID,
   prefixListOutId: null,
+  circuitId: SESSION_ID,
   organizationId: ORG_ID,
   device: { id: DEVICE_ID, name: 'softgate-1', role: 'Router' },
   localAsn: { id: ASN_ID, asn: 4200001006 },
@@ -42,6 +43,7 @@ const baseSession = {
   peerGroup: { id: PEER_GROUP_ID, name: 'ark-transit-peer-group' },
   prefixListIn: { id: PREFIX_LIST_ID, name: 'transit-in' },
   prefixListOut: null,
+  circuit: { id: SESSION_ID, cid: 'Ark-Transit-A' },
   organization: { id: ORG_ID, name: 'Hydra Host' },
   createdAt: AT,
   updatedAt: AT,
@@ -112,6 +114,10 @@ describe('BgpSessionListQuerySchema', () => {
   it('accepts the zone, asn and prefix list filters', () => {
     const parsed = BgpSessionListQuerySchema.parse({ zoneId: ORG_ID, asnId: ASN_ID, prefixListId: PREFIX_LIST_ID });
     expect(parsed).toMatchObject({ zoneId: ORG_ID, asnId: ASN_ID, prefixListId: PREFIX_LIST_ID });
+  });
+
+  it('accepts the circuit filter', () => {
+    expect(BgpSessionListQuerySchema.parse({ circuitId: SESSION_ID })).toMatchObject({ circuitId: SESSION_ID });
   });
 });
 

@@ -90,6 +90,7 @@ describe('DeploymentsService', () => {
   let mockLoggerWarn: Mock;
   let mockLoggerLog: Mock;
   let mockLoggerError: Mock;
+  let deploymentsLoggerWarn: Mock;
   let rescueModeService: RescueModeService;
 
   const mockLifecycleService: {
@@ -233,6 +234,7 @@ describe('DeploymentsService', () => {
     mockLoggerWarn = rescueLogger.warn;
     mockLoggerLog = rescueLogger.log;
     mockLoggerError = deploymentsLogger.error;
+    deploymentsLoggerWarn = deploymentsLogger.warn;
   });
 
   afterEach(() => {
@@ -255,12 +257,13 @@ describe('DeploymentsService', () => {
 
     it("threads the org's existing default project id into the deployment", async () => {
       const createSpy = vi.spyOn(DeploymentRecord, 'createWithRelations').mockResolvedValue({} as any);
-      vi.spyOn(DeploymentProjectRecord, 'findActiveDefaultUnscoped').mockResolvedValue({
+      const findOrCreateSpy = vi.spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped').mockResolvedValue({
         id: 'default-project-123',
       } as any);
 
       await service.createDeployment(baseCreateData);
 
+      expect(findOrCreateSpy).toHaveBeenCalledWith(baseCreateData.customerId);
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           ...baseCreateData,
@@ -271,18 +274,13 @@ describe('DeploymentsService', () => {
 
     it('auto-creates a default project for the org when none exists and threads its id', async () => {
       const createSpy = vi.spyOn(DeploymentRecord, 'createWithRelations').mockResolvedValue({} as any);
-      vi.spyOn(DeploymentProjectRecord, 'findActiveDefaultUnscoped').mockResolvedValue(null as any);
-      const createProjectSpy = vi.spyOn(DeploymentProjectRecord, 'createWithRelations').mockResolvedValue({
+      const findOrCreateSpy = vi.spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped').mockResolvedValue({
         id: 'auto-created-project-456',
       } as any);
 
       await service.createDeployment(baseCreateData);
 
-      expect(createProjectSpy).toHaveBeenCalledWith({
-        name: 'Default Project',
-        isDefault: true,
-        organizationId: baseCreateData.customerId,
-      });
+      expect(findOrCreateSpy).toHaveBeenCalledWith(baseCreateData.customerId);
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           ...baseCreateData,
@@ -293,8 +291,7 @@ describe('DeploymentsService', () => {
 
     it('uses an explicitly supplied projectId after verifying it belongs to the org', async () => {
       const createSpy = vi.spyOn(DeploymentRecord, 'createWithRelations').mockResolvedValue({} as any);
-      const findDefaultSpy = vi.spyOn(DeploymentProjectRecord, 'findActiveDefaultUnscoped');
-      const createProjectSpy = vi.spyOn(DeploymentProjectRecord, 'createWithRelations');
+      const findOrCreateSpy = vi.spyOn(DeploymentProjectRecord, 'findOrCreateDefaultUnscoped');
       const ownershipSpy = vi
         .spyOn(DeploymentProjectRecord, 'findActiveByIdUnscoped')
         .mockResolvedValue({ id: 'explicit-project-789' } as any);
@@ -303,8 +300,7 @@ describe('DeploymentsService', () => {
       await service.createDeployment(createData);
 
       expect(ownershipSpy).toHaveBeenCalledWith('explicit-project-789', baseCreateData.customerId);
-      expect(findDefaultSpy).not.toHaveBeenCalled();
-      expect(createProjectSpy).not.toHaveBeenCalled();
+      expect(findOrCreateSpy).not.toHaveBeenCalled();
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           ...createData,
@@ -340,7 +336,11 @@ describe('DeploymentsService', () => {
   });
 
   describe('getDeploymentById', () => {
-    const aggregateWithDevice = { server: { device: {}, teeEnabled: false } } as any;
+    const aggregateWithDevice = {
+      id: 'dep-1',
+      server: { device: {}, teeEnabled: false },
+      deploymentProject: { id: 'p-1', name: 'Test Project', isDefault: false },
+    } as any;
 
     it('presents undefined OS names when baseLayer and rescueLayer are null', async () => {
       const nullLayerAggregate = createMockDeploymentAggregate({
@@ -407,9 +407,37 @@ describe('DeploymentsService', () => {
 
       await expect(service.getDeploymentById('dep-1')).rejects.toThrow(ConflictException);
     });
+
+    it('returns 404 like the list for a deployment with a null project, never 500', async () => {
+      vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue({
+        ...aggregateWithDevice,
+        deploymentProject: null,
+      });
+      const presenterSpy = vi.spyOn(DeploymentPresenter, 'toResponse');
+
+      await expect(service.getDeploymentById('dep-1')).rejects.toThrow(NotFoundException);
+      expect(presenterSpy).not.toHaveBeenCalled();
+      expect(deploymentsLoggerWarn).toHaveBeenCalledWith('Skipping deployment dep-1: deploymentProject is missing');
+    });
   });
 
   describe('getDeploymentsForOrganizations', () => {
+    it('skips and warns about a deployment with no project instead of failing the whole list', async () => {
+      const orphan = createMockDeploymentAggregate({ id: 'dep-orphan', deploymentProject: null });
+      const valid = createMockDeploymentAggregate({ id: 'dep-valid' });
+      vi.spyOn(DeploymentRecord, 'findActiveAggregatesForCaller').mockResolvedValue([orphan, valid]);
+      const presenterSpy = vi.spyOn(DeploymentPresenter, 'toResponse').mockReturnValue({ id: 'formatted' } as any);
+
+      const result = await service.getDeploymentsForOrganizations({});
+
+      expect(presenterSpy).toHaveBeenCalledTimes(1);
+      expect(presenterSpy).toHaveBeenCalledWith(valid, expect.anything());
+      expect(result.data).toHaveLength(1);
+      expect(result.meta.totalItems).toBe(1);
+      expect(deploymentsLoggerWarn).toHaveBeenCalledTimes(1);
+      expect(deploymentsLoggerWarn).toHaveBeenCalledWith(expect.stringContaining('dep-orphan'));
+    });
+
     it('hydrates catalogs once for the batch and hands each deployment its own catalog', async () => {
       const first = createMockDeploymentAggregate({ id: 'dep-a' });
       const second = createMockDeploymentAggregate({ id: 'dep-b' });
@@ -432,6 +460,27 @@ describe('DeploymentsService', () => {
       expect(vi.mocked(hydrateCustomizationCatalogs).mock.calls[0][1]).toMatchObject({ failSoftZoneResolution: true });
       expect(presenterSpy).toHaveBeenCalledWith(first, catalogFor('cat-a'));
       expect(presenterSpy).toHaveBeenCalledWith(second, catalogFor('cat-b'));
+    });
+
+    it('drops a deployment with no project from the page and its count, never 500', async () => {
+      const presentable = createMockDeploymentAggregate({ id: 'dep-a' });
+      const orphan = createMockDeploymentAggregate({
+        id: 'dep-orphan',
+        deploymentProjectId: null,
+        deploymentProject: null,
+      });
+      vi.spyOn(DeploymentRecord, 'findActiveAggregatesForCaller').mockResolvedValue([presentable, orphan]);
+      const presenterSpy = vi.spyOn(DeploymentPresenter, 'toResponse').mockReturnValue({ id: 'formatted' } as any);
+
+      const result = await service.getDeploymentsForOrganizations({});
+
+      expect(result.meta.totalItems).toBe(1);
+      expect(result.data).toHaveLength(1);
+      expect(presenterSpy).toHaveBeenCalledTimes(1);
+      expect(presenterSpy).toHaveBeenCalledWith(presentable, expect.anything());
+      expect(deploymentsLoggerWarn).toHaveBeenCalledWith(
+        'Skipping deployment dep-orphan: deploymentProject is missing',
+      );
     });
 
     it('still lists deployments with empty catalogs when hydration throws', async () => {
@@ -475,6 +524,21 @@ describe('DeploymentsService', () => {
 
       expect(result.data).toHaveLength(1);
       expect(presenterSpy).toHaveBeenCalledWith(mockAggregate, { bases: [], componentsByBase: {} });
+    });
+
+    it('filters by deployment name, case-insensitively, when search is given', async () => {
+      vi.spyOn(DeploymentRecord, 'findActiveAggregatesForCaller').mockResolvedValue([
+        createMockDeploymentAggregate({ id: 'dep-a', nickname: 'Fixture Deploy A' }),
+        createMockDeploymentAggregate({ id: 'dep-b', nickname: 'Node .56 Provision' }),
+      ]);
+
+      const hit = await service.getDeploymentsForOrganizations({ page: 1, pageSize: 20, search: '.56 PROV' });
+      const miss = await service.getDeploymentsForOrganizations({ page: 1, pageSize: 20, search: 'zzz-no-match' });
+
+      expect(hit.data.map((d) => d.id)).toEqual(['dep-b']);
+      expect(hit.meta.totalItems).toBe(1);
+      expect(miss.data).toEqual([]);
+      expect(miss.meta.totalItems).toBe(0);
     });
   });
 
@@ -716,9 +780,12 @@ describe('DeploymentsService', () => {
 
   describe('updateDeploymentNickname', () => {
     it('should rename via DeploymentRecord and return presenter response', async () => {
-      const record = createMockRecord();
+      const record = createMockRecord({ deploymentProjectId: 'p-1' });
       vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(record as any);
-      vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue({ id: 'dep-1' } as any);
+      vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue({
+        id: 'dep-1',
+        deploymentProject: { id: 'p-1' },
+      } as any);
       vi.spyOn(DeploymentPresenter, 'toResponse').mockReturnValue({ id: 'formatted' } as any);
 
       const result = await service.updateDeploymentNickname(mockDeployment.id, { name: 'New Name' });
@@ -733,6 +800,19 @@ describe('DeploymentsService', () => {
       await expect(service.updateDeploymentNickname(mockDeployment.id, { name: 'New' })).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('returns 404 without renaming a deployment that has no project', async () => {
+      const record = createMockRecord({ deploymentProjectId: null });
+      vi.spyOn(DeploymentRecord, 'findActiveById').mockResolvedValue(record as any);
+      const aggregateSpy = vi.spyOn(DeploymentRecord, 'findActiveAggregateById');
+
+      await expect(service.updateDeploymentNickname(mockDeployment.id, { name: 'New Name' })).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(record.rename).not.toHaveBeenCalled();
+      expect(record.save).not.toHaveBeenCalled();
+      expect(aggregateSpy).not.toHaveBeenCalled();
     });
   });
 

@@ -1,3 +1,7 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildDocsConfig, getDocsConfig, resetDocsConfigForTests } from '../docs.config';
@@ -72,5 +76,36 @@ describe('getDocsConfig', () => {
     const a = getDocsConfig();
     const b = getDocsConfig();
     expect(a).toBe(b);
+  });
+});
+
+describe('buildDocsConfig — api description template', () => {
+  let assetsDir: string | undefined;
+
+  afterEach(async () => {
+    if (assetsDir !== undefined) await rm(assetsDir, { recursive: true, force: true });
+    assetsDir = undefined;
+  });
+
+  async function assetsWithTemplate(template: string | null): Promise<string> {
+    assetsDir = await mkdtemp(join(tmpdir(), 'docs-config-'));
+    await mkdir(join(assetsDir, 'docs'));
+    if (template !== null) await writeFile(join(assetsDir, 'docs', 'api-description.md'), template);
+    return assetsDir;
+  }
+
+  it('renders api-description.md with the API title', async () => {
+    const cfg = buildDocsConfig({ ASSETS_DIR: await assetsWithTemplate('Hello {{ api_title }}!') });
+    expect(cfg.openapiInfo.description).toBe('Hello Brokkr Proxy API!');
+  });
+
+  it('reports a missing api-description.md instead of throwing', async () => {
+    const cfg = buildDocsConfig({ ASSETS_DIR: await assetsWithTemplate(null) });
+    expect(cfg.openapiInfo.description).toBe('Template file api-description.md not found');
+  });
+
+  it('reports a broken template instead of failing config construction', async () => {
+    const cfg = buildDocsConfig({ ASSETS_DIR: await assetsWithTemplate('{% if %}') });
+    expect(cfg.openapiInfo.description).toMatch(/^Error loading template api-description\.md: /);
   });
 });

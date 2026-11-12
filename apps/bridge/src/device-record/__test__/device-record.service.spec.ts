@@ -28,6 +28,7 @@ function makeRecord(id: string = DEVICE_UUID, placeholder = false): DeviceRecord
     netplan: null,
     serial_port_recommended: null,
     location_network_type: 'roce',
+    purge_ttys: false,
     is_vpc: false,
     last_job_id: null,
     buildarch: 'amd64',

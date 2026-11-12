@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ContextLogger } from '../../logger/logger.service';
 import {
@@ -28,6 +28,9 @@ class EmptyCache implements TelegrafCache {
   }
   async get(): Promise<string | null> {
     return null;
+  }
+  async set(): Promise<unknown> {
+    return 'OK';
   }
   async scan(): Promise<string[]> {
     return [];
@@ -105,5 +108,51 @@ describe('telegraf factory composition', () => {
       env: { TELEGRAF_OWNED_CONF_PATH: join(tmpDir, 'owned.conf') },
     });
     expect(disabled.telegrafEnabled).toBe(false);
+  });
+});
+
+describe('telegraf factory snmp credentials lookup', () => {
+  const getSnmpV3Secret = vi.fn();
+  const getSnmpV2cCommunity = vi.fn();
+  const V3 = { user: 'brokkr', authProtocol: 'SHA256' as const, authPass: 'auth-pass' };
+
+  function lookup(deviceId: string) {
+    const handle = buildTelegrafFactory({
+      cacheProvider: () => new EmptyCache(),
+      secretSourceProvider: () => ({ getBmcSecret: vi.fn(), getSnmpV3Secret, getSnmpV2cCommunity }),
+      env: { TELEGRAF_OWNED_CONF_PATH: join(tmpdir(), 'owned.conf') },
+    });
+    return handle.moduleOptions.snmpCreds?.get(deviceId);
+  }
+
+  beforeEach(() => {
+    getSnmpV3Secret.mockReset().mockResolvedValue(null);
+    getSnmpV2cCommunity.mockReset().mockResolvedValue(null);
+  });
+
+  it('prefers a v3 secret over a v2c community the hub has not deleted yet', async () => {
+    getSnmpV3Secret.mockResolvedValue(V3);
+    getSnmpV2cCommunity.mockResolvedValue('stale-comm');
+
+    await expect(lookup('sw-1')).resolves.toEqual({ version: '3', v3: V3 });
+    expect(getSnmpV2cCommunity).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the v2c community when the device has no v3 secret', async () => {
+    getSnmpV2cCommunity.mockResolvedValue('loc-comm');
+
+    await expect(lookup('sw-1')).resolves.toEqual({ version: '2c', community: 'loc-comm' });
+  });
+
+  it('reports no credentials when the device has neither secret', async () => {
+    await expect(lookup('sw-1')).resolves.toBeNull();
+  });
+
+  it('lets a failed v3 read reach the resolver, which retries it, instead of downgrading to v2c', async () => {
+    getSnmpV3Secret.mockRejectedValue(new Error('open failed'));
+    getSnmpV2cCommunity.mockResolvedValue('loc-comm');
+
+    await expect(lookup('sw-1')).rejects.toThrow('open failed');
+    expect(getSnmpV2cCommunity).not.toHaveBeenCalled();
   });
 });

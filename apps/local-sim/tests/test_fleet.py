@@ -1,9 +1,11 @@
 import stat
+import subprocess
 from types import SimpleNamespace
 
 import local.config as cfg
 import local.fleet as fleet_mod
 import local.network as network_mod
+import local.process_utils as process_utils
 import pytest
 from local.fleet import resolve_index
 from local.schema import Fleet
@@ -227,11 +229,133 @@ def test_setup_one_node_keeps_a_running_seed_none_node_running(monkeypatch):
     assert verbs == ["define", "domstate"]
 
 
+def _managed_xml(tag: str) -> str:
+    return f"<brokkr:managed xmlns:brokkr='https://brokkr.local/sim/v1'>{tag}</brokkr:managed>"
+
+
+def _stub_reclaim_virsh(monkeypatch, replies: dict[tuple[str, str], str]) -> list[tuple]:
+    calls: list[tuple] = []
+
+    def virsh(verb, *a, **k):
+        calls.append((verb, *a))
+        return SimpleNamespace(stdout=replies.get((verb, a[0] if a else ""), ""))
+
+    monkeypatch.setattr(fleet_mod, "virsh", virsh)
+    monkeypatch.setattr(process_utils, "virsh", virsh)
+    monkeypatch.setattr(fleet_mod, "stop_sushy_emulator", lambda name: calls.append(("stop_sushy", name)))
+    monkeypatch.setattr(fleet_mod, "purge_ipmi_sim", lambda name: calls.append(("purge_ipmi", name)))
+    return calls
+
+
+@pytest.fixture
+def slot3(monkeypatch):
+    monkeypatch.setenv("SIM_SLOT", "3")
+    cfg.get_settings.cache_clear()
+
+
+def _target_uuid() -> str:
+    return fleet_mod.node_uuid(_fleet().nodes[0].ipmi_mac)
+
+
+def test_reclaim_leaves_a_domain_another_slot_tags(monkeypatch, slot3):
+    calls = _stub_reclaim_virsh(
+        monkeypatch,
+        {
+            ("domname", _target_uuid()): "onb-1",
+            ("domuuid", "onb-1"): _target_uuid(),
+            ("metadata", "onb-1"): _managed_xml("brokkr-local-s1"),
+        },
+    )
+
+    with pytest.raises(process_utils.SlotConflictError, match=r"onb-1.*brokkr-local-s1"):
+        fleet_mod._reclaim_stale_uuid(_fleet().nodes[0])
+    assert not [c for c in calls if c[0] in ("destroy", "undefine")]
+
+
+def test_reclaim_undefines_a_stale_domain_this_slot_tags(monkeypatch, slot3):
+    calls = _stub_reclaim_virsh(
+        monkeypatch,
+        {
+            ("domname", _target_uuid()): "old-1",
+            ("domuuid", "old-1"): _target_uuid(),
+            ("metadata", "old-1"): _managed_xml("brokkr-local-s3"),
+        },
+    )
+
+    fleet_mod._reclaim_stale_uuid(_fleet().nodes[0])
+
+    assert ("undefine", "old-1", "--nvram") in calls
+    assert ("stop_sushy", "old-1") in calls
+
+
+def test_reclaim_refuses_an_untagged_domain_holding_the_name(monkeypatch, slot3):
+    calls = _stub_reclaim_virsh(monkeypatch, {("domuuid", "gpu-1"): "11111111-2222-3333-4444-555555555555"})
+
+    with pytest.raises(process_utils.SlotConflictError, match=r"gpu-1.*untagged"):
+        fleet_mod._reclaim_stale_uuid(_fleet().nodes[0])
+    assert not [c for c in calls if c[0] in ("destroy", "undefine")]
+
+
+def test_setup_one_node_names_the_owning_slot_when_the_domain_name_is_taken(monkeypatch, slot3):
+    for fn in ("ensure_overlay", "ensure_nvram", "add_lo0_alias", "start_ipmi_sim", "start_sushy_emulator"):
+        monkeypatch.setattr(fleet_mod, fn, lambda *a, **k: None)
+    calls = _stub_reclaim_virsh(
+        monkeypatch,
+        {
+            ("domuuid", "gpu-1"): "11111111-2222-3333-4444-555555555555",
+            ("metadata", "gpu-1"): _managed_xml("brokkr-local"),
+        },
+    )
+    fleet = _fleet()
+
+    with pytest.raises(process_utils.SlotConflictError, match="brokkr-local"):
+        fleet_mod._setup_one_node(fleet, fleet.nodes[0], 0)
+    assert "define" not in [c[0] for c in calls]
+
+
+def _setup_over_same_name_same_uuid(monkeypatch, metadata: str | None) -> tuple[Fleet, list[tuple]]:
+    for fn in ("ensure_overlay", "ensure_nvram", "add_lo0_alias", "start_ipmi_sim", "start_sushy_emulator"):
+        monkeypatch.setattr(fleet_mod, fn, lambda *a, **k: None)
+    replies = {("domname", _target_uuid()): "gpu-1", ("domuuid", "gpu-1"): _target_uuid()}
+    if metadata is not None:
+        replies[("metadata", "gpu-1")] = metadata
+    return _fleet(), _stub_reclaim_virsh(monkeypatch, replies)
+
+
+def test_setup_one_node_refuses_a_same_name_same_uuid_domain_another_slot_tags(monkeypatch, slot3):
+    fleet, calls = _setup_over_same_name_same_uuid(monkeypatch, _managed_xml("brokkr-local"))
+
+    with pytest.raises(process_utils.SlotConflictError, match=r"gpu-1.*brokkr-local"):
+        fleet_mod._setup_one_node(fleet, fleet.nodes[0], 0)
+    assert not [c for c in calls if c[0] in ("define", "destroy", "undefine")]
+
+
+def test_setup_one_node_refuses_an_untagged_same_name_same_uuid_domain(monkeypatch, slot3):
+    fleet, calls = _setup_over_same_name_same_uuid(monkeypatch, None)
+
+    with pytest.raises(process_utils.SlotConflictError, match=r"gpu-1.*untagged"):
+        fleet_mod._setup_one_node(fleet, fleet.nodes[0], 0)
+    assert not [c for c in calls if c[0] in ("define", "destroy", "undefine")]
+
+
+def test_setup_one_node_redefines_a_same_name_same_uuid_domain_this_slot_tags(monkeypatch, slot3):
+    fleet, calls = _setup_over_same_name_same_uuid(monkeypatch, _managed_xml("brokkr-local-s3"))
+
+    fleet_mod._setup_one_node(fleet, fleet.nodes[0], 0)
+
+    assert [c[0] for c in calls if c[0] in ("define", "destroy", "undefine")] == ["define"]
+
+
+def _ok(args: tuple) -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args, 0, "", "")
+
+
 def _stub_macos_vm_lifecycle(monkeypatch):
     calls: list[tuple] = []
-    monkeypatch.setattr(fleet_mod, "sudo_priv", lambda *a, **k: calls.append(a))
-    monkeypatch.setattr(network_mod, "sudo_priv", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(fleet_mod, "sudo_priv", lambda *a, **k: calls.append(a) or _ok(a))
+    monkeypatch.setattr(network_mod, "sudo_priv", lambda *a, **k: calls.append(a) or _ok(a))
     monkeypatch.setattr(fleet_mod, "host_os", lambda: "macos")
+    monkeypatch.setattr(fleet_mod.applied, "read", lambda: None)
     monkeypatch.setattr(fleet_mod.progress, "set", lambda *a, **k: None)
     for fn in (
         "render_xmls",
@@ -278,6 +402,22 @@ def test_vm_down_revokes_bpf_unconditionally_on_macos(monkeypatch):
     assert ("bpf-revoke",) in calls
 
 
+def test_orphaned_nic_recovery_power_cycles_only_the_domains_this_slot_owns(monkeypatch):
+    destroyed: list[str] = []
+
+    def virsh(*a, **_k):
+        if a[0] == "destroy":
+            destroyed.append(a[1])
+        return SimpleNamespace(stdout="running" if a[0] == "domstate" else "<domain/>")
+
+    monkeypatch.setattr(network_mod, "virsh", virsh)
+    owners = {"gpu-1": "brokkr-local-s1", "gpu-2": "brokkr-local", "gpu-3": ""}
+    monkeypatch.setattr(process_utils, "_domain_tag", lambda name: owners[name])
+
+    assert network_mod._recover_orphaned_nics(["gpu-1", "gpu-2", "gpu-3"]) == ["gpu-2"]
+    assert destroyed == ["gpu-2"]
+
+
 def test_add_bmc_reject_route_invokes_sim_priv_with_the_network(monkeypatch):
     calls: list[tuple] = []
     monkeypatch.setattr(network_mod, "sudo_priv", lambda *a, **k: calls.append((a, k)))
@@ -287,9 +427,9 @@ def test_add_bmc_reject_route_invokes_sim_priv_with_the_network(monkeypatch):
 
 def test_remove_bmc_reject_route_is_best_effort(monkeypatch):
     calls: list[tuple] = []
-    monkeypatch.setattr(network_mod, "sudo_priv", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(network_mod, "sudo_priv", lambda *a, **k: calls.append((a, k)) or _ok(a))
     network_mod.remove_bmc_reject_route("192.168.105.0/24")
-    assert calls == [(("bmc-route-del", "192.168.105.0/24"), {"check": False})]
+    assert calls == [(("bmc-route-del", "192.168.105.0/24"), {"check": False, "capture": True})]
 
 
 def test_vm_up_installs_the_bmc_reject_route(monkeypatch):

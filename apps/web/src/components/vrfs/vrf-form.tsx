@@ -1,4 +1,9 @@
-import type { Vrf } from '@repo/api-client';
+import {
+  OptionalRouteDistinguisherInputSchema,
+  routeDistinguisherInputSchema,
+  VrfNameSchema,
+  type Vrf,
+} from '@repo/api-client';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import type { Control } from 'react-hook-form';
@@ -6,13 +11,17 @@ import { z } from 'zod';
 import { ZoneCombobox } from '~/components/fk-comboboxes';
 
 export const vrfFormSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  rd: z.string(),
+  name: VrfNameSchema,
+  rd: OptionalRouteDistinguisherInputSchema,
   description: z.string(),
   zoneId: z.string().uuid().or(z.literal('')),
 });
 
 export type VrfFormData = z.infer<typeof vrfFormSchema>;
+
+export function vrfEditFormSchema(storedRd: string | null) {
+  return vrfFormSchema.extend({ rd: routeDistinguisherInputSchema(storedRd) });
+}
 
 export const emptyVrfForm: VrfFormData = { name: '', rd: '', description: '', zoneId: '' };
 

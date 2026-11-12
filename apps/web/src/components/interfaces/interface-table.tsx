@@ -1,6 +1,14 @@
-import type { DcimInterface } from '@repo/api-client';
+import {
+  DcimInterfaceKindSchema,
+  DcimInterfaceLinkTypeSchema,
+  DcimInterfaceTypeSchema,
+  SWITCH_FABRICS,
+  SWITCH_ROLES,
+  type DcimInterface,
+} from '@repo/api-client';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import { enumFilter, textFilter, yesNoFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { Card, CardContent } from '@repo/ui/components/card';
@@ -10,13 +18,26 @@ import { CableCell, ConnectionActions, FarEndCell } from '~/components/connectio
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
+import { usePortFilterFields } from '~/components/ports/port-filter-fields';
 import { DeviceChip, SummaryChip } from '~/components/summary-chips';
+import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
 import { tsr } from '~/lib/api';
 import { EnabledBadge, IpAddressChips } from './interface-cells';
-import { InterfaceFilterBar, useInterfaceFilters } from './interface-filters';
 import { interfaceTypeLabel } from './interface-format';
 
 const LIST_KEY = 'dcim-interfaces';
+
+const INTERFACE_FILTERS = [
+  enumFilter('fabric', 'Fabric', SWITCH_FABRICS),
+  enumFilter('switchRole', 'Switch role', SWITCH_ROLES),
+  textFilter('deviceModel', 'Device model'),
+  enumFilter('kind', 'Kind', DcimInterfaceKindSchema.options),
+  enumFilter('type', 'Type', DcimInterfaceTypeSchema.options),
+  enumFilter('linkType', 'Link type', DcimInterfaceLinkTypeSchema.options),
+  yesNoFilter('enabled', 'Enabled'),
+  yesNoFilter('mgmtOnly', 'Mgmt only'),
+  yesNoFilter('hasIp', 'Has IP'),
+];
 
 function interfaceColumns(onChanged: () => void): ServerColumnDef<DcimInterface>[] {
   return [
@@ -120,13 +141,6 @@ function interfaceColumns(onChanged: () => void): ServerColumnDef<DcimInterface>
       cell: ({ row }) => row.original.mode ?? <EmptyCell />,
     },
     {
-      id: 'untagged',
-      header: 'Untagged',
-      size: 100,
-      defaultHidden: true,
-      cell: ({ row }) => (row.original.untagged ? 'Yes' : 'No'),
-    },
-    {
       id: 'operstate',
       accessorKey: 'operstate',
       header: 'Link state',
@@ -177,22 +191,24 @@ interface InterfaceTableProps {
 
 export function InterfaceTable({ blankSlate }: InterfaceTableProps) {
   const queryClient = useQueryClient();
-  const filters = useInterfaceFilters();
+  const filterFields = usePortFilterFields(INTERFACE_FILTERS);
   const columns = useMemo(
     () => interfaceColumns(() => void queryClient.invalidateQueries({ queryKey: [LIST_KEY] })),
     [queryClient],
   );
-  const table = useServerTable<DcimInterface>({ name: 'dcim-interfaces', columns });
+  const table = useServerTable<DcimInterface>({ name: 'dcim-interfaces', columns, filterFields });
+  const tagId = useTagIdParam();
+  const query = { ...table.query, tagId: tagId.length ? tagId : undefined };
 
   const { data, isPending, isLoading, isFetching } = tsr.listDcimInterfaces.useQuery({
-    queryKey: [LIST_KEY, table.query, filters],
-    queryData: { query: { ...table.query, ...filters } },
+    queryKey: [LIST_KEY, query],
+    queryData: { query },
     placeholderData: keepPreviousData,
   });
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
-  const hasFilters = Object.values(filters).some(Boolean) || Boolean(table.search);
-  const isBlankSlate = blankSlate && !isLoading && !isFetching && rows.length === 0 && !hasFilters;
+  const hasFilters = Boolean(table.search) || table.activeFilters.length > 0 || tagId.length > 0;
+  const isBlankSlate = blankSlate && !isLoading && !isFetching && meta?.totalItems === 0 && !hasFilters;
 
   return (
     <>
@@ -211,7 +227,7 @@ export function InterfaceTable({ blankSlate }: InterfaceTableProps) {
               searchLabel="Search interfaces"
               searchableFields={['Name', 'MAC', 'Description', 'GUID', 'LLDP neighbor', 'Device']}
               emptyMessage="No interfaces found"
-              toolbar={<InterfaceFilterBar filters={filters} updateSearch={table.updateSearch} />}
+              toolbar={<TableTagFilter objectType="INTERFACE" updateSearch={table.updateSearch} />}
               onRowClick={(row) => table.openPanel(row.id)}
             />
           </CardContent>

@@ -8,9 +8,9 @@ export type { RedfishProbeClient } from '../common/redfish-device-vendor-hints';
 export { SCRAPE_GROUPS } from '../common/scrape-plan.service';
 export type { Extract, MeasurementPoints, ScrapeGroup, SensorPoint, SensorProbe } from '../common/scrape-plan.service';
 
-/** Returns raw `ipmitool chassis status` stdout, or null when the call fails. */
-export interface ChassisStatusReader {
-  read(deviceId: string): Promise<string | null>;
+/** Returns raw ipmitool stdout for `command`, or null when the call fails. */
+export interface IpmiReader {
+  read(deviceId: string, command: readonly string[]): Promise<string | null>;
 }
 
 // Live telemetry / drive-NIC health / near-static inventory, plus the IPMI chassis-status

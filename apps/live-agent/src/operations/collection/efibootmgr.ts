@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { registerOperation } from '../../dispatch/registry';
 import { getErrorMessage } from '../../errors';
-import { run } from '../../exec';
+import { runEfibootmgrViaJc } from '../efibootmgr-exec';
 
 const EfiBootOptionSchema = z
   .object({
@@ -27,20 +27,10 @@ const EfibootmgrSchema = z
 
 export function registerEfibootmgrCollector(): void {
   registerOperation('collection.efibootmgr', async () => {
-    const eb = await run('efibootmgr', ['-v'], { timeout_ms: 15_000 });
-    if (eb.exit_code !== 0) {
-      throw new Error(`efibootmgr -v failed (exit=${eb.exit_code}): ${eb.stderr.trim()}`);
-    }
-    const jcRes = await run('jc', ['--efibootmgr'], {
-      stdin: eb.stdout,
-      timeout_ms: 15_000,
-    });
-    if (jcRes.exit_code !== 0) {
-      throw new Error(`jc --efibootmgr failed (exit=${jcRes.exit_code}): ${jcRes.stderr.trim()}`);
-    }
+    const stdout = await runEfibootmgrViaJc(['-v']);
     let parsed: unknown;
     try {
-      parsed = JSON.parse(jcRes.stdout);
+      parsed = JSON.parse(stdout);
     } catch (error) {
       throw new Error(`jc --efibootmgr emitted non-JSON output: ${getErrorMessage(error)}`);
     }

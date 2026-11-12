@@ -1,3 +1,8 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { devenvRoot } from './services/paths';
+
 /** Bootstrap only: what a port resolves to before the first `devenv eval` can answer. `main.ts` binds
  *  the lab listener at boot, so these cannot wait on the seed. */
 const BOOTSTRAP_PORTS = {
@@ -74,6 +79,9 @@ const envStr = (v: string | undefined, d: string): string => v || d;
 
 // this stack's multi-stack slot (modules/ports.nix labPortEnv); standalone falls back to the legacy slot 0
 export const STACK_SLOT = envNum(process.env.STACK_SLOT, 0);
+
+/** modules/spoke-paths.nix `forSlot`: slot 0 keeps the legacy tree, every other slot gets its own. */
+export const spokeStorageFor = (slot: number): string => (slot === 0 ? '/tmp/brokkr-dev' : `/tmp/brokkr-dev-s${slot}`);
 
 export const PORTS = {
   get lab() {
@@ -164,3 +172,31 @@ export const URLS = {
 // shared hub-DSN resolution for PgService + the db stack ops — prisma.config.ts defaults to
 // postgres/postgres, so ops shelling out to prisma must inject this resolved URL explicitly.
 export const resolvePgUrl = (): string => process.env.DATASTORE_PG_URL || process.env.HUB_DATABASE_URL || URLS.pg;
+
+// the engine and ts-e2e fallbacks name slot 0's ports, so every child the lab starts gets this slot's urls
+export function stackEnv(): Record<
+  | 'SIM_HUB_URL'
+  | 'LOCAL_BROKKR_URL'
+  | 'SIM_BRIDGE_URL'
+  | 'BRIDGE_ENDPOINT'
+  | 'HUB_ENDPOINT'
+  | 'BRIDGE_PERSISTENT_STORAGE'
+  | 'LOCAL_STATE'
+  | 'LOCAL_FLEET_PATH',
+  string
+> {
+  const spoke = `http://${HOSTS.loopback}:${PORTS.spoke.base}`;
+  return {
+    SIM_HUB_URL: URLS.dial.hubApi,
+    LOCAL_BROKKR_URL: `http://${HOSTS.loopback}:${PORTS.lab}`,
+    SIM_BRIDGE_URL: spoke,
+    BRIDGE_ENDPOINT: spoke,
+    HUB_ENDPOINT: URLS.dial.hubApi,
+    BRIDGE_PERSISTENT_STORAGE: spokeStorageFor(STACK_SLOT),
+    // unset only off the stack: the engine's own state root, and where modules/fleet-topology.nix renders the fleet
+    LOCAL_STATE: process.env.LOCAL_STATE || join(homedir(), '.local/share/local'),
+    LOCAL_FLEET_PATH:
+      process.env.LOCAL_FLEET_PATH ||
+      join(process.env.DEVENV_STATE || join(devenvRoot(), '.devenv', 'state'), 'fleet.yaml'),
+  };
+}

@@ -33,6 +33,7 @@ const row = (overrides: Partial<LifecycleJob> = {}): LifecycleJob => ({
   scheduledAt: null,
   phoneHomeDeadline: null,
   linkedJobId: null,
+  deferredBy: null,
   error: null,
   createdAt: new Date('2026-08-28T10:00:00.000Z'),
   updatedAt: new Date('2026-08-28T10:05:00.000Z'),

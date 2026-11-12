@@ -1,62 +1,98 @@
+import type { DeviceModelDetail } from '@repo/api-client';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
+import { deviceModelLabel } from '@repo/domain-ui/components/device-views';
+import { DEVICE_MODEL_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
-import { Button } from '@repo/ui/components/button';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
+import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Link, Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Pencil, Trash2 } from 'lucide-react';
+import { PermissionButtonLink } from '~/components/permission-button-link';
+import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
+import { loadDetailItem } from '~/lib/load-detail';
 
 export const Route = createFileRoute('/_app/device-models/$modelId')({
-  staticData: { breadcrumb: 'Device Model Detail' },
+  staticData: {
+    breadcrumb: (data) => {
+      const model = data as DeviceModelDetail | null | undefined;
+      return model ? deviceModelLabel(model) : 'Device Model';
+    },
+  },
+  loader: ({ context: { queryClient }, params }) =>
+    loadDetailItem(queryClient, 'device model', {
+      queryKey: ['device-model', params.modelId],
+      queryFn: () => tsr.getDeviceModel.query({ params: { id: params.modelId } }),
+    }),
   component: DeviceModelLayout,
 });
 
 function DeviceModelLayout() {
   const { modelId } = Route.useParams();
+  const basePath = `/device-models/${modelId}`;
 
   const { data, isPending } = tsr.getDeviceModel.useQuery({
     queryKey: ['device-model', modelId],
     queryData: { params: { id: modelId } },
   });
 
-  useDocumentTitle(data?.status === 200 ? `${data.body.manufacturer} ${data.body.model}` : 'Device Model Detail');
-
-  if (isPending) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
-
-  if (!data || data.status !== 200) {
-    return <p className="text-muted-foreground py-8 text-center">Device model not found.</p>;
-  }
-
-  const dm = data.body;
+  const model = data?.status === 200 ? data.body : null;
+  useDocumentTitle(model ? deviceModelLabel(model) : 'Device Model Detail');
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-lg font-medium">
-            {dm.manufacturer} {dm.model}
-          </span>
-          {dm.formFactor && <Badge variant="outline">{dm.formFactor}</Badge>}
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" asChild>
-            <Link to="/device-models/$modelId/edit" params={{ modelId }}>
-              Edit
-            </Link>
-          </Button>
-          <Button variant="destructive" asChild>
-            <Link to="/device-models/$modelId/delete" params={{ modelId }}>
-              Delete
-            </Link>
-          </Button>
-        </div>
-      </div>
+      {isPending && (
+        <>
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-4 w-96" />
+          <Skeleton className="h-64 w-full" />
+        </>
+      )}
+      {!isPending && !model && <p className="text-text-muted py-8 text-center">Device model not found.</p>}
+      {!isPending && model && (
+        <PageHeader
+          title={<TypewriterText text={model.model} />}
+          description={model.description ?? undefined}
+          meta={
+            <>
+              <SummaryChip kind="manufacturer" summary={model.manufacturer} />
+              {model.heightU != null && <Badge variant="secondary">{model.heightU}U</Badge>}
+              {model.formFactor && <Badge variant="outline">{model.formFactor}</Badge>}
+              <Badge variant="secondary">Devices {model.deviceCount}</Badge>
+            </>
+          }
+          actions={
+            <>
+              <PermissionButtonLink
+                resource="device-model"
+                action="update"
+                variant="outline"
+                size="sm"
+                to="/device-models/$modelId/edit"
+                params={{ modelId }}
+              >
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </PermissionButtonLink>
+              <PermissionButtonLink
+                resource="device-model"
+                action="delete"
+                variant="destructive"
+                size="sm"
+                to="/device-models/$modelId/delete"
+                params={{ modelId }}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </PermissionButtonLink>
+            </>
+          }
+        >
+          <DetailTabs basePath={basePath} tabs={DEVICE_MODEL_TABS} />
+        </PageHeader>
+      )}
       <Outlet />
     </div>
   );

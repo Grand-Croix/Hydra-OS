@@ -6,6 +6,8 @@ export type PluginNetplanPhase = 'live' | 'deploy';
 export interface PluginRenderNetplanRequest {
   deviceId: string;
   phase: PluginNetplanPhase;
+  /** Render the generated config even when an operator override is stored. */
+  ignoreOverride?: boolean;
 }
 
 export interface PluginRenderNetplanResult {

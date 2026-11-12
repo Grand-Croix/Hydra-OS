@@ -5,6 +5,7 @@ import { getErrorMessage } from '../common/error-utils.js';
 import { extractJobIdFromRequest } from '../common/middleware/job-id.middleware.js';
 import { logError } from '../logger/logger.service.js';
 
+import { apiDoc } from '../docs/api-doc.js';
 import {
   BOOT_READINESS_CHECKS,
   bootReadinessResponseSchema,
@@ -13,6 +14,20 @@ import {
 } from './boot-readiness.js';
 
 const APP_CLASS_NAME = 'routes-boot-readiness';
+
+apiDoc({
+  method: 'get',
+  path: '/api/boot-readiness',
+  summary: 'Boot readiness findings',
+  responses: {
+    200: {
+      name: 'BootReadinessResponse',
+      schema: bootReadinessResponseSchema,
+      description: 'Boot diagnostic findings',
+    },
+    500: 'Boot readiness evaluation failed',
+  },
+});
 
 @Controller()
 export class BootReadinessController {

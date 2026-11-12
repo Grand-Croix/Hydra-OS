@@ -1,4 +1,5 @@
 import { open as cryptoOpen, deviceSecretAad } from '@repo/crypto';
+import { snmpV2cCredentialsSchema, snmpV3CredentialsSchema, type SnmpV3Credentials } from '@repo/monitoring-common';
 import { Buffer } from 'node:buffer';
 import { z } from 'zod';
 import { getActiveZoneCryptoSnapshot } from './zone-crypto.service';
@@ -32,6 +33,14 @@ export interface OpenedBmcSecret {
 export function openBmcSecret(blob: ForwardedSecret): OpenedBmcSecret {
   const plaintext = bmcSecretPlaintextSchema.parse(openForwardedSecret(blob));
   return { username: plaintext.user, password: plaintext.pass };
+}
+
+export function openSnmpV3Secret(blob: ForwardedSecret): SnmpV3Credentials {
+  return snmpV3CredentialsSchema.parse(openForwardedSecret(blob));
+}
+
+export function openSnmpV2cSecret(blob: ForwardedSecret): string {
+  return snmpV2cCredentialsSchema.parse(openForwardedSecret(blob)).community;
 }
 
 export function openForwardedSecret(blob: ForwardedSecret): Record<string, string> {

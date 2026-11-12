@@ -1,8 +1,10 @@
+import type { SnmpV3Credentials } from '@repo/monitoring-common';
+
 import { bmcCredentials, type BmcCredentials } from '../../common/bmc.types';
 import { getErrorMessage } from '../../common/error-utils';
 import { logDebug } from '../../logger/logger.service';
 
-import { extractBmcIp, getCachedDeviceData, type ActiveDevicesCache } from './active-devices.service';
+import { extractBmcIp, getCachedDeviceTelemetry, type ActiveDevicesCache } from './active-devices.service';
 
 export type { BmcCredentials } from '../../common/bmc.types';
 
@@ -39,31 +41,35 @@ export interface OpenedBmcSecret {
   password: string;
 }
 
-export interface BmcSecretSource {
+// fronts every persisted device-secret purpose: BMC, CONSOLE and SNMP
+export interface DeviceSecretSource {
   getBmcSecret(
     deviceId: string,
     purpose: string,
     kind: string,
     options?: { jobId?: string },
   ): Promise<OpenedBmcSecret | null>;
+  getSnmpV3Secret(deviceId: string, options?: { jobId?: string }): Promise<SnmpV3Credentials | null>;
+  getSnmpV2cCommunity(deviceId: string, options?: { jobId?: string }): Promise<string | null>;
 }
 
 export class AtomBmcCredentialsLookup implements BmcCredentialsLookup {
-  private readonly resolveSecretSource: () => BmcSecretSource;
-  private cachedSource: BmcSecretSource | null = null;
+  private readonly resolveSecretSource: () => DeviceSecretSource;
+  private cachedSource: DeviceSecretSource | null = null;
   private readonly resolveDataCache: () => ActiveDevicesCache;
   private cachedCache: ActiveDevicesCache | null = null;
 
   constructor(
-    secretSource: BmcSecretSource | (() => BmcSecretSource),
+    secretSource: DeviceSecretSource | (() => DeviceSecretSource),
     dataCache: ActiveDevicesCache | (() => ActiveDevicesCache),
     private readonly jobId: string = '',
   ) {
-    this.resolveSecretSource = typeof secretSource === 'function' ? secretSource : (): BmcSecretSource => secretSource;
+    this.resolveSecretSource =
+      typeof secretSource === 'function' ? secretSource : (): DeviceSecretSource => secretSource;
     this.resolveDataCache = typeof dataCache === 'function' ? dataCache : (): ActiveDevicesCache => dataCache;
   }
 
-  private secretSource(): BmcSecretSource {
+  private secretSource(): DeviceSecretSource {
     if (this.cachedSource === null) {
       this.cachedSource = this.resolveSecretSource();
     }
@@ -92,7 +98,7 @@ export class AtomBmcCredentialsLookup implements BmcCredentialsLookup {
       return null;
     }
 
-    const deviceData = await getCachedDeviceData(this.dataCache(), deviceId, this.jobId);
+    const deviceData = await getCachedDeviceTelemetry(this.dataCache(), deviceId, this.jobId);
     if (deviceData === null) {
       return null;
     }
@@ -105,7 +111,7 @@ export class AtomBmcCredentialsLookup implements BmcCredentialsLookup {
   }
 
   async getIp(deviceId: string): Promise<string | null> {
-    const deviceData = await getCachedDeviceData(this.dataCache(), deviceId, this.jobId);
+    const deviceData = await getCachedDeviceTelemetry(this.dataCache(), deviceId, this.jobId);
     return deviceData === null ? null : extractBmcIp(deviceData);
   }
 }

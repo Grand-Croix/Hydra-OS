@@ -1,0 +1,1335 @@
+---
+title: 'Helm'
+description: 'Production bring-up on Kubernetes with Helm: the hub chart with TLS and real authentication on your cluster, then a registration-token-enrolled Bridge DaemonSet on the site node of each zone.'
+section: self-host
+order: 3
+slug: self-host/helm
+---
+
+import { BRAND_NAME } from '~/lib/branding';
+
+The production footprint is two Helm releases on one Kubernetes cluster you already operate. Brokkr (the hub) is a Deployment pinned to a central node: the hub app with nginx terminating TLS as a sidecar, plus Postgres and Redis as StatefulSets, with real authentication. The Bridge (the spoke) is a DaemonSet per zone. The site node in each zone, next to the bare metal, joins your cluster and carries a zone label, and the DaemonSet places itself on every node with that label. Bridges enroll with registration tokens. A Bridge deployed with the Docker Compose page's Bridge unit works against this hub too, see [Deploy the bridge](#deploy-the-bridge).
+
+This page is self-contained. Every file of both charts, and the two files you edit, `hub-values.yaml`, `hub.env`, `bridge-values.yaml`, and `bridge.env`, is printed in full under [Complete example files](#complete-example-files); the walkthrough below assumes you save them from there. Check [system requirements](/self-host/system-requirements) first.
+
+The `.env` file of the Compose unit is a **Kubernetes Secret** here. You load the file into the Secret once with `kubectl create secret generic --from-env-file`, and the pod reads it through `envFrom`. No secret is in the chart or in a values file. The settings of a release (image, node, ports, volumes) live in its `-values.yaml` file, and every `helm upgrade --install` on this page passes that file.
+
+The deploy order is fixed. Deploy the hub first. Create a zone and mint a registration token in the UI. Then deploy the Bridge. A Bridge reaches the hub only over the hub's Redis bus, plus one enrollment call to the hub API.
+
+| Unit   | Workload   | Runs on                                                      | What runs                                                                   |
+| ------ | ---------- | ------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| hub    | Deployment | one node of your cluster                                     | hub app (`:3000`) with nginx (TLS) beside it; Postgres and Redis next to it |
+| Bridge | DaemonSet  | every node with the zone's label, the site hosts in the zone | one pod per host: BMC control, PXE/TFTP/HTTP boot, job consumer             |
+
+## Prerequisites
+
+- Kubernetes 1.28 or later and Helm 3.12 or later. The charts need no CRD and create only namespaced objects.
+- A default StorageClass, or one you name in `hub-values.yaml`, for the Postgres and Redis volumes. See [Datastores and volumes](#datastores-and-volumes).
+- The hub node publishes four host ports: 80 and 443 for nginx, the hub port for phone-home, and the Redis port for the bus. Nothing else on that node may hold them. To route the hub through an ingress controller instead, see [TLS](#tls-the-certificate-secret).
+- A site node per zone that joined your cluster, with NICs on the BMC network and the provisioning network, and a route to the hub node's Redis port and the hub FQDN over a private network or VPN. The Bridge pod uses host networking with `NET_ADMIN` and `NET_RAW`: it adds the VRRP floating IP to a host NIC with `ip addr add` and announces it with ARP. A PodSecurity policy on the Bridge namespace must allow `privileged`. See [Label the site node](#label-the-site-node).
+
+## Deploy the hub
+
+You need a hub FQDN, a TLS certificate for that FQDN, a node that will run the hub, and a working directory holding the hub chart and its two files from [Complete example files](#complete-example-files): the chart under `brokkr-hub/`, `hub-values.yaml`, and `hub.env`. The hub app applies pending database migrations from its own image at every start.
+
+```bash
+mkdir -p brokkr-hub/templates && cd brokkr-hub/..
+# save the "Hub:" files here from "Complete example files" below, each under the path in its heading
+```
+
+Edit `hub-values.yaml` and set `nodeName` to the name of the node that runs the hub (`kubectl get nodes`). Pin it: Bridges dial that node's address for Redis, and the chart publishes the host ports there. The other settings keep their defaults until you need them. Keep the file with the chart. Every `helm upgrade --install` on this page passes it, so an upgrade or a resize never silently resets a setting.
+
+Generate the secrets. The block from the top of `hub.env` is idempotent. It only fills values still set to `CHANGE_ME`:
+
+```bash
+sed -i "s|^PG_PASSWORD=CHANGE_ME.*|PG_PASSWORD=$(openssl rand -hex 16)|" hub.env
+sed -i "s|^BETTER_AUTH_SECRET=CHANGE_ME.*|BETTER_AUTH_SECRET=$(openssl rand -hex 32)|" hub.env
+sed -i "s|^DEVICE_TOKEN_PEPPER=CHANGE_ME.*|DEVICE_TOKEN_PEPPER=$(openssl rand -hex 32)|" hub.env
+sed -i "s|^BROKKR_HUB_PRIVATE_KEY=CHANGE_ME.*|BROKKR_HUB_PRIVATE_KEY=$(openssl rand -base64 32)|" hub.env
+```
+
+Back these secrets up together with the Postgres data. See [upgrades and backups](/self-host/upgrades-and-backups).
+
+<Warning>
+  Rotating `DEVICE_TOKEN_PEPPER` invalidates every device token. Rotating `BETTER_AUTH_SECRET` invalidates all sessions.
+  Rotating `BROKKR_HUB_PRIVATE_KEY` invalidates all zone enrollments.
+</Warning>
+
+Then edit `hub.env` and set:
+
+- `BASE_URL`: the public URL browsers hit (auth callbacks and CORS). It must match your TLS certificate.
+- `PHONE_HOME_BASE_URL`: the address provisioned servers call home to. It must be reachable from your provisioning networks. This is usually the hub node's internal IP on the `hub` host port. The public FQDN would hairpin provisioning traffic out to the internet and back.
+- `BROKKR_ADMIN_PASSWORD`: the initial admin credential, covered under first boot below. Set it before first boot on any reachable deployment.
+
+Load `hub.env` into the Secret the chart reads. The name is the `envSecret` of `hub-values.yaml`, `brokkr-hub-env` by default. The hub pod, and with the bundled datastores the Postgres pod, read it through `envFrom`:
+
+```bash
+kubectl create namespace brokkr
+kubectl -n brokkr create secret generic brokkr-hub-env --from-env-file=hub.env
+```
+
+### TLS: the certificate Secret
+
+The nginx container terminates HTTPS for your FQDN with a certificate it reads from a TLS Secret, the `tlsSecret` of `hub-values.yaml`, `brokkr-hub-tls` by default. There is nothing {BRAND_NAME}-specific in it. The Secret holds the two standard keys, `tls.crt` (the certificate chain, leaf plus intermediates) and `tls.key`.
+
+Any issuance path works: Let's Encrypt (`certbot certonly --standalone` on the hub node before first run, or DNS-01), cert-manager with a `Certificate` whose `secretName` is `brokkr-hub-tls`, a corporate CA, or a self-signed pair for an isolated lab. `BASE_URL` in `hub.env` must match the certificate's name, because browsers and auth callbacks go through it.
+
+```bash
+kubectl -n brokkr create secret tls brokkr-hub-tls --cert=fullchain.pem --key=privkey.pem
+```
+
+Renewals are a new Secret: delete and create it again with the new files, or let cert-manager rotate it. Restart the hub Deployment afterwards; nginx reads the files at start. The pod does not start until the Secret exists, so create the certificate before the first install.
+
+Then install the release and verify:
+
+```bash
+helm upgrade --install hub ./brokkr-hub -n brokkr -f hub-values.yaml --wait --timeout 15m
+kubectl -n brokkr logs -f deploy/hub-brokkr-hub -c brokkr-hub   # look for: Hub crypto loaded; hub_pub=<hex>
+```
+
+<Note>
+  `BROKKR_HUB_PRIVATE_KEY` must load. If it is unset, the hub boots with "zone enrollment endpoint is dormant" in the
+  log and every enrollment call returns 503, so no Bridge can join. A malformed key does not go dormant. It fails the
+  boot outright.
+</Note>
+
+Expose only ports 80 and 443 at your edge. The hub port (`hostPorts.hub`, 3000) stays published on the node because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres is reachable only inside the cluster. Redis is published on the node (`hostPorts.redis`, 6379) so Bridges can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/brokkr-security).
+
+<Warning>Never forward the hub port or the Redis port to the internet.</Warning>
+
+To route the hub through an ingress controller your cluster already runs instead of the nginx container, set `tlsFront: false` and fill the `ingress` block in `hub-values.yaml`. The chart then publishes no 80 or 443 host port, and the `hub-brokkr-hub` Service on the hub port is the ingress backend. Set `TRUST_PROXY` in `hub.env` to that controller's address or hop count, so the hub rate-limits sign-in per client and not per installation.
+
+## First boot: rotate the admin credential
+
+On every boot, Brokkr ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `BROKKR_ADMIN_PASSWORD` in the Secret after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
+
+## Create a zone, mint a token
+
+In the hub UI, create a zone for the location the Bridge will serve, then mint a registration token on the zone's overview page. Mint the token right before you deploy the Bridge. The token is shown once and can be used once. It expires after 24 hours if unused. See [Create and enroll a zone](/zones/create-and-enroll).
+
+## Deploy the bridge
+
+The Bridge runs on the site node in the zone, attached to both the BMC network and the provisioning network servers boot on, with network reachability to the hub's Redis. A Helm hub accepts a Bridge deployed either way:
+
+- **As a DaemonSet**, the rest of this section. The site node joins your cluster with the zone's label, and the DaemonSet places itself there. This is the shape Hydra Host runs.
+- **As the Bridge compose unit** of the [Docker Compose](/self-host/docker-compose#deploy-the-bridge) page, on a site host with Docker and Compose that is not a node of your cluster. Follow that page as written. Two values in its `.env` point at this hub: `REDIS_URL` at the hub node's address on the `hostPorts.redis` of `hub-values.yaml`, and `BROKKR_HUB_URL` at the hub FQDN.
+
+In both, the pod uses host networking with `NET_ADMIN` and `NET_RAW` because DHCP, TFTP, and the VRRP VIP must live on the host's real NICs.
+
+### Label the site node
+
+Give each zone its own node label and put the label on its site nodes. The label is how the DaemonSet finds the zone. The key is `hydra-os.io/zone` and the value is the zone's name in your cluster:
+
+```bash
+kubectl label node site-1 hydra-os.io/zone=zone-sfo1
+```
+
+Keep the rest of your workloads off the site node with a taint if you want; the chart's `tolerations` value carries the matching toleration. Check that `kubectl get nodes -l hydra-os.io/zone=zone-sfo1` lists the host.
+
+### Files and the keypair Secret
+
+Save the Bridge chart and its two files from [Complete example files](#complete-example-files) into the working directory, and generate the Bridge's SSH keypair into a Secret:
+
+```bash
+mkdir -p brokkr-bridge/templates
+# save the "Bridge:" files here from "Complete example files" below, each under the path in its heading
+ssh-keygen -t ed25519 -N '' -f id_ed25519
+kubectl -n brokkr create secret generic brokkr-bridge-keys --from-file=id_ed25519 --from-file=id_ed25519.pub
+```
+
+The Secret `brokkr-bridge-keys` holds the Bridge's own SSH keypair. The pod mounts it read-only under `/secrets/keys` (the `SSH_KEY_PATH` and `BRIDGE_SSH_PRIVKEY_PATH` variables in the chart point at it). The Bridge bakes the public key into the discovery and rescue images it PXE-boots, so machines running those images accept SSH from the holder of the private key. That is how the Bridge (and an operator debugging a boot) reaches a machine in the discovery OS. These are not customer SSH keys, and they never reach a deployed customer OS. Generate the pair once per zone and back it up with `bridge.env`. The pod does not start until the Secret exists, so create the keypair before the first install.
+
+Edit `bridge-values.yaml` and set `zone` to the label value of the site node. Then set these in `bridge.env` before loading it:
+
+| Variable                    | Value                                                                                                                                                                                           |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REDIS_URL`                 | The hub node's Redis on the `hostPorts.redis` of `hub-values.yaml`, including any Redis ACL credential you set.                                                                                 |
+| `BROKKR_HUB_URL`            | The hub API, used for the enrollment call.                                                                                                                                                      |
+| `BROKKR_ZONE_ID`            | The zone's UUID from the hub UI. Also the Bridge's Redis namespace; it must match the zone the hub enqueues jobs under.                                                                         |
+| `BROKKR_REGISTRATION_TOKEN` | The freshly minted token.                                                                                                                                                                       |
+| `BRIDGE_AT_REST_KEY`        | AES-256-GCM key (`openssl rand -base64 32`) for device secrets this Bridge caches. The Bridge fails closed on the placeholder.                                                                  |
+| `BRIDGE_URL`                | Base URL advertised to servers in iPXE chain scripts and phone-home. The port is the `bridgePort` of `bridge-values.yaml`. In a zone with two Bridges, the zone's VRRP VIP, not one host's NIC. |
+
+The Bridge's name (`BRIDGE_HOSTNAME`, used for leader election and agent dial-back) is the node name. The chart sets it per pod, so leave it out of `bridge.env`.
+
+<Warning>
+  Generate `BRIDGE_AT_REST_KEY` once per zone, use the same value on every Bridge in the zone, and keep it stable
+  forever. Rotating it orphans stored device secrets. See [secrets and device
+  tokens](/security/secrets-and-device-tokens).
+</Warning>
+
+<Warning>
+  `BRIDGE_URL` must be reachable from the servers on the provisioning network. Use the site host's provisioning-NIC IP.
+  A loopback address or a public name is almost always wrong.
+</Warning>
+
+Load `bridge.env` into the Secret the chart reads, the `envSecret` of `bridge-values.yaml`, then install the release. A DaemonSet runs on every node with the zone's label, so one install covers every site host in the zone:
+
+```bash
+kubectl -n brokkr create secret generic brokkr-bridge-env --from-env-file=bridge.env
+helm upgrade --install site1 ./brokkr-bridge -n brokkr -f bridge-values.yaml --wait --timeout 10m
+kubectl -n brokkr logs -f ds/site1-brokkr-bridge
+```
+
+The Bridge enrolls and appears under its zone. Configure the zone's DHCP subnets, DNS, and VIPs in the hub UI. The Bridge applies them on its reconcile loop. There are no bridge-side environment variables for them. [Zone network setup](/zones/network-setup) walks through the sequence, from gateway to DHCP pool to management subnet.
+
+A key in the Secret overrides the same key in the chart's posture ConfigMap. `LOG_LEVEL=debug` in `bridge.env` turns on debug logging without a chart edit.
+
+### A second zone
+
+Each zone is its own release and its own two Secrets. Copy `bridge-values.yaml` and `bridge.env`, set `zone`, `envSecret`, and `keysSecret` in the copy to the new label and Secret names, and give the release a new name. The Secret names in the values file and in the `kubectl create secret` lines must match: the `brokkr-bridge-env` and `brokkr-bridge-keys` names printed above belong to the first zone, and loading a second zone's token into them overwrites the first zone's secrets. Load the new zone's keypair, token, and a new `BRIDGE_AT_REST_KEY` into its own Secrets:
+
+```bash
+kubectl -n brokkr create secret generic brokkr-bridge-<zone>-keys --from-file=id_ed25519 --from-file=id_ed25519.pub
+kubectl -n brokkr create secret generic brokkr-bridge-<zone>-env --from-env-file=bridge-<zone>.env
+helm upgrade --install <zone> ./brokkr-bridge -n brokkr -f bridge-<zone>-values.yaml --wait --timeout 10m
+```
+
+## Fail-safe by default
+
+The Bridge's REST surface is unauthenticated, so the image fails safe. It binds loopback (`127.0.0.1`) by default, even in the container. It stays unreachable off-box until an operator opts in. This chart opts in with `HOST=0.0.0.0` because host networking must serve the zone's L2.
+
+<Warning>
+  Firewall the REST port (`bridgePort`, 8000 here) to the management network. Treat reachability to that port as control
+  over the zone's fleet.
+</Warning>
+
+## HTTPS boot with your own CA
+
+The iPXE binaries in the published image chain to `https://brokkr.lan/api/chain`, so a booting machine must reach the Bridge by that name over TLS: make `brokkr.lan` resolve to `BRIDGE_URL`'s address on the provisioning network and front `bridgePort` with a certificate for that name, or build the image with the `CHAIN_BASE_URL` build argument set to your `BRIDGE_URL`. A Bridge whose `BRIDGE_URL` does not match the baked chain URL reports `PXE-109` at startup.
+
+The provisioning boot path defaults to plain HTTP, which is acceptable on an isolated provisioning network. For verified HTTPS end to end, build the Bridge image yourself with your PEM root CA in `apps/bridge/ca/`, front the Bridge port with a TLS terminator that presents a certificate signed by that CA, and keep the `CHAIN_BASE_URL` build argument, `BRIDGE_URL`, and `bridgePort` consistent. The [Docker Compose](/self-host/docker-compose#https-boot-with-your-own-ca) page describes the trust surfaces the build threads the CA through. See [network boot](/network/network-boot).
+
+## Add a second bridge (HA)
+
+A second Bridge in the same zone is a second site node with the zone's label. The DaemonSet places itself there with no new install, the node's name is its `BRIDGE_HOSTNAME`, and it shares the zone's `BRIDGE_AT_REST_KEY`, keypair, and `bridge.env` through the same two Secrets. Because `bridge.env` is shared, set `BRIDGE_URL` to the zone's VRRP VIP before the second node joins: the leader binds the VIP, so boot downloads and phone-home follow the leader instead of one host's NIC. It does not re-enroll. When it joins a live zone, it loads the zone's crypto snapshot from the hub Redis cache. A registration token is consumed only when that cache is empty, which is the case for the first Bridge or after a flushed Redis. See [high availability](/zones/high-availability) for failover behavior.
+
+<Note>
+  The `HA_ENABLED` variable in the chart's posture block is vestigial. Nothing reads it. This section is how HA is done.
+</Note>
+
+## Per-zone Redis ACLs
+
+By default every Bridge connects to the hub's Redis as the **default user with full access**. Key-prefix isolation between zones is by convention only. To scope each zone to its own Redis credential, set on the hub:
+
+```
+REDIS_ACL_MANAGEMENT_ENABLED=true
+```
+
+With it on (default **off**, so leave it off if something else owns your Redis ACLs), creating a zone provisions a Redis ACL user `brokkr-spoke-<zoneId>` restricted to that zone's key namespace, and returns its password exactly once in the create response. Put that credential in the zone's Bridge `REDIS_URL`. The [Docker Compose](/self-host/docker-compose#per-zone-redis-acls) page describes the full lifecycle: the hash the hub stores, revocation on zone delete, and the reconcile on startup.
+
+### Rotate a zone's Redis credential
+
+Rotation is operator-driven. The hub does not push the new password to the Bridge. From the zone overview page (or `POST /zones/:zoneId/redis-credential/rotate`):
+
+1. Rotate on the hub and copy the new `REDIS_URL` from the show-once dialog.
+2. Set `REDIS_URL` in that zone's `bridge.env` (all HA Bridges in the zone share the one user). Paste it verbatim; the password is intentionally un-encoded and the Bridge encodes it for you.
+3. Replace the zone's env Secret with the file, then restart the DaemonSet so every Bridge pod in the zone reads it: `kubectl -n brokkr delete secret brokkr-bridge-env`, the `create secret` line above, and `kubectl -n brokkr rollout restart ds/site1-brokkr-bridge`.
+
+Until step 3 completes, the zone's Bridges fail Redis AUTH, so rotate during a maintenance window. The DaemonSet rolls one node at a time, so the zone keeps a leader.
+
+<Note>
+  The zone users only confine clients that use them. Also set a password on (or otherwise lock down) the **default**
+  Redis user, or a Bridge could just connect unauthenticated. The hub's own `REDIS_URL` user needs ACL-admin rights (the
+  default user on a stock Redis has them); only Bridges get scoped users.
+</Note>
+
+## Datastores and volumes
+
+The hub chart runs Postgres and Redis as StatefulSets with one PersistentVolumeClaim each, from the cluster's default StorageClass unless you name one. The claims outlive the release: `helm uninstall` keeps them, so a reinstall finds the data. Size them in `hub-values.yaml`:
+
+```yaml
+# in hub-values.yaml
+postgres:
+  persistence:
+    size: 20Gi
+    storageClass: ''
+redis:
+  persistence:
+    size: 5Gi
+    storageClass: ''
+```
+
+Both pods are pinned to the hub node with it, so a node-local StorageClass such as `local-path` works. A networked StorageClass lets the hub move nodes, but the host ports and `PHONE_HOME_BASE_URL` still name one node.
+
+To use a Postgres and a Redis you already operate, set `bundledDatastores: false` in `hub-values.yaml` and set `DATABASE_URL`, `PGBOUNCER_CONNECTION_STRING`, and `REDIS_URL` in `hub.env` to them. The chart then runs no datastore and assembles no connection string. The hub's database role needs `CREATE` on the database, because plugin migrations run when the hub boots.
+
+The Bridge keeps its state (boot assets, DHCP leases) on the node. `state.hostPath` in `bridge-values.yaml` names a directory on the site hosts, mounted at `/opt/brokkr/state`; empty keeps it in an `emptyDir` that the entrypoint restages at every start.
+
+## Upgrades
+
+An upgrade is a new image on the same release. Postgres migrations run from the hub image at start. Back up first, set the new tag in `hub-values.yaml`, and upgrade with the same file as every other run, so the node, ports, volumes, and datastore choice stay what they were:
+
+```bash
+sed -i 's|^  tag: .*|  tag: <new-tag>|' hub-values.yaml
+helm upgrade --install hub ./brokkr-hub -n brokkr -f hub-values.yaml --wait --timeout 15m
+```
+
+A Bridge upgrade is the same edit in `bridge-values.yaml` and `helm upgrade --install` of that zone's release, once per zone. The DaemonSet rolls one site host at a time.
+
+The hub Deployment recreates its pod, because the host ports allow one at a time. If the new hub never passes its startup probe, `helm upgrade --wait` fails and `helm rollback hub` brings the previous version back. See [upgrades and backups](/self-host/upgrades-and-backups) for the order and what to snapshot.
+
+## Complete example files
+
+The files below are a complete working set from a single-zone lab: the hub on one node of a small cluster and one Bridge on a fanless box next to the metal that joined the cluster as the zone's node. Save each block under the path in its heading, inside the directory the walkthrough created: the `templates/` files under `brokkr-hub/` or `brokkr-bridge/`, the values and env files next to the chart directory. Secrets and instance identifiers are placeholders; everything else is verbatim from the running deployment.
+
+### Hub: brokkr-hub/Chart.yaml
+
+```yaml
+apiVersion: v2
+name: brokkr-hub
+description: Brokkr hub on Kubernetes, self-hosted production deployment. The hub app with nginx terminating TLS beside it, Postgres and Redis next to it, on one node of your cluster.
+type: application
+version: 1.0.0
+appVersion: latest
+home: https://github.com/Hydra-Host/Hydra-OS
+sources:
+  - https://github.com/Hydra-Host/Hydra-OS
+```
+
+### Hub: brokkr-hub/values.yaml
+
+```yaml
+# Brokkr hub chart defaults: self-hosted production posture. Keep your own settings in
+# hub-values.yaml and pass it to every helm upgrade --install; edit this file only to
+# change what the chart ships with.
+#
+# Every secret, including the database credentials, lives in hub.env, loaded once into
+# the envSecret Secret. The chart reads it and assembles the datastore connection strings.
+# Expose ONLY 80/443 at your edge. The hub port stays published on the node because
+# provisioned machines phone home to PHONE_HOME_BASE_URL over the internal network;
+# never forward the hub port or the Redis port to the internet.
+
+image:
+  repository: hydrahost/hydra-os-hub
+  # Pin to a release for production; a mutable tag with pullPolicy Always re-pulls on every pod start.
+  tag: latest
+  pullPolicy: Always
+# For a private registry: kubectl create secret docker-registry <name> ..., then name it here.
+imagePullSecrets: []
+
+# hub.env, loaded once: kubectl create secret generic brokkr-hub-env --from-env-file=hub.env
+envSecret: brokkr-hub-env
+# The certificate for BASE_URL: kubectl create secret tls brokkr-hub-tls --cert=fullchain.pem --key=privkey.pem
+tlsSecret: brokkr-hub-tls
+
+# The node that runs the hub, its datastores, and its host ports. Pin it: Bridges dial this
+# node's address for Redis. Empty lets the scheduler choose, and the ports follow the pod.
+nodeName: ''
+
+# Run the nginx TLS container and publish 80 and 443 on the node. Set false to route the
+# hub-brokkr-hub Service through your own ingress controller (fill ingress below).
+tlsFront: true
+
+# Run Postgres and Redis as StatefulSets. Set false and put DATABASE_URL,
+# PGBOUNCER_CONNECTION_STRING, and REDIS_URL for your own datastores in hub.env.
+bundledDatastores: true
+
+# Host ports on the hub node. http and https are nginx (only with tlsFront), hub is the app
+# for phone-home (PHONE_HOME_BASE_URL names it), redis is the hub-to-bridge bus (each
+# Bridge's REDIS_URL names it, only with bundledDatastores).
+hostPorts:
+  http: 80
+  https: 443
+  hub: 3000
+  redis: 6379
+
+# Your own ingress controller instead of the nginx container (tlsFront: false).
+ingress:
+  enabled: false
+  className: ''
+  annotations: {}
+  host: hub.example.com
+  tls: []
+  # tls:
+  #   - secretName: brokkr-hub-tls
+  #     hosts: [hub.example.com]
+
+postgres:
+  image: postgres:16-alpine
+  persistence:
+    size: 20Gi
+    storageClass: ''
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+
+redis:
+  image: redis:7-alpine
+  persistence:
+    size: 5Gi
+    storageClass: ''
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+
+nginx:
+  image: nginx:1.27-alpine
+  resources:
+    requests:
+      cpu: 200m
+      memory: 128Mi
+
+resources:
+  requests:
+    cpu: '2'
+    memory: 4Gi
+
+# First boot applies migrations and seeds the OS-layer catalog before listening.
+startupProbe:
+  httpGet:
+    path: /healthcheck
+    port: hub
+  periodSeconds: 5
+  failureThreshold: 120
+livenessProbe:
+  httpGet:
+    path: /healthcheck
+    port: hub
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 10
+readinessProbe:
+  httpGet:
+    path: /healthcheck
+    port: hub
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+tolerations: []
+podAnnotations: {}
+podLabels: {}
+```
+
+### Hub: brokkr-hub/templates/\_helpers.tpl
+
+```yaml
+{{- define "brokkr-hub.fullname" -}}
+{{- if contains .Chart.Name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "brokkr-hub.labels" -}}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
+app.kubernetes.io/name: {{ .Chart.Name }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end -}}
+
+{{- define "brokkr-hub.selectorLabels" -}}
+app.kubernetes.io/name: {{ .Chart.Name }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "brokkr-hub.postgresHost" -}}
+{{- printf "%s-postgres" (include "brokkr-hub.fullname" .) -}}
+{{- end -}}
+
+{{- define "brokkr-hub.redisHost" -}}
+{{- printf "%s-redis" (include "brokkr-hub.fullname" .) -}}
+{{- end -}}
+
+{{/* The node pin every pod of the release shares, so the host ports land on one address. */}}
+{{- define "brokkr-hub.placement" -}}
+{{- with .Values.nodeName }}
+nodeSelector:
+  kubernetes.io/hostname: {{ . | quote }}
+{{- end }}
+{{- with .Values.tolerations }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/* nginx.conf of the TLS front door; hashed into the hub pod so a change rolls it. */}}
+{{- define "brokkr-hub.nginxConf" -}}
+worker_processes auto;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    # Websockets/SSE: pass Connection: upgrade through only when requested.
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+
+    server {
+        listen 80;
+        server_name _;
+        # Everything to HTTPS. (If you issue certs with certbot --webroot, add
+        # an ACME location block here before the redirect.)
+        return 301 https://$host$request_uri;
+    }
+
+    server {
+        listen 443 ssl;
+        http2 on;
+        server_name _;
+
+        ssl_certificate     /etc/nginx/certs/tls.crt;
+        ssl_certificate_key /etc/nginx/certs/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+
+        # Large uploads (firmware images, config bundles) + long-lived streams.
+        client_max_body_size 512m;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        location / {
+            proxy_pass http://127.0.0.1:3000;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+        }
+    }
+}
+{{- end -}}
+```
+
+### Hub: brokkr-hub/templates/hub.yaml
+
+```yaml
+{{- if .Values.tlsFront }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "brokkr-hub.fullname" . }}-nginx
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+data:
+  # TLS front door for the hub FQDN. The certificate is the tlsSecret, mounted at /etc/nginx/certs.
+  nginx.conf: |
+    {{- include "brokkr-hub.nginxConf" . | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "brokkr-hub.fullname" . }}
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: hub
+      port: 3000
+      targetPort: hub
+  selector:
+    {{- include "brokkr-hub.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "brokkr-hub.fullname" . }}
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # Recreate: the host ports allow one hub pod on the node at a time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "brokkr-hub.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: hub
+  template:
+    metadata:
+      labels:
+        {{- include "brokkr-hub.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: hub
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # A changed nginx.conf rolls the pod; nginx reads the mounted file at start.
+        checksum/nginx: {{ include "brokkr-hub.nginxConf" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "brokkr-hub.placement" . | nindent 6 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.bundledDatastores }}
+      # The image entrypoint runs the migrations with no retry, so the hub must not start
+      # until both datastores accept connections.
+      initContainers:
+        - name: wait-for-datastores
+          image: {{ .Values.postgres.image }}
+          command:
+            - sh
+            - -c
+            - until pg_isready -h {{ include "brokkr-hub.postgresHost" . }}; do sleep 2; done; until nc -z {{ include "brokkr-hub.redisHost" . }} 6379; do sleep 2; done
+          # A namespace quota on requests rejects a pod with one request-less container.
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+      {{- end }}
+      containers:
+        - name: brokkr-hub
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: hub
+              containerPort: 3000
+              hostPort: {{ .Values.hostPorts.hub }}
+          # hub.env from its Secret, verbatim. With the bundled datastores the connection
+          # strings are assembled here from PG_USER, PG_PASSWORD, and PG_DB.
+          envFrom:
+            - secretRef:
+                name: {{ .Values.envSecret }}
+          {{- if .Values.bundledDatastores }}
+          env:
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.envSecret }}
+                  key: PG_USER
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.envSecret }}
+                  key: PG_PASSWORD
+            - name: PG_DB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.envSecret }}
+                  key: PG_DB
+            - name: DATABASE_URL
+              value: postgresql://$(PG_USER):$(PG_PASSWORD)@{{ include "brokkr-hub.postgresHost" . }}:5432/$(PG_DB)
+            - name: PGBOUNCER_CONNECTION_STRING
+              value: postgresql://$(PG_USER):$(PG_PASSWORD)@{{ include "brokkr-hub.postgresHost" . }}:5432/$(PG_DB)
+            - name: REDIS_URL
+              value: redis://{{ include "brokkr-hub.redisHost" . }}:6379
+          {{- end }}
+          {{- with .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- if .Values.tlsFront }}
+        # Terminates TLS for the hub FQDN and proxies to the hub on the pod's loopback.
+        - name: nginx
+          image: {{ .Values.nginx.image }}
+          ports:
+            - name: http
+              containerPort: 80
+              hostPort: {{ .Values.hostPorts.http }}
+            - name: https
+              containerPort: 443
+              hostPort: {{ .Values.hostPorts.https }}
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: certs
+              mountPath: /etc/nginx/certs
+              readOnly: true
+          {{- with .Values.nginx.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+      {{- if .Values.tlsFront }}
+      volumes:
+        - name: nginx-conf
+          configMap:
+            name: {{ include "brokkr-hub.fullname" . }}-nginx
+        - name: certs
+          secret:
+            secretName: {{ .Values.tlsSecret }}
+      {{- end }}
+```
+
+### Hub: brokkr-hub/templates/postgres.yaml
+
+```yaml
+{{- if .Values.bundledDatastores }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "brokkr-hub.postgresHost" . }}
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+  selector:
+    {{- include "brokkr-hub.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "brokkr-hub.postgresHost" . }}
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "brokkr-hub.postgresHost" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "brokkr-hub.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: postgres
+  template:
+    metadata:
+      labels:
+        {{- include "brokkr-hub.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      automountServiceAccountToken: false
+      {{- include "brokkr-hub.placement" . | nindent 6 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          # The database credentials come from hub.env, so they are written once.
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.envSecret }}
+                  key: PG_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.envSecret }}
+                  key: PG_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.envSecret }}
+                  key: PG_DB
+            # Subdirectory keeps initdb happy on volumes with a lost+found dir.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ['sh', '-c', 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ['sh', '-c', 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          {{- with .Values.postgres.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+        labels:
+          {{- include "brokkr-hub.selectorLabels" . | nindent 10 }}
+          app.kubernetes.io/component: postgres
+      spec:
+        accessModes: ['ReadWriteOnce']
+        {{- with .Values.postgres.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.persistence.size }}
+{{- end }}
+```
+
+### Hub: brokkr-hub/templates/redis.yaml
+
+```yaml
+{{- if .Values.bundledDatastores }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "brokkr-hub.redisHost" . }}
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+  selector:
+    {{- include "brokkr-hub.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: redis
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "brokkr-hub.redisHost" . }}
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "brokkr-hub.redisHost" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "brokkr-hub.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: redis
+  template:
+    metadata:
+      labels:
+        {{- include "brokkr-hub.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: redis
+    spec:
+      automountServiceAccountToken: false
+      {{- include "brokkr-hub.placement" . | nindent 6 }}
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image }}
+          args: ['redis-server', '--appendonly', 'yes']
+          # Published on the node: the hub-to-bridge bus. Keep it on a private network and
+          # scope zones with Redis ACL users.
+          ports:
+            - name: redis
+              containerPort: 6379
+              hostPort: {{ .Values.hostPorts.redis }}
+          readinessProbe:
+            exec:
+              command: ['redis-cli', 'ping']
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ['redis-cli', 'ping']
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          {{- with .Values.redis.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: redis-data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: redis-data
+        labels:
+          {{- include "brokkr-hub.selectorLabels" . | nindent 10 }}
+          app.kubernetes.io/component: redis
+      spec:
+        accessModes: ['ReadWriteOnce']
+        {{- with .Values.redis.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.redis.persistence.size }}
+{{- end }}
+```
+
+### Hub: brokkr-hub/templates/ingress.yaml
+
+```yaml
+{{- if .Values.ingress.enabled }}
+{{- if .Values.tlsFront }}
+{{- fail "ingress.enabled needs tlsFront: false; the nginx container and an ingress controller cannot both front the hub" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "brokkr-hub.fullname" . }}
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "brokkr-hub.fullname" . }}
+                port:
+                  name: hub
+{{- end }}
+```
+
+### Hub: hub-values.yaml
+
+```yaml
+# Settings of the hub release. Every install passes this file:
+#   helm upgrade --install hub ./brokkr-hub -n brokkr -f hub-values.yaml --wait --timeout 15m
+# Set nodeName before the first install. The rest are the defaults; change a line, install again.
+image:
+  repository: hydrahost/hydra-os-hub
+  tag: latest
+nodeName: hub-1
+envSecret: brokkr-hub-env
+tlsSecret: brokkr-hub-tls
+tlsFront: true
+bundledDatastores: true
+hostPorts:
+  http: 80
+  https: 443
+  hub: 3000
+  redis: 6379
+postgres:
+  persistence:
+    size: 20Gi
+    storageClass: ''
+redis:
+  persistence:
+    size: 5Gi
+    storageClass: ''
+```
+
+### Hub: hub.env
+
+```bash
+# Brokkr HUB environment: self-hosted production posture, loaded into the Kubernetes
+# Secret the chart reads (the envSecret of hub-values.yaml):
+#   kubectl -n brokkr create secret generic brokkr-hub-env --from-env-file=hub.env
+#
+# This posture runs with REAL authentication and serves the web UI. Every
+# CHANGE_ME must be replaced; the app fails closed (or worse, runs guessable)
+# if you ship them.
+#
+# ---- generate secrets (idempotent: only fills values still at CHANGE_ME) ----
+#   sed -i "s|^PG_PASSWORD=CHANGE_ME.*|PG_PASSWORD=$(openssl rand -hex 16)|" hub.env
+#   sed -i "s|^BETTER_AUTH_SECRET=CHANGE_ME.*|BETTER_AUTH_SECRET=$(openssl rand -hex 32)|" hub.env
+#   sed -i "s|^DEVICE_TOKEN_PEPPER=CHANGE_ME.*|DEVICE_TOKEN_PEPPER=$(openssl rand -hex 32)|" hub.env
+#   sed -i "s|^BROKKR_HUB_PRIVATE_KEY=CHANGE_ME.*|BROKKR_HUB_PRIVATE_KEY=$(openssl rand -base64 32)|" hub.env
+#
+# Back these up. Rotating DEVICE_TOKEN_PEPPER invalidates every device token,
+# BETTER_AUTH_SECRET all sessions, BROKKR_HUB_PRIVATE_KEY all zone enrollments.
+#
+# The image and the published ports are chart values (hub-values.yaml). A value here runs
+# to the end of its line: no quotes around it, no newlines inside it.
+
+# ---- core posture ----
+# NODE_ENV=production turns auth ON (sim bypass is refused) and serves the web UI.
+NODE_ENV=production
+HH_ENV=prod
+LOG_LEVEL=info
+# The nginx container proxies from loopback inside the pod. Trusting its forwarded
+# address keeps the sign-in rate limit per client instead of per installation. Behind
+# your own ingress (tlsFront: false), name that controller's address or hop count instead.
+TRUST_PROXY=loopback
+
+# Public URL users/browsers hit (auth callbacks + CORS). Must match your TLS cert.
+BASE_URL=https://hub.example.com
+# URL provisioned MACHINES call home to, an address reachable from your
+# provisioning networks, usually the hub node's internal IP on the hub host port, NOT
+# the public FQDN (which would hairpin provisioning traffic out to the internet and back).
+PHONE_HOME_BASE_URL=http://10.10.0.10:3000
+
+# ---- datastore credentials (the chart assembles DATABASE_URL from these) ----
+# With bundledDatastores: false, set DATABASE_URL, PGBOUNCER_CONNECTION_STRING,
+# and REDIS_URL here instead.
+PG_USER=brokkr
+PG_DB=brokkr
+PG_PASSWORD=CHANGE_ME_32_HEX
+# Only for an external TLS (rediss://) Redis. Path to the CA cert the hub trusts.
+# The bundled Redis is plaintext inside the cluster, so leave this unset.
+# REDIS_CA_CERT=/path/to/redis-ca.pem
+
+# ---- required secrets ----
+BETTER_AUTH_SECRET=CHANGE_ME_64_HEX
+DEVICE_TOKEN_PEPPER=CHANGE_ME_64_HEX
+# X25519 private key (base64, 32 bytes) for zone enrollment + device-secret
+# crypto. REQUIRED: without it the hub logs "crypto dormant" and every
+# POST /zones/<id>/enroll returns 503, so no bridge can ever enroll. Confirm it
+# loaded via the boot log line "Hub crypto loaded; hub_pub=<hex>".
+BROKKR_HUB_PRIVATE_KEY=CHANGE_ME_BASE64_32_BYTES
+
+# ---- first admin (operator bootstrap; all optional) ----
+# The hub idempotently ensures an operator org + admin Owner exist on boot.
+# The password is written ONLY on first creation. Changing it here later does
+# nothing (rotate in-app instead). Change it away from well-known defaults
+# BEFORE first boot on any reachable deployment.
+BROKKR_ADMIN_EMAIL=admin@example.com
+BROKKR_ADMIN_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
+# BROKKR_ADMIN_ORG_ID=00000000-0000-0000-0000-000000000000
+# BROKKR_ADMIN_ORG_NAME=Brokkr
+
+# ---- auth origins (optional) ----
+# Only needed if browsers reach the hub via an origin other than BASE_URL
+# (extra domains, ports, or a split UI origin). Comma-separated.
+# BETTER_AUTH_TRUSTED_ORIGINS=
+```
+
+### Bridge: brokkr-bridge/Chart.yaml
+
+```yaml
+apiVersion: v2
+name: brokkr-bridge
+description: Brokkr bridge (spoke) on Kubernetes, self-hosted production deployment. A DaemonSet per zone on the site nodes next to the bare metal, pulling its work from the hub's Redis bus.
+type: application
+version: 1.0.0
+appVersion: latest
+home: https://github.com/Hydra-Host/Hydra-OS
+sources:
+  - https://github.com/Hydra-Host/Hydra-OS
+```
+
+### Bridge: brokkr-bridge/values.yaml
+
+```yaml
+# Brokkr bridge chart defaults: self-hosted production posture, one release per zone. Keep
+# your own settings in bridge-values.yaml and pass it to every helm upgrade --install.
+#
+# bridge.env (zone id, token, at-rest key, Redis URL) lives in the envSecret Secret and the
+# SSH keypair in the keysSecret Secret; the pod reads both. A key in bridge.env overrides
+# the same key in the posture block below.
+#
+# HTTPS/trust for the provisioning path: on isolated provisioning networks the default
+# plain-HTTP chainload posture needs no CA at all. To serve verified HTTPS to booting
+# machines instead, build the image with your root CA in apps/bridge/ca/ and front
+# bridgePort with a TLS terminator using a cert that CA signed.
+
+image:
+  repository: hydrahost/hydra-os-bridge
+  tag: latest
+  pullPolicy: Always
+imagePullSecrets: []
+
+# The zone's node label value: the DaemonSet runs on every node labeled
+# hydra-os.io/zone=<zone>. A nodeSelector below replaces the label match.
+zone: zone-sfo1
+nodeSelector: {}
+tolerations: []
+
+# bridge.env: kubectl create secret generic brokkr-bridge-env --from-env-file=bridge.env
+envSecret: brokkr-bridge-env
+# The SSH keypair: kubectl create secret generic brokkr-bridge-keys --from-file=id_ed25519 --from-file=id_ed25519.pub
+keysSecret: brokkr-bridge-keys
+
+# HTTP port the Bridge binds on the host; BRIDGE_URL in bridge.env names it.
+bridgePort: 8000
+
+# Bridge state (boot assets, DHCP leases). A directory on the site hosts, mounted at
+# /opt/brokkr/state; empty keeps it in an emptyDir the entrypoint restages at every start.
+state:
+  hostPath: ''
+
+# The posture. A key in bridge.env overrides the same key here.
+env:
+  HOST: '0.0.0.0'
+  GRPC_INTERNAL_HOST: '0.0.0.0'
+  LOCAL_SIMULATION_ENABLED: 'false'
+  # Run the leader-election/BullMQ/gRPC startup tasks that process jobs.
+  BRIDGE_ORCHESTRATOR_ENABLED: 'true'
+  REDIS_ENABLED: 'true'
+  JOB_STORAGE_BACKEND: redis
+  # Serve boot artifacts to machines (iPXE over TFTP, kernel/initrd over HTTP).
+  TFTP_ENABLED: 'true'
+  PERSISTENT_STORAGE_PATH: /opt/brokkr/state
+  # SSH keypair the bridge bakes into discovery images so it can reach the
+  # machines it boots (mounted from the keysSecret Secret).
+  SSH_KEY_PATH: /secrets/keys/id_ed25519
+  BRIDGE_SSH_PRIVKEY_PATH: /secrets/keys/id_ed25519
+  # Plaintext device-agent gRPC by default. For TLS, build the image with
+  # your CA in apps/bridge/ca/ and front the gRPC port with a terminator
+  # presenting a cert that CA signed, then set GRPC_INSECURE=false in bridge.env.
+  GRPC_INSECURE: 'true'
+  HEARTBEAT_ENABLED: 'true'
+  HA_ENABLED: 'false'
+  MTLS_ENABLED: 'false'
+  VPN_ENABLED: 'false'
+  KAFKA_ENABLED: 'false'
+  ANALYTICS_ENABLED: 'false'
+  CIFS_ENABLED: 'false'
+  MONITORING_LOGS_ENABLED: 'false'
+  LOG_LEVEL: info
+  LOG_FORMAT: console
+  # --- DHCP / DNS / VRRP ---
+  # Configured entirely from the hub via config atoms: create the zone's
+  # subnets/VIPs in the hub UI and the bridge applies them on its reconcile
+  # loop. There are no bridge-side env vars for them.
+
+resources:
+  requests:
+    cpu: '1'
+    memory: 2Gi
+
+# The startup window is generous: the entrypoint stages boot artifacts first.
+startupProbe:
+  httpGet:
+    path: /api/health
+    port: http
+  periodSeconds: 10
+  failureThreshold: 24
+livenessProbe:
+  httpGet:
+    path: /api/health
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 12
+readinessProbe:
+  httpGet:
+    path: /api/health
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+podAnnotations: {}
+podLabels: {}
+```
+
+### Bridge: brokkr-bridge/templates/\_helpers.tpl
+
+```yaml
+{{- define "brokkr-bridge.fullname" -}}
+{{- if contains .Chart.Name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "brokkr-bridge.labels" -}}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
+app.kubernetes.io/name: {{ .Chart.Name }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end -}}
+
+{{- define "brokkr-bridge.selectorLabels" -}}
+app.kubernetes.io/name: {{ .Chart.Name }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+```
+
+### Bridge: brokkr-bridge/templates/bridge.yaml
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "brokkr-bridge.fullname" . }}-env
+  labels:
+    {{- include "brokkr-bridge.labels" . | nindent 4 }}
+data:
+  PORT: {{ .Values.bridgePort | quote }}
+  {{- range $key, $value := .Values.env }}
+  {{ $key }}: {{ $value | toString | quote }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "brokkr-bridge.fullname" . }}
+  labels:
+    {{- include "brokkr-bridge.labels" . | nindent 4 }}
+spec:
+  # One site host at a time, so a zone with two Bridges keeps a leader through an upgrade.
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "brokkr-bridge.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "brokkr-bridge.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # A changed posture rolls the pods; envFrom is read at container start.
+        checksum/env: {{ print .Values.bridgePort (toYaml .Values.env) | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      # Host networking: PXE/DHCP/TFTP and the VRRP floating IP must live on the host's
+      # real NICs, because an isolated pod network cannot serve the site L2.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- if .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- else }}
+      nodeSelector:
+        hydra-os.io/zone: {{ .Values.zone | quote }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: brokkr-bridge
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The VRRP reconciler adds the floating IP to a host NIC via `ip addr add`
+          # (NET_ADMIN) and announces it with gratuitous ARP (NET_RAW).
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              add: ['NET_ADMIN', 'NET_RAW']
+          ports:
+            - name: http
+              containerPort: {{ .Values.bridgePort }}
+          # The posture first, then bridge.env from its Secret: a key in the Secret wins.
+          envFrom:
+            - configMapRef:
+                name: {{ include "brokkr-bridge.fullname" . }}-env
+            - secretRef:
+                name: {{ .Values.envSecret }}
+          env:
+            # Each site host in the zone is its own Bridge, named after its node.
+            - name: BRIDGE_HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: BROKKR_ZONE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.envSecret }}
+                  key: BROKKR_ZONE_ID
+            # The Redis namespace the zone id sets.
+            - name: REDIS_PREFIX
+              value: $(BROKKR_ZONE_ID)
+          volumeMounts:
+            - name: state
+              mountPath: /opt/brokkr/state
+            - name: keys
+              mountPath: /secrets/keys
+              readOnly: true
+          {{- with .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: state
+          {{- if .Values.state.hostPath }}
+          hostPath:
+            path: {{ .Values.state.hostPath | quote }}
+            type: DirectoryOrCreate
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: keys
+          secret:
+            secretName: {{ .Values.keysSecret }}
+            defaultMode: 0400
+```
+
+### Bridge: bridge-values.yaml
+
+```yaml
+# Settings of the bridge release for one zone. Every install passes this file:
+#   helm upgrade --install site1 ./brokkr-bridge -n brokkr -f bridge-values.yaml --wait --timeout 10m
+# Set zone to the label value of the zone's site nodes before the first install.
+image:
+  repository: hydrahost/hydra-os-bridge
+  tag: latest
+zone: zone-sfo1
+envSecret: brokkr-bridge-env
+keysSecret: brokkr-bridge-keys
+bridgePort: 8000
+state:
+  hostPath: ''
+```
+
+### Bridge: bridge.env
+
+```bash
+# Brokkr BRIDGE environment: self-hosted production posture, loaded into the Kubernetes
+# Secret the chart reads (the envSecret of bridge-values.yaml):
+#   kubectl -n brokkr create secret generic brokkr-bridge-env --from-env-file=bridge.env
+#
+# The image and the HTTP port are chart values (bridge-values.yaml). BRIDGE_HOSTNAME is the
+# node name, set by the chart per site host. A value here runs to the end of its line: no
+# quotes around it, no newlines inside it.
+
+REDIS_URL=redis://brokkr-spoke-<zoneId>:CHANGE_ME@10.10.0.10:6379
+BROKKR_HUB_URL=https://hub.example.com
+BROKKR_ZONE_ID=00000000-0000-0000-0000-000000000000
+BROKKR_REGISTRATION_TOKEN=CHANGE_ME_TOKEN_FROM_HUB_UI
+BRIDGE_AT_REST_KEY=CHANGE_ME_BASE64_32_BYTES
+BRIDGE_URL=http://10.0.1.2:8000
+BRIDGE_SYNC_ENABLED=true
+REDFISH_TLS_VERIFY=false
+DISCOVERY_BASE_URL=https://brokkr.assets.hydra.host/brokkr-live
+OS_LAYER_URL=https://brokkr.assets.hydra.host/os-layers/blobs
+DISCOVERY_ARCHITECTURES=amd64
+
+# match the plaintext gRPC listener (no TLS front in this lab)
+GRPC_EXTERNAL_PORT=9082
+```
+
+## Next steps
+
+- [Configuration reference](/self-host/configuration-reference): every hub and bridge variable
+- [Zone network setup](/zones/network-setup): give the enrolled zone its provisioning and management networks
+- [Commissioning your first servers](/get-started/first-servers): turn the enrolled zone into inventory
+- [Upgrades and backups](/self-host/upgrades-and-backups): what to snapshot, and in what pairs

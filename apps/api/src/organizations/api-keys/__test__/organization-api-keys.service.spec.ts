@@ -1,4 +1,5 @@
 import { ForbiddenException, HttpException, HttpStatus } from '@nestjs/common';
+import { API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE, API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE } from '@repo/api-client';
 import { OrganizationMembershipRole } from '@repo/database';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContextService } from '../../../common/context/context.service';
@@ -65,11 +66,14 @@ function build(
     update: vi.fn().mockResolvedValue({}),
     delete: vi.fn().mockResolvedValue({}),
     findUnique: vi.fn().mockResolvedValue({ id: 'key-1', organizationId: 'org-1' }),
+    findMany: vi.fn().mockResolvedValue([]),
+    count: vi.fn().mockResolvedValue(0),
   };
   const prisma = {
     apiKey,
     member: {
       findFirst: vi.fn().mockResolvedValue({ assignedRoleId: 'owner-role' }),
+      findUnique: vi.fn().mockResolvedValue(assignedRole(callerRole, ['api-key:create'])),
     },
     $transaction: vi.fn((fn: (tx: { apiKey: typeof apiKey }) => unknown) => fn({ apiKey })),
   };
@@ -96,7 +100,22 @@ function build(
     findFirst: prisma.apiKey.findUnique,
     resolveEffectivePermissions: rbacResolver.resolveEffectivePermissions,
     prismaDelete: prisma.apiKey.delete,
+    findMany: prisma.apiKey.findMany,
+    count: prisma.apiKey.count,
+    memberFindUnique: prisma.member.findUnique,
     logger,
+  };
+}
+
+function assignedRole(name: string, keys: string[]) {
+  return {
+    assignedRole: {
+      name,
+      rolePermissions: keys.map((key) => {
+        const [resource, action] = key.split(':');
+        return { permission: { resource, action } };
+      }),
+    },
   };
 }
 
@@ -147,6 +166,25 @@ describe('OrganizationApiKeysService role enforcement', () => {
   });
 });
 
+describe('OrganizationApiKeysService.createApiKey role (same rule as the reads)', () => {
+  it('reports "Managed role" when the owner\'s assigned role holds a permission outside the hub catalog', async () => {
+    const { service, memberFindUnique } = build(Admin, ['api-key:create']);
+    memberFindUnique.mockResolvedValueOnce(assignedRole('hydra-admin', ['api-key:create', 'admin.devices:read']));
+    const result = await service.createApiKey({}, { name: 'k' });
+    expect(result.role).toBe('Managed role');
+    expect(memberFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId_organizationId: { userId: 'u1', organizationId: 'org-1' } } }),
+    );
+  });
+
+  it('reports the owner\'s current assigned role, not the stale legacy enum, after a role change', async () => {
+    const { service, memberFindUnique } = build(Member, ['api-key:create']);
+    memberFindUnique.mockResolvedValueOnce(assignedRole('Admin', ['api-key:create']));
+    const result = await service.createApiKey({}, { name: 'k' });
+    expect(result.role).toBe('Admin');
+  });
+});
+
 describe('OrganizationApiKeysService per-key permission cap (no self-escalation)', () => {
   it('rejects granting a key a permission the creator does not hold', async () => {
     const { service, createApiKey } = build(Admin, ['device:read']);
@@ -173,10 +211,12 @@ describe('OrganizationApiKeysService per-key permission cap (no self-escalation)
     expect(result.permissions).toBeNull();
   });
 
-  it('omits stored scope when an empty selection is submitted', async () => {
+  it('rejects an empty selection instead of inheriting the creator’s whole permission set', async () => {
     const { service, createApiKey } = build(Admin, ['device:read']);
-    await service.createApiKey({}, { name: 'k', permissions: [] });
-    expect(createApiKey.mock.calls[0][0].body).not.toHaveProperty('permissions');
+    const attempt = service.createApiKey({}, { name: 'k', permissions: [] });
+    await expectHttpStatus(attempt, HttpStatus.BAD_REQUEST);
+    await expect(attempt).rejects.toThrow(API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE);
+    expect(createApiKey).not.toHaveBeenCalled();
   });
 
   it('converts public expiration milliseconds to Better Auth seconds exactly once', async () => {
@@ -274,13 +314,13 @@ describe('OrganizationApiKeysService.updateApiKey (edit scope)', () => {
     });
   });
 
-  it('restores dynamic inheritance when an empty selection is requested', async () => {
+  it('rejects an empty selection instead of inheriting the owner’s whole permission set', async () => {
     const { service, updateApiKey, findFirst } = build(Admin, ['api-key:update'], ['device:read']);
     findFirst.mockResolvedValue(richRow);
-    await service.updateApiKey('key-1', []);
-    expect(updateApiKey).toHaveBeenCalledWith({
-      body: { keyId: 'key-1', userId: 'other-user', permissions: {} },
-    });
+    const attempt = service.updateApiKey('key-1', []);
+    await expectHttpStatus(attempt, HttpStatus.BAD_REQUEST);
+    await expect(attempt).rejects.toThrow(API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE);
+    expect(updateApiKey).not.toHaveBeenCalled();
   });
 
   it('allows dynamic inheritance when the owner currently has no delegable permissions', async () => {
@@ -368,5 +408,59 @@ describe('OrganizationApiKeysService tenant scoping (IDOR defense)', () => {
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ id: 'key-other', organizationId: 'org-1' }) }),
     );
+  });
+});
+
+// The contract advertises `filters` on this route, so dropping the expression would answer a
+// narrowing request with the whole key list under a meta block that looks like a filtered one.
+describe('OrganizationApiKeysService.listApiKeys advanced filters', () => {
+  const whereOf = (mock: { mock: { calls: unknown[][] } }) =>
+    (mock.mock.calls[0][0] as { where: Record<string, unknown> }).where;
+
+  it('narrows on name, and counts the same narrowed set so meta cannot overstate it', async () => {
+    const { service, findMany, count } = build(Admin, ['api-key:read']);
+
+    await service.listApiKeys({ filters: 'name:eq:ci-key' });
+
+    const expected = {
+      organizationId: 'org-1',
+      enabled: true,
+      AND: [{ name: { equals: 'ci-key', mode: 'insensitive' } }],
+    };
+    expect(whereOf(findMany)).toEqual(expected);
+    expect(whereOf(count)).toEqual(expected);
+  });
+
+  it('narrows on the creator email through the user relation', async () => {
+    const { service, findMany } = build(Admin, ['api-key:read']);
+
+    await service.listApiKeys({ filters: 'createdByEmail:contains:acme' });
+
+    expect(whereOf(findMany)).toEqual({
+      organizationId: 'org-1',
+      enabled: true,
+      AND: [{ user: { email: { contains: 'acme', mode: 'insensitive' } } }],
+    });
+  });
+
+  // `ApiKey.name` is nullable, so a plain NOT ILIKE would hide every unnamed key from a neq query.
+  it('keeps unnamed keys when excluding a name', async () => {
+    const { service, findMany } = build(Admin, ['api-key:read']);
+
+    await service.listApiKeys({ filters: 'name:neq:ci-key' });
+
+    expect(whereOf(findMany)).toEqual({
+      organizationId: 'org-1',
+      enabled: true,
+      AND: [{ OR: [{ name: { not: 'ci-key', mode: 'insensitive' } }, { name: null }] }],
+    });
+  });
+
+  it('drops an unknown filter field rather than widening or rejecting the query', async () => {
+    const { service, findMany } = build(Admin, ['api-key:read']);
+
+    await service.listApiKeys({ filters: 'secret:eq:brk_live' });
+
+    expect(whereOf(findMany)).toEqual({ organizationId: 'org-1', enabled: true });
   });
 });

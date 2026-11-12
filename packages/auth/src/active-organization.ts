@@ -5,6 +5,14 @@ export interface ActiveOrganizationSource {
   lastActiveOrganizationId(userId: string): Promise<string | null>;
 }
 
+/** Narrows a better-auth session-shaped value down to its `activeOrganizationId`, an additionalField
+ *  not part of better-auth's base Session type, so callers can't assume it's there. */
+export function readActiveOrganizationId(value: object): string | null {
+  return 'activeOrganizationId' in value && typeof value.activeOrganizationId === 'string'
+    ? value.activeOrganizationId
+    : null;
+}
+
 /** The organization a new session starts in: the last one the user worked in, else their default, else their oldest. */
 export async function resolveActiveOrganizationId(
   source: ActiveOrganizationSource,

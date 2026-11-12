@@ -23,6 +23,11 @@ package brokkr.agent.v1.operations;
 
 // Which static secret a setup.rotateSecret job replaces.
 enum SetupSecretKind {
+  // VAULT_SECRET_ID rotated the retired on-host AppRole file; the number and
+  // name are reserved to keep the wire format stable.
+  reserved 5;
+  reserved "SETUP_SECRET_KIND_VAULT_SECRET_ID";
+
   SETUP_SECRET_KIND_UNSPECIFIED = 0;
 
   // The bridge user password (USER_PASSWORD in the DEB era).
@@ -37,10 +42,6 @@ enum SetupSecretKind {
 
   // The NetBird setup key.
   SETUP_SECRET_KIND_NETBIRD_SETUP_KEY = 4;
-
-  // The Vault AppRole secret_id. role_id is immutable (see the plan
-  // CAUTION: the JWT role name equals the role_id).
-  SETUP_SECRET_KIND_VAULT_SECRET_ID = 5;
 }
 
 // ---------------------------------------------------------------------------
@@ -51,6 +52,11 @@ enum SetupSecretKind {
 // Vault login entity metadata today. After this job the bridge stops the
 // metadata read; identity comes from the zone UUID, never from a hostname.
 message SetupDeliverZoneFactsInput {
+  // vault_addr fed the retired agent-side issuance; the field number is
+  // reserved to keep the wire format stable.
+  reserved 5;
+  reserved "vault_addr";
+
   // The zone identity. The zone UUID is the identity in all new
   // interfaces (plan assumption 7).
   string zone_uuid = 1;
@@ -65,10 +71,6 @@ message SetupDeliverZoneFactsInput {
   // AppRole role_id (plan assumption 8). Feeds create_from_role in the
   // Nomad vault {} stanza.
   string nomad_create_from_role = 4;
-
-  // Vault base URL (VAULT_ADDR), HTTPS only. Optional so hubs without the
-  // config keep delivering facts; setup.ensureVaultSession requires it.
-  optional string vault_addr = 5;
 }
 
 message SetupDeliverZoneFactsOutput {
@@ -120,51 +122,150 @@ message SetupDeliverNetbirdSetupKeyOutput {
   bool applied = 1;
 }
 
-// ---------------------------------------------------------------------------
-// setup.deliverVaultCredentials
-// ---------------------------------------------------------------------------
+// --- setup.collectNetworkPath ----------------------------------------------
 
-// Input for setup.deliverVaultCredentials — the per-zone AppRole login
-// material. The bridge keeps a Vault dependency for PKI, SSH CA, and
-// workload identity; this job delivers the credentials for that login.
-message SetupDeliverVaultCredentialsInput {
-  // AppRole role_id. CAUTION: immutable for an existing zone — the JWT
-  // role name equals the role_id (plan section 8).
-  string role_id = 1;
-
-  // AppRole secret_id. Rotatable via setup.rotateSecret.
-  string secret_id = 2;
-
-  // Vault mount path of the AppRole auth method, e.g. "approle".
-  string approle_mount_path = 3;
+// Input for setup.collectNetworkPath — asks the agent which interface carries
+// its traffic to the hub (the agent runs `ip -j route get <hub_address>`).
+// The hub stores the answer and later carves that interface out of the
+// netplan render so a network apply cannot sever the agent's own session.
+message SetupCollectNetworkPathInput {
+  // Hub address to route-lookup: an IP literal or a hostname the agent
+  // resolves first. Never empty.
+  string hub_address = 1;
 }
 
-message SetupDeliverVaultCredentialsOutput {
+message SetupCollectNetworkPathOutput {
+  // Egress interface name for the hub path (the `dev` of the route lookup).
+  string interface = 1;
+
+  // Next-hop gateway address; empty when the hub is on-link.
+  string via = 2;
+
+  // Preferred source address the kernel picked for the hub path; empty when
+  // the route lookup reported none.
+  string source_address = 3;
+}
+
+// --- setup.deliverNetworkConfig --------------------------------------------
+
+// Input for setup.deliverNetworkConfig — hub-rendered netplan YAML plus
+// zone-peer /etc/hosts lines. Delivery-only: no netplan writes unless `apply` is set.
+//
+// Two-stage delivery: when `protected_netplan_yaml` is non-empty the hub has
+// split its render into file A (`netplan_yaml`: everything except the agent's
+// hub-path interface and its dependents) and file B (`protected_netplan_yaml`:
+// that interface and its dependents). A + B equals the single render. The
+// agent applies A with a plain `netplan apply` (stage_a) and B under a
+// confirm-or-revert trial that keeps B only if the hub stays reachable over
+// the default route (stage_b). An empty `protected_netplan_yaml` keeps the
+// original single-file semantics.
+message SetupDeliverNetworkConfigInput {
+  // Hub-rendered netplan YAML, staged verbatim. Empty or degenerate renders
+  // are refused — a bare hub DB must never nuke a host's networking.
+  // With a non-empty protected_netplan_yaml this is file A.
+  string netplan_yaml = 1;
+
+  // Rendered hosts lines ("10.0.0.5 peer-name") for the managed /etc/hosts
+  // block; may be empty (an empty list removes the managed block).
+  repeated string hosts_entries = 2;
+
+  // false = stage only; true also installs the render to /etc/netplan and
+  // applies it (netplan generate gates netplan apply; rollback on failure).
+  bool apply = 3;
+
+  // File B: netplan YAML for the agent's hub-path interface and its
+  // dependents (its VLANs, a bond containing it, routes and addresses they
+  // carry). Empty when no interface is protected.
+  string protected_netplan_yaml = 4;
+
+  // Seconds the agent waits for a fresh hub connection over the default
+  // route before reverting file B. Defaults to 120 when omitted.
+  uint32 trial_timeout_s = 5;
+
+  // Name of the protected interface (the one collectNetworkPath reported).
+  // The agent uses it for the reachability probe and bond detection. Empty
+  // when no interface is protected.
+  string protected_interface = 6;
+}
+
+// Outcome kind for one network-config step. The JSON wire carries the
+// lowercase form ("changed" | "unchanged" | "pending" | "confirmed" |
+// "reverted" | "unknown"), as with SetupSecretKind.
+enum SetupNetworkConfigStepStatusKind {
+  SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_UNSPECIFIED = 0;
+
+  // The step wrote a change on this run.
+  SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_CHANGED = 1;
+
+  // The step was already converged; nothing to do.
+  SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_UNCHANGED = 2;
+
+  // The step is applied under trial and awaits hub-reachability confirmation.
+  SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_PENDING = 3;
+
+  // The trial confirmed: the hub was reached over the new config and it is kept.
+  SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_CONFIRMED = 4;
+
+  // The trial failed: the prior config was restored. `detail` says why.
+  SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_REVERTED = 5;
+
+  // The hub never heard a terminal state within window + grace; the host
+  // most likely reverted on its own. Set by the hub watchdog, never the agent.
+  SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_UNKNOWN = 6;
+}
+
+// Per-step outcome for setup.deliverNetworkConfig.
+message SetupNetworkConfigStep {
+  // Stable step name: "stage_netplan", "hosts_block", "install_netplan"
+  // (single-file apply), "stage_a", "stage_b" (two-stage apply).
+  string step = 1;
+
+  SetupNetworkConfigStepStatusKind status = 2;
+
+  // Optional human-readable note. Never carries payload content (no YAML,
+  // addresses, or secrets). Conventions by status:
+  //   pending   — "pending confirmation until <ISO timestamp>"
+  //   confirmed — elapsed time, e.g. "hub reached after 7s"
+  //   reverted  — reason plus the staged-file path kept for inspection, e.g.
+  //               "hub unreachable for 120s after apply; staged file kept at <path>"
+  string detail = 3;
+}
+
+message SetupDeliverNetworkConfigOutput {
+  // True exactly when the delivered config converged on the host; failures
+  // surface as OperationError (the source Zod schema uses z.literal(true)).
   bool applied = 1;
+
+  // Ordered per-step report for operator visibility and no-op auditing.
+  repeated SetupNetworkConfigStep steps = 2;
 }
 
 // ---------------------------------------------------------------------------
-// setup.ensureVaultSession
+// setup.deliverNomadCerts
 // ---------------------------------------------------------------------------
 
-// INTERIM (deleted when hub-proxied cert issuance lands). No inputs: the credential
-// file and zone facts on disk are the only sources — the request must never carry secrets.
-message SetupEnsureVaultSessionInput {}
+// Input for setup.deliverNomadCerts — hub-issued Nomad mTLS client material. The hub holds the
+// only PKI credential; the bridge never talks to the PKI backend. Renewal re-delivers this job.
+message SetupDeliverNomadCertsInput {
+  // Leaf certificate, PEM-encoded.
+  string certificate = 1;
 
-message SetupEnsureVaultSessionOutput {
-  // True when this run performed a fresh AppRole login; false when a
-  // fresh token was reused.
-  bool logged_in = 1;
+  // Private key for the leaf certificate, PEM-encoded. SECRET — rides only
+  // the agent channel and must never appear in logs or error strings.
+  string private_key = 2;
 
-  // True when this run issued new Nomad mTLS certificates; false when
-  // fresh certs were reused.
-  bool cert_issued = 2;
+  // Issuing CA chain, one PEM certificate per entry, leaf-issuer first.
+  repeated string ca_chain = 3;
 
-  // Expiry of the Vault token currently on disk (ISO 8601).
-  string token_expires_at = 3;
+  // Expiry of the leaf certificate (ISO 8601). Re-delivered on the next
+  // reconnect once past half its lifetime, or via an explicit rotation.
+  string expires_at = 4;
+}
 
-  // Expiry of the Nomad mTLS certificate on disk (ISO 8601).
-  string cert_expires_at = 4;
+message SetupDeliverNomadCertsOutput {
+  // True exactly when the material was installed on the host. (The source
+  // Zod schema uses z.literal(true); failures surface as OperationError.)
+  bool applied = 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +355,7 @@ message SetupBootstrapHostInput {
 }
 
 // Outcome kind for one bootstrap step. The JSON wire carries the lowercase
-// form ("changed" | "unchanged" | "deferred"), as with SetupSecretKind.
+// form ("changed" | "unchanged" | "deferred" | "skipped"), as with SetupSecretKind.
 enum SetupBootstrapStepStatusKind {
   SETUP_BOOTSTRAP_STEP_STATUS_KIND_UNSPECIFIED = 0;
 
@@ -266,10 +367,14 @@ enum SetupBootstrapStepStatusKind {
 
   // The step is blocked on downstream work and converges on re-dispatch.
   SETUP_BOOTSTRAP_STEP_STATUS_KIND_DEFERRED = 3;
+
+  // The step does not apply to this host (e.g. no in-band BMC); detail says why.
+  SETUP_BOOTSTRAP_STEP_STATUS_KIND_SKIPPED = 4;
 }
 
 // Per-step outcome; "deferred" means the step awaits downstream work
-// (e.g. Nomad start waits for mTLS certs) and a re-dispatch converges it.
+// (e.g. Nomad start waits for mTLS certs) and a re-dispatch converges it;
+// "skipped" means the host lacks what the step configures (e.g. a BMC).
 message SetupBootstrapStepStatus {
   // Stable step name, e.g. "packages", "hostname", "nomad-service".
   string step = 1;

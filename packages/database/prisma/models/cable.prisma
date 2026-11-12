@@ -58,8 +58,9 @@ model Cable {
 
   terminations CableTermination[]
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
 }
 
 model CableTermination {
@@ -72,9 +73,7 @@ model CableTermination {
   cableId String
 
   @@unique([cableId, cableSide])
-  // A physical port hosts at most one cable end. Cable has no soft-delete and
-  // terminations cascade-delete with it, so a plain unique index is correct —
-  // deleting a cable frees its ports with no lingering rows.
-  @@unique([terminationType, terminationId])
+  // A port may carry several cables (soft-deleted ones included); writers serialize per end with advisory locks.
+  @@index([terminationType, terminationId])
   @@index([cableId])
 }

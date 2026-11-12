@@ -131,6 +131,42 @@ describe('InitrdController (e2e)', () => {
       expect.any(String),
       'brokkr-discovery-mac-aabbccddeeff.img',
       '192.168.7.7',
+      'GET',
+    );
+  });
+
+  it('serves the bootstrap appendix after the image with a Content-Length covering both', async () => {
+    const appendix = Buffer.from('070701-BOOTSTRAP-APPENDIX');
+    orchestrationStub.resolveDownloadByPath.mockResolvedValueOnce({
+      initrdFile,
+      scheduleCleanup: true,
+      secretBearing: true,
+      invalidBuildName: false,
+      appendix,
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/initrd/brokkr-discovery-mac-aabbccddeeff.img' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-length']).toBe(String(initrdBytes.length + appendix.length));
+    expect(res.rawPayload.equals(Buffer.concat([initrdBytes, appendix]))).toBe(true);
+    expect(res.headers['cache-control']).toBe('no-store, private');
+  });
+
+  it('answers HEAD with the cached image size and passes the method through', async () => {
+    orchestrationStub.resolveDownloadByPath.mockResolvedValueOnce({
+      initrdFile,
+      scheduleCleanup: true,
+      secretBearing: true,
+      invalidBuildName: false,
+      appendix: null,
+    });
+    const res = await app.inject({ method: 'HEAD', url: '/api/initrd/brokkr-discovery-mac-aabbccddeeff.img' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-length']).toBe(String(initrdBytes.length));
+    expect(orchestrationStub.resolveDownloadByPath).toHaveBeenCalledWith(
+      expect.any(String),
+      'brokkr-discovery-mac-aabbccddeeff.img',
+      expect.any(String),
+      'HEAD',
     );
   });
 

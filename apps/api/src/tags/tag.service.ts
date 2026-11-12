@@ -22,6 +22,7 @@ import {
   resolveTaggedObjects,
   TagAssignmentRepository,
   tagFilterOptions,
+  tagIdsForObjectTypes,
   TagRepository,
   visibleAssignments,
   visibleObjectIds,
@@ -29,6 +30,8 @@ import {
 } from '@repo/tags';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
+import { getErrorMessage } from 'src/common/error-utils';
+import { IpamChangelogWriter } from 'src/ipam/changelog/changelog.writer';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
@@ -41,6 +44,7 @@ export class TagService {
     private readonly prisma: PrismaClient,
     private readonly assignments: TagAssignmentRepository,
     @Logger(TagService.name) private readonly logger: LoggerService,
+    private readonly changelog: IpamChangelogWriter,
   ) {
     this.repo = new TagRepository(prisma);
   }
@@ -51,11 +55,8 @@ export class TagService {
 
   async list(query: TagListQuery): Promise<TagListResponse> {
     this.contextService.requirePermission('tag', 'read');
-    const { objectType, ...pagination } = query;
-    const ids = objectType
-      ? await this.assignments.tagIdsUsedOn(objectType, visibleAssignments(this.organizationId, objectType))
-      : undefined;
-    const page = await this.repo.listPaginated(pagination, {
+    const ids = await tagIdsForObjectTypes(this.assignments, this.organizationId, query);
+    const page = await this.repo.listPaginated(query, {
       organizationId: this.organizationId,
       includeGlobal: true,
       ids,
@@ -91,14 +92,18 @@ export class TagService {
 
   async assign(tagId: string, input: TagAssignmentInput): Promise<TagAssignment> {
     const target = await this.requireTaggable(tagId, input);
+    const before = await this.tagIdsOn(input);
     await this.assignments.assign(tagId, input.objectType, input.objectId);
+    await this.recordTagChange(input, () => before);
     this.audit(`Tag ${tagId} assigned to`, input, target);
     return { tagId, ...input };
   }
 
   async unassign(tagId: string, input: TagAssignmentInput): Promise<void> {
     const target = await this.requireTaggable(tagId, input);
+    const before = await this.tagIdsOn(input);
     await this.assignments.unassign(tagId, input.objectType, input.objectId);
+    await this.recordTagChange(input, () => before);
     this.audit(`Tag ${tagId} removed from`, input, target);
   }
 
@@ -144,12 +149,41 @@ export class TagService {
       tagIds,
       assignableScope(this.organizationId),
     );
+    if (added.length > 0 || removed.length > 0) {
+      await this.recordTagChange(input, (after) => [...after.filter((id) => !added.includes(id)), ...removed].sort());
+    }
     this.audit(`Tags replaced (added=[${added.join(', ')}] removed=[${removed.join(', ')}]) on`, input, target);
     return this.objectTags(input);
   }
 
   private objectTags({ objectType, objectId }: TagAssignmentInput) {
     return objectTags(this.assignments, this.repo, objectType, objectId, this.organizationId);
+  }
+
+  private async tagIdsOn({ objectType, objectId }: TagAssignmentInput): Promise<string[]> {
+    const byObject = await this.assignments.tagsByObject(objectType, [objectId]);
+    return (byObject.get(objectId) ?? []).map((tag) => tag.id).sort();
+  }
+
+  // the tag change has already committed, so a changelog failure must not fail the request
+  private async recordTagChange(input: TagAssignmentInput, before: (after: string[]) => string[]): Promise<void> {
+    try {
+      const after = await this.tagIdsOn(input);
+      await this.recordTagSets(input, before(after), after);
+    } catch (error) {
+      this.logger.error(`Tag changelog failed for ${input.objectType} ${input.objectId}: ${getErrorMessage(error)}`);
+    }
+  }
+
+  // TagAssignment has no single id, so the changelog keys each object's whole tag set by the object id
+  private async recordTagSets(input: TagAssignmentInput, before: string[], after: string[]): Promise<void> {
+    if (after.join() === before.join()) return;
+    await this.changelog.record(
+      'TagAssignment',
+      input.objectId,
+      { objectType: input.objectType, tagIds: before },
+      { objectType: input.objectType, tagIds: after },
+    );
   }
 
   private attachCounts<T extends { id: string }>(tags: T[]) {

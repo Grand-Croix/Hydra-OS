@@ -10,7 +10,7 @@ export const PLUGIN_CSP_DIRECTIVES = [
 
 export type PluginCspDirective = (typeof PLUGIN_CSP_DIRECTIVES)[number];
 
-/** Extra CSP source tokens the host merges into the global policy when this plugin is enabled. */
+/** CSP source tokens the host adds, while the plugin is enabled, to the policy of each document that needs them. */
 export type PluginCspContribution = {
   [K in PluginCspDirective]?: readonly string[];
 };

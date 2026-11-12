@@ -1,4 +1,16 @@
-import type { HostConcurrencyLimits } from '@repo/monitoring-common';
+import {
+  DEFAULT_TIER_THRESHOLDS,
+  DEVICE_MONITORING_STATE_TTL_SECONDS,
+  TELEGRAF_DEFAULT_ACTIVE_DEVICE_RESCAN_SECONDS,
+  TELEGRAF_DEFAULT_HALF_OPEN_COOLDOWN_SECONDS,
+  TELEGRAF_DEFAULT_SNMP_PROBE_SECONDS,
+  TELEGRAF_DEFAULT_STATE_REFRESH_SECONDS,
+  TELEGRAF_DEFAULT_TARGET_REFRESH_SECONDS,
+  TELEGRAF_DEFAULT_UNRESOLVED_RETRY_SECONDS,
+  type TierThresholds,
+} from '@repo/monitoring-common';
+
+import type { DiscoveryTiming } from './telegraf/telegraf-config-writer.types';
 
 const STRICT_INT_PATTERN = /^\s*[+-]?\d+(?:_\d+)*\s*$/;
 
@@ -23,6 +35,13 @@ function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number 
   return parseStrictInt(name, v);
 }
 
+// zero would rescan the whole keyspace or probe every device on each 10s tick, and suspend on one failure
+function envPositiveInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const value = envInt(env, name, fallback);
+  if (value < 1) throw new Error(`${name} must be a positive integer, got ${value}`);
+  return value;
+}
+
 function envFloat(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const v = env[name];
   if (v === undefined) return fallback;
@@ -44,13 +63,6 @@ export function buildMonitoringConfig(env: NodeJS.ProcessEnv = process.env): Mon
   return {
     monitoringLogsEnabled: envBool(env, 'MONITORING_LOGS_ENABLED', false),
     telegrafEnabled: envBool(env, 'TELEGRAF_ENABLED', false),
-  };
-}
-
-export function buildHostConcurrencyConfig(env: NodeJS.ProcessEnv = process.env): HostConcurrencyLimits {
-  return {
-    redfish: envInt(env, 'MONITORING_HOST_REDFISH_CONCURRENCY', 3),
-    ipmi: envInt(env, 'MONITORING_HOST_IPMI_CONCURRENCY', 1),
   };
 }
 
@@ -138,16 +150,58 @@ export interface TelegrafManagerPublisherConfig {
   pushIntervalSeconds: number;
   snapshotEveryTicks: number;
   timeoutMs: number;
+  // this bridge's fallbacks when the zone leaves a timing or threshold unset
+  timing: DiscoveryTiming;
+  tierThresholds: TierThresholds;
 }
 
 export function buildTelegrafManagerPublisherConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): TelegrafManagerPublisherConfig {
   const raw = env.TELEGRAF_MANAGER_URL?.trim();
+  const stateRefreshSeconds = envPositiveInt(
+    env,
+    'TELEGRAF_STATE_REFRESH_SECONDS',
+    TELEGRAF_DEFAULT_STATE_REFRESH_SECONDS,
+  );
+  const stateTtlSeconds = envPositiveInt(env, 'TELEGRAF_STATE_TTL_SECONDS', DEVICE_MONITORING_STATE_TTL_SECONDS);
+  if (stateRefreshSeconds >= stateTtlSeconds) {
+    throw new Error(
+      `TELEGRAF_STATE_REFRESH_SECONDS (${stateRefreshSeconds}) must be below TELEGRAF_STATE_TTL_SECONDS (${stateTtlSeconds})`,
+    );
+  }
   return {
     managerUrl: raw ? raw.replace(/\/+$/, '') : null,
     pushIntervalSeconds: envFloat(env, 'TELEGRAF_MANAGER_PUSH_INTERVAL', 10),
     snapshotEveryTicks: envInt(env, 'TELEGRAF_MANAGER_SNAPSHOT_EVERY', 6),
+    timing: {
+      activeDeviceRescanMs:
+        envPositiveInt(env, 'TELEGRAF_ACTIVE_DEVICE_RESCAN_SECONDS', TELEGRAF_DEFAULT_ACTIVE_DEVICE_RESCAN_SECONDS) *
+        1000,
+      unresolvedRetryMs:
+        envPositiveInt(env, 'TELEGRAF_UNRESOLVED_RETRY_SECONDS', TELEGRAF_DEFAULT_UNRESOLVED_RETRY_SECONDS) * 1000,
+      snmpProbeMs: envPositiveInt(env, 'TELEGRAF_SNMP_PROBE_SECONDS', TELEGRAF_DEFAULT_SNMP_PROBE_SECONDS) * 1000,
+      stateRefreshMs: stateRefreshSeconds * 1000,
+      stateTtlMs: stateTtlSeconds * 1000,
+      halfOpenCooldownMs:
+        envPositiveInt(env, 'TELEGRAF_HALF_OPEN_COOLDOWN_SECONDS', TELEGRAF_DEFAULT_HALF_OPEN_COOLDOWN_SECONDS) * 1000,
+      targetRefreshMs:
+        envPositiveInt(env, 'TELEGRAF_TARGET_REFRESH_SECONDS', TELEGRAF_DEFAULT_TARGET_REFRESH_SECONDS) * 1000,
+    },
+    tierThresholds: {
+      degradeAfter: envPositiveInt(env, 'TELEGRAF_TIER_DEGRADE_AFTER', DEFAULT_TIER_THRESHOLDS.degradeAfter),
+      unauthorizedAfter: envPositiveInt(
+        env,
+        'TELEGRAF_TIER_UNAUTHORIZED_AFTER',
+        DEFAULT_TIER_THRESHOLDS.unauthorizedAfter,
+      ),
+      suspendAfter: envPositiveInt(env, 'TELEGRAF_TIER_SUSPEND_AFTER', DEFAULT_TIER_THRESHOLDS.suspendAfter),
+      recoverSuccesses: envPositiveInt(
+        env,
+        'TELEGRAF_TIER_RECOVER_SUCCESSES',
+        DEFAULT_TIER_THRESHOLDS.recoverSuccesses,
+      ),
+    },
     timeoutMs: envInt(env, 'TELEGRAF_MANAGER_PUSH_TIMEOUT_MS', 5000),
   };
 }

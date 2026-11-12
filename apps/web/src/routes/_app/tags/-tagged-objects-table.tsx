@@ -6,23 +6,27 @@ import {
   deviceKindForRole,
 } from '@repo/domain-ui/components/tag-counts';
 import { usePagination } from '@repo/domain-ui/hooks/use-pagination';
+import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { DataTable } from '@repo/ui/components/data-table';
 import { keepPreviousData } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
+import { RowEntityPanel, hasPanel } from '~/components/entity-panel';
 import { tsr } from '~/lib/api';
+
+function objectKind(objectType: TagObjectTypeValue, object: TaggedObject) {
+  return objectType === 'DEVICE' ? deviceKindForRole(object.device?.role) : TAG_OBJECT_TYPE_KINDS[objectType];
+}
 
 function objectColumn(objectType: TagObjectTypeValue): ColumnDef<TaggedObject> {
   return {
     id: 'object',
     header: TAG_OBJECT_TYPE_LABELS[objectType].singular,
     size: 280,
-    cell: ({ row }) => {
-      const kind =
-        objectType === 'DEVICE' ? deviceKindForRole(row.original.device?.role) : TAG_OBJECT_TYPE_KINDS[objectType];
-      return <EntityChip kind={kind} id={row.original.objectId} label={row.original.name} />;
-    },
+    cell: ({ row }) => (
+      <EntityChip kind={objectKind(objectType, row.original)} id={row.original.objectId} label={row.original.name} />
+    ),
   };
 }
 
@@ -68,6 +72,7 @@ const CONTEXT_COLUMNS: Partial<Record<TagObjectTypeValue, ColumnDef<TaggedObject
 /** One object type's tagged objects, paged through the URL like every other list. */
 export function TaggedObjectsTable({ tagId, objectType }: { tagId: string; objectType: TagObjectTypeValue }) {
   const { page, pageSize, setPage, setPageSize } = usePagination({ defaultPageSize: 20 });
+  const panel = useUrlPanel();
 
   const { data, isPending } = tsr.listTagAssignments.useQuery({
     queryKey: ['tag-assignments', tagId, objectType, page, pageSize],
@@ -80,10 +85,19 @@ export function TaggedObjectsTable({ tagId, objectType }: { tagId: string; objec
 
   return (
     <div className="space-y-4">
-      <DataTable columns={columns} data={rows} emptyMessage={isPending ? 'Loading…' : 'No objects'} />
+      <DataTable
+        columns={columns}
+        data={rows}
+        emptyMessage={isPending ? 'Loading…' : 'No objects'}
+        onRowClick={(row) => hasPanel(objectKind(objectType, row)) && panel.openPanel(row.objectId)}
+      />
       {meta && meta.totalPages > 1 && (
         <ServerPagination meta={meta} onPageChange={setPage} pageSize={pageSize} onPageSizeChange={setPageSize} />
       )}
+      <RowEntityPanel
+        rows={rows.map((row) => ({ id: row.objectId, kind: objectKind(objectType, row) }))}
+        panel={panel}
+      />
     </div>
   );
 }

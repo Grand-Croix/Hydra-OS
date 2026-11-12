@@ -1,4 +1,5 @@
 import { Prisma } from '@repo/database';
+import type { ZodIssue } from 'zod';
 
 export interface SaveOptions {
   tx?: Prisma.TransactionClient;
@@ -29,6 +30,21 @@ export class RecordNotFoundError extends Error {
   ) {
     super(`${model} record not found (id: ${recordId})`);
     this.name = 'RecordNotFoundError';
+  }
+}
+
+export class RecordParseError extends Error {
+  constructor(
+    public readonly model: string,
+    public readonly recordId: string | null,
+    public readonly issues: ZodIssue[],
+  ) {
+    super(
+      `${model} row failed schema parse (id: ${recordId ?? 'unknown'}): ${issues
+        .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
+        .join('; ')}`,
+    );
+    this.name = 'RecordParseError';
   }
 }
 

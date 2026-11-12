@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
+import { SlugSchema } from './slug';
 
 const GeoJsonPositionSchema = z
   .array(z.number())
@@ -17,17 +18,25 @@ export const GeoJsonMultiPolygonSchema = z
 
 export type GeoJsonMultiPolygon = z.infer<typeof GeoJsonMultiPolygonSchema>;
 
+// Writes must carry a usable shape; reads stay on GeoJsonMultiPolygonSchema so already-empty rows keep parsing.
+export const RegionBoundaryInputSchema = GeoJsonMultiPolygonSchema.extend({
+  coordinates: z
+    .array(
+      z
+        .array(z.array(GeoJsonPositionSchema).min(4, 'Each boundary ring needs at least 4 positions'))
+        .min(1, 'Each boundary polygon needs at least one linear ring'),
+    )
+    .min(1, 'Boundary needs at least one polygon')
+    .describe(
+      'Array of polygons; each polygon is an array of linear rings of at least 4 positions. At least one polygon is required',
+    ),
+}).describe('Region boundary accepted on writes — a non-empty GeoJSON MultiPolygon');
+
 const RegionColorSchema = z
   .string()
   .trim()
   .regex(/^#[0-9a-fA-F]{6}$/, 'Color must be a 6-digit hex value')
   .describe('Six-digit hex color, e.g. "#3b82f6"');
-
-const RegionSlugSchema = z
-  .string()
-  .trim()
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug must use lowercase letters, numbers, and single hyphens')
-  .describe('Kebab-case slug');
 
 export const DcimRegionSchema = z.object({
   id: z.string().uuid().describe('Region UUID'),
@@ -51,13 +60,13 @@ export type DcimRegion = z.infer<typeof DcimRegionSchema>;
 
 export const CreateRegionRequestSchema = z.object({
   name: z.string().trim().min(1).describe('Region display name'),
-  slug: RegionSlugSchema.nullable().optional().describe('Kebab-case slug; derived from the name when omitted or null'),
+  slug: SlugSchema.nullable().optional().describe('Kebab-case slug; derived from the name when omitted or null'),
   description: z.string().trim().nullable().optional().describe('Region description'),
   color: RegionColorSchema.nullable().optional().describe('Hex color for map rendering, or null for the default'),
   centroidLat: z.number().min(-90).max(90).describe('Region anchor latitude from -90 to 90 degrees'),
   centroidLng: z.number().min(-180).max(180).describe('Region anchor longitude from -180 to 180 degrees'),
   priority: z.number().int().optional().describe('Overlap tiebreak (default 100; lowest wins)'),
-  boundary: GeoJsonMultiPolygonSchema.describe('Geographic boundary as a GeoJSON MultiPolygon'),
+  boundary: RegionBoundaryInputSchema.describe('Geographic boundary as a non-empty GeoJSON MultiPolygon'),
 });
 export type CreateRegionRequest = z.infer<typeof CreateRegionRequestSchema>;
 

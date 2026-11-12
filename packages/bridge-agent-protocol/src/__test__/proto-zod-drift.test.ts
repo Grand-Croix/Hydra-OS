@@ -1,15 +1,16 @@
-
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { ConsoleProfile, operations as consoleOperations } from '../operations/console.js';
 import { deployOS, installLuksScripts } from '../operations/deploy.js';
 import { operations } from '../operations/index.js';
 import {
   BootstrapCaCertificate,
   BootstrapHostVolume,
+  NETWORK_CONFIG_STEP_NAMES,
   NON_KEYPAIR_SECRET_KINDS,
   SetupSecretKind,
   operations as setupOperations,
@@ -287,14 +288,25 @@ describe('proto ↔ zod field parity (setup.* inputs)', () => {
       label: 'deliverNetbirdSetupKey',
     },
     {
-      proto: 'SetupDeliverVaultCredentialsInput',
-      zod: setupOperations.deliverVaultCredentials.input,
-      label: 'deliverVaultCredentials',
+      proto: 'SetupDeliverNomadCertsInput',
+      zod: setupOperations.deliverNomadCerts.input,
+      label: 'deliverNomadCerts',
     },
     {
-      proto: 'SetupEnsureVaultSessionInput',
-      zod: setupOperations.ensureVaultSession.input,
-      label: 'ensureVaultSession',
+      proto: 'SetupDeliverNetworkConfigInput',
+      zod: setupOperations.deliverNetworkConfig.input,
+      label: 'deliverNetworkConfig',
+    },
+    {
+      proto: 'SetupCollectNetworkPathInput',
+      zod: setupOperations.collectNetworkPath.input,
+      label: 'collectNetworkPath',
+    },
+    // Output listed too: the hub stores these fields on the device record.
+    {
+      proto: 'SetupCollectNetworkPathOutput',
+      zod: setupOperations.collectNetworkPath.output,
+      label: 'collectNetworkPath.output',
     },
     { proto: 'SetupRotateSecretInput', zod: setupOperations.rotateSecret.input, label: 'rotateSecret' },
   ];
@@ -318,15 +330,6 @@ describe('proto ↔ zod field parity (setup.* inputs)', () => {
     });
   }
 
-  // The other setup outputs are single sentinel booleans; this one carries four named
-  // fields (two with a datetime contract), so a rename would silently break deserialization.
-  it('ensureVaultSession: proto output field set equals the Zod output field set', () => {
-    const protoFields = new Set(protoMessageFields(setupProto, 'SetupEnsureVaultSessionOutput'));
-    const zodFields = new Set(zodFieldKeys(setupOperations.ensureVaultSession.output));
-    expect([...zodFields].filter((f) => !protoFields.has(f))).toEqual([]);
-    expect([...protoFields].filter((f) => !zodFields.has(f))).toEqual([]);
-  });
-
   it('SetupBootstrapStepStatusKind: proto members mirror the Zod status enum', () => {
     const steps = (setupOperations.bootstrapHost.output as z.ZodObject<z.ZodRawShape>).shape['steps'];
     const step = (steps as z.ZodArray<z.ZodObject<z.ZodRawShape>>).element;
@@ -346,6 +349,32 @@ describe('proto ↔ zod field parity (setup.* inputs)', () => {
     }
   });
 
+  it('SetupNetworkConfigStepStatusKind: proto members mirror the Zod status enum', () => {
+    const steps = (setupOperations.deliverNetworkConfig.output as z.ZodObject<z.ZodRawShape>).shape['steps'];
+    const step = (steps as z.ZodArray<z.ZodObject<z.ZodRawShape>>).element;
+    const status = step.shape['status'] as z.ZodEnum<[string, ...string[]]>;
+    expect(status.options.length).toBeGreaterThan(0);
+    for (const value of status.options) {
+      expect(
+        setupProto,
+        `setup.proto must declare SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_${value.toUpperCase()}`,
+      ).toContain(`SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_${value.toUpperCase()}`);
+    }
+    const protoMembers = [...setupProto.matchAll(/SETUP_NETWORK_CONFIG_STEP_STATUS_KIND_([A-Z0-9_]+)/g)]
+      .map((m) => m[1]!)
+      .filter((name) => name !== 'UNSPECIFIED');
+    const zodOptions = new Set(status.options.map((v) => v.toUpperCase()));
+    for (const member of protoMembers) {
+      expect(zodOptions, `proto declares STEP_STATUS_KIND_${member} but the Zod enum has no member`).toContain(member);
+    }
+  });
+
+  it('SetupNetworkConfigStep: every documented step name appears in the proto comment', () => {
+    for (const name of NETWORK_CONFIG_STEP_NAMES) {
+      expect(setupProto, `setup.proto must document step name "${name}"`).toContain(`"${name}"`);
+    }
+  });
+
   it('SetupSecretKind: every Zod member has a SETUP_SECRET_KIND_* proto member', () => {
     expect(SetupSecretKind.options.length).toBeGreaterThan(0);
     for (const value of SetupSecretKind.options) {
@@ -359,12 +388,20 @@ describe('proto ↔ zod field parity (setup.* inputs)', () => {
     expect(SetupSecretKind.options.map((v) => v.toUpperCase())).not.toContain('UNSPECIFIED');
   });
 
+  it('SetupSecretKind: the retired VAULT_SECRET_ID stays reserved, not re-declared', () => {
+    expect(setupProto).toMatch(/reserved\s+"SETUP_SECRET_KIND_VAULT_SECRET_ID"/);
+    expect(setupProto).toMatch(/enum\s+SetupSecretKind\s*\{[^}]*reserved\s+5\b/);
+    expect(setupProto).not.toMatch(/^\s*SETUP_SECRET_KIND_VAULT_SECRET_ID\s*=/m);
+    expect(SetupSecretKind.options).not.toContain('vault_secret_id');
+  });
+
   it('SetupSecretKind: the rotateSecret union branches cover exactly the enum', () => {
     expect([...NON_KEYPAIR_SECRET_KINDS, 'ssh_keypair'].sort()).toEqual([...SetupSecretKind.options].sort());
   });
 
   it('SetupSecretKind: every SETUP_SECRET_KIND_* proto member has a Zod member', () => {
-    const protoMembers = [...setupProto.matchAll(/SETUP_SECRET_KIND_([A-Z0-9_]+)/g)]
+    // Only `NAME = n;` members count: a retired member lives on as `reserved "NAME"`.
+    const protoMembers = [...setupProto.matchAll(/^\s*SETUP_SECRET_KIND_([A-Z0-9_]+)\s*=/gm)]
       .map((m) => m[1]!)
       .filter((name) => name !== 'UNSPECIFIED');
     expect(protoMembers.length).toBeGreaterThan(0);
@@ -374,5 +411,77 @@ describe('proto ↔ zod field parity (setup.* inputs)', () => {
         member,
       );
     }
+  });
+});
+
+describe('proto ↔ zod field parity (console.* inputs and outputs)', () => {
+  const consoleProto = readFileSync(
+    join(repoRoot(), 'proto', 'brokkr', 'agent', 'v1', 'operations', 'console.proto'),
+    'utf-8',
+  );
+
+  // Both directions are listed: the open output is what the hub's relay keys its session on.
+  const cases: Array<{ proto: string; zod: z.ZodTypeAny; label: string }> = [
+    { proto: 'ConsoleOpenInput', zod: consoleOperations.open.input, label: 'open.input' },
+    { proto: 'ConsoleOpenOutput', zod: consoleOperations.open.output, label: 'open.output' },
+    { proto: 'ConsoleCloseInput', zod: consoleOperations.close.input, label: 'close.input' },
+    { proto: 'ConsoleCloseOutput', zod: consoleOperations.close.output, label: 'close.output' },
+  ];
+
+  for (const { proto, zod, label } of cases) {
+    it(`${label}: proto field set equals the Zod field set`, () => {
+      const protoFields = new Set(protoMessageFields(consoleProto, proto));
+      const zodFields = new Set(zodFieldKeys(zod));
+
+      const missingFromProto = [...zodFields].filter((f) => !protoFields.has(f));
+      const missingFromZod = [...protoFields].filter((f) => !zodFields.has(f));
+
+      expect(
+        missingFromProto,
+        `${label}: Zod fields with no matching ${proto} proto field: ${missingFromProto.join(', ')}`,
+      ).toEqual([]);
+      expect(
+        missingFromZod,
+        `${label}: ${proto} proto fields with no matching Zod field: ${missingFromZod.join(', ')}`,
+      ).toEqual([]);
+    });
+  }
+
+  it('ConsoleOpenInput: carries the session rendezvous and credential fields on both sides', () => {
+    const protoFields = new Set(protoMessageFields(consoleProto, 'ConsoleOpenInput'));
+    const zodFields = new Set(zodObjectKeys(consoleOperations.open.input));
+    for (const f of ['session_id', 'producer_token', 'profile', 'operator_email']) {
+      expect(protoFields.has(f), `ConsoleOpenInput proto must declare field "${f}"`).toBe(true);
+      expect(zodFields.has(f), `console.open Zod must declare field "${f}"`).toBe(true);
+    }
+  });
+
+  // Zod spells the profile as the OS account name (hyphenated); proto enum members cannot carry '-'.
+  const toProtoMember = (value: string): string => value.toUpperCase().replace(/-/g, '_');
+
+  it('ConsoleProfile: every Zod member has a CONSOLE_PROFILE_* proto member', () => {
+    expect(ConsoleProfile.options.length).toBeGreaterThan(0);
+    for (const value of ConsoleProfile.options) {
+      expect(consoleProto, `console.proto must declare CONSOLE_PROFILE_${toProtoMember(value)}`).toContain(
+        `CONSOLE_PROFILE_${toProtoMember(value)}`,
+      );
+    }
+  });
+
+  it('ConsoleProfile: every CONSOLE_PROFILE_* proto member has a Zod member', () => {
+    const protoMembers = [...consoleProto.matchAll(/CONSOLE_PROFILE_([A-Z0-9_]+)/g)]
+      .map((m) => m[1]!)
+      .filter((name) => name !== 'UNSPECIFIED');
+    expect(protoMembers.length).toBeGreaterThan(0);
+    const zodOptions = new Set(ConsoleProfile.options.map(toProtoMember));
+    for (const member of protoMembers) {
+      expect(zodOptions, `console.proto declares CONSOLE_PROFILE_${member} but the Zod enum has no member`).toContain(
+        member,
+      );
+    }
+  });
+
+  it('ConsoleProfile: the Zod enum has no member for UNSPECIFIED', () => {
+    expect(ConsoleProfile.options.map(toProtoMember)).not.toContain('UNSPECIFIED');
   });
 });

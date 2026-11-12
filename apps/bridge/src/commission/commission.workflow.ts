@@ -1,6 +1,7 @@
 import type { AdvisoryBootWait } from '../boot-watch/boot-wait';
 import { WAIT_FOR_DHCP_OFFER_OPERATION } from '../boot-watch/steps/wait-for-dhcp-offer.step';
 import { WAIT_FOR_IPXE_CHAIN_OPERATION } from '../boot-watch/steps/wait-for-ipxe-chain.step';
+import { BROKKR_LIVE_CHECK_OPERATION, BROKKR_LIVE_CHECK_STEP } from '../brokkr-live/steps/brokkr-live-check.step';
 import type { SagaContext, SagaDef, SagaStepExecutor } from '../saga-framework/saga.types';
 
 export interface CommissionSagaStepServices {
@@ -38,8 +39,8 @@ export function buildCommissionSaga(steps: CommissionSagaStepServices): SagaDef 
         execute: (ctx: SagaContext) => steps.redfishStandardize.execute(ctx),
       },
       {
-        name: 'brokkr_live_check',
-        operation: 'Check Brokkr Live readiness',
+        name: BROKKR_LIVE_CHECK_STEP,
+        operation: BROKKR_LIVE_CHECK_OPERATION,
         execute: (ctx: SagaContext) => steps.brokkrLiveCheck.execute(ctx),
       },
       {

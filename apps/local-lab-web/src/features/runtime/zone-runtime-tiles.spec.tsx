@@ -18,7 +18,27 @@ const zone = (over: Partial<ZoneRuntime> = {}): ZoneRuntime => ({
   zoneId: 'zone-a',
   zoneName: 'sim-zone',
   leader: { holder: 'spoke', ttlSeconds: 28, readError: null },
-  bridges: { rows: [], readError: null },
+  bridges: {
+    rows: [
+      {
+        instanceId: 'spoke',
+        expected: true,
+        registered: true,
+        isLeader: true,
+        online: true,
+        registeredAtMs: 1_700_000_000_000,
+        workerVersion: null,
+        liveVersion: null,
+        interfaces: null,
+        plugins: null,
+        port: null,
+        grpcPort: null,
+        http: null,
+        readError: null,
+      },
+    ],
+    readError: null,
+  },
   vrrp: { observability: 'shim', vips: [], readError: null },
   zoneCrypto: { state: 'enrolled', bootstrapLockTtlSeconds: null, readError: null },
   agentWork: { dispatchesInFlight: 0, lastActivityAtMs: null, scanCapped: false, readError: null },
@@ -51,6 +71,23 @@ describe('ZoneRuntimeTiles', () => {
 
     expect(screen.getByText('1/1')).toBeDefined();
     expect(screen.getByText('excludes 1 undetermined')).toBeDefined();
+    expect(screen.queryByText('1/2')).toBeNull();
+  });
+
+  it('a bridgeless fixture zone beside an enrolled zone reads enrolled with a not-counted note', () => {
+    renderTiles([
+      zone(),
+      zone({
+        zoneId: 'zone-m',
+        leader: { holder: null, ttlSeconds: null, readError: null },
+        bridges: { rows: [], readError: null },
+        zoneCrypto: { state: 'not-enrolled', bootstrapLockTtlSeconds: null, readError: null },
+      }),
+    ]);
+
+    expect(screen.getByText('1/1')).toBeDefined();
+    expect(screen.getByText('enrolled')).toBeDefined();
+    expect(screen.getAllByText(/1 bridgeless zone not counted/)).toHaveLength(2);
     expect(screen.queryByText('1/2')).toBeNull();
   });
 

@@ -1,27 +1,23 @@
 import { InventoryVisibilityFilterRegistry } from '@hydrahost/plugin-sdk';
-import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  GPU_TYPE_VALUES,
   type DeviceCategory,
   type DeviceStockStatus,
   type InventoryListing,
   type ProvisionRequest,
   type Region,
 } from '@repo/api-client';
-import { WebhookEventType } from '@repo/database';
+import { LayerKind, WebhookEventType } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
 import { ServerSpecHelper } from '@repo/device-domain';
-import {
-  buildCustomizationCatalog,
-  emptyCustomizationCatalog,
-  LayerRecord,
-  resolveZoneBuildId,
-  type CustomizationCatalog,
-} from '@repo/layers';
+import { LayerRecord, resolveZoneBuildId, type CustomizationCatalog } from '@repo/layers';
 import { normalizeArchForArtifact, provisionContractTypeWriteRejection } from '@repo/utils';
 import { CloudInitTemplatesService } from 'src/cloud-init-templates/cloud-init-templates.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
+import { loadCustomizationCatalog } from 'src/devices/device-customization-catalog';
 import { LifecycleService } from 'src/lifecycle/lifecycle.service';
 import type { ProvisionRequest as EngineProvisionRequest } from 'src/lifecycle/operations/provision.operation';
 import { LoggerService } from 'src/logger/logger.service';
@@ -49,26 +45,30 @@ export class InventoryService {
   ) {}
 
   async getListings(filters?: string, page = 1, pageSize = 12) {
-    const { category, status, interruptibleReady } = this.parseInventoryFilters(filters);
-    const devices = await InventoryRecord.findListings(
-      category,
-      interruptibleReady,
-      await this.excludedListedSupplierIds(),
-    );
-
+    const { categories, statuses, interruptibleReady } = this.parseInventoryFilters(filters);
+    const excludedSupplierIds = await this.excludedListedSupplierIds();
     const listCatalog: CustomizationCatalog = { bases: await this.loadBaseLayers(), componentsByBase: {} };
-    let contexts = devices.map((device) => this.buildContext(device, listCatalog));
 
-    if (status) {
-      contexts = this.filterListingsByStatus(contexts, status);
+    // One query per category: removeIncorrectGpuListings is a per-category post-filter, so the OR is a union of results.
+    const listingsById = new Map<string, InventoryListing>();
+    for (const category of categories.length > 0 ? categories : [undefined]) {
+      const devices = await InventoryRecord.findListings(category, interruptibleReady, excludedSupplierIds);
+      let contexts = devices.map((device) => this.buildContext(device, listCatalog));
+
+      if (statuses.length > 0) {
+        contexts = this.filterListingsByStatus(contexts, statuses);
+      }
+
+      const listings = this.removeIncorrectGpuListings(
+        category,
+        contexts.map((ctx) => InventoryPresenter.toResponse(ctx, this.contextService.identity)),
+      );
+      for (const listing of listings) {
+        if (!listingsById.has(listing.id)) listingsById.set(listing.id, listing);
+      }
     }
 
-    const allListings = this.removeIncorrectGpuListings(
-      category,
-      contexts.map((ctx) => InventoryPresenter.toResponse(ctx, this.contextService.identity)),
-    );
-
-    return paginateArray(allListings, { page, pageSize }, { searchableFields: [] });
+    return paginateArray([...listingsById.values()], { page, pageSize }, { searchableFields: [] });
   }
 
   async getListingById(deviceId: string): Promise<InventoryListing> {
@@ -99,7 +99,7 @@ export class InventoryService {
     }
 
     if (withCatalog) {
-      ctx.catalog = await this.buildCatalog(aggregate);
+      ctx.catalog = await loadCustomizationCatalog(this.prisma, aggregate, this.logger, `listing ${aggregate.id}`);
     }
 
     return ctx;
@@ -202,7 +202,7 @@ export class InventoryService {
     return InventoryVisibilityFilterRegistry.excludedSupplierIds(await InventoryRecord.listedSupplierIds());
   }
 
-  private removeIncorrectGpuListings(category: DeviceCategory, listings: InventoryListing[]) {
+  private removeIncorrectGpuListings(category: DeviceCategory | undefined, listings: InventoryListing[]) {
     switch (category) {
       case 'a10':
         return listings.filter((listing) => !listing.specs.gpu.model?.toLowerCase().includes('a100'));
@@ -230,13 +230,15 @@ export class InventoryService {
   }
 
   private parseInventoryFilters(filters?: string): {
-    category?: DeviceCategory;
-    status?: DeviceStockStatus;
+    categories: DeviceCategory[];
+    statuses: DeviceStockStatus[];
     interruptibleReady?: boolean;
   } {
-    if (!filters) return {};
-
-    const result: { category?: DeviceCategory; status?: DeviceStockStatus; interruptibleReady?: boolean } = {};
+    const result: { categories: DeviceCategory[]; statuses: DeviceStockStatus[]; interruptibleReady?: boolean } = {
+      categories: [],
+      statuses: [],
+    };
+    if (!filters) return result;
 
     for (const tuple of filters.split('|')) {
       const parts = tuple.split(':');
@@ -247,13 +249,19 @@ export class InventoryService {
 
       switch (field) {
         case 'category':
-          result.category = value as DeviceCategory;
+          // getListings runs one listings query per distinct category, so the count is bounded on this public route.
+          if (result.categories.some((category) => category === value)) break;
+          if (result.categories.length >= GPU_TYPE_VALUES.length) {
+            throw new BadRequestException(`At most ${GPU_TYPE_VALUES.length} distinct category filters are allowed`);
+          }
+          result.categories.push(value as DeviceCategory);
           break;
         case 'status':
-          result.status = value as DeviceStockStatus;
+          result.statuses.push(value as DeviceStockStatus);
           break;
         case 'interruptibleReady':
-          result.interruptibleReady = value === 'true';
+          // `false` applies no filter, so OR-ing it with `true` leaves the catalog unfiltered.
+          result.interruptibleReady = (result.interruptibleReady ?? true) && value === 'true';
           break;
       }
     }
@@ -273,36 +281,19 @@ export class InventoryService {
 
   private async loadBaseLayers(): Promise<CustomizationCatalog['bases']> {
     try {
-      return await LayerRecord.findBaseLayerSummaries();
+      return await LayerRecord.findLayerSummaries(LayerKind.BASE);
     } catch (error) {
       this.logger.error(`Failed to load base layers for inventory listings: ${getErrorMessage(error)}`);
       return [];
     }
   }
 
-  private async buildCatalog(aggregate: InventoryAggregate): Promise<CustomizationCatalog> {
-    const hw = ServerSpecHelper.hardwareSummary(aggregate);
-    try {
-      const buildId = await resolveZoneBuildId(this.prisma, aggregate.zoneId, { Exception: ConflictException });
-      return await buildCustomizationCatalog(hw.gpuModel, ServerSpecHelper.teeCapable(aggregate), hw.architecture, {
-        onComponentError: (error) =>
-          this.logger.error(
-            `Failed to hydrate customization components for listing ${aggregate.id}: ${getErrorMessage(error)}`,
-          ),
-        buildId: buildId ?? undefined,
-      });
-    } catch (error) {
-      if (error instanceof HttpException) throw error;
-      this.logger.error(
-        `Failed to hydrate customization catalog for listing ${aggregate.id}: ${getErrorMessage(error)}`,
-      );
-      return emptyCustomizationCatalog();
-    }
-  }
-
-  private filterListingsByStatus(contexts: InventoryListingContext[], status: DeviceStockStatus) {
-    const normalizedStatus = status.replace(/on\+demand/g, 'on demand');
-    return contexts.filter((ctx) => normalizedStatus.includes(InventoryPresenter.stockStatus(ctx)));
+  private filterListingsByStatus(contexts: InventoryListingContext[], statuses: DeviceStockStatus[]) {
+    const normalizedStatuses = statuses.map((status) => status.replace(/on\+demand/g, 'on demand'));
+    return contexts.filter((ctx) => {
+      const stockStatus = InventoryPresenter.stockStatus(ctx);
+      return normalizedStatuses.some((status) => status.includes(stockStatus));
+    });
   }
 
   async tryTriggerListingEvent(eventType: WebhookEventType, deviceId: string): Promise<void> {
@@ -326,9 +317,15 @@ export class InventoryService {
 
     this.logger.log(`Triggering ${eventType} event for ${webhooks.length} webhooks`);
 
-    const aggregate = await InventoryRecord.findById(deviceId);
+    // Every decommission path tombstones the device before it emits this event, so the lookup
+    // must see soft-deleted rows; other events stay live-only.
+    const aggregate = await InventoryRecord.findById(deviceId, { includeDeleted: true });
     if (!aggregate) {
       throw new NotFoundException('Listing not found');
+    }
+    if (aggregate.deletedAt && eventType !== WebhookEventType.DEVICE_LISTING_DECOMMISSIONED) {
+      this.logger.debug(`Skipping ${eventType} for decommissioned device ${deviceId}`);
+      return;
     }
 
     const listCatalog: CustomizationCatalog = { bases: await this.loadBaseLayers(), componentsByBase: {} };

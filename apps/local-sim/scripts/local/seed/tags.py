@@ -4,11 +4,13 @@ from local.sqlemit import emit_upsert, q, qe
 
 
 def emit_tag(tag_id: str, name: str, slug: str, color: str, org_id: str) -> str:
+    # refreshing id moves a row seeded under an older id onto this one; TagAssignment follows via ON UPDATE CASCADE
     return emit_upsert(
         "Tag",
         "id name slug color organizationId",
         [q(tag_id), q(name), q(slug), q(color), q(org_id)],
         "organizationId name",
+        update="id slug color",
     )
 
 

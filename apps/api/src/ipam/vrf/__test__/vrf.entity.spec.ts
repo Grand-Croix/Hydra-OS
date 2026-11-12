@@ -98,4 +98,14 @@ describe('VrfEntity', () => {
     expect(entity.shouldValidateRd).toBe(true);
     expect(entity.uniquenessProbe.rd).toBeNull();
   });
+  it('updates a copy, leaving the restored snapshot for the changelog before', () => {
+    const before = makeVrf();
+    const snapshot = { ...before };
+    const entity = VrfEntity.restore(before);
+
+    entity.applyUpdate({ description: 'after' });
+
+    expect(before).toEqual(snapshot);
+    expect(entity.state.description).toBe('after');
+  });
 });

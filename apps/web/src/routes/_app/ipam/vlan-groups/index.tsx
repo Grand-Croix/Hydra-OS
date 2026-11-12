@@ -1,3 +1,4 @@
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
@@ -6,6 +7,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
 import { VlanGroupsTable } from '~/components/vlan-groups/vlan-group-table';
+import { VLAN_GROUP_TABS } from '~/lib/listing-tabs';
 
 const VlanGroupIcon = entityIcon('vlanGroup');
 
@@ -29,7 +31,9 @@ function VlanGroupsPage() {
         title="VLAN Groups"
         description="VID ranges per zone, plus the global groups every organization can use."
         actions={createButton}
-      />
+      >
+        <ListingTabs tabs={VLAN_GROUP_TABS} />
+      </PageHeader>
       <VlanGroupsTable
         blankSlate={
           <Card>

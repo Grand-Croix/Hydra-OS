@@ -29,10 +29,10 @@ describe('pickBmcMac', () => {
 });
 
 const metal1 = [
-  { name: 'IPMI', macAddress: '7c:c2:55:8d:09:8f', mgmtOnly: true, ipAddresses: [{ address: '172.16.28.5' }] },
-  { name: 'ens257np0', macAddress: '58:a2:e1:2e:16:88', mgmtOnly: false, ipAddresses: [] },
-  { name: 'ens4047f0np0', macAddress: '80:61:5f:2c:59:ac', mgmtOnly: false, ipAddresses: [{ address: '172.16.12.50' }] },
-  { name: 'ens4047f1np1', macAddress: '80:61:5f:2c:59:ad', mgmtOnly: false, ipAddresses: [] },
+  { name: 'IPMI', macAddress: '02:00:00:00:00:01', mgmtOnly: true, ipAddresses: [{ address: '192.0.2.5' }] },
+  { name: 'ens257np0', macAddress: '02:00:00:00:00:02', mgmtOnly: false, ipAddresses: [] },
+  { name: 'ens4047f0np0', macAddress: '02:00:00:00:00:03', mgmtOnly: false, ipAddresses: [{ address: '192.0.2.50' }] },
+  { name: 'ens4047f1np1', macAddress: '02:00:00:00:00:04', mgmtOnly: false, ipAddresses: [] },
   { name: 'mlx5_0', macAddress: null, mgmtOnly: false, ipAddresses: [] },
 ];
 

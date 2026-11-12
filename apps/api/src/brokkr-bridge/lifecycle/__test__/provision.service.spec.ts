@@ -27,7 +27,7 @@ const NETWORK_TYPE = 'roce';
 
 interface ProvisionDeviceFactsRow {
   gpus: { model: string }[];
-  server: { purgeTtys: boolean | null } | null;
+  server: { purgeTtys: boolean | null; ramParams: unknown } | null;
   deviceModel: { slug: string | null } | null;
   solConfig: { optimalPort: string | null } | null;
 }
@@ -35,7 +35,7 @@ interface ProvisionDeviceFactsRow {
 function makeProvisionFactsRow(overrides: Partial<ProvisionDeviceFactsRow> = {}): ProvisionDeviceFactsRow {
   return {
     gpus: [{ model: GPU_MODEL }],
-    server: { purgeTtys: true },
+    server: { purgeTtys: true, ramParams: { mem: '1248G' } },
     deviceModel: { slug: DEVICE_MODEL_SLUG },
     solConfig: { optimalPort: OPTIMAL_SERIAL_PORT },
     ...overrides,
@@ -758,6 +758,7 @@ describe('BridgeProvisionService', () => {
           netplan: DEPLOY_NETPLAN_YAML,
           gpu_model: GPU_MODEL,
           purge_ttys: true,
+          ram_params: { mem: '1248G' },
           serial_port: OPTIMAL_SERIAL_PORT,
           serial_baud: null,
           device_type: DEVICE_MODEL_SLUG,
@@ -788,6 +789,7 @@ describe('BridgeProvisionService', () => {
           netplan: DEPLOY_NETPLAN_YAML,
           gpu_model: GPU_MODEL,
           purge_ttys: true,
+          ram_params: { mem: '1248G' },
           serial_port: OPTIMAL_SERIAL_PORT,
           serial_baud: null,
           device_type: DEVICE_MODEL_SLUG,
@@ -816,6 +818,7 @@ describe('BridgeProvisionService', () => {
           netplan: null,
           gpu_model: GPU_MODEL,
           purge_ttys: true,
+          ram_params: { mem: '1248G' },
           serial_port: OPTIMAL_SERIAL_PORT,
           serial_baud: null,
           device_type: DEVICE_MODEL_SLUG,
@@ -838,7 +841,7 @@ describe('BridgeProvisionService', () => {
       where: { id: DEVICE_UUID, deletedAt: null },
       select: {
         gpus: { select: { model: true }, orderBy: { index: 'asc' }, take: 1 },
-        server: { select: { purgeTtys: true } },
+        server: { select: { purgeTtys: true, ramParams: true } },
         deviceModel: { select: { slug: true } },
         solConfig: { select: { optimalPort: true, baudRate: true, resolvedPort: true, resolvedBaud: true } },
       },
@@ -848,6 +851,7 @@ describe('BridgeProvisionService', () => {
       netplan: DEPLOY_NETPLAN_YAML,
       gpu_model: GPU_MODEL,
       purge_ttys: true,
+      ram_params: { mem: '1248G' },
       serial_port: OPTIMAL_SERIAL_PORT,
       serial_baud: null,
       device_type: DEVICE_MODEL_SLUG,
@@ -858,7 +862,7 @@ describe('BridgeProvisionService', () => {
   it('coerces null Device fields into the right defaults (null / purge_ttys=false / network_type=null)', async () => {
     mockDeviceFindUnique.mockResolvedValueOnce({
       gpus: [],
-      server: { purgeTtys: null },
+      server: { purgeTtys: null, ramParams: null },
       deviceModel: null,
       solConfig: null,
     });
@@ -871,11 +875,21 @@ describe('BridgeProvisionService', () => {
       netplan: DEPLOY_NETPLAN_YAML,
       gpu_model: null,
       purge_ttys: false,
+      ram_params: null,
       serial_port: null,
       serial_baud: null,
       device_type: null,
       network_type: null,
     });
+  });
+
+  it('ships ram_params=null when the stored value fails the allowlist, so it never reaches the cmdline', async () => {
+    mockDeviceFindUnique.mockResolvedValueOnce(makeProvisionFactsRow({ server: { purgeTtys: true, ramParams: { init: '/bin/sh' } } }));
+
+    await service.provisionDevice(DEVICE_UUID, JOB_ID, 'provisioning', LIFECYCLE_DATA, OS_SLUG);
+
+    const [, , , payload] = mockEnqueueSagaJob.mock.calls[0];
+    expect(payload.device_data.ram_params).toBeNull();
   });
 
   it('returns null when the zone has no eastWestNetworkType', async () => {

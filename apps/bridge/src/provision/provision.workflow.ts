@@ -1,6 +1,7 @@
 import type { AdvisoryBootWait } from '../boot-watch/boot-wait';
 import { WAIT_FOR_DHCP_OFFER_OPERATION } from '../boot-watch/steps/wait-for-dhcp-offer.step';
 import { WAIT_FOR_IPXE_CHAIN_OPERATION } from '../boot-watch/steps/wait-for-ipxe-chain.step';
+import { BROKKR_LIVE_CHECK_OPERATION, BROKKR_LIVE_CHECK_STEP } from '../brokkr-live/steps/brokkr-live-check.step';
 import type { SagaContext, SagaDef, SagaStepExecutor } from '../saga-framework/saga.types';
 import { inGroup } from '../saga-framework/step-groups';
 
@@ -40,8 +41,8 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           execute: (ctx: SagaContext) => steps.disarmCustomIpxeBoot.execute(ctx),
         },
         {
-          name: 'brokkr_live_check',
-          operation: 'Check Brokkr Live readiness',
+          name: BROKKR_LIVE_CHECK_STEP,
+          operation: BROKKR_LIVE_CHECK_OPERATION,
           execute: (ctx: SagaContext) => steps.brokkrLiveCheck.execute(ctx),
         },
       ]),
@@ -97,15 +98,16 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
         },
       ]),
       ...inGroup('live_setup', [
-        {
-          name: 'disable_os_boot',
-          operation: 'Disable OS boot options',
-          execute: (ctx: SagaContext) => steps.disableOsBoot.execute(ctx),
-        },
+        // a Dell continuous PXE override commits an iDRAC BIOS job that rejects further BIOS writes until reboot
         {
           name: 'tee_config',
           operation: 'Configure TEE via Redfish',
           execute: (ctx: SagaContext) => steps.teeConfig.execute(ctx),
+        },
+        {
+          name: 'disable_os_boot',
+          operation: 'Disable OS boot options',
+          execute: (ctx: SagaContext) => steps.disableOsBoot.execute(ctx),
         },
         {
           name: 'wait_for_agent_session',
@@ -116,6 +118,7 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           name: 'resolve_deploy_target',
           operation: 'Resolve deploy target IP',
           execute: (ctx: SagaContext) => steps.resolveDeployTarget.execute(ctx),
+          encryptResult: true,
         },
       ]),
       ...inGroup('wipe', [
@@ -137,6 +140,7 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           name: 'prepare_storage',
           operation: 'Partition and format disks',
           execute: (ctx: SagaContext) => steps.prepareStorage.execute(ctx),
+          encryptResult: true,
           maxAttempts: 2,
           recovery: [
             {
@@ -152,7 +156,7 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           maxAttempts: 3,
           recovery: [
             { rewindTo: 'prepare_storage', description: 'Re-partition and retry' },
-            { rewindTo: 'brokkr_live_check', description: 'Reboot and full restart' },
+            { rewindTo: BROKKR_LIVE_CHECK_STEP, description: 'Reboot and full restart' },
           ],
         },
         {

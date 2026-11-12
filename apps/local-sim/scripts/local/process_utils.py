@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from collections import deque
 from pathlib import Path
 
 from local.config import get_settings
+from local.derived import managed_tag_for_slot
 from local.logger import log
 
 # Bare command names handed to sudo() resolve against these system dirs (not the user's PATH) so
@@ -127,9 +129,79 @@ def ensure_docker_buildx() -> None:
         )
 
 
+class VirshUnusable(RuntimeError):
+    """virsh itself failed (a loader error, a refused socket), so no domain state can be read."""
+
+    def __init__(self, stderr: str) -> None:
+        self.stderr = stderr.strip()
+        super().__init__(f"virsh is unusable: {self.stderr or 'no stderr'}")
+
+
 def virsh(*args, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
-    """Run ``virsh --connect <libvirt_uri> <args>``."""
-    return run("virsh", "--connect", get_settings().paths.libvirt_uri, *args, check=check, capture=capture)
+    """Run ``<paths.virsh_bin> --connect <libvirt_uri> <args>``."""
+    paths = get_settings().paths
+    return run(paths.virsh_bin, "--connect", paths.libvirt_uri, *args, check=check, capture=capture)
+
+
+# Namespace tagging every sim domain (templates/domain.xml.j2) so teardown finds all
+# app-managed VMs by tag — including orphans removed from the config. The tag VALUE is
+# per-slot (managed_tag_for_slot) so one stack's sweep never matches a sibling's domains.
+BROKKR_DOMAIN_NS = "https://brokkr.local/sim/v1"
+
+
+class SlotConflictError(RuntimeError):
+    """A libvirt domain this stack needs belongs to another stack slot, or to none.
+
+    A ``RuntimeError`` so ``_records_failure`` stamps it on fleet-progress.json.
+    """
+
+    def __init__(self, domain: str, owner_tag: str, own_tag: str) -> None:
+        owner = owner_tag or "untagged"
+        super().__init__(
+            f"libvirt domain {domain!r} belongs to {owner}, not this stack ({own_tag}); "
+            "rename the node or remove that domain from the stack that owns it"
+        )
+        self.domain = domain
+        self.owner_tag = owner_tag
+
+
+def _own_tag() -> str:
+    return managed_tag_for_slot(get_settings().sim.slot)
+
+
+def _domain_metadata(name: str) -> str:
+    return virsh("metadata", name, "--uri", BROKKR_DOMAIN_NS, capture=True, check=False).stdout
+
+
+def _domain_tag(name: str) -> str | None:
+    """None when no domain has this name, '' when it is untagged, else its managed tag."""
+    if not virsh("domuuid", name, check=False, capture=True).stdout.strip():
+        return None
+    match = re.search(r">([^<>]+)<", _domain_metadata(name))
+    return match.group(1).strip() if match else ""
+
+
+def _require_slot_owned(name: str) -> bool:
+    """True when this slot tags ``name``, False when no such domain exists; any other owner raises.
+
+    Every destroy or undefine of a domain by name checks this first: a stack slot shares the
+    host's libvirt with its siblings, and a legacy bare node name can match a sibling's domain."""
+    tag = _domain_tag(name)
+    if tag is None:
+        return False
+    own = _own_tag()
+    if tag != own:
+        raise SlotConflictError(name, tag, own)
+    return True
+
+
+def _slot_owns_domain(name: str) -> bool:
+    """``_require_slot_owned`` for the down paths, which leave another owner's domain alone instead of failing."""
+    try:
+        return _require_slot_owned(name)
+    except SlotConflictError as e:
+        log.skip(f"leave the libvirt domain alone: {e}")
+        return False
 
 
 def sudo(*cmd, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:

@@ -43,7 +43,8 @@ Sets the app-wide default suffix once at startup (this Storybook uses `'Hydra UI
 ### `useDocumentTitle(title: string, suffix?: string): void`
 
 Sets `document.title` to `` `${title} | ${suffix}` `` (or just the suffix when `title` is
-empty) and restores the previous title on unmount.
+empty). When nested components both call it, the innermost one's title wins; on unmount the
+title falls back to the next caller's, or to the title from before any caller mounted.
 
 ```tsx
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';

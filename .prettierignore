@@ -9,7 +9,7 @@ apps/api/config/regions.json
 THIRD-PARTY-LICENSES.md
 
 # Helm templates: Go templating, not parseable YAML
-deploy/helm/*/templates/**
+fixtures/helm/*/templates/**
 
 # sha256-pinned cross-language test corpora; reformatting breaks the pinned digest.
 **/test-vectors/**

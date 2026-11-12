@@ -16,32 +16,29 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  type Prisma,
   DeviceSecretActorType,
   DeviceSecretAuditEventType,
   DeviceTokenRevocationReason,
   JobStatus,
+  JobType,
   ServerLifecycleStatus,
   ServerPowerStatus,
 } from '@repo/database';
 import { powerWordToServerPowerStatus, statusSlugToServerLifecycle } from '@repo/device-domain';
-import { LifecycleJobRecord, SYSTEM_JOB_SAGAS } from '@repo/lifecycle';
+import { type JobResultEnvelope, jobResultEnvelopeSchema, teeConfigStepResultSchema } from '@repo/hub-bridge-protocol';
+import { DeviceTelemetrySync, LifecycleJobRecord, SYSTEM_JOB_SAGAS } from '@repo/lifecycle';
 import { type ObservableGaugeCallback, getBullMqTelemetry, getTelemetryMeter } from '@repo/telemetry';
-import { isLiveOsSlug, isRecord, isSagaPlanManifestRow } from '@repo/utils';
+import { isLiveOsSlug, isRecord, isSagaPlanManifestRow, SAGA_PLAN_STEP_NAME } from '@repo/utils';
 import { type Job, Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
-import { Buffer } from 'node:buffer';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { type RedisTransportConnectionConfig, REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { isSealedEnvelope, SealOpenError } from 'src/crypto/sealed-envelope.types';
-import {
-  REVEAL_STASH_TTL_SECONDS,
-  revealStashAad,
-  revealStashKey,
-} from 'src/device-secret/device-secret-access.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
-import { deriveStashKey, encryptStash } from 'src/device-secret/reveal-stash.crypto';
+import { writeRevealStash } from 'src/device-secret/reveal-stash.crypto';
 import { DeviceTestRunsService } from 'src/device-test-runs/device-test-runs.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
@@ -54,8 +51,9 @@ import { SanitizationReportService } from 'src/sanitization-reports/sanitization
 import { createDeviceLifecycleTransitionsCounter } from 'src/telemetry/domain-metrics';
 import { type SettleCommissionJobExtras, settleCommissionJob } from 'src/utils/settle-commission-job';
 import { ZoneCryptoConfig } from 'src/zone-crypto/zone-crypto.config';
+import { zoneIdFromAadDeviceId } from 'src/zone-secret/zone-secret-aad';
 import { z } from 'zod';
-import { QUEUE_JOB_STATES, RESULTS_PREFIX, RESULTS_QUEUE_NAME } from '../constants/queue.constants';
+import { QUEUE_JOB_STATES, RESULTS_PREFIX, RESULTS_QUEUE_NAME, resultsWorkDataKey } from '../constants/queue.constants';
 import { DeviceRecordPublisher } from '../device-record/device-record-publisher.service';
 import { DiscoveryIngressService } from '../discovery/discovery-ingress.service';
 import { discoveryCompleteDataSchema } from '../discovery/discovery.types';
@@ -69,17 +67,17 @@ import { RenderRequestDispatcher } from '../render-request/render-request-dispat
 import { renderRequestSchema } from '../types/render-request.types';
 import {
   type JobCompletedData,
-  type JobResultData,
-  benchmarkStepResultSchema,
   deviceHealthDataSchema,
+  GPU_VALIDATION_RESULT_STEP,
   isResultJobName,
+  jobBlockedDetail,
   jobCompletedDataSchema,
-  jobResultDataSchema,
   observedTeeState,
+  offloadedResultBlobSchema,
   phoneHomeDataSchema,
   RESULT_JOB_NAME,
   sanitizationReportSchema,
-  teeConfigStepResultSchema,
+  testRunStepResultSchema,
   WIPE_STEP_NAMES,
 } from './bridge-queue.types';
 
@@ -96,6 +94,12 @@ const LIFECYCLE_ENGINE_SAGAS: ReadonlySet<string> = new Set([
   'power_off',
   ...SYSTEM_SAGA_NAMES,
 ]);
+
+// Qualified and awaiting Acknowledge (role stays null until then); a late FAILED must never walk it back.
+const QUALIFIED_AWAITING_ACK = {
+  lifecycleStatus: ServerLifecycleStatus.INVENTORY,
+  device: { role: null },
+} as const satisfies Prisma.ServerWhereInput;
 
 const HANDLER_SOFT_FAIL: unique symbol = Symbol('bridge-results:handler-soft-fail');
 
@@ -128,20 +132,9 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     description: 'BullMQ job counts by queue and state',
   });
 
-  // Stored so onModuleDestroy can unregister it before closing the queue.
-  private readonly observeResultsQueue: ObservableGaugeCallback = async (observable) => {
-    const queue = this.resultsQueue;
-    if (!queue) return;
-    try {
-      const counts = await queue.getJobCounts(...QUEUE_JOB_STATES);
-      for (const state of QUEUE_JOB_STATES) {
-        observable.observe(counts[state] ?? 0, { queue: `${RESULTS_PREFIX}:${RESULTS_QUEUE_NAME}`, state });
-      }
-    } catch (error) {
-      // Swallow: a dead Redis must not fail the metrics collection cycle.
-      this.logger.debug(`queue.jobs gauge: failed to read results inbox counts: ${getErrorMessage(error)}`);
-    }
-  };
+  // Set in onApplicationBootstrap, never an arrow field: forwardRef params make Nest Object.assign a fresh instance
+  // onto a placeholder, so a field arrow's `this` is the discarded copy whose resultsQueue is never set.
+  private observeResultsQueue: ObservableGaugeCallback | null = null;
 
   constructor(
     @Inject(REDIS_CONFIG) private readonly redisConfig: RedisTransportConnectionConfig,
@@ -164,6 +157,7 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     private readonly deviceSecretAudit: DeviceSecretAuditService,
     @Logger(BridgeResultsConsumer.name) private readonly logger: LoggerService,
     private readonly jobLogWriter: JobLogWriterService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
     @Optional()
     @Inject(PluginBridgeResultRouter)
     private readonly pluginResults: PluginBridgeResultRouter | null = null,
@@ -191,10 +185,22 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
       this.logger.error(`Results job failed: ${job?.id}: ${error.message}`);
     });
 
-    this.resultsQueue = new Queue(RESULTS_QUEUE_NAME, {
+    const resultsQueue = new Queue(RESULTS_QUEUE_NAME, {
       prefix: RESULTS_PREFIX,
       connection: { ...this.redisConfig },
     });
+    this.resultsQueue = resultsQueue;
+    this.observeResultsQueue = async (observable) => {
+      try {
+        const counts = await resultsQueue.getJobCounts(...QUEUE_JOB_STATES);
+        for (const state of QUEUE_JOB_STATES) {
+          observable.observe(counts[state] ?? 0, { queue: `${RESULTS_PREFIX}:${RESULTS_QUEUE_NAME}`, state });
+        }
+      } catch (error) {
+        // Swallow: a dead Redis must not fail the metrics collection cycle.
+        this.logger.debug(`queue.jobs gauge: failed to read results inbox counts: ${getErrorMessage(error)}`);
+      }
+    };
     this.queueJobs.addCallback(this.observeResultsQueue);
 
     this.logger.log(
@@ -203,7 +209,10 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
   }
 
   async onModuleDestroy() {
-    this.queueJobs.removeCallback(this.observeResultsQueue);
+    if (this.observeResultsQueue) {
+      this.queueJobs.removeCallback(this.observeResultsQueue);
+      this.observeResultsQueue = null;
+    }
     if (this.resultsQueue) {
       await this.resultsQueue.close();
       this.resultsQueue = null;
@@ -218,6 +227,7 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     let resolved: ProcessableJob;
     try {
       resolved = await this.resolveInboundData(job);
+      resolved = await this.hydrateResultRef(resolved);
     } catch (error) {
       const reason = inboundRejectionReason(error);
       if (reason !== null) this.resultsRejected.add(1, { reason });
@@ -240,6 +250,7 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
       throw error;
     }
     this.resultsProcessed.add(1, { kind: resolved.name, outcome: softFailed ? 'error' : 'ok' });
+    await this.deleteConsumedResultRef(resolved);
   }
 
   private async dispatchResult(resolved: ProcessableJob) {
@@ -307,6 +318,78 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     return job;
   }
 
+  // Splice an offloaded result (results:work:data:{ref}) back into a job.result body. Missing or
+  // malformed blobs log and proceed without a result — a retry can't recover more than a logged drop.
+  private async hydrateResultRef(job: ProcessableJob): Promise<ProcessableJob> {
+    if (job.name !== RESULT_JOB_NAME.JOB_RESULT) return job;
+    if (!isRecord(job.data)) return job;
+    const ref = resultRefOf(job.data);
+    if (ref === undefined || job.data.result != null) return job;
+    const bodyZone = zonePrefixOf(job.data);
+    if (bodyZone === undefined) {
+      this.logger.error(`job.result carries result_ref ${ref} but no zone_prefix; processing without result`);
+      return job;
+    }
+
+    const key = resultsWorkDataKey(bodyZone, ref);
+    const raw = await this.redis.get(key);
+    if (raw === null) {
+      this.logger.error(`job.result offloaded payload missing at ${key}; processing without result`);
+      return job;
+    }
+
+    let opened: unknown;
+    try {
+      opened = JSON.parse(raw);
+    } catch {
+      this.logger.error(`job.result offloaded payload at ${key} is not valid JSON; processing without result`);
+      return job;
+    }
+
+    if (isSealedEnvelope(opened)) {
+      const { plaintext, zoneId: senderZoneId } = await this.sealedEnvelope.openBridgeToHub(opened, {
+        queueName: RESULTS_QUEUE_NAME,
+      });
+      if (bodyZone !== senderZoneId) {
+        throw new ZoneCorrelationError(
+          `result_ref zone mismatch: sender=${senderZoneId}, body=${bodyZone}, ref=${ref}`,
+        );
+      }
+      try {
+        opened = JSON.parse(plaintext.toString('utf8'));
+      } catch {
+        this.logger.error(
+          `job.result sealed result_ref at ${key} decrypted to invalid JSON; processing without result`,
+        );
+        return job;
+      }
+    } else if (await this.sealedEnvelope.isZoneEnrolled(bodyZone)) {
+      throw new PlaintextAfterActivationError(`plaintext result_ref for enrolled zone ${bodyZone}, ref=${ref}`);
+    }
+
+    const blob = offloadedResultBlobSchema.safeParse(opened);
+    if (!blob.success) {
+      this.logger.error(`job.result offloaded payload at ${key} malformed: ${blob.error.message}`);
+      return job;
+    }
+
+    return { id: job.id, name: job.name, data: { ...job.data, result: blob.data.result } };
+  }
+
+  // Once a job is acked nothing re-reads its offloaded payload, so drop the key immediately.
+  // Best-effort: the bridge-side TTL is the backstop when this DEL fails.
+  private async deleteConsumedResultRef(job: ProcessableJob): Promise<void> {
+    if (job.name !== RESULT_JOB_NAME.JOB_RESULT) return;
+    const ref = resultRefOf(job.data);
+    const zone = zonePrefixOf(job.data);
+    if (ref === undefined || zone === undefined) return;
+    try {
+      await this.redis.del(resultsWorkDataKey(zone, ref));
+    } catch (error) {
+      this.logger.warn(`Failed to delete consumed result_ref ${ref}: ${getErrorMessage(error)}`);
+    }
+  }
+
   private async handleRenderRequest(job: ProcessableJob) {
     const parsed = renderRequestSchema.safeParse(job.data);
     if (!parsed.success) {
@@ -345,18 +428,17 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
       return;
     }
     const { request_id, device_id, secret } = parsed.data;
+    const secretZoneId = zoneIdFromAadDeviceId(device_id);
+    if (secretZoneId !== null) {
+      return this.handleZoneSecretRevealed(parsed.data, secretZoneId);
+    }
     // Encrypted at rest with a hub-process-only key (AAD-bound to requestId) so a Redis-read attacker can't read the stash.
     const hubPriv = this.zoneCryptoConfig.privateKey;
     if (hubPriv === null) {
       this.logger.error(`Cannot stash reveal for ${request_id}: hub crypto dormant; dropping`);
       return;
     }
-    const blob = encryptStash(
-      deriveStashKey(hubPriv),
-      Buffer.from(JSON.stringify(secret), 'utf8'),
-      revealStashAad(device_id, request_id),
-    );
-    await this.redis.set(revealStashKey(device_id, request_id), blob, 'EX', REVEAL_STASH_TTL_SECONDS);
+    await writeRevealStash(this.redis, hubPriv, device_id, request_id, secret);
     this.logger.log(`Secret reveal stashed (encrypted) for request ${request_id} (device ${device_id})`);
 
     // REVEAL_DELIVERED audit: purpose/kind/version recovered from the correlated REVEAL_REQUESTED row. The stash is
@@ -387,6 +469,49 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     }
   }
 
+  private async handleZoneSecretRevealed(reply: z.infer<typeof secretRevealedSchema>, zoneId: string) {
+    const { request_id, device_id, secret, zone_prefix } = reply;
+    // Only an enrolled zone's own (hence sealed and sender-verified) reply may stash a zone secret.
+    if (zone_prefix !== zoneId || !(await this.sealedEnvelope.isZoneEnrolled(zoneId))) {
+      this.logger.error(
+        `secret.revealed: dropping zone reply for request ${request_id}: zone_prefix=${zone_prefix ?? 'missing'} ` +
+          `does not name an enrolled ${device_id}`,
+      );
+      return;
+    }
+    const hubPriv = this.zoneCryptoConfig.privateKey;
+    if (hubPriv === null) {
+      this.logger.error(`Cannot stash reveal for ${request_id}: hub crypto dormant; dropping`);
+      return;
+    }
+    await writeRevealStash(this.redis, hubPriv, device_id, request_id, secret);
+    this.logger.log(`Secret reveal stashed (encrypted) for request ${request_id} (zone ${zoneId})`);
+
+    try {
+      const requested = await this.prisma.deviceSecretAuditEvent.findFirst({
+        where: { zoneId, requestId: request_id, event: DeviceSecretAuditEventType.REVEAL_REQUESTED },
+        orderBy: { createdAt: 'desc' },
+        select: { zoneSecretPurpose: true, kind: true, version: true },
+      });
+      await this.deviceSecretAudit.record({
+        zoneId,
+        event: DeviceSecretAuditEventType.REVEAL_DELIVERED,
+        zoneSecretPurpose: requested?.zoneSecretPurpose ?? null,
+        kind: requested?.kind ?? null,
+        version: requested?.version ?? null,
+        requestId: request_id,
+        actor: { type: DeviceSecretActorType.BRIDGE, id: zoneId },
+        ...(requested ? {} : { payload: { correlationMissing: true } }),
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to record REVEAL_DELIVERED for request ${request_id} (zone ${zoneId}): ${getErrorMessage(error)}`,
+        undefined,
+        request_id,
+      );
+    }
+  }
+
   private async handleDiscoveryComplete(job: ProcessableJob) {
     const parsed = discoveryCompleteDataSchema.safeParse(job.data);
     if (!parsed.success) {
@@ -403,7 +528,7 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
   }
 
   private async handleStepResult(job: ProcessableJob) {
-    const parsed = jobResultDataSchema.safeParse(job.data);
+    const parsed = jobResultEnvelopeSchema.safeParse(job.data);
     if (!parsed.success) {
       this.logger.error(`job.result: invalid payload (id=${job.id}): ${parsed.error.message}`);
       return HANDLER_SOFT_FAIL;
@@ -454,12 +579,10 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
         data.plan_id,
         data.device_id,
         'info',
-        `Step ${data.step_name}: ${data.status}`,
+        `Step ${data.step_name}: ${data.event_type === 'job_blocked' ? jobBlockedDetail(data.result) : data.status}`,
         data.action_type,
       );
     }
-
-    if (data.event_type === 'job_blocked') return;
 
     if (data.action_type === 'network_scan' && data.event_type === 'stage_changed' && data.status === 'running') {
       await this.networkScanService.storeScanProgress(data.plan_id, {
@@ -476,6 +599,8 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
       if (gate !== 'proceed') return gate === 'reject' ? HANDLER_SOFT_FAIL : undefined;
       engineHandled = await this.lifecycleInbound.applyStepResult(data);
     }
+
+    if (data.event_type === 'job_blocked') return;
 
     if (data.event_type === 'job_failed') {
       this.logger.error(
@@ -496,23 +621,33 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
 
       const lifecycleSagas = ['provision', 'deprovision', 'commission'];
       if (lifecycleSagas.includes(data.action_type)) {
-        const gate = await this.assertPlanMatchesDevice(data.plan_id, data.device_id);
-        if (gate !== 'proceed') return gate === 'reject' ? HANDLER_SOFT_FAIL : undefined;
-        // Skip when the engine owns this job — it already set the FAILED status.
-        if (!engineHandled) {
-          this.logger.warn(
-            `Marking device ${data.device_id} as failed due to ${data.action_type} step '${data.step_name}' failure`,
-            data.plan_id,
-          );
-          await this.updateServerLifecycle(data.device_id, 'failed', data.plan_id, 'saga_result');
-        }
-        if (data.action_type === 'commission') {
-          await this.settleCommissionAttempt(
-            data.plan_id,
-            JobStatus.Failed,
-            { error: data.error?.message ?? `Commission step '${data.step_name}' failed` },
-            { terminal: true },
-          );
+        const gate = await this.assertPlanMatchesDevice(data.plan_id, data.device_id, { requireJobRow: true });
+        if (gate === 'reject') return HANDLER_SOFT_FAIL;
+        // A skip falls through so a failed wipe report is still persisted.
+        if (gate === 'proceed') {
+          if (data.step_name === SAGA_PLAN_STEP_NAME) {
+            // Skip when the engine owns this job — it already set the FAILED status.
+            if (!engineHandled) {
+              this.logger.warn(
+                `Marking device ${data.device_id} as failed due to ${data.action_type} step '${data.step_name}' failure`,
+                data.plan_id,
+              );
+              await this.updateServerLifecycle(data.device_id, 'failed', data.plan_id, 'saga_result');
+            }
+            if (data.action_type === 'commission') {
+              await this.settleCommissionAttempt(
+                data.plan_id,
+                JobStatus.Failed,
+                { error: data.error?.message ?? 'Commission saga failed' },
+                { terminal: true },
+              );
+            }
+          } else {
+            this.logger.log(
+              `Step '${data.step_name}' failure for ${data.action_type} saga is non-terminal — device status unchanged pending the saga outcome`,
+              data.plan_id,
+            );
+          }
         }
       } else {
         this.logger.log(
@@ -546,8 +681,13 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
       );
     }
 
-    if (data.action_type === 'benchmarks' && data.event_type === 'stage_changed' && data.result) {
-      await this.handleBenchmarkResult(data);
+    if (
+      data.action_type === SYSTEM_JOB_SAGAS[JobType.GpuValidation] &&
+      data.step_name === GPU_VALIDATION_RESULT_STEP &&
+      data.event_type === 'stage_changed' &&
+      data.result
+    ) {
+      await this.handleTestRunResult(data);
     }
 
     // Persist wipe sanitization reports on success AND failure — the failed NIST 800-88 report is the most compliance-critical one and must not be dropped.
@@ -707,6 +847,13 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     switch (data.saga_name) {
       case 'provision':
         if (data.status === 'complete') {
+          const server = await this.prisma.server.findUnique({
+            where: { deviceId: data.device_id },
+            select: { lifecycleStatus: true },
+          });
+          if (server?.lifecycleStatus === ServerLifecycleStatus.FAILED) {
+            await this.updateServerLifecycle(data.device_id, 'provisioning', data.plan_id, 'saga_completed');
+          }
           await this.reconcileTeeEnabled(data.device_id, data.plan_id);
           let awaitingPhoneHome = true;
           if (await this.qualifyOrchestration.isQualifyDevice(device.id)) {
@@ -732,6 +879,14 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
             await this.qualifyOrchestration.handleQualifyDeprovisionComplete(device.id, data.plan_id);
           } else if (!engineHandled) {
             await this.updateServerLifecycle(data.device_id, 'inventory', data.plan_id, 'saga_completed');
+          } else {
+            const server = await this.prisma.server.findUnique({
+              where: { deviceId: data.device_id },
+              select: { lifecycleStatus: true },
+            });
+            if (server?.lifecycleStatus === ServerLifecycleStatus.FAILED) {
+              await this.updateServerLifecycle(data.device_id, 'inventory', data.plan_id, 'saga_completed');
+            }
           }
         } else {
           await this.revokeBrokkrLiveAfterDeprovision(data.device_id, data.plan_id);
@@ -921,6 +1076,7 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
           bmcCredsValid: data.bmc_creds_valid ?? null,
           poweredOn: data.powered_on ?? null,
           brokkrLiveRunning: data.brokkr_live_running ?? null,
+          pxeLinkClean: data.pxe_link_clean ?? null,
         },
       });
 
@@ -941,7 +1097,7 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
         const powerStatus = data.powered_on ? ServerPowerStatus.On : ServerPowerStatus.Off;
         // only writer of powerStatus for a device that never runs a power op; skip no-op writes, and
         // spell NULL out since `not` alone drops NULL rows and a Server row is born NULL.
-        await this.prisma.server.updateMany({
+        const { count } = await this.prisma.server.updateMany({
           where: {
             deviceId: device.id,
             device: { deletedAt: null },
@@ -949,6 +1105,7 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
           },
           data: { powerStatus },
         });
+        if (count > 0) this.deviceTelemetrySync.markDirty([device.id]);
       }
     } catch (error) {
       this.logger.error(
@@ -996,16 +1153,16 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     await this.updateDevicePowerStatus(data.device_id, 'Running', data.boot_id);
   }
 
-  private async handleBenchmarkResult(data: JobResultData) {
-    const parsed = benchmarkStepResultSchema.safeParse(data.result);
+  private async handleTestRunResult(data: JobResultEnvelope) {
+    const parsed = testRunStepResultSchema.safeParse(data.result);
     if (!parsed.success) {
-      this.logger.warn(`Invalid benchmark result: plan=${data.plan_id}`, data.plan_id);
+      this.logger.warn(`Invalid test run result: plan=${data.plan_id}`, data.plan_id);
       return;
     }
 
     const expectedDeviceId = data.device_id;
     if (!expectedDeviceId) {
-      this.logger.warn(`Invalid device_id for benchmark result: plan=${data.plan_id}`, data.plan_id);
+      this.logger.warn(`Invalid device_id for test run result: plan=${data.plan_id}`, data.plan_id);
       return;
     }
 
@@ -1021,10 +1178,10 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
         },
         expectedDeviceId,
       );
-      this.logger.log(`Benchmark result stored: testRun=${test_run_id} passed=${test_passed}`, data.plan_id);
+      this.logger.log(`Test run result stored: testRun=${test_run_id} passed=${test_passed}`, data.plan_id);
     } catch (error) {
       this.logger.error(
-        `Failed to store benchmark result for testRun=${test_run_id}: ${getErrorMessage(error)}`,
+        `Failed to store test run result for testRun=${test_run_id}: ${getErrorMessage(error)}`,
         undefined,
         data.plan_id,
       );
@@ -1056,8 +1213,12 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     }
   }
 
-  // C11: a device-bound Job or LifecycleJob row's deviceId MUST equal the message's device_id — else a bridge could mutate another tenant's device; no row in either table → allow (autonomous health checks / legacy flows) but log.
-  private async assertPlanMatchesDevice(planId: string, deviceIdRaw: string): Promise<PlanDeviceGate> {
+  // C11: a device-bound Job or LifecycleJob row's deviceId MUST equal the message's device_id — else a bridge could mutate another tenant's device; no row in either table → allow (autonomous health checks / legacy flows) but log; requireJobRow callers (destructive writes) skip instead.
+  private async assertPlanMatchesDevice(
+    planId: string,
+    deviceIdRaw: string,
+    opts: { requireJobRow?: boolean } = {},
+  ): Promise<PlanDeviceGate> {
     if (!deviceIdRaw) {
       this.logger.warn(`Skipping bridge result: missing device_id`, planId);
       return 'skip';
@@ -1081,6 +1242,14 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
     }
 
     if (!jobRecord) {
+      if (opts.requireJobRow) {
+        this.logger.error(
+          `No Job or LifecycleJob row for plan ${planId}; refusing to fail device ${deviceIdRaw} on an uncorrelated bridge plan`,
+          undefined,
+          planId,
+        );
+        return 'skip';
+      }
       this.logger.warn(`No Job or LifecycleJob row for plan ${planId}; allowing without correlation check`, planId);
       return 'proceed';
     }
@@ -1209,7 +1378,10 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
         where: { deviceId, device: { deletedAt: null } },
         data: { powerStatus },
       });
-      if (count > 0) this.logger.log(`Device ${deviceId} powerStatus ${action}`, jobId);
+      if (count > 0) {
+        this.deviceTelemetrySync.markDirty([deviceId]);
+        this.logger.log(`Device ${deviceId} powerStatus ${action}`, jobId);
+      }
     } catch (error) {
       this.logger.error(`Failed to update device ${deviceId} powerStatus: ${getErrorMessage(error)}`, undefined, jobId);
     }
@@ -1230,7 +1402,7 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
 
   // the observed BIOS state lands before the saga ends, so a plan that fails after this step still leaves the
   // true state behind; reconcileTeeEnabled on job.completed only fills in when no observation landed for the job
-  private async recordTeeConfigResult(data: JobResultData): Promise<typeof HANDLER_SOFT_FAIL | undefined> {
+  private async recordTeeConfigResult(data: JobResultEnvelope): Promise<typeof HANDLER_SOFT_FAIL | undefined> {
     const parsed = teeConfigStepResultSchema.safeParse(data.result);
     if (!parsed.success) {
       this.logger.warn(
@@ -1389,11 +1561,12 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
         this.logger.warn(`Skipping lifecycle write '${status}' for missing or soft-deleted device ${deviceId}`, jobId);
         return;
       }
-      // Atomic transition detection: unique deviceId lets one createMany win (no double-counted first write) and
-      // the conditional updateMany counts 1 only on a real flip; the counter fires right after so no later write strands it.
-      // Only a write that itself fails the server names this plan as the transition's cause (see withTransitionCause).
-      const cause = lifecycleStatus === ServerLifecycleStatus.FAILED ? { jobId } : null;
-      await withTransitionCause(cause, async () => {
+      // One createMany wins on the unique deviceId and the conditional updateMany counts 1 only on a real flip; the counter
+      // fires right after, so no later write strands it. Only a write that fails the server names this plan as the cause.
+      const isFailure = lifecycleStatus === ServerLifecycleStatus.FAILED;
+      const cause = isFailure ? { jobId } : null;
+      const qualifiedGuard = isFailure ? { NOT: QUALIFIED_AWAITING_ACK } : {};
+      const outcome = await withTransitionCause(cause, async () => {
         const { count: created } = await this.prisma.server.createMany({
           data: [{ deviceId, lifecycleStatus }],
           skipDuplicates: true,
@@ -1401,10 +1574,21 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
         let transitioned = created === 1;
         if (!transitioned) {
           const { count } = await this.prisma.server.updateMany({
-            where: { deviceId, device: { deletedAt: null }, lifecycleStatus: { not: lifecycleStatus } },
+            where: {
+              deviceId,
+              device: { deletedAt: null },
+              lifecycleStatus: { not: lifecycleStatus },
+              ...qualifiedGuard,
+            },
             data: { lifecycleStatus },
           });
           transitioned = count === 1;
+        }
+        if (!transitioned && isFailure) {
+          const qualified = await this.prisma.server.count({
+            where: { deviceId, device: { deletedAt: null }, AND: [QUALIFIED_AWAITING_ACK] },
+          });
+          if (qualified > 0) return { held: true, created: false };
         }
         if (transitioned) {
           this.lifecycleTransitions.add(1, { to_status: lifecycleStatus, source });
@@ -1415,8 +1599,28 @@ export class BridgeResultsConsumer implements OnApplicationBootstrap, OnModuleDe
           where: { id: deviceId, deletedAt: null },
           data: { lastJobId: jobId },
         });
+        return { held: false, created: created === 1 };
       });
+      if (outcome.held) {
+        this.logger.warn(
+          `Ignoring failed result for qualified device ${deviceId} awaiting acknowledge (held at INVENTORY)`,
+          jobId,
+        );
+        return;
+      }
       this.logger.log(`Device ${deviceId} lifecycle status updated to ${status}`, jobId);
+      // a first-commission wipe report is held until this row exists, and a later superseded failure never reaches qualify's persist
+      if (outcome.created) {
+        try {
+          await this.sanitizationReportService.persistPending(deviceId);
+        } catch (error) {
+          this.logger.error(
+            `Failed to persist held sanitization reports for device ${deviceId}: ${getErrorMessage(error)}`,
+            undefined,
+            jobId,
+          );
+        }
+      }
     } catch (error) {
       this.logger.error(
         `Failed to update device ${deviceId} lifecycle status: ${getErrorMessage(error)}`,
@@ -1468,6 +1672,7 @@ export class ZoneCorrelationError extends Error {
 const secretRevealedSchema = z.object({
   request_id: z.string(),
   device_id: z.string(),
+  zone_prefix: z.string().optional(),
   secret: z.record(z.string()),
 });
 
@@ -1487,4 +1692,10 @@ function zonePrefixOf(value: unknown): string | undefined {
   if (!isRecord(value)) return undefined;
   const candidate = value.zone_prefix ?? value.zone_id;
   return typeof candidate === 'string' ? candidate : undefined;
+}
+
+// Pointer to an offloaded job.result payload at results:work:data:{ref}.
+function resultRefOf(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  return typeof value.result_ref === 'string' ? value.result_ref : undefined;
 }

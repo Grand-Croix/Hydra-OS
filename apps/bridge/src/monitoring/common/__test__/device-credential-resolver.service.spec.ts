@@ -232,7 +232,7 @@ describe('resolveMetricsTarget', () => {
 class BlobCache implements ActiveDevicesCache {
   constructor(private readonly blobs: Record<string, unknown>) {}
   async scan(): Promise<string[]> {
-    return Object.keys(this.blobs).map((id) => `device:${id}:data`);
+    return Object.keys(this.blobs).map((id) => `device:${id}:telemetry`);
   }
   async get(key: string): Promise<string | null> {
     const id = key.split(':')[1];
@@ -241,13 +241,7 @@ class BlobCache implements ActiveDevicesCache {
   }
 }
 
-const DEVICE_BLOB = {
-  interfaces: [
-    { mgmt_only: true, ip_addresses: [{ address: '10.9.9.9/24' }] },
-    { mgmt_only: false, ip_addresses: [{ address: '172.16.32.10/24' }] },
-    { mgmt_only: false, ip_addresses: [{ address: '8.8.8.8/24' }] },
-  ],
-};
+const DEVICE_BLOB = { bmc_ip: '10.9.9.9', private_ip: '172.16.32.10', public_ip: '8.8.8.8' };
 
 describe('DeviceCredentialResolver.resolveAddress', () => {
   afterEach(() => {
@@ -261,18 +255,18 @@ describe('DeviceCredentialResolver.resolveAddress', () => {
     expect(lookup.calls).toEqual(['42']);
   });
 
-  it('returns the first non-mgmt private address', async () => {
+  it('returns the private address the hub picked', async () => {
     const resolver = new DeviceCredentialResolver(new CountingLookup({}), new BlobCache({ '42': DEVICE_BLOB }));
     expect(await resolver.resolveAddress('42', 'private')).toBe('172.16.32.10');
   });
 
-  it('returns the first non-mgmt globally routable address', async () => {
+  it('returns the public address the hub picked', async () => {
     const resolver = new DeviceCredentialResolver(new CountingLookup({}), new BlobCache({ '42': DEVICE_BLOB }));
     expect(await resolver.resolveAddress('42', 'public')).toBe('8.8.8.8');
   });
 
-  it('never returns a mgmt_only address for private or public', async () => {
-    const mgmtOnly = { interfaces: [{ mgmt_only: true, ip_addresses: [{ address: '10.9.9.9/24' }] }] };
+  it('never returns the bmc address for private or public', async () => {
+    const mgmtOnly = { bmc_ip: '10.9.9.9' };
     const resolver = new DeviceCredentialResolver(new CountingLookup({}), new BlobCache({ '42': mgmtOnly }));
     expect(await resolver.resolveAddress('42', 'private')).toBeNull();
     expect(await resolver.resolveAddress('42', 'public')).toBeNull();

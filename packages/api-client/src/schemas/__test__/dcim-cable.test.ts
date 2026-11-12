@@ -98,6 +98,7 @@ const circuitEnd = {
 const trace = {
   origin: { port: end.port, device: end.device, circuit: null },
   complete: true,
+  stopReason: 'providerNetwork',
   segments: [
     {
       near: { port: end.port, device: end.device, circuit: null },
@@ -130,5 +131,14 @@ describe('DcimCableTraceSchema hops', () => {
 
   it('accepts a path end that lands on a circuit side', () => {
     expect(DcimCableTraceSchema.safeParse({ ...trace, origin: circuitEnd }).success).toBe(true);
+  });
+});
+
+describe('DcimCableTraceSchema stopReason', () => {
+  it('requires a stop reason from the documented set', () => {
+    const { stopReason: _stopReason, ...withoutReason } = trace;
+    expect(DcimCableTraceSchema.safeParse(withoutReason).success).toBe(false);
+    expect(DcimCableTraceSchema.safeParse({ ...trace, stopReason: 'unknown' }).success).toBe(false);
+    expect(DcimCableTraceSchema.safeParse({ ...trace, complete: false, stopReason: 'ambiguous' }).success).toBe(true);
   });
 });

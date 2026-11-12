@@ -1,4 +1,4 @@
-import { GeoJsonMultiPolygonSchema, type GeoJsonMultiPolygon } from '@repo/api-client';
+import { RegionBoundaryInputSchema, SLUG_MESSAGE, SLUG_PATTERN, type GeoJsonMultiPolygon } from '@repo/api-client';
 import { z } from 'zod';
 
 const EMPTY_BOUNDARY_JSON = JSON.stringify({ type: 'MultiPolygon', coordinates: [] }, null, 2);
@@ -8,9 +8,7 @@ export const regionFormSchema = z.object({
   slug: z
     .string()
     .trim()
-    .refine((value) => value === '' || /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), {
-      message: 'Slug must use lowercase letters, numbers, and single hyphens',
-    }),
+    .refine((value) => value === '' || SLUG_PATTERN.test(value), { message: SLUG_MESSAGE }),
   description: z.string(),
   color: z.string(),
   priority: z.string().trim().min(1, 'Priority is required'),
@@ -57,7 +55,9 @@ export function parseRegionBoundaryJson(boundaryJson: string): GeoJsonMultiPolyg
   } catch {
     throw new Error('Boundary must be valid JSON');
   }
-  const boundary = GeoJsonMultiPolygonSchema.safeParse(parsed);
-  if (!boundary.success) throw new Error('Boundary must be a GeoJSON MultiPolygon');
+  const boundary = RegionBoundaryInputSchema.safeParse(parsed);
+  if (!boundary.success) {
+    throw new Error(boundary.error.issues[0]?.message ?? 'Boundary must be a GeoJSON MultiPolygon');
+  }
   return boundary.data;
 }

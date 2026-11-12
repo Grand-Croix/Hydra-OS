@@ -48,6 +48,7 @@ export function SqlRunner() {
     <div className="border-border-dim space-y-2 border-t px-3 pt-3 pb-3">
       {gate.dialog}
       <textarea
+        aria-label="SQL query"
         value={sql}
         onChange={(e) => setSql(e.target.value)}
         onKeyDown={(e) => {

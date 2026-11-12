@@ -1,5 +1,7 @@
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { FastifyAdapter } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminModule } from '../admin.module.js';
 import type { CronStateProvider } from '../cron-state.js';
@@ -19,7 +21,7 @@ function recordingResponse(): { res: unknown; recorded: RecordedResponse } {
       recorded.status = code;
       return this;
     },
-    setHeader(name: string, value: string) {
+    header(name: string, value: string) {
       recorded.headers[name] = value;
       return this;
     },
@@ -98,6 +100,57 @@ describe('CronsController', () => {
       expect(recorded.status).toBe(200);
       expect(recorded.headers['Content-Type']).toBe('application/json');
       expect(recorded.body?.toString('utf8')).toBe(expected);
+    });
+  });
+
+  // A fake reply hides the adapter's real method names, so this block drives the route through Fastify itself.
+  describe('on the real Fastify adapter', () => {
+    let app: NestFastifyApplication;
+    const provider: CronStateProvider = {
+      states: () => [
+        {
+          name: 'stranded',
+          intervalSeconds: 30,
+          lastRunAt: new Date('2026-06-12T10:00:00.123Z'),
+          lastSuccessAt: new Date('2026-06-12T10:00:00.123Z'),
+          nextRunAt: new Date('2026-06-12T10:00:30.000Z'),
+          lastError: null,
+          consecutiveFailures: 0,
+          running: false,
+        },
+      ],
+    };
+
+    beforeAll(async () => {
+      const moduleRef = await Test.createTestingModule({ imports: [AdminModule] })
+        .overrideProvider(CRON_STATE_PROVIDER)
+        .useValue(provider)
+        .compile();
+      app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+      await app.init();
+      await app.getHttpAdapter().getInstance().ready();
+    });
+
+    afterAll(async () => {
+      await app.close();
+    });
+
+    it('answers GET /admin/crons with 200, the exact Content-Type and the canonical bytes', async () => {
+      const res = await app.inject({ method: 'GET', url: '/admin/crons' });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-type']).toBe('application/json');
+      expect(res.body).toBe(
+        '[{' +
+          '"consecutive_failures":0,' +
+          '"interval_seconds":30.0,' +
+          '"last_error":null,' +
+          '"last_run_at":"2026-06-12T10:00:00.123000+00:00",' +
+          '"last_success_at":"2026-06-12T10:00:00.123000+00:00",' +
+          '"name":"stranded",' +
+          '"next_run_at":"2026-06-12T10:00:30+00:00",' +
+          '"running":false' +
+          '}]\n',
+      );
     });
   });
 });

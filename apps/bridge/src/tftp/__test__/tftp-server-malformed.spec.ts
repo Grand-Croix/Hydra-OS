@@ -112,3 +112,40 @@ describe('TftpServer receive loop — malformed datagram containment', () => {
     await expect(listening).rejects.toThrow(TypeError);
   });
 });
+
+describe('TftpServer receive loop — session socket errors', () => {
+  it('ends only the session whose socket errored and keeps serving', async () => {
+    const server = new TftpServer({
+      tftproot: '/tmp',
+      sessionFactory: () => makeSession((buffer) => started.push(buffer)),
+    });
+
+    const listening = server.listen({ listenip: '127.0.0.1', listenport: 0, timeout: 0.2, retries: 1 });
+    let settled = false;
+    void listening.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await waitFor(() => server.isRunning && server.listenport !== null);
+    const port = server.listenport!;
+
+    await sendFrom(port, Buffer.from([0x00, 0x01, 0x61, 0x00]));
+    await sendFrom(port, Buffer.from([0x00, 0x01, 0x62, 0x00]));
+    await waitFor(() => server.sessions.size === 2);
+
+    const [[erroredKey, erroredSession], [survivorKey, survivorSession]] = [...server.sessions];
+    expect(() => erroredSession!.sock.emit('error', new Error('socket failure'))).not.toThrow();
+
+    await waitFor(() => !server.sessions.has(erroredKey!));
+    expect(server.sessions.get(survivorKey!)).toBe(survivorSession);
+    expect(server.isRunning).toBe(true);
+    expect(settled).toBe(false);
+
+    await sendFrom(port, Buffer.from([0x00, 0x01, 0x63, 0x00]));
+    await waitFor(() => started.length === 3);
+    expect(server.sessions.size).toBe(2);
+
+    server.stop(true);
+    await expect(listening).resolves.toBeUndefined();
+  });
+});

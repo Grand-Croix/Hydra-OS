@@ -225,9 +225,42 @@ def test_virsh_domstate_uses_wrapper(monkeypatch):
     assert calls["kw"]["check"] is False
 
 
-def test_virsh_domstate_undefined_on_nonzero(monkeypatch):
-    monkeypatch.setattr(status.process_utils, "virsh", lambda *a, **k: _completed(1, stderr="boom"))
+def test_virsh_domstate_undefined_only_when_the_domain_is_absent_from_list(monkeypatch):
+    def fake_virsh(*args, **kw):
+        if args[0] == "list":
+            return _completed(0, stdout="gpu-2\n")
+        return _completed(1, stderr="error: failed to get domain 'gpu-1'")
+
+    monkeypatch.setattr(status.process_utils, "virsh", fake_virsh)
     assert _virsh_domstate("gpu-1") == "undefined"
+
+
+def test_virsh_domstate_raises_on_a_loader_failure(monkeypatch):
+    loader = "virsh: /lib/libvirt.so.0: version LIBVIRT_PRIVATE_12.0.0 not found"
+    monkeypatch.setattr(status.process_utils, "virsh", lambda *a, **k: _completed(127, stderr=loader))
+    with pytest.raises(status.process_utils.VirshUnusable) as exc:
+        _virsh_domstate("gpu-1")
+    assert "version LIBVIRT_PRIVATE_12.0.0 not found" in exc.value.stderr
+
+
+def test_running_check_reports_an_unusable_virsh_and_exits_1(run_status, monkeypatch):
+    def unusable(_name):
+        raise status.process_utils.VirshUnusable("libvirt.so.0: version not found")
+
+    monkeypatch.setattr(status, "_virsh_domstate", unusable)
+    result = run_status(_VM_FLEET, "--running")
+    assert result.exit_code == 1
+    assert "libvirt.so.0: version not found" in result.output
+
+
+def test_status_table_reports_an_unusable_virsh_and_exits_1(run_status, monkeypatch):
+    def unusable(_name):
+        raise status.process_utils.VirshUnusable("libvirt.so.0: version not found")
+
+    monkeypatch.setattr(status, "_virsh_domstate", unusable)
+    result = run_status(_VM_FLEET)
+    assert result.exit_code == 1
+    assert "libvirt.so.0: version not found" in result.output
 
 
 def test_ipmi_sim_status_running(monkeypatch):

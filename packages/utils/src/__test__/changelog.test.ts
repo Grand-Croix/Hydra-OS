@@ -3,6 +3,7 @@ import {
   changelogAction,
   changelogSnapshot,
   diffChangelogSnapshots,
+  isIpamChangelogTable,
   parseChangelogChanges,
   presentChangelogRows,
 } from '../changelog';
@@ -64,6 +65,13 @@ describe('parseChangelogChanges', () => {
       parseChangelogChanges({ name: { before: 'a', after: 'b' }, updatedAt: { before: 1, after: 2 }, junk: 5 }),
     ).toEqual({ name: { before: 'a', after: 'b' } });
     expect(parseChangelogChanges(null)).toEqual({});
+  });
+});
+
+describe('isIpamChangelogTable', () => {
+  it('covers the vrrp binding and tag assignment rows a scenario capture reads', () => {
+    expect(isIpamChangelogTable('PrefixVrrpBinding')).toBe(true);
+    expect(isIpamChangelogTable('TagAssignment')).toBe(true);
   });
 });
 

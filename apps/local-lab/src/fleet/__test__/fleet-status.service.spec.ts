@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,12 +16,18 @@ const mk = (
   running: string[],
   prog: object | null,
   tailError: (name: string) => string | undefined = () => undefined,
-  tailTaskLog: (name: string) => string | undefined = () => undefined,
+  taskLogDir: string = join(tmpdir(), 'lab-no-task-logs'),
   bridges: ReturnType<typeof bridge>[] = [],
   seeds: Record<string, string> = {},
 ) =>
   new FleetStatusService(
-    { listAll: async () => pc, tailError, tailTaskLog } as any,
+    {
+      listAll: async () => pc,
+      tailError,
+      taskLogDir: () => taskLogDir,
+      socketMtimeMs: () => 1_000,
+      tailFileLast: (path: string) => readFileSync(path, 'utf8').trim().split('\n').pop(),
+    } as any,
     { nodeSeeds: () => seeded(names, seeds), baremetalView: () => ({ nodes: [] }) } as any,
     {
       machines: async () =>
@@ -67,31 +73,43 @@ describe('FleetStatusService.status', () => {
     expect((await svc.status()).health).toBe('stopped');
   });
 
-  it('surfaces the process tail-error on a terminal fleet with no engine-recorded error', async () => {
+  it('surfaces the process tail-error on a crashed fleet with no engine-recorded error', async () => {
     const svc = mk(
-      [{ name: 'fleet', status: 'Completed', is_ready: '-', exit_code: -1 }],
+      [{ name: 'fleet', status: 'Completed', is_ready: '-', exit_code: 1 }],
       ['cpu-1'],
       [],
       null,
       () => 'spoke: 404 brokkr-discovery-x.img',
     );
     const s = await svc.status();
-    expect(s.health).toBe('stopped');
+    expect(s.health).toBe('failed');
     expect(s.detail).toContain('spoke: 404');
   });
 
-  it('falls back to the fleet:init task tee-log when the process error tail is empty', async () => {
+  it('a fleet that died in its task DAG names the failed init task, not the fleet log tail', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lab-fleet-task-logs-'));
+    writeFileSync(join(dir, 'sim:seed.log'), 'seed: org wait timed out\n');
+    writeFileSync(join(dir, 'sim:seed.status'), '1\n');
     const svc = mk(
-      [{ name: 'fleet', status: 'Completed', is_ready: '-', exit_code: -1 }],
+      [{ name: 'fleet', status: 'Error', is_ready: '-', exit_code: 1 }],
       ['cpu-1'],
       [],
       null,
-      () => undefined,
-      (name) => (name === 'fleet:init' ? 'fleet:init: iPXE build failed' : undefined),
+      () => 'teardown chatter',
+      dir,
     );
     const s = await svc.status();
-    expect(s.health).toBe('stopped');
-    expect(s.detail).toContain('iPXE build failed');
+    expect(s.health).toBe('failed');
+    expect(s.detail).toContain('init task sim:seed exited 1');
+    expect(s.detail).not.toContain('teardown chatter');
+  });
+
+  it('keeps a clean supervisor stop out of the error tail', async () => {
+    const tail = vi.fn(() => 'RTNETLINK answers: No such process');
+    const svc = mk([{ name: 'fleet', status: 'Completed', is_ready: '-', exit_code: -1 }], ['cpu-1'], [], null, tail);
+    const s = await svc.status();
+    expect(tail).not.toHaveBeenCalled();
+    expect(s.detail).not.toContain('RTNETLINK');
   });
 
   it('does not tail logs on the running/coming-up hot path', async () => {
@@ -118,7 +136,6 @@ describe('FleetStatusService.status', () => {
       {
         listAll: async () => [{ name: 'fleet', status: 'Running', is_ready: 'Ready' }],
         tailError: () => undefined,
-        tailTaskLog: () => undefined,
       } as any,
       { nodeSeeds: () => seeded(['cpu-1']), baremetalView: () => ({ nodes: [] }) } as any,
       {
@@ -196,7 +213,6 @@ describe('FleetStatusService.status with the spoke that serves the boot chain', 
           throw new Error('pc socket gone');
         },
         tailError: () => undefined,
-        tailTaskLog: () => undefined,
       } as any,
       { nodeSeeds: () => seeded(['cpu-1']), baremetalView: () => ({ nodes: [] }) } as any,
       { machines: async () => [] } as any,
@@ -214,7 +230,6 @@ describe('FleetStatusService.status with a caller-supplied snapshot', () => {
       {
         listAll: async () => [{ name: 'fleet', status: 'Running', is_ready: 'Ready' }],
         tailError: () => undefined,
-        tailTaskLog: () => undefined,
       } as any,
       { nodeSeeds: () => seeded(['cpu-1', 'cpu-2']), baremetalView: () => ({ nodes: [] }) } as any,
       {
@@ -253,7 +268,6 @@ describe('FleetStatusService.status with bare-metal machines', () => {
       {
         listAll: async () => [{ name: 'fleet', status: 'Running', is_ready: 'Ready' }],
         tailError: () => undefined,
-        tailTaskLog: () => undefined,
       } as any,
       { nodeSeeds: () => [], baremetalView: () => ({ nodes }) } as any,
       { machines: async () => machines } as any,

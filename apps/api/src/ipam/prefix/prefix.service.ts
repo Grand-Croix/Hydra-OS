@@ -113,6 +113,13 @@ export class PrefixService {
           'Cannot remove the zone from a prefix with DHCP enabled. Disable DHCP on this prefix first, then clear the zone.',
         );
       }
+      // dhcpConfigSetSql persists a relay IP alongside dhcpMode 'OFF' — a lingering one would
+      // trip Prefix_relay_requires_zone_check on the UPDATE below with a misleading message.
+      if (dhcp.dhcpRelayAgentIp !== null) {
+        throw new BadRequestException(
+          'Cannot remove the zone from a prefix with a DHCP relay agent IP. Clear the relay agent IP first, then remove the zone.',
+        );
+      }
       const dns = await this.prefixRepository.getDnsOverride(id);
       if (dns.serveDns !== null || dns.upstreamOverride.length > 0) {
         throw new BadRequestException(
@@ -226,27 +233,33 @@ export class PrefixService {
         await this.prefixRepository.replacePrefixVrrpBindings(id, [], tx);
       }
     });
-    if (archived.vrrpVipId && archived.zoneId) {
-      await this.vrrpWriter.clear(archived.zoneId, id);
+    await this.withdrawArchivedAtoms(archived);
+    return archived;
+  }
+
+  /** Runs after an archive commits: takes the prefix's VRRP, DHCP and DNS atoms off its zone's bridges. */
+  async withdrawArchivedAtoms(archived: IpamPrefix): Promise<void> {
+    const { id, zoneId } = archived;
+    if (archived.vrrpVipId && zoneId) {
+      await this.vrrpWriter.clear(zoneId, id);
     }
     // Not VIP-gated: an archived prefix must stop being served DHCP immediately; a failed DEL is healed by the reconcile cron.
-    if (archived.zoneId) {
+    if (zoneId) {
       try {
-        await this.dhcpWriter.clear(archived.zoneId, id);
+        await this.dhcpWriter.clear(zoneId, id);
       } catch (error) {
         this.logger.warn(
           `DHCP atom clear on archive failed for prefix ${id} (reconcile cron will heal): ${getErrorMessage(error)}`,
         );
       }
       try {
-        await this.dnsPublisher.clearPrefixDnsOverride(archived.zoneId, id);
+        await this.dnsPublisher.clearPrefixDnsOverride(zoneId, id);
       } catch (error) {
         this.logger.warn(
           `DNS prefix-override atom clear on archive failed for prefix ${id} (reconcile cron will heal): ${getErrorMessage(error)}`,
         );
       }
     }
-    return archived;
   }
 
   // Publish under the new zone BEFORE clearing the old: a failed publish leaves the old atom
@@ -423,6 +436,11 @@ export class PrefixService {
     let zoneId: string | null = null;
     if (hasDnsOverride) {
       const prefix = await this.prefixRepository.restore(prefixId);
+      if (body.serveDns === true && !isIPv4(prefix.prefix.split('/')[0] ?? '')) {
+        throw new BadRequestException(
+          'DNS serving can only be enabled on an IPv4 prefix (IPv6 prefixes are not served).',
+        );
+      }
       if (!prefix.zoneId) {
         throw new BadRequestException(
           'DNS overrides can only be set on a zone-scoped prefix. Assign this prefix to a zone first.',
@@ -430,11 +448,6 @@ export class PrefixService {
       }
       zoneId = prefix.zoneId;
       await this.prefixRepository.requireLiveZone(prefix.zoneId);
-      if (body.serveDns === true && !isIPv4(prefix.prefix.split('/')[0] ?? '')) {
-        throw new BadRequestException(
-          'DNS serving can only be enabled on an IPv4 prefix (IPv6 prefixes are not served).',
-        );
-      }
     }
 
     const result =

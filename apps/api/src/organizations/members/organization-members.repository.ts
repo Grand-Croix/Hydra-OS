@@ -52,6 +52,12 @@ export class OrganizationMembershipsRepository {
     });
   }
 
+  countLiveOwnedOrganizations(userId: string, ownerRoleId: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? this.prisma).member.count({
+      where: { userId, assignedRoleId: ownerRoleId, deletedAt: null, organization: { deletedAt: null } },
+    });
+  }
+
   findByOrganizationId(organizationId: string) {
     return this.prisma.member.findMany({
       where: { organizationId, deletedAt: null },
@@ -147,13 +153,19 @@ export class OrganizationMembershipsRepository {
     });
   }
 
-  findByUserIdAndOrganizationId(userId: string, organizationId: string) {
-    return this.prisma.member.findFirst({
+  findByUserIdAndOrganizationId(userId: string, organizationId: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? this.prisma).member.findFirst({
       where: {
         userId,
         organizationId,
         deletedAt: null,
       },
+    });
+  }
+
+  findByUserIdAndOrganizationIdIncludingRemoved(userId: string, organizationId: string, tx?: Prisma.TransactionClient) {
+    return (tx ?? this.prisma).member.findUnique({
+      where: { userId_organizationId: { userId, organizationId } },
     });
   }
 
@@ -170,6 +182,13 @@ export class OrganizationMembershipsRepository {
     });
   }
 
+  /** Changes only `assignedRoleId`, leaving the legacy `role` enum as-is — the same convention the
+   *  invitation/SSO-domain-match paths already use when assigning a role outside the enum's four values. */
+  updateAssignedRole(memberId: string, assignedRoleId: string, tx?: Prisma.TransactionClient) {
+    const executor = tx ?? this.prisma;
+    return executor.member.update({ where: { id: memberId }, data: { assignedRoleId } });
+  }
+
   async updateRole(memberId: string, role: OrganizationMembershipRole) {
     const assignedRoleId = await requireSystemRoleId(this.prisma, role);
     return this.prisma.member.update({
@@ -182,22 +201,31 @@ export class OrganizationMembershipsRepository {
     });
   }
 
-  setDefaultOrganization(userId: string, organizationId: string) {
-    return this.prisma.$transaction(async (tx) => {
-      const target = await tx.member.findFirst({ where: { userId, organizationId, deletedAt: null } });
+  /** Reads the previous isDefaultOrg holder immediately before clearing it, in the same function that
+   *  owns that predicate — the only way a caller can learn what the flag held before this flip. */
+  setDefaultOrganization(userId: string, organizationId: string, tx?: Prisma.TransactionClient) {
+    const run = async (executor: Prisma.TransactionClient) => {
+      const target = await executor.member.findFirst({ where: { userId, organizationId, deletedAt: null } });
       if (!target) return null;
-      await tx.member.updateMany({
+      const previous = await executor.member.findFirst({
+        where: { userId, isDefaultOrg: true },
+        select: { organizationId: true },
+      });
+      await executor.member.updateMany({
         where: { userId, isDefaultOrg: true },
         data: { isDefaultOrg: null },
       });
-      await tx.member.update({
+      await executor.member.update({
         where: { id: target.id },
         data: { isDefaultOrg: true },
       });
-      return tx.member.findFirst({
+      const member = await executor.member.findFirst({
         where: { userId, organizationId, deletedAt: null },
         include: { assignedRole: { select: roleSummarySelect } },
       });
-    });
+      if (!member) return null;
+      return { member, previousOrganizationId: previous?.organizationId ?? null };
+    };
+    return tx ? run(tx) : this.prisma.$transaction(run);
   }
 }

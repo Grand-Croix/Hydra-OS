@@ -9,6 +9,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { Plus, Unlink, Warehouse } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { EntityChip } from '~/components/entity-chip';
+import { EntityPanel } from '~/components/entity-panel';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
 import { AttachZoneDialog } from './-attach-zone-dialog';
@@ -106,9 +107,16 @@ function ColocationZonesTab() {
             searchLabel="Search attached zones"
             searchableFields={['Name']}
             emptyMessage="No zones attached to this colocation"
+            onRowClick={(row) => table.openPanel(row.id)}
           />
         </CardContent>
       </Card>
+      <EntityPanel
+        kind="zone"
+        id={table.panelId}
+        onClose={table.closePanel}
+        onStep={(delta) => table.stepPanel(rows, delta)}
+      />
 
       {attachOpen && (
         <AttachZoneDialog facilityId={facilityId} colocationId={colocationId} onClose={() => setAttachOpen(false)} />

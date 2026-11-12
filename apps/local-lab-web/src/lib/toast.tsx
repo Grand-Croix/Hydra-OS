@@ -13,6 +13,12 @@ const ToastContext = createContext<ToastApi | null>(null);
 
 const AUTO_DISMISS_MS = 7000;
 
+const KIND_LABEL: Record<ToastKind, string> = { ok: 'ok', error: 'failed', info: 'info' };
+
+function announcement(t: Toast) {
+  return <p key={t.id}>{`${KIND_LABEL[t.kind]}: ${t.message}`}</p>;
+}
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const seq = useRef(0);
@@ -37,6 +43,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
+      {/* not atomic, so a new toast is announced alone rather than with every toast still stacked */}
+      <div role="status" aria-live="polite" aria-atomic="false" className="sr-only">
+        {toasts.filter((t) => t.kind !== 'error').map(announcement)}
+      </div>
+      <div role="alert" aria-atomic="false" className="sr-only">
+        {toasts.filter((t) => t.kind === 'error').map(announcement)}
+      </div>
+      {/* no live role on the stack: a live region must not contain the dismiss buttons */}
       <div className="fixed right-4 bottom-4 z-50 flex w-[min(92vw,28rem)] flex-col gap-2">
         {toasts.map((t) => (
           <button
@@ -44,7 +58,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             onClick={() => dismiss(t.id)}
             title="dismiss"
             className={[
-              'rounded-md border px-3 py-2 text-left text-sm shadow-lg backdrop-blur transition',
+              'w-full rounded-md border px-3 py-2 text-left text-sm shadow-lg backdrop-blur transition',
               t.kind === 'error'
                 ? 'border-status-offline/40 bg-bg-secondary text-status-offline'
                 : t.kind === 'ok'
@@ -52,9 +66,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   : 'border-status-info/40 bg-bg-secondary text-status-info',
             ].join(' ')}
           >
-            <span className="mr-2 font-mono text-[11px] tracking-wide uppercase opacity-60">
-              {t.kind === 'error' ? 'failed' : t.kind === 'ok' ? 'ok' : 'info'}
-            </span>
+            <span className="mr-2 font-mono text-[11px] tracking-wide uppercase opacity-60">{KIND_LABEL[t.kind]}</span>
             {t.message}
           </button>
         ))}

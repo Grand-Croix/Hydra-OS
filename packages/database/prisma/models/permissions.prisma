@@ -26,9 +26,11 @@ model OrganizationMemberRole {
   template     OrganizationMemberRole?  @relation("RoleTemplate", fields: [templateId], references: [id], onDelete: SetNull)
   derivedRoles OrganizationMemberRole[] @relation("RoleTemplate")
 
-  rolePermissions RolePermission[]
-  members         Member[]
-  invitations     Invitation[]
+  rolePermissions      RolePermission[]
+  members              Member[]
+  invitations          Invitation[]
+  ssoRoleMappings      SsoRoleMapping[]
+  ssoProviderRoleSyncs SsoProvider[]
 
   @@unique([slug, organizationId])
   @@index([organizationId])

@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
+import { useConfigModel } from '@/lib/use-config-model';
+
 export interface ApplyBarModel {
-  /** False when the devenv eval seed failed: every field below is a bare default, so saving is refused. */
-  seeded: boolean;
   /** Knobs whose value differs from their declared default. */
   overridden: number;
   total: number;
@@ -23,6 +23,8 @@ const TONE = {
 /** One line, always in the same place, on every /config page. The page below it scrolls; this does
  *  not — which is the whole reason the layout is pinned to one screen. */
 export function ApplyBar({ model, actions }: { model: ApplyBarModel; actions?: ReactNode }) {
+  // read here, not passed in: a page that supplied its own flag once hard-coded it to true
+  const seeded = useConfigModel().seeded !== false;
   const parts: string[] = [];
   if (model.unsaved && model.unsaved > 0) parts.push(`${model.unsaved} unsaved`);
   if (model.overridden > 0) parts.push(`${model.overridden} of ${model.total} overridden`);
@@ -30,8 +32,8 @@ export function ApplyBar({ model, actions }: { model: ApplyBarModel; actions?: R
     parts.push(`${model.fleetPending.count} fleet changes pending`);
   if (model.cost) parts.push(model.cost);
 
-  const tone = !model.seeded ? TONE.blocked : parts.length > 0 ? TONE.pending : TONE.clean;
-  const message = !model.seeded
+  const tone = !seeded ? TONE.blocked : parts.length > 0 ? TONE.pending : TONE.clean;
+  const message = !seeded
     ? 'Saving is blocked — the devenv eval seed failed, so every field below shows a bare default'
     : parts.length > 0
       ? parts.join(' · ')

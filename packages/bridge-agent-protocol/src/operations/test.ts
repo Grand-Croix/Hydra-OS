@@ -64,7 +64,7 @@ export const runTestSuite = {
   output: z
     .record(z.string(), z.unknown())
     .describe(
-      'Flat merged record keyed by sub-test name (connectivity, gpu_burn_in, nccl, performance, security, stress) plus a `testing_metadata` tail block.',
+      'Flat merged record keyed by sub-test name (connectivity, performance, security, stress) plus a `testing_metadata` tail block.',
     ),
 } as const;
 

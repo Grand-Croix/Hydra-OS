@@ -86,4 +86,14 @@ describe('IpRangeEntity', () => {
 
     expect(entity.isArchived).toBe(true);
   });
+  it('updates a copy, leaving the restored snapshot for the changelog before', () => {
+    const before = makeIpRange();
+    const snapshot = { ...before };
+    const entity = IpRangeEntity.restore(before);
+
+    entity.applyUpdate({ purpose: 'after' });
+
+    expect(before).toEqual(snapshot);
+    expect(entity.state.purpose).toBe('after');
+  });
 });

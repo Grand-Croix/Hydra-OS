@@ -3,15 +3,29 @@ import { z } from 'zod';
 import { BooleanQueryParamSchema } from './common';
 import { DevicePrimaryIpsSchema } from './device-primary-ips';
 import { zodEnumFromPrisma } from './prisma-enum';
-import { OrganizationSummarySchema, RackNameSummarySchema, RegionSummarySchema, TagSummarySchema } from './summaries';
+import {
+  ManufacturerSummarySchema,
+  OrganizationSummarySchema,
+  RackNameSummarySchema,
+  RegionSummarySchema,
+  TagSummarySchema,
+} from './summaries';
 import { TagIdFilterSchema } from './tags';
 
 export const DeviceStatusSchema = zodEnumFromPrisma(DeviceStatus).describe('Coarse device lifecycle status');
+
+export const ZoneUuidSuffixSchema = z
+  .string()
+  .nullable()
+  .describe(
+    'Stored 5-character zone suffix used for device names, bridge Nomad datacenters and secret paths; null for zones that never had one',
+  );
 
 export const DeviceCoreZoneSchema = z
   .object({
     id: z.string().uuid().describe('Zone UUID'),
     name: z.string().describe('Zone display name'),
+    uuidSuffix: ZoneUuidSuffixSchema,
     region: RegionSummarySchema.nullable().describe('Region the zone belongs to; null when unset'),
   })
   .strict();
@@ -28,7 +42,7 @@ export const DeviceRackAssignmentSummarySchema = z
 export const DeviceCoreModelSchema = z
   .object({
     id: z.string().uuid().describe('Device model UUID'),
-    manufacturer: z.string().describe('Manufacturer name'),
+    manufacturer: ManufacturerSummarySchema.describe('Manufacturer that makes the model'),
     model: z.string().describe('Manufacturer model name'),
     heightU: z.number().nullable().describe('Model height in rack units; 0 or null for 0U equipment'),
   })
@@ -83,3 +97,29 @@ export const DeviceDescriptionUpdateSchema = z
   .nullable()
   .optional()
   .describe('Free-text operator notes; empty clears them');
+
+/**
+ * Longest free-text role descriptor — a router type, switch role or switch fabric — a write accepts.
+ * The role forms mirror it through RoleDescriptorFormInputSchema, so the two cannot drift apart.
+ */
+export const ROLE_DESCRIPTOR_MAX_LENGTH = 64;
+
+/**
+ * A free-text role descriptor on a write: trimmed, non-blank and bounded, so what is stored is either
+ * visibly set or null, and never long enough to swamp the pill and list cell that render it.
+ */
+export const roleDescriptorSchema = (label: string, examples: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, `${label} cannot be blank`)
+    .max(ROLE_DESCRIPTOR_MAX_LENGTH, `${label} must be at most ${ROLE_DESCRIPTOR_MAX_LENGTH} characters`)
+    .describe(
+      `${label}, e.g. ${examples}. Free text, 1–${ROLE_DESCRIPTOR_MAX_LENGTH} characters once surrounding whitespace is trimmed.`,
+    );
+
+/** The same bound with blank allowed: a role form submits an empty descriptor field as null. */
+export const RoleDescriptorFormInputSchema = z
+  .string()
+  .trim()
+  .max(ROLE_DESCRIPTOR_MAX_LENGTH, `Must be at most ${ROLE_DESCRIPTOR_MAX_LENGTH} characters`);

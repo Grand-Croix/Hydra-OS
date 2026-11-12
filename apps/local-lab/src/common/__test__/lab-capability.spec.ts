@@ -136,17 +136,28 @@ describe('capabilityAllowed / token authority', () => {
 });
 
 describe('capabilityAllowed / the loopback grant', () => {
-  it('grants every capability to a loopback caller in loopback mode', () => {
+  it('grants every api capability to a loopback caller in loopback mode, and never host-exec', () => {
     vi.stubEnv('LAB_MODE', undefined);
-    for (const capability of [...API, 'host-exec' as const]) {
+    for (const capability of API) {
       expect(capabilityAllowed(capability, null, '127.0.0.1', undefined)).toBe(true);
     }
+    expect(capabilityAllowed('host-exec', null, '127.0.0.1', undefined)).toBe(false);
   });
 
-  it('grants every capability to a loopback caller in direct mode', () => {
+  it('grants every api capability to a loopback caller in direct mode, and never host-exec', () => {
     vi.stubEnv('LAB_MODE', 'direct');
-    for (const capability of [...API, 'host-exec' as const]) {
+    for (const capability of API) {
       expect(capabilityAllowed(capability, null, '::1', undefined)).toBe(true);
+    }
+    expect(capabilityAllowed('host-exec', null, '::1', undefined)).toBe(false);
+  });
+
+  it('grants host-exec to the host token from any address and in every mode', () => {
+    const principal = hostPrincipal();
+    for (const mode of [undefined, 'direct', 'fronted']) {
+      vi.stubEnv('LAB_MODE', mode);
+      expect(capabilityAllowed('host-exec', principal, '127.0.0.1', undefined)).toBe(true);
+      expect(capabilityAllowed('host-exec', principal, '10.0.0.5', undefined)).toBe(true);
     }
   });
 

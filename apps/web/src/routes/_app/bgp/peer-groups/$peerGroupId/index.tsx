@@ -14,6 +14,7 @@ export const Route = createFileRoute('/_app/bgp/peer-groups/$peerGroupId/')({
 
 function BgpPeerGroupOverview() {
   const group = parentRoute.useLoaderData();
+  if (!group) return null;
 
   return (
     <Card>

@@ -89,20 +89,18 @@ function DeploymentOverview() {
     },
     {
       name: 'Total Physical Cores',
-      value: deployment.specs?.cpu?.totalCores,
+      value: deployment.specs?.cpu?.totalCores ?? '-',
     },
     {
       name: 'Total Storage',
       value: deployment.specs?.storage?.total,
       unit: 'GB',
     },
-    ...(deployment.specs?.gpu?.count && deployment.specs.gpu.count > 0
-      ? [{ name: 'GPU Count', value: deployment.specs.gpu.count }]
-      : []),
+    ...((deployment.specs?.gpu?.count ?? 0) > 0 ? [{ name: 'GPU Count', value: deployment.specs.gpu.count ?? 0 }] : []),
     {
       name: 'Total Memory',
-      value: deployment.specs?.memory?.total,
-      unit: 'GB',
+      value: deployment.specs?.memory?.total ?? '-',
+      unit: deployment.specs?.memory?.total != null ? 'GB' : undefined,
     },
   ];
 
@@ -158,43 +156,50 @@ function DeploymentOverview() {
                   <SpecRow label="Threads" value={deployment.specs?.cpu?.totalThreads || '-'} />
                   <SpecRow label="Quantity" value={deployment.specs?.cpu?.count || '-'} />
                 </SpecSection>
-                {deployment.specs?.gpu?.count > 0 && (
-                  <>
-                    <div className="border-border-dim sm:border-l" />
-                    <SpecSection title="GPU">
-                      <SpecRow label="Model" value={deployment.specs.gpu.model || '-'} />
-                      <SpecRow label="Quantity" value={deployment.specs.gpu.count} />
-                    </SpecSection>
-                  </>
-                )}
+                <div className="border-border-dim sm:border-l" />
+                <SpecSection title="GPU">
+                  <SpecRow label="Model" value={deployment.specs?.gpu?.model || '-'} />
+                  <SpecRow label="Quantity" value={deployment.specs?.gpu?.count || '-'} />
+                </SpecSection>
               </div>
 
               <div className="border-border-dim border-t" />
 
               <div className="flex flex-col gap-6 sm:flex-row">
                 <SpecSection title="Storage">
-                  {deployment.specs?.storage?.nvmeCount > 0 && (
+                  {(deployment.specs?.storage?.nvmeCount ?? 0) > 0 && (
                     <SpecRow
-                      label={`NVMe (x${deployment.specs.storage.nvmeCount})`}
+                      label={`NVMe (x${deployment.specs.storage.nvmeCount ?? 0})`}
                       value={
-                        formatSize(deployment.specs.storage.nvmeSize / deployment.specs.storage.nvmeCount, 'GB', 2) ||
-                        '-'
+                        formatSize(
+                          (deployment.specs.storage.nvmeSize ?? 0) / (deployment.specs.storage.nvmeCount ?? 1),
+                          'GB',
+                          2,
+                        ) || '-'
                       }
                     />
                   )}
-                  {deployment.specs?.storage?.ssdCount > 0 && (
+                  {(deployment.specs?.storage?.ssdCount ?? 0) > 0 && (
                     <SpecRow
-                      label={`SSD (x${deployment.specs.storage.ssdCount})`}
+                      label={`SSD (x${deployment.specs.storage.ssdCount ?? 0})`}
                       value={
-                        formatSize(deployment.specs.storage.ssdSize / deployment.specs.storage.ssdCount, 'GB', 2) || '-'
+                        formatSize(
+                          (deployment.specs.storage.ssdSize ?? 0) / (deployment.specs.storage.ssdCount ?? 1),
+                          'GB',
+                          2,
+                        ) || '-'
                       }
                     />
                   )}
-                  {deployment.specs?.storage?.hddCount > 0 && (
+                  {(deployment.specs?.storage?.hddCount ?? 0) > 0 && (
                     <SpecRow
-                      label={`HDD (x${deployment.specs.storage.hddCount})`}
+                      label={`HDD (x${deployment.specs.storage.hddCount ?? 0})`}
                       value={
-                        formatSize(deployment.specs.storage.hddSize / deployment.specs.storage.hddCount, 'GB', 2) || '-'
+                        formatSize(
+                          (deployment.specs.storage.hddSize ?? 0) / (deployment.specs.storage.hddCount ?? 1),
+                          'GB',
+                          2,
+                        ) || '-'
                       }
                     />
                   )}

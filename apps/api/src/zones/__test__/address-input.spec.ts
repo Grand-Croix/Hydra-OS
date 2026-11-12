@@ -22,6 +22,17 @@ describe('ZoneAddressInputSchema enforcement', () => {
     expect(ZoneAddressInputSchema.safeParse({ ...validInput, timezone: 'EST' }).success).toBe(false);
   });
 
+  it.each(['UTC', 'Etc/UTC', 'GMT', 'Etc/GMT'])(
+    'accepts the UTC/GMT timezone %s that Intl does not list',
+    (timezone) => {
+      expect(ZoneAddressInputSchema.safeParse({ ...validInput, timezone }).success).toBe(true);
+    },
+  );
+
+  it.each(['utc', 'Zulu', 'Etc/GMT+5'])('still rejects the unlisted timezone %s', (timezone) => {
+    expect(ZoneAddressInputSchema.safeParse({ ...validInput, timezone }).success).toBe(false);
+  });
+
   it('rejects unknown and non-uppercase country codes', () => {
     expect(ZoneAddressInputSchema.safeParse({ ...validInput, countryCode: 'XX' }).success).toBe(false);
     expect(ZoneAddressInputSchema.safeParse({ ...validInput, countryCode: 'de' }).success).toBe(false);

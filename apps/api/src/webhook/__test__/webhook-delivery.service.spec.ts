@@ -46,7 +46,7 @@ describe('WebhookDeliveryService', () => {
     updateToSuccess: Mock;
     updateToFailed: Mock;
     update: Mock;
-    resetForImmediateRetry: Mock;
+    createImmediateRetry: Mock;
     getDeliveryDetails: Mock;
     cleanupOldDeliveries: Mock;
     releaseExpiredLocks: Mock;
@@ -82,7 +82,7 @@ describe('WebhookDeliveryService', () => {
       updateToSuccess: vi.fn(),
       updateToFailed: vi.fn(),
       update: vi.fn(),
-      resetForImmediateRetry: vi.fn(),
+      createImmediateRetry: vi.fn(),
       getDeliveryDetails: vi.fn(),
       cleanupOldDeliveries: vi.fn(),
       releaseExpiredLocks: vi.fn(),
@@ -446,22 +446,24 @@ describe('WebhookDeliveryService', () => {
   });
 
   describe('retryDelivery', () => {
-    it('should retry a failed delivery', async () => {
+    it('should retry a failed delivery as a new delivery record', async () => {
       const failedDelivery = {
         ...mockFailedWebhookDelivery,
         webhook: mockWebhook,
       };
 
       mockDeliveryRepo.findById.mockResolvedValue(failedDelivery);
-      mockDeliveryRepo.resetForImmediateRetry.mockResolvedValue(mockWebhookDelivery);
+      mockDeliveryRepo.createImmediateRetry.mockResolvedValue(mockWebhookDelivery);
       mockWebhookRepo.findById.mockResolvedValue(mockWebhook);
-      vi.spyOn(global, 'setImmediate');
+      const attempt = vi.spyOn(service, 'attemptDelivery').mockResolvedValue();
 
-      const result = await service.retryDelivery('delivery-123');
+      const result = await service.retryDelivery(mockFailedWebhookDelivery.id);
+      await new Promise((resolve) => setImmediate(resolve));
 
       expect(result).toEqual(mockWebhookDelivery);
-      expect(mockDeliveryRepo.resetForImmediateRetry).toHaveBeenCalledWith('delivery-123');
-      expect(setImmediate).toHaveBeenCalled();
+      expect(mockDeliveryRepo.createImmediateRetry).toHaveBeenCalledWith(failedDelivery);
+      expect(mockDeliveryRepo.update).not.toHaveBeenCalled();
+      expect(attempt).toHaveBeenCalledWith(mockWebhookDelivery.id, mockWebhook);
     });
 
     it('should reactivate inactive webhook on retry', async () => {
@@ -477,7 +479,7 @@ describe('WebhookDeliveryService', () => {
         failureCount: 0,
         lastFailureAt: null,
       });
-      mockDeliveryRepo.resetForImmediateRetry.mockResolvedValue(mockWebhookDelivery);
+      mockDeliveryRepo.createImmediateRetry.mockResolvedValue(mockWebhookDelivery);
       mockWebhookRepo.findById.mockResolvedValue({
         ...mockInactiveWebhook,
         isActive: true,

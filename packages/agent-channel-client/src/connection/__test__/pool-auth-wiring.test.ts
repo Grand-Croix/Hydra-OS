@@ -2,6 +2,7 @@ import type { GrpcTransportOptions } from '@connectrpc/connect-node';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConfig } from '../../config';
 import { bearerTokenInterceptor } from '../auth-interceptor';
+import { CredentialHolder } from '../credential';
 import { createTransportPool } from '../pool';
 
 const { createGrpcTransportMock } = vi.hoisted(() => ({
@@ -22,7 +23,6 @@ function makeConfig(): AgentConfig {
   return {
     device_id: 'test-device',
     zone_id: '00000000-0000-4000-8000-000000000001',
-    role: 'device',
     insecure: false,
     bridges: [{ address: 'bridge-a.example:443' }],
     auth: { token: 'test-token' },
@@ -35,6 +35,10 @@ function makeConfig(): AgentConfig {
       work_timeout_default_ms: 300_000,
       max_concurrent_dispatches: 96,
       token_renew_interval_ms: 3_600_000,
+      keepalive_interval_ms: 15_000,
+      keepalive_timeout_ms: 5_000,
+      keepalive_without_calls: true,
+      rpc_deadline_ms: 10_000,
       log_level: 'info',
       collection_snapshot_path: '/tmp/brokkr-test-snapshots',
     },
@@ -49,12 +53,13 @@ describe('TransportPool auth wiring', () => {
     vi.clearAllMocks();
   });
 
-  it('threads the bearer-token interceptor (built with config.auth.token) into every new transport', () => {
-    const pool = createTransportPool(makeConfig());
+  it('threads the bearer-token interceptor (built from the shared credential holder) into every new transport', () => {
+    const credentials = new CredentialHolder('test-token');
+    const pool = createTransportPool(makeConfig(), credentials);
 
     pool.getClient('https://bridge-a.example:443');
 
-    expect(bearerTokenInterceptor).toHaveBeenCalledWith('test-token');
+    expect(bearerTokenInterceptor).toHaveBeenCalledWith(credentials);
     const builtInterceptor = vi.mocked(bearerTokenInterceptor).mock.results[0]?.value;
     expect(createGrpcTransportMock).toHaveBeenCalledTimes(1);
     const opts = createGrpcTransportMock.mock.calls[0]?.[0] as unknown as GrpcTransportOptions;
@@ -62,9 +67,31 @@ describe('TransportPool auth wiring', () => {
     expect(opts.interceptors?.[0]).toBe(builtInterceptor);
   });
 
+  it('puts HTTP/2 keepalive on every transport from the agent config (gRPC keepalive_* equivalents)', () => {
+    const pool = createTransportPool(makeConfig(), new CredentialHolder('test-token'));
+    pool.getClient('https://bridge-a.example:443');
+
+    const opts = createGrpcTransportMock.mock.calls[0]?.[0] as unknown as GrpcTransportOptions;
+    expect(opts).toEqual(
+      expect.objectContaining({ pingIntervalMs: 15_000, pingTimeoutMs: 5_000, pingIdleConnection: true }),
+    );
+  });
+
+  it('lets a transport factory override the pool keepalive policy', () => {
+    const pool = createTransportPool(makeConfig(), new CredentialHolder('test-token'), (baseUrl) => ({
+      baseUrl,
+      pingIntervalMs: 60_000,
+    }));
+    pool.getClient('https://bridge-a.example:443');
+
+    const opts = createGrpcTransportMock.mock.calls[0]?.[0] as unknown as GrpcTransportOptions;
+    expect(opts.pingIntervalMs).toBe(60_000);
+    expect(opts.pingTimeoutMs).toBe(5_000);
+  });
+
   it('keeps the bearer-token interceptor first when the factory supplies its own interceptors', () => {
     const extraInterceptor = vi.fn();
-    const pool = createTransportPool(makeConfig(), (baseUrl) => ({
+    const pool = createTransportPool(makeConfig(), new CredentialHolder('test-token'), (baseUrl) => ({
       baseUrl,
       interceptors: [extraInterceptor as never],
     }));

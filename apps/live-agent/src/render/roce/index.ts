@@ -40,15 +40,11 @@ export function renderRoceUserDataExtras(input: {
   const writeFiles: CloudInitWriteFile[] = [
     { path: '/etc/apt/preferences.d/doca-pin', content: DOCA_APT_PIN, permissions: '0644' },
     { path: '/etc/systemd/system/hydra-roce-qos.service', content: HYDRA_ROCE_QOS_SERVICE, permissions: '0644' },
-    {
-      path: '/etc/systemd/system/hydra-acs-disable.service',
-      content: HYDRA_ACS_DISABLE_SERVICE,
-      permissions: '0644',
-    },
-    { path: '/etc/systemd/system/hydra-roce-ecmp.service', content: HYDRA_ROCE_ECMP_SERVICE, permissions: '0644' },
-    { path: '/usr/local/sbin/hydra-roce-ecmp.sh', content: HYDRA_ROCE_ECMP_SH, permissions: '0755' },
   ];
 
+  // The seed user-data's runcmd replaces this on the provisioning boot (list keys don't merge), so qos and DOCA
+  // don't run there (a separate, known decision). The ACS and ECMP units and their files are not in this fragment:
+  // deploy.applyRoceChrootConfig writes and enables them in the target rootfs.
   const runcmd: string[] = [
     'curl -fsSL https://linux.mellanox.com/public/repo/doca/GPG-KEY-Mellanox.pub | gpg --dearmor -o /etc/apt/trusted.gpg.d/GPG-KEY-Mellanox.pub',
     `echo "deb [signed-by=/etc/apt/trusted.gpg.d/GPG-KEY-Mellanox.pub] ${input.roce.docaRepoUrl} ./" > /etc/apt/sources.list.d/doca.list`,

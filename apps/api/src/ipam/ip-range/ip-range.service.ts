@@ -40,25 +40,24 @@ export class IpRangeService {
 
   async createIpRange(input: CreateIpRangeRequest): Promise<IpRange> {
     this.contextService.requirePermission('ipam', 'create');
-    const prefix = await this.iprangeRepository.loadPrefix(input.prefixId);
-    const scopedVrfId = input.vrfId !== undefined ? input.vrfId : prefix.vrfId;
-    const scopedZoneId = input.zoneId !== undefined ? input.zoneId : prefix.zoneId;
-    const entity = IpRangeEntity.create(
-      input,
-      this.contextService.organizationId,
-      scopedVrfId ?? null,
-      scopedZoneId ?? null,
-    );
-    await Promise.all([
-      this.iprangeRepository.ensureZone(entity.state.zoneId),
-      this.iprangeRepository.ensureRole(entity.state.roleId),
-    ]);
-    await this.iprangeRepository.normalizeBounds(entity);
-    await this.iprangeRepository.ensureVersionMatch(entity.state.start, entity.state.end);
-    await this.iprangeRepository.ensureScope(prefix, entity.state.vrfId);
-    await this.iprangeRepository.ensureBounds(prefix, entity.state.start, entity.state.end);
-    await this.iprangeRepository.ensureNoOverlap(entity, null);
-    const created = await this.iprangeRepository.save(entity);
+    const created = await this.iprangeRepository.serializable(async (repository) => {
+      const prefix = await repository.loadPrefix(input.prefixId);
+      const scopedVrfId = input.vrfId !== undefined ? input.vrfId : prefix.vrfId;
+      const scopedZoneId = input.zoneId !== undefined ? input.zoneId : prefix.zoneId;
+      const entity = IpRangeEntity.create(
+        input,
+        this.contextService.organizationId,
+        scopedVrfId ?? null,
+        scopedZoneId ?? null,
+      );
+      await Promise.all([repository.ensureZone(entity.state.zoneId), repository.ensureRole(entity.state.roleId)]);
+      await repository.normalizeBounds(entity);
+      await repository.ensureVersionMatch(entity.state.start, entity.state.end);
+      await repository.ensureScope(prefix, entity.state.vrfId);
+      await repository.ensureBounds(prefix, entity.state.start, entity.state.end);
+      await repository.ensureNoOverlap(entity, null);
+      return repository.save(entity);
+    });
     // A pool is a DHCP atom input — republish the owning prefix eagerly (cron is the backstop).
     await this.dhcpPublisher.republishPrefixes([created.prefixId]);
     return { ...created, tags: [] };
@@ -66,26 +65,28 @@ export class IpRangeService {
 
   async updateIpRange(id: string, input: UpdateIpRangeRequest): Promise<IpRange> {
     this.contextService.requirePermission('ipam', 'update');
-    const before = await this.iprangeRepository.restore(id);
-    const entity = IpRangeEntity.restore(before);
-    entity.applyUpdate(input);
-    await Promise.all([
-      entity.changes.zoneId && this.iprangeRepository.ensureZone(entity.state.zoneId),
-      entity.changes.roleId && this.iprangeRepository.ensureRole(entity.state.roleId),
-    ]);
+    const updated = await this.iprangeRepository.serializable(async (repository) => {
+      const before = await repository.restore(id);
+      const entity = IpRangeEntity.restore(before);
+      entity.applyUpdate(input);
+      await Promise.all([
+        entity.changes.zoneId && repository.ensureZone(entity.state.zoneId),
+        entity.changes.roleId && repository.ensureRole(entity.state.roleId),
+      ]);
 
-    if (entity.shouldValidatePlacement) {
-      const prefix = await this.iprangeRepository.loadPrefix(entity.state.prefixId);
-      if (entity.shouldNormalizeBounds) {
-        await this.iprangeRepository.normalizeBounds(entity);
+      if (entity.shouldValidatePlacement) {
+        const prefix = await repository.loadPrefix(entity.state.prefixId);
+        if (entity.shouldNormalizeBounds) {
+          await repository.normalizeBounds(entity);
+        }
+        await repository.ensureVersionMatch(entity.state.start, entity.state.end);
+        await repository.ensureScope(prefix, entity.state.vrfId);
+        await repository.ensureBounds(prefix, entity.state.start, entity.state.end);
+        await repository.ensureNoOverlap(entity, id);
       }
-      await this.iprangeRepository.ensureVersionMatch(entity.state.start, entity.state.end);
-      await this.iprangeRepository.ensureScope(prefix, entity.state.vrfId);
-      await this.iprangeRepository.ensureBounds(prefix, entity.state.start, entity.state.end);
-      await this.iprangeRepository.ensureNoOverlap(entity, id);
-    }
 
-    const updated = await this.iprangeRepository.save(entity);
+      return repository.save(entity);
+    });
     // An update never moves a range between prefixes, so before/after share one prefix — republish it once.
     await this.dhcpPublisher.republishPrefixes([updated.prefixId]);
     const [range] = await withTags(this.tagAssignments, TagObjectType.IP_RANGE, [updated]);

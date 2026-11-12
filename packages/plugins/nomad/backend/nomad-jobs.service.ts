@@ -25,6 +25,8 @@ import type {
   NomadSubmitResult,
   NomadValidateResult,
   NomadVariables,
+  NomadVarUpsertRequest,
+  NomadVarUpsertResult,
 } from '../schemas';
 import { BRIDGE_SERVICES_JOBSPEC_ID, loadJobspec } from './jobspecs';
 import { NomadClient } from './nomad.client';
@@ -43,6 +45,9 @@ import type {
 const ParsedJobIdSchema = z.object({ ID: z.string(), Name: z.string().optional() }).passthrough();
 const PlanDiffTypeSchema = z.object({ Type: z.string() });
 
+/** HCL source + serialized variables forwarded to the register `Submission` (submit only). */
+type ResolvedSubmission = { source: string | undefined; variables: string };
+
 /** Serialize variables for Nomad parse. Strip `job_name` only for shipped jobspecs (plugin-level ID). */
 function encodeVariables(variables: NomadVariables | undefined, stripJobName: boolean): string {
   if (!variables) return '';
@@ -58,6 +63,12 @@ function encodeVariables(variables: NomadVariables | undefined, stripJobName: bo
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+/** Key-by-key equality of two variable Items maps (values compared verbatim). */
+function variableItemsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const aKeys = Object.keys(a);
+  return aKeys.length === Object.keys(b).length && aKeys.every((key) => b[key] === a[key]);
 }
 
 function mapNodeDrivers(drivers: Record<string, NomadDriverInfo> | null | undefined): NomadNode['drivers'] {
@@ -208,14 +219,21 @@ export class NomadJobsService {
   async submit(input: NomadJobRequest): Promise<NomadSubmitResult> {
     let job: NomadParsedJob;
     let jobId: string;
+    let submission: ResolvedSubmission;
     try {
-      ({ job, jobId } = await this.resolveJob(input));
+      ({ job, jobId, submission } = await this.resolveJob(input));
     } catch (error) {
       return { status: 'error', error: errorMessage(error), evalId: null, jobId: null, submittedAt: null };
     }
 
     try {
-      const response = await this.client.submitParsedJob({ job, namespace: input.namespace });
+      // Submission persists the HCL + variables on the job so the Nomad UI shows the spec and edits keep them.
+      const response = await this.client.submitParsedJob({
+        job,
+        namespace: input.namespace,
+        source: submission.source,
+        variables: submission.variables || undefined,
+      });
       return {
         status: 'ok',
         error: null,
@@ -231,6 +249,26 @@ export class NomadJobsService {
         jobId,
         submittedAt: null,
       };
+    }
+  }
+
+  /** Idempotent variable upsert: equal Items skip the write; writes are verified by read-back. */
+  async varUpsert(input: NomadVarUpsertRequest): Promise<NomadVarUpsertResult> {
+    const { path, items, namespace, createOnly } = input;
+    try {
+      const current = await this.client.getVariable({ path, namespace });
+      if (current && (createOnly || variableItemsEqual(current.Items, items))) {
+        return { status: 'unchanged', path, error: null };
+      }
+      await this.client.putVariable({ path, items, namespace });
+      const readBack = await this.client.getVariable({ path, namespace });
+      if (!readBack || !variableItemsEqual(readBack.Items, items)) {
+        // Static reason only: the diff itself would leak values into logs and receipts.
+        return { status: 'error', path, error: 'post-write verification failed: read-back differs from the write' };
+      }
+      return { status: 'written', path, error: null };
+    } catch (error) {
+      return { status: 'error', path, error: errorMessage(error) };
     }
   }
 
@@ -406,10 +444,14 @@ export class NomadJobsService {
     }
   }
 
-  private async resolveJob(input: NomadJobRequest): Promise<{ job: NomadParsedJob; jobId: string }> {
+  /** Submission source is the HCL we parsed (or the caller's `source` for a pre-parsed job). */
+  private async resolveJob(
+    input: NomadJobRequest,
+  ): Promise<{ job: NomadParsedJob; jobId: string; submission: ResolvedSubmission }> {
     if (input.job) {
       const jobId = ParsedJobIdSchema.parse(input.job).ID;
-      return { job: input.job, jobId };
+      const submission = { source: input.source, variables: encodeVariables(input.variables, false) };
+      return { job: input.job, jobId, submission };
     }
 
     // Inline jobHCL: variables pass through and the parsed Job.ID wins. Shipped jobspec: strip
@@ -420,18 +462,20 @@ export class NomadJobsService {
     const variablesForParse = usesShippedJobspec
       ? { ...input.variables, namespace: effectiveNamespace }
       : input.variables;
+    const encodedVariables = encodeVariables(variablesForParse, usesShippedJobspec);
+    const submission = { source: input.source ?? jobHCL, variables: encodedVariables };
     const parsed = ParsedJobIdSchema.parse(
       await this.client.parseJob({
         jobHCL,
-        variables: encodeVariables(variablesForParse, usesShippedJobspec),
+        variables: encodedVariables,
         namespace: input.namespace,
       }),
     );
     if (!usesShippedJobspec) {
       if (input.namespace) {
-        return { job: { ...parsed, Namespace: input.namespace }, jobId: parsed.ID };
+        return { job: { ...parsed, Namespace: input.namespace }, jobId: parsed.ID, submission };
       }
-      return { job: parsed, jobId: parsed.ID };
+      return { job: parsed, jobId: parsed.ID, submission };
     }
     const fromVar = input.variables?.job_name;
     const jobId = typeof fromVar === 'string' && fromVar.length > 0 ? fromVar : parsed.ID;
@@ -441,6 +485,6 @@ export class NomadJobsService {
       Name: jobId,
       Namespace: effectiveNamespace,
     };
-    return { job, jobId };
+    return { job, jobId, submission };
   }
 }

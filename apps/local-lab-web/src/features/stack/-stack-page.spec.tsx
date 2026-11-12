@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { FleetStatus, Service, StackOp } from '@/contract';
+import type { FleetPending, FleetStatus, Service, StackOp } from '@/contract';
 import { streamPaths } from '@/contract';
 import type { StackSearch } from '@/lib/stack-search';
 
@@ -77,6 +77,7 @@ const op = (over: Partial<StackOp> = {}): StackOp => ({
   group: 'bringup',
   destructive: false,
   needsSudo: false,
+  lanes: [over.section ?? 'stack'],
   ...over,
 });
 
@@ -173,6 +174,72 @@ describe('StackPage fleet summary row', () => {
   });
 });
 
+const fleetPending = (over: Partial<FleetPending> = {}): FleetPending => ({
+  inSync: false,
+  severity: 'hot-appliable',
+  desiredDigest: 'a',
+  appliedDigest: 'b',
+  appliedAt: null,
+  summary: { added: 1, removed: 0, changed: 0, unchanged: 2 },
+  nodes: { added: [], removed: [], changed: [] },
+  network: { changed: false, fields: [] },
+  note: null,
+  ...over,
+});
+
+describe('StackPage fleet pending banner', () => {
+  const openWithPending = (pending: FleetPending, ops: Record<string, unknown> = {}) => {
+    const launch = vi.fn();
+    mocks.stackState.mockReturnValue({
+      data: { status: 200, body: { datastores: [], datastoresUp: true, fleet: fleet(), fleetPending: pending } },
+      refetch: vi.fn(),
+    });
+    mocks.services.mockReturnValue({ data: { status: 200, body: [svc()] }, refetch: vi.fn() });
+    mocks.initTasks.mockReturnValue({ data: { status: 200, body: [] }, refetch: vi.fn() });
+    mocks.ops.mockReturnValue(opsResult({ launch, ...ops }));
+    render(<StackPage />);
+    return launch;
+  };
+
+  beforeEach(() => {
+    mocks.stackState.mockReset();
+    mocks.services.mockReset();
+    mocks.initTasks.mockReset();
+    mocks.ops.mockReset();
+  });
+  afterEach(cleanup);
+
+  it('the planes-change banner launches fleet-planes-apply', () => {
+    const launch = openWithPending(fleetPending({ severity: 'planes-change' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply planes' }));
+
+    expect(launch).toHaveBeenCalledWith('fleet-planes-apply');
+  });
+
+  it('a hot-appliable banner launches fleet-apply', () => {
+    const launch = openWithPending(fleetPending());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+    expect(launch).toHaveBeenCalledWith('fleet-apply');
+  });
+
+  it('the banner reads Applying… while its own op runs', () => {
+    openWithPending(fleetPending({ severity: 'planes-change' }), {
+      runningOpIds: new Set(['fleet-planes-apply']),
+    });
+
+    expect(screen.getByRole('button', { name: 'Applying…' })).toBeTruthy();
+  });
+
+  it('a running fleet-apply does not mark the planes banner busy', () => {
+    openWithPending(fleetPending({ severity: 'planes-change' }), { runningOpIds: new Set(['fleet-apply']) });
+
+    expect(screen.getByRole('button', { name: 'Apply planes' })).toBeTruthy();
+  });
+});
+
 describe('StackPage op registry failure', () => {
   beforeEach(() => {
     mocks.stackState.mockReset();
@@ -242,10 +309,15 @@ describe('StackPage log pane across a recreation outage', () => {
   });
   afterEach(cleanup);
 
+  it('hands its own log pane to the launcher, so a launched run opens there', () => {
+    renderWith(false);
+
+    expect(mocks.ops.mock.calls[0][3]?.open).toBe(mocks.open);
+  });
+
   it('re-opens the run that rebuilt the stack once the api answers again', () => {
     const view = renderWith(false);
     act(() => onRun?.('reinit', 'run-1'));
-    expect(mocks.open).toHaveBeenCalledWith(streamPaths.run('run-1'));
     mocks.open.mockClear();
 
     view.rerender(

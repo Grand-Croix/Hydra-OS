@@ -19,6 +19,7 @@
     "knip": "knip",
     "knip:deps": "knip --dependencies",
     "knip:ci": "knip --include files,unlisted,unresolved,binaries,enumMembers --no-config-hints",
+    "depcruise": "depcruise --config .dependency-cruiser.cjs apps/bridge/src",
     "docker:build:api": "docker build -t api -f apps/api/Dockerfile .",
     "ci:test:e2e": "turbo run test:e2e",
     "verify": "pnpm --filter @repo/verify verify",
@@ -27,6 +28,7 @@
     "brokkr": "tsx apps/cli/src/index.ts",
     "gen:record": "tsx packages/active-record/src/generator/cli.ts",
     "plugins:uninstall": "tsx scripts/plugins-uninstall.ts",
+    "plugins:root": "node packages/plugins-config/scripts/plugins-root.mjs",
     "licenses:third-party": "node scripts/generate-third-party-licenses.mjs",
     "lint:coverage": "node scripts/check-lint-coverage.mjs",
     "licenses:check": "node scripts/generate-third-party-licenses.mjs --check",
@@ -39,6 +41,7 @@
     "@commitlint/config-conventional": "^20.4.1",
     "@repo/eslint-config": "workspace:*",
     "@repo/typescript-config": "workspace:*",
+    "dependency-cruiser": "^18.7.0",
     "eslint": "^9.39.5",
     "knip": "^6.39.0",
     "node-gyp": "^11.0.0",
@@ -49,6 +52,6 @@
   },
   "packageManager": "pnpm@11.21.0",
   "engines": {
-    "node": ">=22.13 <25"
+    "node": ">=24.13.1 <25"
   }
 }

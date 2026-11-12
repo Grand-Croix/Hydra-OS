@@ -9,8 +9,10 @@ import { ContextService } from 'src/common/context/context.service';
 import { EventLogInterceptor } from 'src/event-log/event-log.interceptor';
 import { EventLogRepository } from 'src/event-log/event-log.repository';
 import { EventLogService } from 'src/event-log/event-log.service';
+import { seedPermissionRows } from 'src/permissions/__test__/seed-permission-rows';
 import { MAIN_APP_PERMISSIONS } from 'src/permissions/permissions.constants';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { OrganizationSsoRepository } from 'src/organizations/sso/organization-sso.repository';
 import { seedPermissions } from 'src/scripts/rbac/permissions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OrganizationRolesService } from '../../organization-roles.service';
@@ -63,12 +65,20 @@ describe.skipIf(!connectionString)('member event capture (integration, live DB)'
       eventBus as never,
       eventLog,
       prisma,
+      new OrganizationSsoRepository(prisma),
       logger as never,
     );
   }
 
   const buildRolesService = (eventLog: EventLogService) =>
-    new OrganizationRolesService(contextService, rbacService, eventLog, logger as never);
+    new OrganizationRolesService(
+      contextService,
+      rbacService,
+      eventLog,
+      logger as never,
+      prisma,
+      new OrganizationSsoRepository(prisma),
+    );
 
   async function makeMemberRole(): Promise<string> {
     const role = await prisma.organizationMemberRole.create({
@@ -187,6 +197,7 @@ describe.skipIf(!connectionString)('member event capture (integration, live DB)'
     rbacService = new RbacService(prisma, { permissions: MAIN_APP_PERMISSIONS, systemRoles: [] });
     contextService = new ContextService(new DesignationOperatorPolicy());
     repository = new OrganizationMembershipsRepository(prisma);
+    await seedPermissionRows(prisma, MAIN_APP_PERMISSIONS);
     // Parallel suites call this too; without it the member role's permission set can grow after the
     // snapshot below, and assigning it then fails the dominance check.
     await seedPermissions(prisma);
@@ -202,12 +213,10 @@ describe.skipIf(!connectionString)('member event capture (integration, live DB)'
     createdUserIds.push(actor.id);
     actorUserId = actor.id;
 
-    const permission = await prisma.permission.upsert({
-      where: { resource_action: { resource: 'device', action: 'read' } },
-      update: {},
-      create: { resource: 'device', action: 'read', description: 'View devices' },
-    });
-    devicePermissionId = permission.id;
+    const [permission] = await seedPermissionRows(prisma, [
+      { resource: 'device', action: 'read', description: 'View devices' },
+    ]);
+    devicePermissionId = permission!.id;
 
     systemMemberRoleId = await repository.requireSystemRoleId(OrganizationMembershipRole.Member);
     const systemRole = await prisma.organizationMemberRole.findUniqueOrThrow({

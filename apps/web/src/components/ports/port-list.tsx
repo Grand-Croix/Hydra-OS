@@ -10,7 +10,8 @@ import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
 import { DeviceChip } from '~/components/summary-chips';
-import { PortFilterBar, usePortFilters } from './port-filters';
+import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
+import { usePortFilterFields } from './port-filter-fields';
 import { PORT_KINDS, type BasePortRow, type PortKind, type PortKindConfig } from './port-kinds';
 
 export function portColumns<Row extends BasePortRow>(
@@ -95,16 +96,19 @@ function PortListView<Row extends BasePortRow>({
   blankSlate,
 }: Omit<PortListProps<PortKind>, 'kind'> & { config: PortKindConfig<Row> }) {
   const queryClient = useQueryClient();
-  const filters = usePortFilters();
-
+  const filterFields = usePortFilterFields(config.filterFields);
   const columns = useMemo(
     () => portColumns(config, () => void queryClient.invalidateQueries({ queryKey: [config.listKey] })),
     [config, queryClient],
   );
-  const table = useServerTable<Row>({ name, columns });
-  const { rows, meta, isPending, isLoading, isFetching } = config.useList({ ...table.query, ...filters });
-  const hasFilters = Object.values(filters).some(Boolean) || Boolean(table.search);
-  const isBlankSlate = blankSlate && !isLoading && !isFetching && rows.length === 0 && !hasFilters;
+  const table = useServerTable<Row>({ name, columns, filterFields });
+  const tagId = useTagIdParam();
+  const { rows, meta, isPending, isLoading, isFetching } = config.useList({
+    ...table.query,
+    tagId: tagId.length ? tagId : undefined,
+  });
+  const hasFilters = Boolean(table.search) || table.activeFilters.length > 0 || tagId.length > 0;
+  const isBlankSlate = blankSlate && !isLoading && !isFetching && meta?.totalItems === 0 && !hasFilters;
 
   return (
     <>
@@ -123,15 +127,7 @@ function PortListView<Row extends BasePortRow>({
               searchLabel={`Search ${config.plural.toLowerCase()}`}
               searchableFields={['Name', 'Description', 'Device']}
               emptyMessage={`No ${config.plural.toLowerCase()} found`}
-              toolbar={
-                <PortFilterBar
-                  filters={filters}
-                  updateSearch={table.updateSearch}
-                  tagObjectType={config.tagObjectType}
-                  typeOptions={config.typeOptions}
-                  extraFilters={config.extraFilters}
-                />
-              }
+              toolbar={<TableTagFilter objectType={config.tagObjectType} updateSearch={table.updateSearch} />}
               onRowClick={(row) => table.openPanel(row.id)}
             />
           </CardContent>

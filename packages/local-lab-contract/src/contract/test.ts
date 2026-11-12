@@ -96,10 +96,18 @@ export const testRoutes = {
     method: 'POST',
     path: '/api/tests/runs/purge',
     body: z.object({ runId: z.string().optional().describe('Purge one run; omit to purge all') }),
-    responses: { 200: z.object({ purged: z.number() }) },
+    responses: {
+      200: z.object({
+        purged: z.number().describe('How many run result dirs were deleted'),
+        skipped: z
+          .array(z.string())
+          .describe('Runs a purge-all left in place because they are still running; empty for a targeted purge'),
+      }),
+      409: ErrorBodySchema.describe('The targeted run is still running; cancel it before purging'),
+    },
     summary: 'Delete test result(s) from disk',
     description:
-      'Destructive: removes the on-disk run results (captured log slices + metadata) for one run, or for every run when runId is omitted, and returns how many were purged. Loopback-only (it deletes host run artifacts): a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
+      'Destructive: removes the on-disk run results (captured log slices + metadata) for one run, or for every run when runId is omitted, and returns how many were purged. A purge-all skips running runs and lists them; a targeted purge of a running run returns 409. Loopback-only (it deletes host run artifacts): a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
   },
   getTestResult: {
     method: 'GET',

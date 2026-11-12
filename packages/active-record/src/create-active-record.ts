@@ -8,6 +8,7 @@ import {
   LeafChange,
   PermissionContextRequiredError,
   RecordNotFoundError,
+  RecordParseError,
   RecordPolicy,
   RecordState,
   SaveOptions,
@@ -183,6 +184,14 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   if (v === null || typeof v !== 'object') return false;
   const proto = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
+}
+
+/** A bad persisted row must fail loudly with the model and row id, not an anonymous ZodError. */
+function parsePersistedRow<S extends z.ZodTypeAny>(rowSchema: S, row: unknown, modelName: string): z.infer<S> {
+  const result = rowSchema.safeParse(row);
+  if (result.success) return result.data;
+  const recordId = isPlainObject(row) && typeof row.id === 'string' ? row.id : null;
+  throw new RecordParseError(modelName, recordId, result.error.issues);
 }
 
 function validateExtensionPolicy(
@@ -426,7 +435,7 @@ export function createActiveRecord<TSchema extends z.ZodObject<z.ZodRawShape>, T
     _changes: ChangeSet<Data> = {};
 
     protected constructor(data: unknown, state: RecordState = 'persisted') {
-      this._data = state === 'new' ? (data as Data) : schema.parse(data);
+      this._data = state === 'new' ? (data as Data) : parsePersistedRow(schema, data, modelName);
       this._state = state;
 
       if (policy?.actions) {
@@ -621,12 +630,12 @@ export function createActiveRecord<TSchema extends z.ZodObject<z.ZodRawShape>, T
             data: buildNestedCreateFromData(this._data as Record<string, unknown>, ext),
             include: baseAutoInclude,
           });
-          this._data = schema.parse(created);
+          this._data = parsePersistedRow(schema, created, modelName);
         } else {
           const created = baseAutoInclude
             ? await delegate.create({ data: this._data as object, include: baseAutoInclude })
             : await delegate.create({ data: this._data as object });
-          this._data = schema.parse(created);
+          this._data = parsePersistedRow(schema, created, modelName);
         }
         this._state = 'persisted';
         this._changes = {};
@@ -646,7 +655,7 @@ export function createActiveRecord<TSchema extends z.ZodObject<z.ZodRawShape>, T
                 where: this._scopeWhere(),
                 data: updateData,
               });
-          this._data = schema.parse(updated);
+          this._data = parsePersistedRow(schema, updated, modelName);
         } catch (error) {
           if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
             throw new RecordNotFoundError(modelName, (this._data as WithId).id);
@@ -671,7 +680,7 @@ export function createActiveRecord<TSchema extends z.ZodObject<z.ZodRawShape>, T
           const updated = baseAutoInclude
             ? await delegate.update({ where: this._scopeWhere(), data: softDeleteData, include: baseAutoInclude })
             : await delegate.update({ where: this._scopeWhere(), data: softDeleteData });
-          this._data = schema.parse(updated);
+          this._data = parsePersistedRow(schema, updated, modelName);
         } catch (error) {
           if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
             throw new RecordNotFoundError(modelName, (this._data as WithId).id);
@@ -738,7 +747,7 @@ export function createActiveRecord<TSchema extends z.ZodObject<z.ZodRawShape>, T
       return {
         findMany: async (args: object): Promise<T[]> => {
           const rows = await delegate.findMany(this._withExtensionInclude(args));
-          return rows.map((row) => rowSchema.parse(row) as unknown as T);
+          return rows.map((row) => parsePersistedRow(rowSchema, row, modelName) as unknown as T);
         },
         count: async (args: object): Promise<number> => {
           const total = await delegate.count(args);

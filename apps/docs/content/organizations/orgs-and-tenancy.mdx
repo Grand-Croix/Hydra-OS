@@ -1,6 +1,6 @@
 ---
 title: 'Organizations and tenancy'
-description: 'How supply and demand organizations share one instance, and how the instance operator runs it from the Operator Hub.'
+description: 'How supply and demand organizations share one instance, and how the hub designates the instance operator.'
 section: organizations
 order: 1
 slug: organizations/orgs-and-tenancy
@@ -81,19 +81,10 @@ BROKKR_ADMIN_PASSWORD="a-strong-generated-secret"
 
 The bootstrap is idempotent and re-runs on every boot. If you change `BROKKR_ADMIN_ORG_ID`, the bootstrap re-points the designation to the new organization and demotes the previous holder in the same transaction. See the [configuration reference](/self-host/configuration-reference) for the rest of the hub's environment variables.
 
-## The Operator Hub
+## Provision approvals
 
-The Operator Hub is the in-app admin panel the instance operator runs the platform from. It ships as a built-in [plugin](/extend/plugins-overview) (`operator-hub`) and is always enabled. Only members of the operator organization see it. The frontend hides the panel from everyone else, and every backend endpoint independently rejects requests from any other organization. The backend checks are the security boundary. The UI gate is defense in depth.
+An open-source hub has no provision-approval step. A customer-initiated provision dispatches to the Bridge at once. The lifecycle engine runs the `provision.authorize` gate before dispatch. No plugin in the open-source tree registers a handler on that gate, and a gate with no handler passes. See [Deployment lifecycle](/deployments/lifecycle).
 
-| Panel                   | What the operator can do                                                                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Users**               | Browse every user on the instance, view signup trends, headline metrics, and active-session origins by country; reset a user's [MFA](/brokkr-mfa) |
-| **Deployments**         | Audit every [deployment](/deployments/lifecycle) across all tenants, with reservation summaries and per-deployment detail                         |
-| **Provision approvals** | Approve or reject parked provisioning requests                                                                                                    |
+Internal builds add **Operator Hub** (`operator-hub`), an operator panel for users, deployments, and provision approvals. While it is enabled, it registers on `provision.authorize` and parks every customer-initiated provision until an operator approves or rejects it. Operator Hub is a withheld plugin. The open-source tree and the published images do not contain it. See [What the open-source tree withholds](/about/editions#what-the-open-source-tree-withholds).
 
-While the plugin is enabled, it registers on the `provision.authorize` gate. Every customer-initiated provision parks as a pending approval until an operator approves or rejects it. Platform-internal provisions, and provisions already approved through an interruptible-capacity takeover, pass through without parking.
-
-<Note>
-  There is no switch to disable the approval step. `operator-hub` has no environment toggle, so the gate is removed only
-  by [uninstalling the plugin](/extend/installing-plugins).
-</Note>
+To add an approval step to an open-source hub, write a plugin that registers on `provision.authorize`. [Events, gates, and host services](/extend/events-gates-and-host-services) shows the pattern.

@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useSession } from '@repo/auth/client';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link, redirect, useNavigate, useRouter } from '@tanstack/react-router';
+import { createFileRoute, Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { load } from 'js-yaml';
 import { ChevronLeft, MapPin, PlusCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -52,6 +52,7 @@ import {
   unwrapErrorMessage,
 } from '@repo/utils';
 import { tsr } from '~/lib/api';
+import { inventoryDeviceQueryKey, redirectOnMissingListing } from '~/lib/inventory-checkout-loader';
 import {
   baseLayersToOsOptions,
   DEFAULT_OPERATING_SYSTEM,
@@ -73,7 +74,7 @@ export const Route = createFileRoute('/_app/inventory/$deviceId')({
 
     const [listingRes, sshKeysRes, projectsRes, orgRes] = await Promise.all([
       queryClient.ensureQueryData({
-        queryKey: ['inventory-device', deviceId],
+        queryKey: inventoryDeviceQueryKey(deviceId),
         queryFn: () =>
           tsr.getInventoryById.query({
             params: { id: deviceId },
@@ -94,7 +95,7 @@ export const Route = createFileRoute('/_app/inventory/$deviceId')({
     ]);
 
     if (listingRes.status === 404) {
-      throw redirect({ to: '/inventory/categories' });
+      redirectOnMissingListing(queryClient, deviceId);
     }
 
     if (listingRes.status !== 200) {
@@ -184,9 +185,9 @@ function InventoryDevicePage() {
 
   const [showAddSshKeyForm, setShowAddSshKeyForm] = useState(false);
   const [provisionSubmitted, setProvisionSubmitted] = useState(false);
-  const hasManagedProvisionGate = (pluginRegistry.slots.get('inventory-device-provision') ?? []).length > 0;
+  const hasProvisionGate = (pluginRegistry.slots.get('inventory-device-provision') ?? []).length > 0;
   const hasActiveInvite = device.activeReservationInvite != null;
-  const showContractPricingInsteadOfProvision = hasManagedProvisionGate && !knownAccount && !hasActiveInvite;
+  const showContractPricingInsteadOfProvision = hasProvisionGate && !knownAccount && !hasActiveInvite;
   const userEmail = session?.user?.email;
 
   const { mutateAsync: provisionDevice } = tsr.provisionDevice.useMutation({
@@ -275,7 +276,7 @@ function InventoryDevicePage() {
 
     try {
       setProvisionSubmitted(true);
-      queryClient.setQueryDefaults(['inventory-device', deviceId], {
+      queryClient.setQueryDefaults(inventoryDeviceQueryKey(deviceId), {
         staleTime: Infinity,
         refetchOnWindowFocus: false,
       });
@@ -576,7 +577,7 @@ function InventoryDevicePage() {
 
                     <p className="text-muted-foreground text-sm">{getContractTypeFinePrint(contractType)}</p>
 
-                    {hasManagedProvisionGate ? (
+                    {hasProvisionGate ? (
                       <PluginSlot
                         name="inventory-device-provision"
                         knownAccount={knownAccount}

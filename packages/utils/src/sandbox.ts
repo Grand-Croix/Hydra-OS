@@ -1,7 +1,7 @@
 /**
  * Credentials that reach a live third party. In sandbox mode every one must be unset or empty.
  * The list mirrors the credential keys of secretspec.toml [profiles.default] (sandbox-contract.test.ts
- * holds that contract), nomad/brokkr.env.tpl, and the admin env in nomad/sandbox.hcl.
+ * holds that contract), nomad/brokkr.env.tpl, and the admin env in nomad/instance.hcl.
  */
 export const SANDBOX_REFUSED_KEYS = [
   'OPENMETER_API_KEY',

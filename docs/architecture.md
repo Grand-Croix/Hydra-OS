@@ -158,9 +158,9 @@ flowchart TB
     hi --> hm["hub:migrate"]
     hm --> sn["sql-seed:notify"]
     sn --> hub["hub-api · hub-admin · hub-web · hub-web-admin"]
-    hub --> sp[spoke]
-    sp --> seed["sim:seed"]
-    seed --> fi["fleet:init"]
+    hub --> seed["sim:seed"]
+    seed --> sp[spoke]
+    sp --> fi["fleet:init"]
     fi --> fl[fleet]
     ai["apps:init"] --> cc["lab · lab-web"]
 ```

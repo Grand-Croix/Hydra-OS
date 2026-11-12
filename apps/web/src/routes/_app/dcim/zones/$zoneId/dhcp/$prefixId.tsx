@@ -1,4 +1,5 @@
 import type { DhcpReservation, IpRange, PrefixDhcpServing } from '@repo/api-client';
+import { isNotFoundError } from '@repo/domain-ui/hooks/api-errors';
 import { Badge } from '@repo/ui/components/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -20,8 +21,10 @@ export function prefixBelongsToZone(prefixZoneId: string | null, urlZoneId: stri
   return prefixZoneId !== null && prefixZoneId === urlZoneId;
 }
 
-export function isPrefixLoadError(status: number | undefined, isError: boolean): boolean {
-  return isError || (status !== undefined && status !== 200 && status !== 404);
+// ts-rest's react-query v5 hooks throw every non-2xx response into `error`, so a 404 arrives here
+// as an error and must fall through to "Prefix not found." instead of the load-failure copy.
+export function isPrefixLoadError(error: unknown, isError: boolean): boolean {
+  return isError && !isNotFoundError(error);
 }
 
 function ZoneDhcpDetail() {
@@ -31,6 +34,7 @@ function ZoneDhcpDetail() {
     data: prefixData,
     isPending: isPrefixLoading,
     isError: isPrefixError,
+    error: prefixError,
   } = tsr.getPrefix.useQuery({
     queryKey: ['prefix', prefixId],
     queryData: { params: { id: prefixId } },
@@ -38,7 +42,7 @@ function ZoneDhcpDetail() {
 
   const prefix =
     prefixData?.status === 200 && prefixBelongsToZone(prefixData.body.zoneId, zoneId) ? prefixData.body : null;
-  const isLoadError = isPrefixLoadError(prefixData?.status, isPrefixError);
+  const isLoadError = isPrefixLoadError(prefixError, isPrefixError);
 
   if (isPrefixLoading) {
     return (

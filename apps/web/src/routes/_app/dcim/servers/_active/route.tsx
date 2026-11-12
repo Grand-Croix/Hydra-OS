@@ -1,6 +1,7 @@
 import type { Server, ServerFilterOptions } from '@repo/api-client';
 import { DeviceSpecsHoverCard } from '@repo/domain-ui/components/device-specs-hover-card';
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
+import { CustomerDiagnosticLogsIndicator } from '@repo/domain-ui/components/diagnostic-logs-indicator';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
@@ -15,7 +16,10 @@ import { createFileRoute, Link, Outlet, useNavigate } from '@tanstack/react-rout
 import { Check, DollarSign, Minus, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { CommissionServersButton } from '~/components/commission-servers-button';
+import { deviceCoreColumns, useDeviceFilterFields } from '~/components/devices/device-list-table';
+import { EntityPanel } from '~/components/entity-panel';
 import { ServerCommissionIcon } from '~/components/server-commission-icon';
+import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
 import { useDcimDeviceListEvents } from '~/hooks/use-device-events';
 import { tsr } from '~/lib/api';
 
@@ -27,14 +31,17 @@ type FilterFieldDef = {
 };
 
 const FILTER_FIELD_DEFS: FilterFieldDef[] = [
+  { field: 'deviceStatus', label: 'Fleet Stage', type: 'enum', optionsKey: 'deviceStatuses' },
   { field: 'gpuCount', label: 'GPU Count', type: 'number', optionsKey: 'gpuCounts' },
   { field: 'gpuModel', label: 'GPU Model', type: 'string', optionsKey: 'gpuModels' },
   { field: 'memory', label: 'Memory (GB)', type: 'number', optionsKey: 'memorySizes' },
   { field: 'status', label: 'Status', type: 'enum', optionsKey: 'statuses' },
   { field: 'isHealthy', label: 'Health', type: 'enum', optionsKey: 'healthStates' },
+  { field: 'diagnosticLogs', label: 'Issues', type: 'enum', optionsKey: 'diagnosticLogStates' },
 ];
 
 const selectColumn = { ...(DataTableSelectColumn as ServerColumnDef<Server>), size: 32 };
+const core = deviceCoreColumns<Server>({ sortable: false, hidden: true });
 
 const columns: ServerColumnDef<Server>[] = [
   selectColumn,
@@ -65,6 +72,7 @@ const columns: ServerColumnDef<Server>[] = [
   {
     id: 'ip',
     header: 'IP',
+    sortField: 'ipv4',
     size: 140,
     cell: ({ row }) => {
       const { ipv4, ipv6 } = row.original.networking;
@@ -80,6 +88,7 @@ const columns: ServerColumnDef<Server>[] = [
   {
     id: 'gpu',
     header: 'GPU / CPU',
+    sortField: 'gpuModel',
     breakpoint: 'tablet',
     cell: ({ row }) => {
       const { gpu, cpu } = row.original.specs;
@@ -146,8 +155,32 @@ const columns: ServerColumnDef<Server>[] = [
     size: 70,
     cell: ({ row }) => {
       const { isHealthy } = row.original;
-      if (isHealthy === null || isHealthy === undefined) return <Minus className="text-muted-foreground h-4 w-4" />;
-      return isHealthy ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />;
+      if (isHealthy === null || isHealthy === undefined) {
+        return <Minus role="img" aria-label="Health unknown" className="text-muted-foreground h-4 w-4" />;
+      }
+      return isHealthy ? (
+        <Check role="img" aria-label="Healthy" className="h-4 w-4 text-emerald-500" />
+      ) : (
+        <X role="img" aria-label="Unhealthy" className="h-4 w-4 text-red-500" />
+      );
+    },
+  },
+  {
+    id: 'diagnosticLogs',
+    header: 'Issues',
+    size: 60,
+    cell: ({ row }) => {
+      const logs = row.original.diagnosticLogs;
+      if (!logs) return null;
+      return (
+        <Link
+          to="/dcim/servers/$deviceId/diagnostics"
+          params={{ deviceId: row.original.id }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <CustomerDiagnosticLogsIndicator logs={logs} compact />
+        </Link>
+      );
     },
   },
   {
@@ -161,6 +194,10 @@ const columns: ServerColumnDef<Server>[] = [
       return <DeviceStatusBadge status={status.label} />;
     },
   },
+  core.model,
+  core.zone,
+  core.rack,
+  core.tags,
 ];
 
 export const Route = createFileRoute('/_app/dcim/servers/_active')({
@@ -176,7 +213,7 @@ function ActiveServersLayout() {
   });
   const filterOptions = filterOptionsQuery.data?.status === 200 ? filterOptionsQuery.data.body : null;
 
-  const filterFields = useMemo<FilterFieldConfig[]>(() => {
+  const serverFilterFields = useMemo<FilterFieldConfig[]>(() => {
     return FILTER_FIELD_DEFS.map(({ optionsKey, ...field }) => {
       if (!filterOptions) {
         return field;
@@ -187,6 +224,7 @@ function ActiveServersLayout() {
       };
     });
   }, [filterOptions]);
+  const filterFields = useDeviceFilterFields(serverFilterFields, { status: false });
 
   const table = useServerTable<Server>({
     name: 'dcim-servers-active',
@@ -194,24 +232,24 @@ function ActiveServersLayout() {
     filterFields,
   });
 
+  const tagId = useTagIdParam();
+  const query = { ...table.query, tagId: tagId.length ? tagId : undefined };
   const { data, isPending, isFetching } = tsr.getServers.useQuery({
-    queryKey: ['servers-active', table.query],
-    queryData: { query: { ...table.query } },
+    queryKey: ['servers-active', query],
+    queryData: { query },
     placeholderData: keepPreviousData,
   });
 
   const devices = useMemo(() => (data?.status === 200 ? data.body.data : []), [data]);
   const meta = data?.status === 200 ? data.body.meta : undefined;
 
-  const onRowClick = (device: Server) => {
-    navigatePreservingSearch(navigate, {
-      to: '/dcim/servers/server-details',
-      search: (prev) => ({ ...prev, deviceId: device.id }),
-    });
-  };
-
   const isBlankSlate =
-    !isPending && !isFetching && devices.length === 0 && !table.search && !table.activeFilters.length;
+    !isPending &&
+    !isFetching &&
+    meta?.totalItems === 0 &&
+    !table.search &&
+    !table.activeFilters.length &&
+    !tagId.length;
 
   if (isBlankSlate) {
     return (
@@ -240,7 +278,8 @@ function ActiveServersLayout() {
         searchPlaceholder="Search by name, ID, IP, GPU, or zone..."
         searchLabel="Search servers"
         emptyMessage="No active servers found."
-        onRowClick={onRowClick}
+        toolbar={<TableTagFilter objectType="DEVICE" updateSearch={table.updateSearch} />}
+        onRowClick={(device) => table.openPanel(device.id)}
         renderTableActions={(t) => {
           const selected = t.getFilteredSelectedRowModel().rows.map((row) => row.original);
           return (
@@ -262,6 +301,12 @@ function ActiveServersLayout() {
             </Button>
           );
         }}
+      />
+      <EntityPanel
+        kind="server"
+        id={table.panelId}
+        onClose={table.closePanel}
+        onStep={(delta) => table.stepPanel(devices, delta)}
       />
       <Outlet />
     </>

@@ -12,6 +12,7 @@ import {
   ServerLifecycleStatus,
 } from '@repo/database';
 import { LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { SCAN_STEP_FAILED_MESSAGE } from 'src/brokkr-bridge/lifecycle/network-scan.messages';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SecretStorageUnavailableError } from '../../device-secret/device-secret.service';
@@ -117,8 +118,10 @@ function makeService(overrides: {
     eventEmitter as never,
     {} as never,
     {} as never,
+    {} as never,
     logger as never,
     new DiscoveryPendingReader(redis as never, logger as never),
+    createDeviceTelemetrySyncMock(),
   );
 
   return { service, contextService };
@@ -484,6 +487,8 @@ function makeMutationService(
     claimedCount?: number;
     deviceForRetry?: unknown;
     deviceCreateError?: unknown;
+    existingBmcInterface?: { id: string } | null;
+    bmcIpHeldBy?: { id: string; interfaceId: string; deviceId: string };
     interfaceRows?: Array<{ id: string }>;
     commissionDevice?: ReturnType<typeof vi.fn>;
     requirePermission?: ReturnType<typeof vi.fn>;
@@ -496,8 +501,13 @@ function makeMutationService(
 ) {
   const tx = {
     $queryRaw: vi.fn(async (query?: { sql?: string }) =>
-      query?.sql?.includes('"IpAddress"') ? [] : [{ '?column?': 1 }],
+      query?.sql?.includes('"IpAddress"')
+        ? overrides.bmcIpHeldBy
+          ? [overrides.bmcIpHeldBy]
+          : []
+        : [{ '?column?': 1 }],
     ),
+    $executeRaw: vi.fn(async (..._args: [readonly string[], { values: unknown[] }]) => 1),
     device: {
       create: vi.fn(async () => {
         if (overrides.deviceCreateError) throw overrides.deviceCreateError;
@@ -508,6 +518,7 @@ function makeMutationService(
     },
     interface: {
       create: vi.fn(async () => ({ id: 'iface-1' })),
+      findFirst: vi.fn(async () => overrides.existingBmcInterface ?? null),
       findMany: vi.fn(async () => overrides.interfaceRows ?? [{ id: 'iface-1' }]),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
@@ -577,7 +588,7 @@ function makeMutationService(
     userId: USER_ID,
     requirePermission: overrides.requirePermission ?? vi.fn(),
   };
-  const eventEmitter = { emit: vi.fn() };
+  const eventEmitter = { emitAsync: vi.fn(async () => []) };
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const deviceSecretService = {
     write: vi.fn(async () => undefined),
@@ -585,6 +596,7 @@ function makeMutationService(
     sealEphemeral: vi.fn(async (..._args: unknown[]) => ({ ephPub: 'eph', ciphertext: 'ct', tag: 'tag' })),
   };
   const deviceRecordPublisher = { writeForDevice: vi.fn(async () => true) };
+  const dhcpPublisher = { republishForDevice: vi.fn(async () => {}) };
   const bridgeCommissioningService = { commissionDevice };
   const bridgeEnrichmentService = {
     startEnrichment: vi.fn(async (_zoneId: string, _bmcIp: string, seal: (planId: string) => Promise<unknown>) => {
@@ -601,7 +613,7 @@ function makeMutationService(
     getCollectionQueue: vi.fn(() => ({ getJobs: vi.fn(async () => overrides.collectionJobs ?? []) })),
   };
   const redis = {
-    scan: vi.fn(async () => ['0', []] as [string, string[]]),
+    scan: vi.fn(async (..._args: unknown[]) => ['0', []] as [string, string[]]),
     get: vi.fn(async (_key: string) => null as string | null),
     set: vi.fn(async (..._args: unknown[]) => 'OK'),
     del: vi.fn(async (..._args: unknown[]) => 1),
@@ -629,8 +641,10 @@ function makeMutationService(
     eventEmitter as never,
     deviceSecretService as never,
     deviceRecordPublisher as never,
+    dhcpPublisher as never,
     logger as never,
     new DiscoveryPendingReader(redis as never, logger as never),
+    createDeviceTelemetrySyncMock(),
   );
 
   return {
@@ -641,6 +655,7 @@ function makeMutationService(
     eventEmitter,
     deviceSecretService,
     deviceRecordPublisher,
+    dhcpPublisher,
     bridgeCommissioningService,
     bridgeEnrichmentService,
     bridgePowerControlService,
@@ -692,8 +707,7 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
   const deviceInput = { bmcMac: 'AA:BB:CC:DD:EE:01', bmcUsername: 'admin', bmcPassword: 'secret' };
 
   it('creates device + seals creds in one transaction, then enqueues the commission saga post-commit', async () => {
-    const { service, prisma, tx, deviceSecretService, deviceRecordPublisher, commissionDevice } =
-      makeMutationService();
+    const { service, prisma, tx, deviceSecretService, deviceRecordPublisher, commissionDevice } = makeMutationService();
 
     const result = await service.commissionDevices(ZONE_ID, [deviceInput as never]);
 
@@ -716,7 +730,14 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
         jobType: JobType.Commission,
         status: JobStatus.Pending,
         device: { connect: { id: DEVICE_ID } },
-        job: { zoneId: ZONE_ID, bmcMacAddress: 'AA:BB:CC:DD:EE:01', bmcIp: null, liveLayerId: null },
+        job: {
+          zoneId: ZONE_ID,
+          bmcMacAddress: 'AA:BB:CC:DD:EE:01',
+          bmcIp: null,
+          liveLayerId: null,
+          ipxeBuildTarget: null,
+          purgeTtys: null,
+        },
       },
     });
     expect(commissionDevice).toHaveBeenCalledTimes(1);
@@ -732,6 +753,40 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
     expect(result.failedDevices).toBeUndefined();
   });
 
+  it('names the device inside the onboarding transaction when a prefix is chosen', async () => {
+    const { service, tx, deviceSecretService } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [{ ...deviceInput, internalNamePrefix: 'gpu' } as never]);
+
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    const [sql] = tx.$executeRaw.mock.calls[0] as unknown as [{ sql: string; values: unknown[] }];
+    expect(sql.sql).toContain('next_device_internal_name');
+    expect(sql.values).toEqual(['gpu', DEVICE_ID]);
+    expect(tx.device.create.mock.invocationCallOrder[0]).toBeLessThan(tx.$executeRaw.mock.invocationCallOrder[0]);
+    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      deviceSecretService.write.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('leaves the device unnamed when no prefix is chosen', async () => {
+    const { service, tx } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [deviceInput as never]);
+
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('publishes the device_record superseding placeholders before the saga reboots the box', async () => {
+    const { service, deviceRecordPublisher, commissionDevice } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [deviceInput as never]);
+
+    expect(deviceRecordPublisher.writeForDevice).toHaveBeenCalledWith(DEVICE_ID, { supersedePlaceholders: true });
+    expect(deviceRecordPublisher.writeForDevice.mock.invocationCallOrder[0]).toBeLessThan(
+      commissionDevice.mock.invocationCallOrder[0],
+    );
+  });
+
   const enrichedInput: CommissioningDeviceInput = {
     bmcMac: 'AA:BB:CC:DD:EE:01',
     bmcIp: '',
@@ -745,12 +800,56 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
 
     await service.commissionDevices(ZONE_ID, [{ ...enrichedInput, liveOs: 'brokkr-live-light' }]);
 
-    expect(prisma.layer.findUnique).toHaveBeenCalledWith({ where: { slug: 'brokkr-live-light' }, select: { id: true } });
+    expect(prisma.layer.findUnique).toHaveBeenCalledWith({
+      where: { slug: 'brokkr-live-light' },
+      select: { id: true },
+    });
     expect(prisma.job.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ job: expect.objectContaining({ liveLayerId: 'layer-light' }) }),
       }),
     );
+  });
+
+  it('stores the boot options in the commission job and republishes DHCP once the job carries the target', async () => {
+    const { service, prisma, dhcpPublisher } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [{ ...enrichedInput, ipxeBuildTarget: 'SNP', purgeTtys: true }]);
+
+    expect(prisma.job.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ job: expect.objectContaining({ ipxeBuildTarget: 'SNP', purgeTtys: true }) }),
+      }),
+    );
+    expect(dhcpPublisher.republishForDevice).toHaveBeenCalledWith(DEVICE_ID);
+    expect(prisma.job.create.mock.invocationCallOrder[0]).toBeLessThan(
+      dhcpPublisher.republishForDevice.mock.invocationCallOrder[0],
+    );
+  });
+
+  it.each([
+    ['cdrom', 'cdrom'],
+    ['pxe', null],
+    [undefined, null],
+  ] as const)(
+    'creates the device with boot override %s -> %s so the commission saga boots the chosen media',
+    async (bootDevice, expected) => {
+      const { service, tx } = makeMutationService();
+
+      await service.commissionDevices(ZONE_ID, [{ ...enrichedInput, bootDevice }]);
+
+      expect(tx.device.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ ipmiBootDeviceOverride: expected }),
+      });
+    },
+  );
+
+  it('leaves DHCP to its usual triggers when the device inherits the prefix target', async () => {
+    const { service, dhcpPublisher } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [{ ...enrichedInput, purgeTtys: true }]);
+
+    expect(dhcpPublisher.republishForDevice).not.toHaveBeenCalled();
   });
 
   it('reports a live OS missing from the catalog as a failed device and creates nothing', async () => {
@@ -835,6 +934,18 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
     );
   });
 
+  it('scopes the BMC address lookup to the commissioning zone', async () => {
+    const { service, tx } = makeMutationService();
+
+    await service.commissionDevices(ZONE_ID, [macLessInput]);
+
+    const ipLookups = tx.$queryRaw.mock.calls
+      .map(([query]) => query)
+      .filter((query) => query?.sql?.includes('"IpAddress"'));
+    expect(ipLookups).toHaveLength(1);
+    expect(ipLookups[0]).toEqual(expect.objectContaining({ values: expect.arrayContaining([ZONE_ID]) }));
+  });
+
   it('fails the row, not the request, when neither a BMC MAC nor a BMC address is given', async () => {
     const { service, tx } = makeMutationService();
 
@@ -860,7 +971,7 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
     const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
       code: 'P2002',
       clientVersion: 'test',
-      meta: { target: 'Device_active_commissioning_name_unique' },
+      meta: { target: 'Device_active_onboarding_name_unique' },
     });
     const { service, commissionDevice } = makeMutationService({ deviceCreateError: p2002 });
 
@@ -872,6 +983,48 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
     expect(result.failedDevices?.[0].bmcMac).toBe('AA:BB:CC:DD:EE:01');
     expect(result.failedDevices?.[0].error).toContain('already exists');
   });
+
+  it('refuses a BMC MAC already on a device in the zone before assigning its BMC IP', async () => {
+    const { service, tx, commissionDevice } = makeMutationService({
+      existingBmcInterface: { id: 'iface-existing' },
+      bmcIpHeldBy: { id: 'ip-existing', interfaceId: 'iface-existing', deviceId: 'device-existing' },
+    });
+
+    const result = await service.commissionDevices(ZONE_ID, [{ ...deviceInput, bmcIp: '192.168.105.21' } as never]);
+
+    expect(result.failedDevices).toEqual([
+      { bmcMac: 'AA:BB:CC:DD:EE:01', error: 'BMC AA:BB:CC:DD:EE:01 already exists in this data center' },
+    ]);
+    expect(tx.interface.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          type: InterfaceType.IPMI_BMC,
+          deletedAt: null,
+          macAddress: { equals: 'aa:bb:cc:dd:ee:01', mode: 'insensitive' },
+          device: { zoneId: ZONE_ID, deletedAt: null },
+        }),
+      }),
+    );
+    expect(tx.device.create).not.toHaveBeenCalled();
+    expect(commissionDevice).not.toHaveBeenCalled();
+  });
+
+  it.each(['AA-BB-CC-DD-EE-01', 'aabbccddee01', 'aabb.ccdd.ee01', ' AA:BB:CC:DD:EE:01 '])(
+    'probes the stored canonical form for the separator variant %j of a BMC MAC',
+    async (bmcMac) => {
+      const { service, tx } = makeMutationService({ existingBmcInterface: { id: 'iface-existing' } });
+
+      const result = await service.commissionDevices(ZONE_ID, [{ ...deviceInput, bmcMac } as never]);
+
+      expect(result.success).toBe(false);
+      expect(result.failedDevices?.[0].error).toContain('already exists');
+      expect(tx.interface.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ macAddress: { equals: 'aa:bb:cc:dd:ee:01', mode: 'insensitive' } }),
+        }),
+      );
+    },
+  );
 
   it('recognizes the duplicate when P2002 reports meta.target as a column array', async () => {
     const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
@@ -889,13 +1042,48 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
     const driverErr = Object.assign(new Error('insert failed'), {
       cause: {
         code: '23505',
-        message: 'duplicate key value violates unique constraint "Device_active_commissioning_name_unique"',
+        message: 'duplicate key value violates unique constraint "Device_active_onboarding_name_unique"',
       },
     });
     const { service } = makeMutationService({ deviceCreateError: driverErr });
 
     const result = await service.commissionDevices(ZONE_ID, [deviceInput as never]);
     expect(result.failedDevices?.[0].error).toContain('already exists');
+  });
+
+  const adapterP2002 = (index: string) =>
+    new Prisma.PrismaClientKnownRequestError('Unique constraint failed on the fields: (`supplierId`,`zoneId`,`name`)', {
+      code: 'P2002',
+      clientVersion: 'test',
+      meta: {
+        modelName: 'Device',
+        driverAdapterError: {
+          name: 'DriverAdapterError',
+          cause: {
+            originalCode: '23505',
+            originalMessage: `duplicate key value violates unique constraint "${index}"`,
+            kind: 'UniqueConstraintViolation',
+          },
+        },
+      },
+    });
+
+  it('recognizes the duplicate when adapter-pg reports the index only under meta.driverAdapterError', async () => {
+    const { service } = makeMutationService({
+      deviceCreateError: adapterP2002('Device_active_onboarding_name_unique'),
+    });
+
+    const result = await service.commissionDevices(ZONE_ID, [deviceInput as never]);
+    expect(result.failedDevices?.[0].error).toContain('already exists');
+  });
+
+  it('does NOT mislabel an adapter-pg P2002 from the internalName index as a duplicate BMC', async () => {
+    const { service } = makeMutationService({
+      deviceCreateError: adapterP2002('Device_active_internalName_ci_unique'),
+    });
+
+    const result = await service.commissionDevices(ZONE_ID, [deviceInput as never]);
+    expect(result.failedDevices?.[0].error).not.toContain('already exists');
   });
 
   it('does NOT mislabel a unique violation from another index (IP race) as a duplicate BMC', async () => {
@@ -995,6 +1183,14 @@ describe('CommissioningService acknowledgeCommissioning', () => {
     expect(result.success).toBe(true);
   });
 
+  it('names a device commissioned without a prefix as gpu once it is promoted', async () => {
+    const { service, tx } = makeMutationService({ serverLifecycle: ServerLifecycleStatus.INVENTORY });
+    await service.acknowledgeCommissioning(ZONE_ID, DEVICE_ID);
+    const [sql] = tx.$executeRaw.mock.calls[0] as unknown as [{ values: unknown[] }];
+    expect(sql.values).toEqual(['gpu', DEVICE_ID]);
+    expect(tx.device.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.$executeRaw.mock.invocationCallOrder[0]);
+  });
+
   it('treats a zero claimed count as a concurrent-assignment ConflictException', async () => {
     const { service } = makeMutationService({
       serverLifecycle: ServerLifecycleStatus.INVENTORY,
@@ -1044,10 +1240,61 @@ describe('CommissioningService retryCommissioning (reuse the row in place)', () 
 
     await service.retryCommissioning(ZONE_ID, DEVICE_ID, { ...retryInput, liveOs: 'brokkr-live-light' } as never);
 
-    expect(tx.server.update).toHaveBeenCalledWith({ where: { deviceId: DEVICE_ID }, data: { liveLayerId: 'layer-light' } });
+    expect(tx.server.update).toHaveBeenCalledWith({
+      where: { deviceId: DEVICE_ID },
+      data: { liveLayerId: 'layer-light' },
+    });
     expect(tx.server.update.mock.invocationCallOrder[0]).toBeLessThan(
       deviceRecordPublisher.writeForDevice.mock.invocationCallOrder[0],
     );
+  });
+
+  it('writes the retried boot options onto the claimed server and republishes DHCP for the new target', async () => {
+    const { service, tx, dhcpPublisher } = makeMutationService({
+      serverLifecycle: ServerLifecycleStatus.FAILED,
+    });
+
+    await service.retryCommissioning(ZONE_ID, DEVICE_ID, {
+      ...retryInput,
+      ipxeBuildTarget: 'SNPONLY',
+      purgeTtys: true,
+    } as never);
+
+    expect(tx.server.update).toHaveBeenCalledWith({
+      where: { deviceId: DEVICE_ID },
+      data: { ipxeBuildTarget: 'SNPONLY', purgeTtys: true },
+    });
+    expect(dhcpPublisher.republishForDevice).toHaveBeenCalledWith(DEVICE_ID);
+  });
+
+  it('retry with purgeTtys false writes false onto the claimed server so the serial console comes back', async () => {
+    const { service, tx } = makeMutationService({
+      serverLifecycle: ServerLifecycleStatus.FAILED,
+    });
+
+    await service.retryCommissioning(ZONE_ID, DEVICE_ID, { ...retryInput, purgeTtys: false } as never);
+
+    expect(tx.server.update).toHaveBeenCalledWith({
+      where: { deviceId: DEVICE_ID },
+      data: { purgeTtys: false },
+    });
+  });
+
+  it.each([
+    ['cdrom', { ipmiBootDeviceOverride: 'cdrom' }],
+    ['pxe', { ipmiBootDeviceOverride: null }],
+    [undefined, {}],
+  ] as const)('retry with boot device %s writes %j onto the device', async (bootDevice, override) => {
+    const { service, tx } = makeMutationService({
+      serverLifecycle: ServerLifecycleStatus.FAILED,
+    });
+
+    await service.retryCommissioning(ZONE_ID, DEVICE_ID, { ...retryInput, bootDevice } as never);
+
+    expect(tx.device.update).toHaveBeenCalledWith({
+      where: { id: DEVICE_ID },
+      data: { status: DeviceStatus.PLANNED, ...override },
+    });
   });
 
   it('refuses a live OS missing from the catalog before resetting the failed device', async () => {
@@ -1185,6 +1432,68 @@ describe('CommissioningService retryCommissioningStep (in-place step retry)', ()
       where: { id: PLAN_ID, jobType: JobType.Commission },
       data: { status: JobStatus.Pending, error: null, lastCompletedStep: null },
     });
+  });
+
+  function makeFailedPlanJson(planId: string, sagaName: string, createdAt: number) {
+    return JSON.stringify({
+      plan_id: planId,
+      device_id: DEVICE_ID,
+      job_class: sagaName,
+      status: 'failed',
+      created_at: createdAt,
+      steps: [{ step_name: 'wait_for_brokkr_live', operation: 'Wait for Brokkr Live OS', status: 'failed' }],
+    });
+  }
+
+  function retryStepServiceWithPlans(plans: Record<string, string>) {
+    const mutation = makeMutationService({ serverLifecycle: ServerLifecycleStatus.FAILED });
+    mutation.redis.scan.mockResolvedValueOnce(['0', Object.keys(plans)]);
+    mutation.redis.get.mockImplementation(async (key: string) => plans[key] ?? null);
+    const evalCmd = vi.fn(async (..._args: unknown[]) => 1);
+    const enqueueSagaJob = vi.fn(async (..._args: unknown[]) => ({ id: 'bull-1' }));
+    Object.assign(mutation.redis, { eval: evalCmd });
+    Object.assign(mutation.bridgeQueueService, { enqueueSagaJob });
+    return { ...mutation, evalCmd, enqueueSagaJob };
+  }
+
+  it('resumes the failed commission plan, not a later failed inventory_collection plan', async () => {
+    const inventoryPlanId = 'inventory-plan-1';
+    const commissionKey = `${ZONE_ID}:bridge:jobs:plan:${PLAN_ID}`;
+    const { service, evalCmd, enqueueSagaJob } = retryStepServiceWithPlans({
+      [commissionKey]: makeFailedPlanJson(PLAN_ID, 'commission', 1_000),
+      [`${ZONE_ID}:bridge:jobs:plan:${inventoryPlanId}`]: makeFailedPlanJson(
+        inventoryPlanId,
+        'inventory_collection',
+        2_000,
+      ),
+    });
+
+    await service.retryCommissioningStep(ZONE_ID, DEVICE_ID);
+
+    expect(evalCmd).toHaveBeenCalledWith(expect.any(String), 1, commissionKey);
+    expect(enqueueSagaJob).toHaveBeenCalledWith(
+      ZONE_ID,
+      'commission',
+      PLAN_ID,
+      expect.objectContaining({ device_id: DEVICE_ID, storage_layouts: {} }),
+      DEVICE_ID,
+    );
+  });
+
+  it('answers 404 and enqueues nothing when only a system saga plan has a failed step', async () => {
+    const inventoryPlanId = 'inventory-plan-1';
+    const { service, prisma, evalCmd, enqueueSagaJob } = retryStepServiceWithPlans({
+      [`${ZONE_ID}:bridge:jobs:plan:${inventoryPlanId}`]: makeFailedPlanJson(
+        inventoryPlanId,
+        'inventory_collection',
+        2_000,
+      ),
+    });
+
+    await expect(service.retryCommissioningStep(ZONE_ID, DEVICE_ID)).rejects.toBeInstanceOf(NotFoundException);
+    expect(evalCmd).not.toHaveBeenCalled();
+    expect(enqueueSagaJob).not.toHaveBeenCalled();
+    expect(prisma.server.update).not.toHaveBeenCalled();
   });
 
   it('rejects when the device is not in FAILED lifecycle state', async () => {
@@ -1519,8 +1828,21 @@ describe('CommissioningService softDeleteCommissioningDevice (via cancelCommissi
       },
       data: { status: JobStatus.Failed, error: 'Commissioning discarded' },
     });
-    expect(eventEmitter.emit).toHaveBeenCalled();
+    expect(eventEmitter.emitAsync).toHaveBeenCalled();
     expect(result.success).toBe(true);
+  });
+
+  it("soft-deletes the discarded device's cables after the device stamp, in the same transaction, freeing its far ports", async () => {
+    const { service, tx } = makeMutationService();
+
+    await service.cancelCommissioning(ZONE_ID, DEVICE_ID);
+
+    const [[sql, ports]] = tx.$executeRaw.mock.calls;
+    expect(sql.join('')).toContain('UPDATE "Cable"');
+    expect(ports.values).toContainEqual([DEVICE_ID]);
+    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeGreaterThan(
+      tx.device.updateMany.mock.invocationCallOrder[0],
+    );
   });
 
   it('rejects cancelling a qualified (INVENTORY) device and tears nothing down', async () => {
@@ -1532,14 +1854,14 @@ describe('CommissioningService softDeleteCommissioningDevice (via cancelCommissi
 
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(deviceSecretService.invalidateAll).not.toHaveBeenCalled();
-    expect(eventEmitter.emit).not.toHaveBeenCalled();
+    expect(eventEmitter.emitAsync).not.toHaveBeenCalled();
   });
 
   it('cancels a FAILED device (a terminal-but-not-qualified state stays cancellable)', async () => {
     const { service, eventEmitter } = makeMutationService({ serverLifecycle: ServerLifecycleStatus.FAILED });
     const result = await service.cancelCommissioning(ZONE_ID, DEVICE_ID);
     expect(result.success).toBe(true);
-    expect(eventEmitter.emit).toHaveBeenCalled();
+    expect(eventEmitter.emitAsync).toHaveBeenCalled();
   });
 
   it('removes a waiting bridge job but discards (cannot remove) an active one', async () => {
@@ -1576,8 +1898,48 @@ describe('CommissioningService softDeleteCommissioningDevice (via cancelCommissi
     expect(other.discard).not.toHaveBeenCalled();
   });
 
+  it("deletes every key under the cancelled device's zone-prefixed namespace", async () => {
+    const { service, redis } = makeMutationService();
+    const keys = [`${ZONE_ID}:device:${DEVICE_ID}:secrets:bmc:user`, `${ZONE_ID}:device:${DEVICE_ID}:telemetry`];
+    redis.scan.mockImplementation(
+      async (...args: unknown[]): Promise<[string, string[]]> =>
+        args[2] === `${ZONE_ID}:device:${DEVICE_ID}:*` ? ['0', keys] : ['0', []],
+    );
+
+    await service.cancelCommissioning(ZONE_ID, DEVICE_ID);
+
+    expect(redis.del).toHaveBeenCalledWith(...keys);
+  });
+
+  it('sweeps the device namespace only after the SoftDeleted teardown has finished', async () => {
+    const { service, redis, eventEmitter } = makeMutationService();
+    const order: string[] = [];
+    eventEmitter.emitAsync.mockImplementation(async () => {
+      order.push('teardown');
+      return [];
+    });
+    redis.scan.mockImplementation(async (...args: unknown[]): Promise<[string, string[]]> => {
+      if (args[2] === `${ZONE_ID}:device:${DEVICE_ID}:*`) order.push('sweep');
+      return ['0', []];
+    });
+
+    await service.cancelCommissioning(ZONE_ID, DEVICE_ID);
+
+    expect(order).toEqual(['teardown', 'sweep']);
+  });
+
+  it('still cancels when the Redis namespace sweep fails', async () => {
+    const { service, redis } = makeMutationService();
+    redis.scan.mockImplementation(async (...args: unknown[]): Promise<[string, string[]]> => {
+      if (args[2] === `${ZONE_ID}:device:${DEVICE_ID}:*`) throw new Error('redis down');
+      return ['0', []];
+    });
+
+    await expect(service.cancelCommissioning(ZONE_ID, DEVICE_ID)).resolves.toMatchObject({ success: true });
+  });
+
   it('is an idempotent no-op when the device is already soft-deleted', async () => {
-    const { service, tx, deviceSecretService, eventEmitter } = makeMutationService({ claimedCount: 0 });
+    const { service, tx, deviceSecretService, eventEmitter, redis } = makeMutationService({ claimedCount: 0 });
 
     const result = await service.cancelCommissioning(ZONE_ID, DEVICE_ID);
 
@@ -1587,7 +1949,8 @@ describe('CommissioningService softDeleteCommissioningDevice (via cancelCommissi
     });
     expect(tx.job.updateMany).not.toHaveBeenCalled();
     expect(deviceSecretService.invalidateAll).not.toHaveBeenCalled();
-    expect(eventEmitter.emit).not.toHaveBeenCalled();
+    expect(eventEmitter.emitAsync).not.toHaveBeenCalled();
+    expect(redis.del).not.toHaveBeenCalled();
     expect(result.success).toBe(true);
   });
 });
@@ -1846,6 +2209,64 @@ describe('CommissioningService getCommissioningProgress', () => {
 
     expect(result.data[0].nicMac).toBe('52:54:00:da:00:06');
     expect(result.data[0].nicIp).toBe('192.168.200.104');
+  });
+
+  it('reports the IPv4 host for bmc and nic when an interface is dual-stack with v6 first', async () => {
+    const device = makeProgressDevice({
+      interfaces: [
+        {
+          type: InterfaceType.IPMI_BMC,
+          macAddress: 'aa:bb:cc:dd:ee:01',
+          mgmtOnly: true,
+          ipAddresses: [{ address: '2001:db8:0:51::10/64' }, { address: '10.0.0.5/24' }],
+        },
+        {
+          type: InterfaceType.ETHERNET_1G,
+          macAddress: 'aa:bb:cc:dd:ee:02',
+          mgmtOnly: false,
+          ipAddresses: [{ address: '2001:db8:0:51::20/64' }, { address: '10.0.1.5/24' }],
+        },
+      ],
+    });
+    const { service } = makeMutationService({ progressDevices: [device] });
+    const result = await service.getCommissioningProgress(ZONE_ID);
+
+    expect(result.data[0].bmcIp).toBe('10.0.0.5');
+    expect(result.data[0].nicIp).toBe('10.0.1.5');
+  });
+
+  it('falls back to the IPv6 host when the bmc has no IPv4 address', async () => {
+    const device = makeProgressDevice({
+      interfaces: [
+        {
+          type: InterfaceType.IPMI_BMC,
+          macAddress: 'aa:bb:cc:dd:ee:01',
+          mgmtOnly: true,
+          ipAddresses: [{ address: '2001:db8:0:51::10/64' }],
+        },
+      ],
+    });
+    const { service } = makeMutationService({ progressDevices: [device] });
+    const result = await service.getCommissioningProgress(ZONE_ID);
+
+    expect(result.data[0].bmcIp).toBe('2001:db8:0:51::10');
+  });
+
+  it('selects every live address per interface so a v4 behind a v6 is not cut off', async () => {
+    const { service, prisma } = makeMutationService({ progressDevices: [makeProgressDevice()] });
+    await service.getCommissioningProgress(ZONE_ID);
+
+    expect(prisma.device.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          interfaces: expect.objectContaining({
+            select: expect.objectContaining({
+              ipAddresses: { where: { deletedAt: null }, select: { address: true } },
+            }),
+          }),
+        }),
+      }),
+    );
   });
 
   it('marks the zone offline when no ZoneStatus row is online', async () => {

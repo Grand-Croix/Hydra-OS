@@ -54,7 +54,7 @@ network:
   vlans:
     bond0.105:
       addresses:
-      - 205.196.17.35/29
+      - 198.51.100.35/29
       id: 105
       link: bond0
       nameservers:
@@ -63,7 +63,7 @@ network:
         - 1.0.0.1
       routes:
       - to: default
-        via: 205.196.17.33
+        via: 198.51.100.33
 `;
 
 const BOND_ONLY_NETPLAN = `
@@ -84,20 +84,20 @@ network:
         transmit-hash-policy: layer3+4
       dhcp4: false
       addresses:
-        - 38.255.28.6/24
+        - 203.0.113.6/24
       nameservers:
         addresses:
           - 1.1.1.1
           - 8.8.8.8
-      macaddress: c4:70:bd:7e:70:64
+      macaddress: 02:00:00:7e:70:64
       routes:
         - to: 0.0.0.0/0
-          via: 38.255.28.1
+          via: 203.0.113.1
           metric: 100
   ethernets:
     eno768np0:
       match:
-        macaddress: c4:70:bd:7e:70:64
+        macaddress: 02:00:00:7e:70:64
     ens38f1np1:
       match:
         macaddress: c4:70:bd:7e:70:65
@@ -178,7 +178,7 @@ describe('NetplanToKernelParamsService.convertNetplanToKernelParams', () => {
     const ipParams = result.filter((p) => p.startsWith('ip='));
     expect(ipParams).toHaveLength(2);
 
-    const vlanIp = ipParams.find((p) => p.includes('205.196.17.35'));
+    const vlanIp = ipParams.find((p) => p.includes('198.51.100.35'));
     expect(vlanIp).toBeDefined();
     expect(vlanIp).toContain(':bond0.105:');
 
@@ -197,7 +197,7 @@ describe('NetplanToKernelParamsService.convertNetplanToKernelParams', () => {
 
     const ifnameParams = result.filter((p) => p.startsWith('ifname='));
     expect(ifnameParams).toHaveLength(4);
-    expect(ifnameParams).toContain('ifname=eno768np0:c4:70:bd:7e:70:64');
+    expect(ifnameParams).toContain('ifname=eno768np0:02:00:00:7e:70:64');
     expect(ifnameParams).toContain('ifname=ens38f1np1:c4:70:bd:7e:70:65');
     expect(ifnameParams).toContain('ifname=ens96f0np0:c4:70:bd:7e:6a:98');
     expect(ifnameParams).toContain('ifname=ens96f1np1:c4:70:bd:7e:6a:99');
@@ -215,8 +215,8 @@ describe('NetplanToKernelParamsService.convertNetplanToKernelParams', () => {
     const ipParam = result.find((p) => p.startsWith('ip='));
     expect(ipParam).toBeDefined();
     expect(ipParam).toContain(':bond0:');
-    expect(ipParam).toContain('38.255.28.6');
-    expect(ipParam).toContain('38.255.28.1');
+    expect(ipParam).toContain('203.0.113.6');
+    expect(ipParam).toContain('203.0.113.1');
     expect(ipParam).not.toContain(':eno768np0:');
   });
 

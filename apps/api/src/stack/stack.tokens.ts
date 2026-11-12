@@ -1,0 +1,1 @@
+export const STACK_DISPATCHER = Symbol('STACK_DISPATCHER');

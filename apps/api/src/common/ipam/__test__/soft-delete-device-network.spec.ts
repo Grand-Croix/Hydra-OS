@@ -15,6 +15,7 @@ function makeTx(ifaceIds: string[]) {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     $queryRaw: vi.fn(async () => []),
+    $executeRaw: vi.fn(),
   };
 }
 
@@ -41,6 +42,26 @@ describe('softDeleteDeviceNetworkAndSecrets', () => {
       data: { deletedAt: NOW },
     });
     expect(invalidateAll).toHaveBeenCalledWith('dev-1', ACTOR, 'DEVICE_SOFT_DELETED', tx);
+  });
+
+  it("soft-deletes the device's cables first, so a tombstone that runs this teardown frees the far ports", async () => {
+    const tx = makeTx(['if-1']);
+
+    await softDeleteDeviceNetworkAndSecrets(
+      tx as never,
+      { invalidateAll: vi.fn() } as never,
+      'dev-4',
+      ACTOR,
+      'cause',
+      NOW,
+    );
+
+    const [[sql, ports]] = tx.$executeRaw.mock.calls;
+    expect(sql.join('')).toContain('UPDATE "Cable"');
+    expect(ports.values).toContainEqual(['dev-4']);
+    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.interface.updateMany.mock.invocationCallOrder[0],
+    );
   });
 
   it('skips the IP update when the device has no live interfaces (still tombstones interfaces + secrets)', async () => {

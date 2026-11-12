@@ -21,4 +21,14 @@ export interface BridgeSubject {
   issuedAt: number;
 }
 
-export type AuthSubject = DeviceSubject | DiscoverySubject | BridgeSubject;
+// Single-use credential that may only be exchanged via RenewToken for a fresh token of the granted kind.
+export interface BootstrapSubject {
+  kind: 'bootstrap';
+  grants: 'device' | 'discovery';
+  subjectId: string;
+  tokenHash: string;
+  issuedAt: number;
+  expiresAt: number;
+}
+
+export type AuthSubject = DeviceSubject | DiscoverySubject | BridgeSubject | BootstrapSubject;

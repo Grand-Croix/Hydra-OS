@@ -60,7 +60,9 @@ export function TagChipButton({ name, color, state, onClick, disabled }: TagChip
       style={{ borderLeftColor: cssColor(color) }}
     >
       <Tag className="text-muted-foreground size-3.5 shrink-0" />
-      <span className="truncate">{name}</span>
+      <span className="truncate" title={name}>
+        {name}
+      </span>
       <Icon className="text-muted-foreground hover:text-destructive size-3 shrink-0" />
     </button>
   );

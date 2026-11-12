@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConfigTreeEntry } from '@/contract';
+import { ApplyPanel } from '@/components/config/apply-panel';
+import type { ConfigTreeEntry, StackPending } from '@/contract';
+import { ApplyProvider } from '@/lib/apply-context';
+import { ConfigDraftProvider } from '@/lib/config-draft';
+import { ToastProvider } from '@/lib/toast';
 
 const { lab } = vi.hoisted(() => ({
   lab: {
     tree: undefined as { status: number; body: unknown } | undefined,
+    pending: undefined as { status: number; body: unknown } | undefined,
     putBody: undefined as unknown,
     putOptions: undefined as { onSuccess?: (r: { body: unknown }) => void; onError?: (e: unknown) => void } | undefined,
   },
@@ -18,6 +25,17 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/lib/api', () => ({
   tsr: {
     getConfigTree: { useQuery: () => ({ data: lab.tree, error: undefined, refetch: () => Promise.resolve() }) },
+    getStackPending: { useQuery: () => ({ data: lab.pending, refetch: () => Promise.resolve() }) },
+    getFleetConfig: { useQuery: () => ({ data: undefined, refetch: () => Promise.resolve() }) },
+    getFleetApplyPlan: { useQuery: () => ({ data: undefined }) },
+    reloadService: { useMutation: () => ({ isPending: false, mutate: () => {} }) },
+    redeployStack: { useMutation: () => ({ isPending: false, mutate: () => {} }) },
+    getRun: { useQuery: () => ({ data: undefined }) },
+    listStackOps: { useQuery: () => ({ data: { status: 200, body: [] } }) },
+    listRuns: { useQuery: () => ({ data: { status: 200, body: [] } }) },
+    getSudoStatus: { useQuery: () => ({ data: undefined, refetch: () => Promise.resolve({ data: undefined }) }) },
+    cacheSudo: { useMutation: () => ({ isPending: false, mutate: () => {} }) },
+    startStackRun: { useMutation: () => ({ isPending: false, mutateAsync: () => new Promise(() => {}) }) },
     putStackConfig: {
       useMutation: () => ({
         isPending: false,
@@ -30,6 +48,16 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 vi.mock('@/components/config/section-rail', () => ({ SectionRail: () => null, scrollToSection: () => {} }));
+vi.mock('@/lib/use-apply-confirm', () => ({
+  useApplyConfirm: () => ({
+    confirmApply: () => Promise.resolve({ proceed: false, allowDataLoss: false }),
+    prompt: () => Promise.resolve(false),
+  }),
+}));
+vi.mock('@/lib/use-log-stream', () => ({
+  useLogStream: () => ({ logRef: { current: null }, logHtml: '', logText: '', open: () => {} }),
+  usePaintedHtml: () => ({ current: null }),
+}));
 
 import { ConfigAdvancedPage } from './advanced-page';
 
@@ -53,14 +81,35 @@ const entry = (over: Partial<ConfigTreeEntry> & { path: string }): ConfigTreeEnt
   return { ...base, overridden: over.overridden ?? base.value !== base.default };
 };
 
+const Providers = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>
+    <ToastProvider>
+      <ConfigDraftProvider>{children}</ConfigDraftProvider>
+    </ToastProvider>
+  </QueryClientProvider>
+);
+
 const open = (entries: ConfigTreeEntry[]) => {
   lab.tree = { status: 200, body: { seeded: true, entries } };
-  render(<ConfigAdvancedPage />);
+  render(<ConfigAdvancedPage />, { wrapper: Providers });
 };
+
+const pending = (over: Partial<StackPending> = {}): StackPending => ({
+  seeded: true,
+  savedNotApplied: { paths: [], classes: [] },
+  strongestClass: null,
+  rebindArmed: false,
+  restart: { status: 'idle' },
+  resetRequired: [],
+  unknownSince: null,
+  zoneSteps: [],
+  ...over,
+});
 
 beforeEach(() => {
   cleanup();
   lab.tree = undefined;
+  lab.pending = undefined;
   lab.putBody = undefined;
   lab.putOptions = undefined;
 });
@@ -236,5 +285,44 @@ describe('ConfigAdvancedPage — a select knob', () => {
 
     const control = screen.getByLabelText('Flag');
     expect(Array.from(control.querySelectorAll('option')).map((o) => o.textContent)).toEqual(['true', 'false']);
+  });
+});
+
+describe('ConfigAdvancedPage — the apply panel above it', () => {
+  const openWithPanel = (entries: ConfigTreeEntry[]) => {
+    lab.tree = { status: 200, body: { seeded: true, entries } };
+    lab.pending = {
+      status: 200,
+      body: pending({ savedNotApplied: { paths: ['vrrpSim.enable'], classes: ['redeploy'] } }),
+    };
+    render(
+      <ApplyProvider>
+        <ApplyPanel />
+        <ConfigAdvancedPage />
+      </ApplyProvider>,
+      { wrapper: Providers },
+    );
+  };
+
+  it('holds the stack apply back with save first while an advanced edit is pending', () => {
+    openWithPanel([entry({ path: 'redisAcl.enable', label: 'A' })]);
+    expect(screen.queryByText('save first')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('A'), { target: { value: 'false' } });
+
+    expect(screen.getByText('save first')).toBeTruthy();
+  });
+
+  it('releases the apply once the edit is saved', async () => {
+    openWithPanel([entry({ path: 'redisAcl.enable', label: 'A' })]);
+
+    fireEvent.change(screen.getByLabelText('A'), { target: { value: 'false' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save config' }));
+    await act(async () => {
+      lab.putOptions?.onSuccess?.({ body: { ok: true, applied: ['redisAcl.enable'], rejected: [] } });
+    });
+
+    expect(await within(screen.getByRole('status')).findByText(/Config saved/)).toBeTruthy();
+    expect(screen.queryByText('save first')).toBeNull();
   });
 });

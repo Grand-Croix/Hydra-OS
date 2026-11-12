@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
-import { DevicePrimaryIpsSchema } from './device-primary-ips';
+import { DeviceCoreSchema, DeviceListFiltersSchema } from './device-core';
 import { InterfaceSchema } from './interface';
+import { PaginationQuerySchema } from './pagination';
 
 export const BridgeTypeEnum = z.enum(['managed', 'self-hosted']).describe('Deployment model of the bridge');
 export type BridgeType = z.infer<typeof BridgeTypeEnum>;
@@ -17,14 +18,8 @@ export const BridgeResponseSchema = z.object({
       name: z.string().describe('Name of the datacenter'),
     })
     .describe('Datacenter the bridge is located in'),
-  zone: z
-    .object({
-      id: z.string().describe('Brokkr Zone UUID'),
-      name: z.string().describe('Name of the zone'),
-    })
-    .describe('Zone the bridge is assigned to'),
   interfaces: z.array(InterfaceSchema).describe('Network interfaces attached to the bridge'),
-  ...DevicePrimaryIpsSchema.shape,
+  ...DeviceCoreSchema.omit({ status: true }).shape,
   online: z
     .boolean()
     .describe('Whether the bridge is reporting live right now (recent Redis heartbeat); derived at read time'),
@@ -44,3 +39,6 @@ export const BridgeResponseSchema = z.object({
 });
 
 export type BridgeResponse = z.infer<typeof BridgeResponseSchema>;
+
+export const BridgesQuerySchema = PaginationQuerySchema.merge(DeviceListFiltersSchema);
+export type BridgesQuery = z.infer<typeof BridgesQuerySchema>;

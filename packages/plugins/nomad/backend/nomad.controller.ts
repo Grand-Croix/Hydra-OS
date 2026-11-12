@@ -90,6 +90,14 @@ export class NomadController {
     }));
   }
 
+  @TsRestHandler(contractFragment.nomadVarUpsert)
+  varUpsert() {
+    return tsRestHandler(contractFragment.nomadVarUpsert, async ({ body }) => ({
+      status: 200 as const,
+      body: await this.jobs.varUpsert(body),
+    }));
+  }
+
   @TsRestHandler(contractFragment.nomadStop)
   stop() {
     return tsRestHandler(contractFragment.nomadStop, async ({ body }) => ({

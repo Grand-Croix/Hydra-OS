@@ -49,8 +49,8 @@ export class FrontPortController {
 
   @TsRestHandler(contract.deleteDcimFrontPort)
   async delete() {
-    return tsRestHandler(contract.deleteDcimFrontPort, async ({ params }) => {
-      await this.service.delete(params.id);
+    return tsRestHandler(contract.deleteDcimFrontPort, async ({ params, query }) => {
+      await this.service.delete(params.id, query.force);
       return { status: 204 as const, body: undefined };
     });
   }

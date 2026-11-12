@@ -40,7 +40,7 @@ export interface CheerpXInstance {
 export type CheerpXDevice = object;
 
 export interface CheerpXDataDevice extends CheerpXDevice {
-  writeFile: (path: string, content: string) => Promise<void>;
+  writeFile: (path: string, content: string | Uint8Array) => Promise<void>;
 }
 
 export type LoadingState = 'idle' | 'loading-script' | 'loading-vm' | 'ready' | 'error';

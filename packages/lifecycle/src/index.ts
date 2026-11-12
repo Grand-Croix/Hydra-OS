@@ -1,5 +1,6 @@
 import './lifecycle-events';
 
+export * from './device-telemetry-sync';
 export * from './gate.types';
 export * from './job-log-stream.reader';
 export * from './job-presenters';
@@ -13,3 +14,5 @@ export * from './lifecycle-stuck-sweep.types';
 export * from './lifecycle.constants';
 export * from './redis-keys';
 export * from './sol-log.reader';
+export * from './zone-monitoring-rows';
+export * from './zone-telemetry-devices';

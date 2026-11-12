@@ -1,9 +1,13 @@
 import {
+  CommissioningBootDeviceSchema,
   CommissioningScanPollResponseSchema,
+  DEVICE_NAME_PREFIXES,
+  IpxeBuildTargetSchema,
   LiveOsSlugSchema,
   ScannedDeviceSchema,
   ScanSubnetStateSchema,
   type CommissioningProgressItem,
+  type IpxeBuildTarget,
   type SagaStep,
   type ScannedDevice,
   type ScanSubnetState,
@@ -12,6 +16,8 @@ import {
 import { lastWhere } from '@repo/domain-ui/hooks/onboarding-attempt';
 
 import {
+  BROKKR_LIVE_CHECK_OPERATION,
+  BROKKR_LIVE_CHECK_STEP,
   ipInCidr,
   ipv4ToInt,
   LIVE_OS_SLUGS,
@@ -32,6 +38,11 @@ export type CommissioningStatus = 'InProgress' | 'Stalled' | 'Done' | 'Failed' |
 export const LiveOsChoiceSchema = z.union([z.literal('zone-default'), LiveOsSlugSchema]);
 export type LiveOsChoice = z.infer<typeof LiveOsChoiceSchema>;
 
+export const IpxeTargetChoiceSchema = z.union([z.literal('inherit'), IpxeBuildTargetSchema]);
+export type IpxeTargetChoice = z.infer<typeof IpxeTargetChoiceSchema>;
+
+export const BootDeviceChoiceSchema = CommissioningBootDeviceSchema;
+
 export const DeviceCredentialsSchema = z.object({
   bmcUsername: z.string(),
   bmcPassword: z.string(),
@@ -39,6 +50,10 @@ export const DeviceCredentialsSchema = z.object({
   osIp: z.string(),
   // entries saved before the field existed read as the zone default
   liveOs: LiveOsChoiceSchema.catch('zone-default'),
+  internalNamePrefix: z.enum(DEVICE_NAME_PREFIXES.Server).catch(DEVICE_NAME_PREFIXES.Server[0]),
+  ipxeBuildTarget: IpxeTargetChoiceSchema.catch('inherit'),
+  purgeTtys: z.boolean().catch(false),
+  bootDevice: BootDeviceChoiceSchema.catch('pxe'),
 });
 export type DeviceCredentials = z.infer<typeof DeviceCredentialsSchema>;
 
@@ -48,11 +63,20 @@ export const EMPTY_CREDS: DeviceCredentials = {
   bmcMac: '',
   osIp: '',
   liveOs: 'zone-default',
+  internalNamePrefix: DEVICE_NAME_PREFIXES.Server[0],
+  ipxeBuildTarget: 'inherit',
+  purgeTtys: false,
+  bootDevice: 'pxe',
 };
 
 // the request omits the zone default so the hub resolves the zone's live OS
 export function liveOsOverride(creds: DeviceCredentials): LiveOsSlug | undefined {
   return creds.liveOs === 'zone-default' ? undefined : creds.liveOs;
+}
+
+// the request omits inherit so the reservation keeps the prefix target
+export function ipxeTargetOverride(creds: DeviceCredentials): IpxeBuildTarget | undefined {
+  return creds.ipxeBuildTarget === 'inherit' ? undefined : creds.ipxeBuildTarget;
 }
 
 export function liveOsChoices(zone: ZoneLiveOs | null): LiveOsChoice[] {
@@ -201,6 +225,12 @@ export function mergeDevices(current: ScannedDevice[], refreshed: ScannedDevice[
   return current.map((d) => byKey.get(deviceKey(d)) ?? d);
 }
 
+export function upsertDevice(current: ScannedDevice[], device: ScannedDevice): ScannedDevice[] {
+  const key = deviceKey(device);
+  if (!current.some((d) => deviceKey(d) === key)) return [...current, device];
+  return current.map((d) => (deviceKey(d) === key ? device : d));
+}
+
 // a scan answers only for the subnets it covered; a row on any other subnet keeps what its own scan found
 export function replaceDevicesInSubnets(
   current: ScannedDevice[],
@@ -281,7 +311,7 @@ export const PHASE_TITLES: Record<string, string> = {
 const DEFAULT_SAGA_STEPS: ReadonlyArray<{ name: string; operation: string; phase: string }> = [
   { name: 'ipmi_validation', operation: 'Validate IPMI credentials', phase: 'commission' },
   { name: 'redfish_standardize', operation: 'Standardize BIOS via Redfish', phase: 'commission' },
-  { name: 'brokkr_live_check', operation: 'Check Brokkr Live readiness', phase: 'commission' },
+  { name: BROKKR_LIVE_CHECK_STEP, operation: BROKKR_LIVE_CHECK_OPERATION, phase: 'commission' },
   { name: 'disable_os_boot', operation: 'Disable OS boot options', phase: 'commission' },
   { name: 'live_reboot_power_off', operation: 'Power off server', phase: 'commission' },
   { name: 'live_reboot_verify_power_off', operation: 'Verify server powered off', phase: 'commission' },
@@ -297,7 +327,7 @@ const DEFAULT_SAGA_STEPS: ReadonlyArray<{ name: string; operation: string; phase
   { name: 'collect_hardware', operation: 'Collect hardware facts', phase: 'commission' },
   { name: 'probe_serial_port', operation: 'Probe BMC serial console via SOL', phase: 'commission' },
   { name: 'disarm_custom_ipxe_boot', operation: 'Disarm custom iPXE boot', phase: 'provision' },
-  { name: 'brokkr_live_check', operation: 'Check Brokkr Live readiness', phase: 'provision' },
+  { name: BROKKR_LIVE_CHECK_STEP, operation: BROKKR_LIVE_CHECK_OPERATION, phase: 'provision' },
   { name: 'live_reboot_power_off', operation: 'Power off server', phase: 'provision' },
   { name: 'live_reboot_verify_power_off', operation: 'Verify server powered off', phase: 'provision' },
   { name: 'live_reboot_set_boot_device', operation: 'Set boot device', phase: 'provision' },
@@ -307,8 +337,8 @@ const DEFAULT_SAGA_STEPS: ReadonlyArray<{ name: string; operation: string; phase
   { name: 'wait_for_dhcp_offer', operation: 'Wait for a DHCP request', phase: 'provision' },
   { name: 'wait_for_ipxe_chain', operation: 'Wait for the boot script fetch', phase: 'provision' },
   { name: 'wait_for_brokkr_live', operation: 'Wait for Brokkr Live OS', phase: 'provision' },
-  { name: 'disable_os_boot', operation: 'Disable OS boot options', phase: 'provision' },
   { name: 'tee_config', operation: 'Configure TEE via Redfish', phase: 'provision' },
+  { name: 'disable_os_boot', operation: 'Disable OS boot options', phase: 'provision' },
   { name: 'wait_for_agent_session', operation: 'Wait for agent gRPC session', phase: 'provision' },
   { name: 'resolve_deploy_target', operation: 'Resolve deploy target IP', phase: 'provision' },
   { name: 'wipe_disks', operation: 'Pre-deployment disk wipe', phase: 'provision' },
@@ -325,6 +355,7 @@ const DEFAULT_SAGA_STEPS: ReadonlyArray<{ name: string; operation: string; phase
   { name: 'sol_activation', operation: 'Activate SOL monitoring', phase: 'provision' },
   { name: 'provision_complete', operation: 'Finalize provision', phase: 'provision' },
   { name: 'phone_home', operation: 'Wait for phone home', phase: 'provision' },
+  { name: BROKKR_LIVE_CHECK_STEP, operation: BROKKR_LIVE_CHECK_OPERATION, phase: 'deprovision' },
   { name: 'tee_disable', operation: 'Disable TEE via Redfish', phase: 'deprovision' },
   { name: 'disable_os_boot', operation: 'Disable OS boot options', phase: 'deprovision' },
   { name: 'ensure_sol_enabled', operation: 'Ensure SOL is enabled on BMC', phase: 'deprovision' },

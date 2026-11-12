@@ -23,7 +23,6 @@ export class InterfacePresenter {
       speed: src.speed,
       mgmtOnly: src.mgmtOnly,
       markConnected: src.markConnected,
-      untagged: src.untagged,
       mode: src.mode,
       description: src.description,
       linkType: src.linkType,

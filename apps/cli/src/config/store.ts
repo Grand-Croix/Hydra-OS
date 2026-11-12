@@ -16,6 +16,7 @@ export interface StoredOrg {
   name: string;
   tenantType: string;
   role?: string;
+  permissions?: string[];
 }
 
 function sessionPath(): string {

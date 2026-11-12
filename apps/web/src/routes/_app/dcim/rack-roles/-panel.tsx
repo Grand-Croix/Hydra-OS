@@ -23,6 +23,7 @@ export const rackRolePanel = definePanel<DcimRackRole>(entityIcon('rackRole'), {
   useItem: useRackRole,
   title: (role) => role.name,
   status: (role) => (role.color ? <ColorSwatch color={role.color} compact /> : null),
+  counts: (role) => [{ label: 'Racks', value: role.rackCount }],
   sections: (role) => (
     <>
       <DetailSection icon={Info} title="Rack role">

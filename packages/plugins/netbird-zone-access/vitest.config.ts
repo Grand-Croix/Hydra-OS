@@ -8,7 +8,7 @@ export default defineConfig({
         test: {
           name: 'backend',
           include: ['backend/**/__test__/**/*.spec.ts'],
-          exclude: ['dist/**', 'node_modules/**'],
+          exclude: ['dist/**', 'node_modules/**', '**/*.int.spec.ts'],
           globals: false,
         },
         plugins: [

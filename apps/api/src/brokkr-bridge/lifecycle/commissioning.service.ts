@@ -5,6 +5,8 @@ import { DeploymentType, JobStatus, JobType, LayerKind } from '@repo/database';
 import { LayerRecord } from '@repo/layers';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { toJsonRecord } from 'src/common/json-utils';
+import { deviceOwningOrganizationId } from 'src/common/zone-ownership';
+import { DeploymentProjectRecord } from 'src/deployments/deployment-project.record';
 import { LoggerService } from 'src/logger/logger.service';
 import { MAIN_APP_PERMISSIONS } from 'src/permissions/permissions.constants';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -170,7 +172,7 @@ export class BridgeCommissioningService {
       );
     }
 
-    const organizationId = device.supplierId ?? device.zone?.organizationId;
+    const organizationId = deviceOwningOrganizationId(device);
     if (!organizationId) {
       throw new BadRequestException(`Device ${device.id} has no owning organization; cannot create qualify deployment`);
     }
@@ -212,6 +214,8 @@ export class BridgeCommissioningService {
       );
     }
 
+    const project = await DeploymentProjectRecord.findOrCreateDefaultUnscoped(organizationId);
+
     const deployment = await this.prisma.deployment.create({
       data: {
         nickname: `qualify-${device.id}`,
@@ -221,6 +225,7 @@ export class BridgeCommissioningService {
         baseLayer: { connect: { id: baseLayer.id } },
         deployer: { connect: { id: owner.userId } },
         customer: { connect: { id: organizationId } },
+        deploymentProject: { connect: { id: project.id } },
       },
       select: { id: true },
     });

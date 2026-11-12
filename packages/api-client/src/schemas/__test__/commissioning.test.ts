@@ -13,6 +13,7 @@ import {
   ScannedDeviceSchema,
   ScanSubnetStateSchema,
 } from '../commissioning';
+import { IpxeBuildTargetSchema } from '../ipam';
 
 const NOW = '2026-09-16T12:00:00.000Z';
 
@@ -265,6 +266,9 @@ describe('CommissioningDeviceInputSchema', () => {
       osIp: '10.0.2.5',
       serial: 'SN12345',
       liveOs: 'brokkr-live-light',
+      ipxeBuildTarget: 'SNP',
+      purgeTtys: true,
+      bootDevice: 'cdrom',
     };
     expect(CommissioningDeviceInputSchema.safeParse(withOptionals).success).toBe(true);
   });
@@ -278,7 +282,32 @@ describe('CommissioningDeviceInputSchema', () => {
   });
 
   it('rejects an unknown liveOs', () => {
-    expect(CommissioningDeviceInputSchema.safeParse({ ...VALID_INPUT, liveOs: 'brokkr-discovery' }).success).toBe(false);
+    expect(CommissioningDeviceInputSchema.safeParse({ ...VALID_INPUT, liveOs: 'brokkr-discovery' }).success).toBe(
+      false,
+    );
+  });
+
+  it.each(IpxeBuildTargetSchema.options)('accepts ipxeBuildTarget %s', (ipxeBuildTarget) => {
+    expect(CommissioningDeviceInputSchema.safeParse({ ...VALID_INPUT, ipxeBuildTarget }).success).toBe(true);
+  });
+
+  it.each(['UEFI', 'snp'])(
+    'rejects ipxeBuildTarget %s, which DHCP could not derive a boot file for',
+    (ipxeBuildTarget) => {
+      expect(CommissioningDeviceInputSchema.safeParse({ ...VALID_INPUT, ipxeBuildTarget }).success).toBe(false);
+    },
+  );
+
+  it.each(['pxe', 'cdrom'])('accepts bootDevice %s', (bootDevice) => {
+    expect(CommissioningDeviceInputSchema.safeParse({ ...VALID_INPUT, bootDevice }).success).toBe(true);
+  });
+
+  it.each(['disk', 'bios'])('rejects bootDevice %s, which commissioning cannot boot the live OS from', (bootDevice) => {
+    expect(CommissioningDeviceInputSchema.safeParse({ ...VALID_INPUT, bootDevice }).success).toBe(false);
+  });
+
+  it('rejects a non-boolean purgeTtys', () => {
+    expect(CommissioningDeviceInputSchema.safeParse({ ...VALID_INPUT, purgeTtys: 'true' }).success).toBe(false);
   });
 });
 

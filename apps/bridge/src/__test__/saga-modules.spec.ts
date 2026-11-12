@@ -10,6 +10,12 @@ import {
 import { BrokkrLiveReadinessServiceFactory } from '../brokkr-live/brokkr-live-readiness.service';
 import { BrokkrLiveServiceFactory } from '../brokkr-live/brokkr-live.service';
 import { RedisService } from '../common/redis/redis.service';
+import { GpuValidationModule } from '../gpu-validation/gpu-validation.module';
+import { CheckCcModeStep } from '../gpu-validation/steps/check-cc-mode.step';
+import { CheckGpusStep } from '../gpu-validation/steps/check-gpus.step';
+import { PrepareScratchStep } from '../gpu-validation/steps/prepare-scratch.step';
+import { ReportGpuvalStep } from '../gpu-validation/steps/report-gpuval.step';
+import { RunGpuvalStep } from '../gpu-validation/steps/run-gpuval.step';
 import { CloudInitPayloadService } from '../lifecycle-deploy/cloud-init/cloud-init-payload.service';
 import { EFI_BOOT_DISPATCH, EFI_BOOT_LOGGER, EfiBootServiceFactory } from '../lifecycle-deploy/efi-boot.service';
 import { ContextLogger } from '../logger/logger.service';
@@ -35,11 +41,6 @@ import { ContextLogger } from '../logger/logger.service';
 })
 class GlobalLoggerStubModule {}
 
-import { BenchmarksModule } from '../benchmarks/benchmarks.module';
-import { CheckCcModeStep } from '../benchmarks/steps/check-cc-mode.step';
-import { CheckGpusStep } from '../benchmarks/steps/check-gpus.step';
-import { ReportResultsStep } from '../benchmarks/steps/report-results.step';
-import { RunBenchmarksStep } from '../benchmarks/steps/run-benchmarks.step';
 import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
 import { CollectionModule } from '../collection/collection.module';
 import { CollectHardwareStep } from '../collection/steps/collect-hardware.step';
@@ -51,9 +52,6 @@ import { EfiCleanupStep } from '../deprovision/steps/efi-cleanup.step';
 import { DeviceHealthCheckModule } from '../device-health-check/device-health-check.module';
 import { CheckDeviceHealthStep } from '../device-health-check/steps/check-device-health.step';
 import { EnrichViaPxeModule } from '../enrich-via-pxe/enrich-via-pxe.module';
-import { InferenceBenchmarksModule } from '../inference-benchmarks/inference-benchmarks.module';
-import { ReportInferenceResultsStep } from '../inference-benchmarks/steps/report-inference-results.step';
-import { RunInferenceBenchmarksStep } from '../inference-benchmarks/steps/run-inference-benchmarks.step';
 import { WaitForAgentSessionStep } from '../lifecycle-deploy/steps/wait-for-agent-session.step';
 import { WipeDisksStep } from '../lifecycle-deploy/steps/wipe-disks.step';
 import { OobModule } from '../oob/oob.module';
@@ -178,18 +176,13 @@ describe('saga module DI smoke', () => {
     await compileWithStubs(DeprovisionModule, [...OOB_STEPS, ...COLLECTION_STEPS, ...LIFECYCLE_STEPS, EfiCleanupStep]);
   });
 
-  it('BenchmarksModule compiles + OnModuleInit fires', async () => {
-    await compileWithStubs(BenchmarksModule, [CheckGpusStep, CheckCcModeStep, RunBenchmarksStep, ReportResultsStep]);
-  });
-
-  it('InferenceBenchmarksModule compiles + OnModuleInit fires', async () => {
-    await compileWithStubs(InferenceBenchmarksModule, [
+  it('GpuValidationModule compiles + OnModuleInit fires', async () => {
+    await compileWithStubs(GpuValidationModule, [
       CheckGpusStep,
       CheckCcModeStep,
-      RunBenchmarksStep,
-      ReportResultsStep,
-      RunInferenceBenchmarksStep,
-      ReportInferenceResultsStep,
+      PrepareScratchStep,
+      RunGpuvalStep,
+      ReportGpuvalStep,
     ]);
   });
 

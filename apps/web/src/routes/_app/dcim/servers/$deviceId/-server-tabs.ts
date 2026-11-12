@@ -1,12 +1,11 @@
 import type { ServerTab, TabGatePasses } from '@repo/domain-ui/hooks/server-tabs';
 
-/** Passes when either job gate passes; the console serves both audiences. */
-export type ServerTabGate = 'jobs';
+export type ServerTabGate = 'jobs' | 'secrets';
 
 export const SERVER_TABS: readonly ServerTab<ServerTabGate>[] = [
   { name: 'Overview', segment: '' },
   { name: 'Networking', segment: 'networking' },
-  { name: 'BMC Secrets', segment: 'bmc-secrets' },
+  { name: 'BMC Secrets', segment: 'bmc-secrets', gate: 'secrets' },
   { name: 'Provision', segment: 'provision' },
   { name: 'Invite', segment: 'invite' },
   { name: 'Test Runs', segment: 'test-runs' },
@@ -20,8 +19,11 @@ export const SERVER_TABS: readonly ServerTab<ServerTabGate>[] = [
 export interface ServerTabGates {
   canAccessJobLogs: boolean;
   canViewJobs: boolean;
+  canAccessSecrets: boolean;
 }
 
 export const GATE_PASSES: TabGatePasses<ServerTabGate, ServerTabGates> = {
+  /** Passes when either job gate passes; the console serves both audiences. */
   jobs: (gates) => gates.canAccessJobLogs || gates.canViewJobs,
+  secrets: (gates) => gates.canAccessSecrets,
 };

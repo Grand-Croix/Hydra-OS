@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, type Mock } from 'vitest';
 
-import type { AuthSubject, DeviceSubject, DiscoverySubject } from '../../auth-subject';
+import type { AuthSubject, BootstrapSubject, DeviceSubject, DiscoverySubject } from '../../auth-subject';
 import {
   DeviceAuthInterceptor,
   GrpcStatusCode,
@@ -80,6 +80,27 @@ describe('DeviceAuthInterceptor', () => {
     expect(result).toBe('ok');
     expect(captured.subject).toBe(subject);
     expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('binds bootstrap subject unchanged so the servicer can authorize it', async () => {
+    const subject: BootstrapSubject = {
+      kind: 'bootstrap',
+      grants: 'device',
+      subjectId: '1610',
+      tokenHash: 'h'.repeat(64),
+      issuedAt: 1,
+      expiresAt: 2,
+    };
+    const { binder, captured } = bindingBinder();
+    const interceptor = new DeviceAuthInterceptor(fakeTokenService({ TKN: subject }), binder, silentLogger());
+    const { call, abort } = makeCall([['authorization', 'Bearer TKN']]);
+    const next = vi.fn().mockResolvedValue('ok');
+
+    const result = await interceptor.intercept(call, next);
+
+    expect(result).toBe('ok');
+    expect(captured.subject).toBe(subject);
+    expect(abort).not.toHaveBeenCalled();
   });
 
   it('rejects UNAUTHENTICATED when authorization header missing', async () => {

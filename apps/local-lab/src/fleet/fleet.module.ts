@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { DatastoreModule } from '../datastore/datastore.module';
+import { HubModule } from '../hub/hub.module';
 import { QueuesModule } from '../queues/queues.module';
 import { RunnerModule } from '../runner/runner.module';
 import { ServicesModule } from '../services/services.module';
@@ -17,7 +18,7 @@ import { FleetController } from './fleet.controller';
 import { UplinkPrefixService } from './uplink-prefix.service';
 
 @Module({
-  imports: [RunnerModule, ServicesModule, QueuesModule, DatastoreModule],
+  imports: [RunnerModule, ServicesModule, QueuesModule, DatastoreModule, HubModule],
   controllers: [FleetController],
   providers: [
     FleetOpRegistry,

@@ -1,15 +1,21 @@
+import { isRecord } from '@repo/utils/type-guards';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 
 const CONFIG_DIR = join(homedir(), '.config', 'brokkr');
 const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
 
-interface EnvironmentProfile {
-  apiUrl: string;
-  connectionMode?: 'http' | 'bridge';
-  apiKey?: string;
-}
+const EnvironmentProfileSchema = z
+  .object({
+    apiUrl: z.string(),
+    connectionMode: z.enum(['http', 'bridge']).optional(),
+    apiKey: z.string().optional(),
+  })
+  .passthrough();
+
+type EnvironmentProfile = z.infer<typeof EnvironmentProfileSchema>;
 
 interface BrokkrConfig {
   activeEnv: string;
@@ -17,7 +23,8 @@ interface BrokkrConfig {
 }
 
 const DEFAULT_CONFIG: BrokkrConfig = {
-  activeEnv: process.env.BROKKR_DEFAULT_ENV ?? 'local',
+  // The browser bundle always runs in bridge mode, which only the `vm` profile describes.
+  activeEnv: process.env.BROKKR_BRIDGE === '1' ? 'vm' : (process.env.BROKKR_DEFAULT_ENV ?? 'local'),
   environments: {
     local: { apiUrl: 'http://localhost:3000' },
     brokkr: { apiUrl: 'https://brokkr.hydrahost.com' },
@@ -46,12 +53,38 @@ export function getConfig(): BrokkrConfig {
   }
 
   try {
-    cached = JSON.parse(readFileSync(CONFIG_FILE, 'utf-8')) as BrokkrConfig;
+    const parsed: unknown = JSON.parse(readFileSync(CONFIG_FILE, 'utf-8'));
+    if (!isRecord(parsed)) throw new Error('config is not an object');
+    const rawEnvironments = isRecord(parsed.environments) ? parsed.environments : {};
+    const environments = validProfiles(rawEnvironments);
+    const kept = Object.keys(environments).length;
+    const activeEnv = z.string().safeParse(parsed.activeEnv);
+    if (kept === 0 || kept < Object.keys(rawEnvironments).length || !activeEnv.success) warnCorruptConfig();
+    cached = {
+      ...parsed,
+      activeEnv: activeEnv.success ? activeEnv.data : DEFAULT_CONFIG.activeEnv,
+      // Cloned: setEnvApiKey mutates the cached config in place.
+      environments: kept > 0 ? environments : structuredClone(DEFAULT_CONFIG.environments),
+    };
   } catch {
-    console.error('  Warning: config file corrupted, using defaults. Run: brokkr env use <env>');
+    warnCorruptConfig();
     cached = DEFAULT_CONFIG;
   }
   return cached;
+}
+
+/** Per profile, so one malformed entry can't cost the valid ones when the next save persists the repair. */
+function validProfiles(raw: Record<string, unknown>): Record<string, EnvironmentProfile> {
+  const valid: Record<string, EnvironmentProfile> = {};
+  for (const [name, profile] of Object.entries(raw)) {
+    const result = EnvironmentProfileSchema.safeParse(profile);
+    if (result.success) valid[name] = result.data;
+  }
+  return valid;
+}
+
+function warnCorruptConfig(): void {
+  console.error('  Warning: config file corrupted, using defaults. Run: brokkr env use <env>');
 }
 
 export function saveConfig(config: BrokkrConfig): void {
@@ -60,8 +93,8 @@ export function saveConfig(config: BrokkrConfig): void {
   cached = config;
 }
 
+/** Checks the file, not the cache: program startup reads the config (getConnectionMode) before any action runs, which caches the in-memory defaults. */
 export function initConfigIfNeeded(): BrokkrConfig {
-  if (cached) return cached;
   if (!existsSync(CONFIG_FILE)) {
     saveConfig(DEFAULT_CONFIG);
   }

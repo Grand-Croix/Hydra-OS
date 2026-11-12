@@ -77,6 +77,14 @@ export class BaremetalController {
     });
   }
 
+  @TsRestHandler(contract.powerServer)
+  async powerServer() {
+    return tsRestHandler(contract.powerServer, async ({ params, body }) => {
+      const result = await this.baremetalService.powerServer(params.deviceId, body.action);
+      return { status: 200, body: result };
+    });
+  }
+
   @TsRestHandler(contract.updateServerListing)
   async updateServerListing() {
     return tsRestHandler(contract.updateServerListing, async ({ params, body }) => {

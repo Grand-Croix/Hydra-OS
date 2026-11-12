@@ -8,6 +8,7 @@ import type { AgentConfig } from '../config';
 import { AgentService } from '../gen/brokkr/agent/v1/agent_pb';
 import { makeLogger } from '../logger';
 import { bearerTokenInterceptor } from './auth-interceptor';
+import type { BearerTokenSource } from './credential';
 const logger = makeLogger('pool');
 
 export type AgentServiceClient = Client<typeof AgentService>;
@@ -31,7 +32,7 @@ function tryReadPem(path: string, role: string): Buffer | undefined {
   }
 }
 
-function readTlsMaterial(config: AgentConfig): {
+export function readTlsMaterial(config: Pick<AgentConfig, 'tls'>): {
   ca: Buffer | undefined;
   rejectUnauthorized: boolean;
 } {
@@ -71,12 +72,26 @@ interface PoolEntry {
   client: AgentServiceClient;
 }
 
+// connect-node's HTTP/2 keepalive knobs, named after their gRPC-core equivalents in the agent config
+// (keepalive_time_ms / keepalive_timeout_ms / keepalive_permit_without_calls).
+export function http2KeepaliveOptions(
+  config: Pick<AgentConfig, 'agent'>,
+): Required<Pick<GrpcTransportOptions, 'pingIntervalMs' | 'pingTimeoutMs' | 'pingIdleConnection'>> {
+  return {
+    pingIntervalMs: config.agent.keepalive_interval_ms,
+    pingTimeoutMs: config.agent.keepalive_timeout_ms,
+    pingIdleConnection: config.agent.keepalive_without_calls,
+  };
+}
+
 export function createTransportPool(
   config: AgentConfig,
+  credentials: BearerTokenSource,
   transportFactory: TransportFactory = defaultTransportFactory,
 ): TransportPool {
   const entries = new Map<string, PoolEntry>();
   const tlsMaterial = readTlsMaterial(config);
+  const keepalive = http2KeepaliveOptions(config);
   if (config.insecure) {
     logger.warn(
       'Transport pool running in INSECURE plaintext-h2c mode (insecure=true); bearer tokens are transmitted unencrypted — dev/fixture use only',
@@ -90,9 +105,11 @@ export function createTransportPool(
       if (!entry) {
         logger.debug('creating gRPC transport', { address: bridgeAddress });
         const transportOpts = transportFactory(bridgeAddress, tlsMaterial);
+        // Keepalive is pool policy; a factory may still override it per transport.
         const transport = createGrpcTransport({
+          ...keepalive,
           ...transportOpts,
-          interceptors: [bearerTokenInterceptor(config.auth.token), ...(transportOpts.interceptors ?? [])],
+          interceptors: [bearerTokenInterceptor(credentials), ...(transportOpts.interceptors ?? [])],
         });
         const client = createClient(AgentService, transport);
         entry = { client };
@@ -118,9 +135,10 @@ export function createTransportPool(
 export function createSiblingTransportPool(
   primary: TransportPool,
   config: AgentConfig,
+  credentials: BearerTokenSource,
   transportFactory: TransportFactory = defaultTransportFactory,
 ): TransportPool {
-  const own = createTransportPool(config, transportFactory);
+  const own = createTransportPool(config, credentials, transportFactory);
   return {
     getClient: (bridgeAddress: string): AgentServiceClient => own.getClient(bridgeAddress),
     removeBridge: (bridgeAddress: string): void => own.removeBridge(bridgeAddress),

@@ -5,7 +5,7 @@ import {
   type LifecycleJobEvent,
   type LifecycleJobSummary,
 } from '@repo/api-client';
-import { BOOT_CODES } from '@repo/utils';
+import { BOOT_CODES, SAGA_PLAN_STEP_NAME } from '@repo/utils';
 import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -329,6 +329,16 @@ describe('OnboardingAttemptPanel', () => {
         recordedAt: '2026-09-22T14:02:49.000Z',
         error: 'PXE-110 (chain): refused',
         result: { reason: { code: 'PXE-110', stage: 'chain', detail: `The bridge heard ${MAC} and refused it.` } },
+      }),
+      event({
+        id: 'e-3',
+        stepName: SAGA_PLAN_STEP_NAME,
+        operation: null,
+        status: 'failed',
+        eventType: 'job_failed',
+        occurredAt: '2026-09-22T14:02:49.000Z',
+        recordedAt: '2026-09-22T14:02:49.000Z',
+        error: 'PXE-110 (chain): refused',
       }),
     ]);
     renderPanel();

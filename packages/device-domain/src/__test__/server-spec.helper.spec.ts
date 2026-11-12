@@ -11,13 +11,11 @@ function input(opts: {
   gpuModel?: string | null;
   serverTee?: boolean | null;
   serverCapable?: TeeCapability;
-  legacyTee?: boolean;
 }): ServerSpecsInput {
   const hasServer = opts.serverTee !== undefined || opts.serverCapable !== undefined;
   return {
     gpus: opts.gpuModel ? [{ model: opts.gpuModel }] : [],
     server: hasServer ? { teeEnabled: opts.serverTee ?? null, teeCapable: opts.serverCapable } : null,
-    ...(opts.legacyTee !== undefined ? { teeEnabled: opts.legacyTee } : {}),
   } as unknown as ServerSpecsInput;
 }
 
@@ -28,11 +26,6 @@ describe('ServerSpecHelper.teeEnabled', () => {
 
   it('returns false when there is no Server row', () => {
     expect(ServerSpecHelper.teeEnabled(input({ serverTee: null }))).toBe(false);
-  });
-
-  it('ignores the archived Device column — the dropped fallback must not re-enable TEE', () => {
-    expect(ServerSpecHelper.teeEnabled(input({ legacyTee: true }))).toBe(false);
-    expect(ServerSpecHelper.teeEnabled(input({ serverTee: false, legacyTee: true }))).toBe(false);
   });
 });
 
@@ -177,5 +170,60 @@ describe('ServerSpecHelper.reservationInviteData', () => {
 describe('ServerSpecHelper.isHealthy', () => {
   it('isHealthy is null when no test run exists', () => {
     expect(ServerSpecHelper.isHealthy({ ...input({}), deviceTestRuns: [] })).toBeNull();
+  });
+});
+
+describe('ServerSpecHelper.storageLayouts', () => {
+  const configs = [
+    {
+      disks: [{ name: 'nvme0n1', serial: 'S1', wwn: null }],
+      disk_type: 'nvme',
+      capabilities: ['direct', 'lvm'],
+      num_disks: 1,
+      size_per_disk: 960197124096,
+      disk_group_name: 'NVME_894GB',
+      file_systems: ['ext4', 'xfs'],
+    },
+  ];
+  const layouts = {
+    configs,
+    default: {
+      os_disks_group: { config: 'lvm', file_system: 'ext4', group: 'NVME_894GB', mountpoint: '/' },
+      data_disks_groups: [],
+      cold_storage_disks_groups: [],
+    },
+  };
+
+  // `Server.storageLayouts` defaults to `{}` until discovery finds disks.
+  it.each([
+    ['the column default', { server: { storageLayouts: {} } }],
+    ['a null column', { server: { storageLayouts: null } }],
+    ['a server-less device', { server: null }],
+  ])('presents %s as the empty contract shape', (_label, device) => {
+    expect(ServerSpecHelper.storageLayouts(device)).toEqual({ configs: [], default: {} });
+  });
+
+  it('keeps discovered configs when the stored blob has no default', () => {
+    expect(ServerSpecHelper.storageLayouts({ server: { storageLayouts: { configs } } })).toEqual({
+      configs,
+      default: {},
+    });
+  });
+
+  it('passes discovered layouts through', () => {
+    expect(ServerSpecHelper.storageLayouts({ server: { storageLayouts: layouts } })).toEqual(layouts);
+  });
+
+  it('drops keys outside the contract', () => {
+    const storageLayouts = { ...layouts, raw_lsblk: 'stray' };
+
+    expect(ServerSpecHelper.storageLayouts({ server: { storageLayouts } })).toEqual(layouts);
+  });
+
+  it.each([
+    ['non-array configs', { configs: 'not-an-array', default: {} }],
+    ['a config missing required keys', { configs: [{ disk_type: 'nvme' }], default: {} }],
+  ])('presents a stored blob with %s as no layouts', (_label, storageLayouts) => {
+    expect(ServerSpecHelper.storageLayouts({ server: { storageLayouts } })).toEqual({ configs: [], default: {} });
   });
 });

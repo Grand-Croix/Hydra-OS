@@ -5,6 +5,8 @@ import { applyClassFor } from './apply-class';
 export function writableFor(path: string, editable: boolean): boolean {
   if (path === 'stack.slot') return true;
   if (path.startsWith('stackCounts.')) return false;
+  // the stack writer reserves fleet.*, and the fleet document writer owns no catalogued knob
+  if (path.startsWith('fleet.')) return false;
   return editable;
 }
 

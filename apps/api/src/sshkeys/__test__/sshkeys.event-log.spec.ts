@@ -42,6 +42,7 @@ function build() {
       create: vi.fn().mockResolvedValue(CREATED),
       update: vi.fn().mockResolvedValue({ ...CREATED, dateDeleted: new Date() }),
     },
+    $executeRaw: vi.fn(),
     $transaction: vi.fn(),
   };
   prisma.$transaction.mockImplementation(async (fn: (tx: Prisma.TransactionClient) => Promise<unknown>) =>

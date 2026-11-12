@@ -4,6 +4,7 @@ import { deviceRecordSchema, type DeviceRecord } from '../../device-record/devic
 import { ResolveOutcome, type ResolveResult } from '../../device-record/device-record.service';
 
 import { logWarning } from '../../logger/logger.service';
+import { ChainRateLimitService } from '../chain-rate-limit.service';
 import { ChainService } from '../chain.service';
 import { IpxeServiceError } from '../ipxe-errors';
 import type { RenderRequest } from '../ipxe-renderer.helpers';
@@ -123,12 +124,21 @@ function stubResults(opts: { throwOnEnqueue?: boolean } = {}): StubResults {
   return { enqueueResult };
 }
 
+interface StubRateLimit {
+  check: Mock<(...args: any[]) => Promise<boolean>>;
+}
+
+function stubRateLimit(opts: { allow?: boolean } = {}): StubRateLimit {
+  return { check: vi.fn(async () => opts.allow ?? true) };
+}
+
 function buildController(
   stub: StubChainService,
   registrar?: PendingDeviceRegistrar,
   results?: StubResults,
   recordChainHit?: ChainHitRecorder,
   recordGiveup?: GiveupRecorder,
+  rateLimit?: StubRateLimit,
 ): IpxeController {
   return new IpxeController(
     stub as unknown as ChainService,
@@ -136,6 +146,7 @@ function buildController(
     results as unknown as import('../../bullmq/results.service').ResultsService | undefined,
     recordChainHit,
     recordGiveup,
+    rateLimit as unknown as ChainRateLimitService | undefined,
   );
 }
 
@@ -527,6 +538,36 @@ describe('iPXE controller — /api/chain', () => {
     expect(recordChainHit).not.toHaveBeenCalled();
   });
 
+  it('returns 429 and performs no state writes when the rate limiter rejects', async () => {
+    const stub = stubChain({ resolveResult: realRecord(), renderResult: '#!ipxe\nboot' });
+    const registrar = vi.fn(async (): Promise<boolean> => true);
+    const recordChainHit = vi.fn(async (): Promise<void> => {});
+    const controller = buildController(stub, registrar, undefined, recordChainHit, undefined, stubRateLimit({ allow: false }));
+    const { reply, recorded } = recordingReply();
+    await controller.chainEndpoint({ buildarch: 'x86_64', mac: '00:11:22:33:44:55' }, makeRequest(), reply);
+    expect(recorded.status).toBe(429);
+    expect(recorded.headers['content-type']).toBe('text/plain');
+    expect(String(recorded.body)).toBe('rate limited');
+    expect(stub.resolveRecord).not.toHaveBeenCalled();
+    expect(stub.renderForRecord).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
+    expect(recordChainHit).not.toHaveBeenCalled();
+    expect(vi.mocked(logWarning)).toHaveBeenCalledWith(expect.stringContaining('rate limited'), expect.anything());
+  });
+
+  it('passes the resolved client IP to the rate limiter', async () => {
+    const stub = stubChain({ resolveResult: realRecord(), renderResult: '#!ipxe\nboot' });
+    const rateLimit = stubRateLimit();
+    const controller = buildController(stub, undefined, undefined, undefined, undefined, rateLimit);
+    const { reply } = recordingReply();
+    await controller.chainEndpoint(
+      { buildarch: 'x86_64', mac: '00:11:22:33:44:55' },
+      { headers: { 'x-forwarded-for': '203.0.113.9' }, ip: null, query: {}, body: {} } as any,
+      reply,
+    );
+    expect(rateLimit.check).toHaveBeenCalledWith('203.0.113.9', expect.any(String));
+  });
+
   it('passes extracted identifiers to ChainService.resolveRecord', async () => {
     const stub = stubChain({
       resolveResult: realRecord(),
@@ -648,6 +689,24 @@ describe('iPXE controller — /api/chain-unreachable beacon', () => {
       expect.stringContaining('ipxe:giveup marker write failed'),
       expect.anything(),
     );
+  });
+
+  it('returns 429 when the rate limiter rejects the beacon', async () => {
+    const stub = stubChain({ pointerResult: realRecord({ status: 'provisioning', last_job_id: 'job-1' }) });
+    const results = stubResults();
+    const recordGiveup = vi.fn(async (): Promise<void> => {});
+    const controller = buildController(stub, undefined, results, undefined, recordGiveup, stubRateLimit({ allow: false }));
+    const { reply, recorded } = recordingReply();
+    await controller.chainUnreachable(
+      { mac: '00-11-22-33-44-55', attempts: '8' },
+      makeRequestWithQuery({ mac: '00-11-22-33-44-55', attempts: '8' }),
+      reply,
+    );
+    expect(recorded.status).toBe(429);
+    expect(recorded.headers['content-type']).toBe('text/plain');
+    expect(String(recorded.body)).toBe('rate limited');
+    expect(recordGiveup).not.toHaveBeenCalled();
+    expect(results.enqueueResult).not.toHaveBeenCalled();
   });
 
   it('(1) does not signal the hub when no ResultsService is injected (pre-fix baseline)', async () => {

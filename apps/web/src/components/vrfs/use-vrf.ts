@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { tsr } from '~/lib/api';
+import { loadDetailItem } from '~/lib/load-detail';
 
 const itemKey = (id: string) => ['vrf', id];
 
@@ -8,14 +9,11 @@ export function useVrf(id: string) {
   return { item: data?.status === 200 ? data.body : null, isPending };
 }
 
-/** Route loader: fills the cache entry `useVrf` reads. */
-export async function loadVrf(queryClient: QueryClient, id: string) {
-  const response = await queryClient.fetchQuery({
+export function loadVrf(queryClient: QueryClient, id: string) {
+  return loadDetailItem(queryClient, 'VRF', {
     queryKey: itemKey(id),
     queryFn: () => tsr.getVrf.query({ params: { id } }),
   });
-  if (response.status !== 200) throw new Error('Failed to load VRF');
-  return response.body;
 }
 
 export function invalidateVrf(queryClient: QueryClient, id: string) {

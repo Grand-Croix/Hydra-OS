@@ -1,17 +1,24 @@
 import { Module, type DynamicModule, type Provider } from '@nestjs/common';
 
 import { ContextLogger, type LoggerLike } from '../../logger/logger.service';
+import { SnmpClient } from '../../snmp/client';
+import { getMonitoringTierTracker } from '../common/monitoring-tier';
 import type { TelegrafManagerPublisherConfig } from '../monitoring.config';
 
 import { OwnedDevicesResolverService } from './owned-devices-resolver.service';
+import { SnmpProbe } from './snmp-probe';
 import type {
   ActiveDevicesPort,
   BmcCredentialsLookupPort,
   BridgePartitionerPort,
+  DeviceMonitoringStatePort,
   InfraTargetsPort,
   PduVendorClassifierPort,
   SensorDemotionPort,
+  SnmpCredentialsLookupPort,
   TelegrafConfigWriterLogger,
+  ZoneTelegrafConfigEventsPort,
+  ZoneTelegrafConfigPort,
 } from './telegraf-config-writer.types';
 import { TelegrafManagerPublisherService } from './telegraf-manager-publisher.service';
 import {
@@ -44,6 +51,12 @@ export interface TelegrafModuleOptions {
   infraTargets: InfraTargetsPort;
   pduClassifier: PduVendorClassifierPort;
   sensorDemotion?: SensorDemotionPort;
+  zoneConfig?: ZoneTelegrafConfigPort;
+  zoneConfigEvents?: ZoneTelegrafConfigEventsPort;
+  deviceStates?: DeviceMonitoringStatePort;
+  snmpCreds?: SnmpCredentialsLookupPort;
+  // the shared v2c community telegraf also reads from PDU_SNMP_COMMUNITY; null skips v2c probes
+  pduSnmpCommunity?: string | null;
   runtimeConfig: TelegrafRuntimeConfig;
   publisherConfig: TelegrafManagerPublisherConfig;
   writerLogger?: TelegrafConfigWriterLogger;
@@ -97,7 +110,20 @@ export class TelegrafModule {
             pduClassifier,
             logger,
             jobId,
-            sensorDemotion ?? undefined,
+            {
+              sensorDemotion: sensorDemotion ?? undefined,
+              snmpCreds: options.snmpCreds,
+              snmpProbe:
+                options.snmpCreds === undefined
+                  ? undefined
+                  : new SnmpProbe(
+                      new SnmpClient(jobId),
+                      options.pduSnmpCommunity ?? null,
+                      getMonitoringTierTracker(),
+                      logger,
+                      jobId,
+                    ),
+            },
           ),
         inject: [
           TELEGRAF_BRIDGE_PARTITIONER,
@@ -117,7 +143,11 @@ export class TelegrafModule {
           logger: TelegrafConfigWriterLogger,
           jobId: string,
         ): TelegrafManagerPublisherService =>
-          new TelegrafManagerPublisherService(resolver, options.publisherConfig, logger, jobId),
+          new TelegrafManagerPublisherService(resolver, options.publisherConfig, logger, jobId, {
+            zoneConfig: options.zoneConfig,
+            zoneConfigEvents: options.zoneConfigEvents,
+            deviceStates: options.deviceStates,
+          }),
         inject: [OwnedDevicesResolverService, TELEGRAF_WRITER_LOGGER, TELEGRAF_WRITER_JOB_ID],
       },
       TelegrafRuntimeService,

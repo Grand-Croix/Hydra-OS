@@ -1,6 +1,6 @@
 ---
 title: 'Editions'
-description: 'The differences between the BOSS and managed editions: the edition seam, fail-closed loading, the instance-operator bootstrap, and the public-mirror allowlist.'
+description: 'The differences between the BOSS and managed editions: the policy contracts, fail-closed binding, the instance-operator bootstrap, and the public-mirror allowlist.'
 section: about
 order: 3
 slug: about/editions
@@ -8,45 +8,49 @@ slug: about/editions
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The open-source edition (**BOSS**) and the **managed edition** are built from one codebase. BOSS runs the same hub, Bridges, provisioning engine, and API as the managed service. Inside the hub, the two editions differ by exactly three injectable policies and a plugin set. There are no license keys or feature flags, and nothing phones home. The packages installed on disk decide which edition an instance runs. The one exception is `HH_FORCE_BOSS`, a local-development environment variable that can only force the BOSS edition.
+The open-source edition (**BOSS**) and the **managed edition** are built from one codebase. BOSS runs the same hub, Bridges, provisioning engine, and API as the managed service. Inside the hub, the two editions differ by exactly three injectable policies and a plugin set. There are no license keys or feature flags, and nothing phones home. The packages installed on disk decide which edition an instance runs. The one exception is `HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED`, a local-development environment variable that can only force the BOSS edition.
 
 ## One codebase, one seam
 
-Every edition difference passes through a single composition point in Brokkr (the hub). At boot, a global module binds three core policy providers, then appends the edition's overrides last. For any given token, the last binding wins:
+Every edition difference passes through four core contracts in Brokkr (the hub). A global module binds each policy token to a delegate. At call time, the delegate asks the contract registry for the bound provider. It uses the core default only when no provider holds the contract:
 
-| Token                   | BOSS default                                                               | What it controls                                               |
-| ----------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `ALLOWED_ORG_TYPES`     | Demand organizations only                                                  | Which organization types users can create through self-service |
-| `OPERATOR_POLICY`       | Designation: the organization flagged as instance operator is the operator | Who administers this instance                                  |
-| `SUPPLY_TENANCY_POLICY` | Single supply organization (cap of 1)                                      | How many supply organizations one instance hosts               |
+| Token                   | Contract                           | Core default (owner fallback)                                                     | What it controls                                                |
+| ----------------------- | ---------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `ALLOWED_ORG_TYPES`     | `hydraos/org-type-policy/v1`       | `core-demand-customer`: demand organizations only                                 | Which organization types users can create through self-service  |
+| `OPERATOR_POLICY`       | `hydraos/operator-policy/v1`       | `core-designation`: the organization flagged as instance operator is the operator | Who administers this instance                                   |
+| `SUPPLY_TENANCY_POLICY` | `hydraos/supply-tenancy-policy/v1` | `core-single-supply`: a cap of one supply organization                            | How many supply organizations one instance hosts                |
+| `ZONE_TELEMETRY_POLICY` | `hydraos/zone-telemetry-policy/v1` | `core-hub-telemetry`: the hub zone Telemetry tab is on                            | Whether zone telemetry is managed in the hub or the admin panel |
 
-Domain modules inject these tokens without binding their own defaults. An edition swaps behavior by replacing a provider. No code branches on an edition flag, and there is no `EDITION` variable anywhere in the code.
+Domain modules inject these tokens without binding their own defaults. No code branches on an edition flag, there is no `EDITION` variable anywhere in the code, and no host code compares a plugin id to pick an edition.
 
-## Fail-closed loading
+## Fail-closed binding
 
-The overrides come from the plugin registry, which attempts a guarded runtime load of the proprietary `@hydrahost/managed-edition` package. That package is an optional dependency and does not exist in the public source tree. The boot log states the outcome:
+The proprietary `@hydrahost/managed-edition` package provides the four contracts. Discovery finds it through its `hydraos` key, like any plugin package. That package is an optional dependency and does not exist in the public source tree. The four contracts take an explicit selection: only a `bind` entry gives one of them to a plugin. The managed base preset (`@hydrahost/managed-edition/preset`) holds that `bind`. The boot log names the provider of each contract:
 
 ```text
-edition: BOSS (managed-edition not installed)
-edition: managed (<N> override(s) active)
+contract hydraos/operator-policy/v1: core-designation (owner fallback)
+contract hydraos/operator-policy/v1: managed-edition (bind, @hydrahost/managed-edition/preset)
 ```
 
-Every load failure falls back to the open-source defaults. The one malformed shape the seam cannot repair aborts the boot:
+| Condition at boot                                                                           | Result                                                                                      |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Managed package not installed                                                               | BOSS: each owner fallback serves                                                            |
+| Managed package installed and enabled, base preset set                                      | Managed: the preset binds the four contracts to `managed-edition`                           |
+| Managed package installed and enabled, no base preset                                       | Boot aborts: the four contracts have a candidate and no `bind`                              |
+| Managed package installed, fails to load, enabled                                           | Boot aborts with an error that names the package                                            |
+| Managed package disabled by `HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=false`, base preset set | Boot aborts: the preset binds a disabled plugin, and the error names `HYDRAOS_BASE_PRESET=` |
+| Managed package disabled and the base preset empty, or `HH_FORCE_BOSS=true`                 | BOSS (a load failure logs one warning)                                                      |
+| A bound provider whose module supplies no implementation                                    | Boot aborts. No call falls back to the core default                                         |
 
-| Condition at boot                           | Result                     |
-| ------------------------------------------- | -------------------------- |
-| Managed package not installed               | BOSS                       |
-| Managed package installed and loads         | Managed (overrides active) |
-| Managed package installed but fails to load | BOSS (with a warning)      |
-| Overrides arrive `undefined` at the seam    | BOSS (with a warning)      |
-| Overrides arrive as a non-array             | Boot aborts with an error  |
-
-A missing or broken proprietary package can only remove managed behavior. It cannot grant managed behavior. One escape hatch exists for local development:
+A missing proprietary package can only remove managed behavior. A broken or unbound one fails the boot. No case grants managed behavior by accident. One escape hatch exists for local development:
 
 ```bash
 # Force the BOSS edition even when managed-edition is installed (local dev only)
-HH_FORCE_BOSS=true
+HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=false
+HYDRAOS_BASE_PRESET=
 ```
+
+The first variable turns the managed edition off. The second removes the base preset, whose `bind` entries name `managed-edition`. With the first variable alone, the boot fails and the error names the second.
 
 ## The instance operator in BOSS
 
@@ -66,7 +70,7 @@ BROKKR_ADMIN_EMAIL=...       # admin login
 BROKKR_ADMIN_PASSWORD=...    # admin password, set this
 ```
 
-The operator organization gets **Operator Hub**, a first-party open-source [plugin](/extend/plugins-overview) that is always enabled. Operator Hub is the instance operator's panel for managing users, deployments, and approvals. It is gated to the operator organization, so other organizations never see it.
+The open-source tree gives the operator organization no separate admin panel. **Operator Hub**, the operator panel for users, deployments, and provision approvals, is a withheld [plugin](/extend/plugins-overview). It ships only in internal builds. See [What the open-source tree withholds](#what-the-open-source-tree-withholds).
 
 ## The single-supplier cap
 
@@ -81,18 +85,23 @@ The open-source boundary is a file. `.public-paths` at the repo root is an expli
 Published files are copied as written, with no content redaction step. Proprietary packages are optional dependencies loaded through guarded runtime requires. No install or build step needs proprietary code. Diffing the mirror against the allowlist verifies the boundary, which makes the boundary machine auditable. The allowlist is not itself published. Under default-deny, it is scrubbed like any other unlisted path, so the audit runs from the internal repository rather than from the mirror alone.
 
 <Note>
-  A public tree that installs, type-checks, and builds standalone is in development. The allowlist does not yet list
-  every open-source plugin the workspace depends on.
+  The public mirror runs its own CI on every pull request and on every push to master. The job installs the tree from
+  the lockfile, then runs lint, build, type-check, and test.
 </Note>
 
-## What the managed edition adds
+## What the open-source tree withholds
 
-The managed edition layers proprietary packages on top of the same core:
+Internal builds layer proprietary packages on top of the same core. The open-source tree withholds these areas:
 
-- **Edition overrides** replace the three policy providers above. Under the managed policy, instance-operator designation is denied and the operator bootstrap is skipped.
-- **Proprietary plugins** add analytics and helpdesk integration. They also add operator lifecycle and bridge-request APIs whose access is gated to the operator or the admin organization.
+| Withheld area                                     | What it adds                                                                                                                                      |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Edition policies**                              | Provide the four policy contracts above. Under the managed policy, instance-operator designation is denied and the operator bootstrap is skipped. |
+| **Operator Hub** (`operator-hub`)                 | An operator panel for users, deployments, and provision approvals. It registers on the `provision.authorize` gate.                                |
+| **Admin panel**                                   | The managed service's admin UI and its API                                                                                                        |
+| **Analytics and helpdesk plugins**                | Analytics and helpdesk integration                                                                                                                |
+| **Operator lifecycle and bridge-request plugins** | APIs whose access is gated to the operator or the admin organization                                                                              |
 
-None of these paths appear in `.public-paths`, so none of them reach the public mirror.
+None of these paths appear in `.public-paths`, so none of them reach the public mirror or the published images.
 
 ## Next steps
 

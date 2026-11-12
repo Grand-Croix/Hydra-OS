@@ -27,7 +27,7 @@ export async function listBridges(
     status: bridge.status,
     type: bridge.type,
     datacenterName: bridge.datacenter.name,
-    zoneName: bridge.zone.name,
+    zoneName: bridge.zone?.name ?? '',
     interfaceCount: bridge.interfaces.length,
   }));
 
@@ -40,7 +40,7 @@ export interface BridgeDetail {
   status: string;
   type: string;
   datacenter: { id: string; name: string };
-  zone: { id: string; name: string };
+  zone: { id: string; name: string } | null;
   interfaces: Array<{
     name: string;
     mac_address: string;

@@ -13,7 +13,7 @@ export const RESOLVED_LABELS: Readonly<Record<string, Readonly<Record<string, st
 };
 
 // Catalog calls these `redfish-hpe` (only HPE's template declared them), but we read all four off the
-// standard Drive resource on every vendor. Genuinely HPE-path entries need HPE-host gating (hydra-y5fo).
+// standard Drive resource on every vendor. Genuinely HPE-path entries need HPE-host gating.
 export const CORRECTED_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   // Not in the generated catalog: board temperature off the generic Redfish Thermal array
   // (Gigabyte MB_TEMP_L/R). The per-sensor name rides the `sensor` tag.

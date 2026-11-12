@@ -1,7 +1,7 @@
 #!/bin/sh
 # Brokkr local-stack installer — from nothing to a running stack in one command:
 #
-#   curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Brokkr/master/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Hydra-OS/master/install.sh | sh
 #
 # It owns only what must happen BEFORE a checkout exists (git/curl, Xcode CLT, Homebrew,
 # the clone) plus the orchestration a non-interactive shell can't get from the direnv
@@ -17,7 +17,7 @@
 # reconciles the stack.
 set -eu
 
-DEFAULT_REPO_URL='https://github.com/Hydra-Host/Brokkr.git'
+DEFAULT_REPO_URL='https://github.com/Hydra-Host/Hydra-OS.git'
 DEFAULT_DIR='boss'
 DEFAULT_DOCKER_WAIT='180'
 DEFAULT_LOG_KEEP='10'
@@ -886,7 +886,8 @@ resolve_ssh_key() {
 # ---------------------------------------------------------------- phase: clone
 
 # normalize_git_url — compare remotes for identity, not for byte equality: scp-style and
-# https spellings of the same repo must match, as must a trailing slash or .git.
+# https spellings of the same repo must match, as must a trailing slash or .git. The
+# pre-rename Hydra-Host/Brokkr spelling is the same repo (GitHub redirects it), so it matches too.
 normalize_git_url() {
   # '|' as the delimiter, not ':' — a ':' delimiter collides with the ':' inside the
   # bracket expression below, and sed then silently mangles every URL to the same value,
@@ -896,7 +897,8 @@ normalize_git_url() {
       -e 's|^git@\([^:/]*\):|https://\1/|' \
       -e 's|/*$||' \
       -e 's|\.git$||' |
-    tr '[:upper:]' '[:lower:]'
+    tr '[:upper:]' '[:lower:]' |
+    sed -e 's|^https://github\.com/hydra-host/brokkr$|https://github.com/hydra-host/hydra-os|'
 }
 
 resolve_target_dir() {

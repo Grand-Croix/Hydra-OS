@@ -3,12 +3,7 @@ import { z } from 'zod';
 // setup.* — bridge-bootstrap setup jobs (the DEB replacement); payloads carry secrets and ride
 // ONLY on the agent channel (never Nomad payloads or logs). Handlers are idempotent; see setup.proto.
 
-export const NON_KEYPAIR_SECRET_KINDS = [
-  'user_password',
-  'ipmi_password',
-  'netbird_setup_key',
-  'vault_secret_id',
-] as const;
+export const NON_KEYPAIR_SECRET_KINDS = ['user_password', 'ipmi_password', 'netbird_setup_key'] as const;
 
 export const SetupSecretKind = z
   .enum(['ssh_keypair', ...NON_KEYPAIR_SECRET_KINDS])
@@ -29,17 +24,6 @@ export const deliverZoneFacts = {
       .describe(
         'Name of the per-zone JWT role used for workload identity; equals the AppRole role_id. ' +
           'Feeds create_from_role in the Nomad vault {} stanza.',
-      ),
-    vault_addr: z
-      .string()
-      .url()
-      .refine((u) => u.startsWith('https://'), {
-        message: 'vault_addr must use HTTPS — AppRole credentials and Vault tokens ride this URL',
-      })
-      .optional()
-      .describe(
-        'Vault base URL (VAULT_ADDR in the DEB era) the bridge logs into for PKI issuance; HTTPS only. ' +
-          'Optional so hubs without the config keep delivering facts; setup.ensureVaultSession requires it.',
       ),
   }),
   output: z.object({
@@ -69,33 +53,134 @@ export const deliverNetbirdSetupKey = {
   }),
 } as const;
 
-export const deliverVaultCredentials = {
+const PEM_CERTIFICATE_PATTERN = /^-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----\s*$/;
+
+export const deliverNomadCerts = {
   input: z.object({
-    role_id: z
+    certificate: z.string().regex(PEM_CERTIFICATE_PATTERN).describe('Leaf certificate, PEM-encoded.'),
+    private_key: z
       .string()
       .min(1)
-      .describe('AppRole role_id. CAUTION: immutable for an existing zone — the JWT role name equals the role_id.'),
-    secret_id: z.string().min(1).describe('AppRole secret_id. Rotatable via setup.rotateSecret.'),
-    approle_mount_path: z.string().min(1).describe("Vault mount path of the AppRole auth method, e.g. 'approle'."),
+      .describe('Private key for the leaf certificate, PEM-encoded. SECRET — never logged or echoed.'),
+    ca_chain: z
+      .array(z.string().regex(PEM_CERTIFICATE_PATTERN))
+      .min(1)
+      .describe('Issuing CA chain, one PEM certificate per entry, leaf-issuer first.'),
+    expires_at: z
+      .string()
+      .datetime()
+      .describe(
+        'Expiry of the leaf certificate (ISO 8601). Re-delivered on the next reconnect once past half its lifetime, or via an explicit rotation dispatch.',
+      ),
   }),
   output: z.object({
-    applied: z.literal(true).describe('Present and true exactly when the credentials were persisted on the host.'),
+    applied: z.literal(true).describe('Present and true exactly when the material was installed on the host.'),
   }),
 } as const;
 
-// INTERIM (deleted when hub-proxied issuance lands): the agent consumes the delivered
-// AppRole credentials — Vault login, token file, and Nomad mTLS issuance from the global PKI.
-export const ensureVaultSession = {
-  input: z.object({}).describe('No inputs: the delivered credential file and zone facts on disk are the only sources.'),
+// One rendered hosts line: an IPv4/IPv6 address, then hostname tokens. Anchors + char
+// classes keep comments, markers, and control bytes out of the managed /etc/hosts block.
+export const HOSTS_ENTRY_PATTERN = /^[0-9A-Fa-f:.]+( [A-Za-z0-9._-]+)+$/;
+
+// Linux interface names: 1–15 bytes, no slash, whitespace, or colon (alias syntax).
+export const INTERFACE_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,15}$/;
+
+export const collectNetworkPath = {
+  input: z.object({
+    hub_address: z
+      .string()
+      .min(1)
+      .describe('Hub address to route-lookup: an IP literal or a hostname the agent resolves first.'),
+  }),
   output: z.object({
-    logged_in: z
+    interface: z
+      .string()
+      .regex(INTERFACE_NAME_PATTERN)
+      .describe('Egress interface name for the hub path (the `dev` of `ip route get`).'),
+    via: z.string().describe('Next-hop gateway address; empty when the hub is on-link.'),
+    source_address: z.string().describe('Preferred source address for the hub path; empty when none was reported.'),
+  }),
+} as const;
+
+export const NETWORK_CONFIG_TRIAL_TIMEOUT_DEFAULT_S = 120;
+
+// Step names: the single-file apply reports install_netplan; the two-stage apply reports
+// stage_a (plain apply of file A) then stage_b (file B under the confirm-or-revert trial).
+export const NETWORK_CONFIG_STEP_NAMES = [
+  'stage_netplan',
+  'hosts_block',
+  'install_netplan',
+  'stage_a',
+  'stage_b',
+] as const;
+export type NetworkConfigStepName = (typeof NETWORK_CONFIG_STEP_NAMES)[number];
+
+export const NetworkConfigStepStatus = z
+  .enum(['changed', 'unchanged', 'pending', 'confirmed', 'reverted', 'unknown'])
+  .describe(
+    'changed/unchanged = plain step outcome; pending/confirmed/reverted = trial lifecycle of stage_b; ' +
+      'unknown = set by the hub watchdog when the agent never reported a terminal state.',
+  );
+export type NetworkConfigStepStatus = z.infer<typeof NetworkConfigStepStatus>;
+
+export const deliverNetworkConfig = {
+  input: z.object({
+    netplan_yaml: z
+      .string()
+      .min(1)
+      .describe(
+        'Hub-rendered netplan YAML (file A when protected_netplan_yaml is non-empty). ' +
+          'The agent stages it verbatim and refuses empty or degenerate renders.',
+      ),
+    hosts_entries: z
+      .array(z.string().regex(HOSTS_ENTRY_PATTERN))
+      .describe('Rendered hosts lines ("10.0.0.5 peer-name") for the managed /etc/hosts block; may be empty.'),
+    apply: z
       .boolean()
-      .describe('True when this run performed a fresh AppRole login; false when a fresh token was reused.'),
-    cert_issued: z
-      .boolean()
-      .describe('True when this run issued new Nomad mTLS certificates; false when fresh certs were reused.'),
-    token_expires_at: z.string().datetime().describe('Expiry of the Vault token currently on disk (ISO 8601).'),
-    cert_expires_at: z.string().datetime().describe('Expiry of the Nomad mTLS certificate on disk (ISO 8601).'),
+      .default(false)
+      .describe('false = stage for the host-manager flip only; true also installs to /etc/netplan and applies.'),
+    protected_netplan_yaml: z
+      .string()
+      .default('')
+      .describe(
+        'File B: netplan YAML for the protected interface and its dependents, applied under the ' +
+          'confirm-or-revert trial. Empty = no protected interface; single-file semantics.',
+      ),
+    trial_timeout_s: z
+      .number()
+      .int()
+      .min(1)
+      .max(3600)
+      .default(NETWORK_CONFIG_TRIAL_TIMEOUT_DEFAULT_S)
+      .describe('Seconds the agent waits for a fresh hub connection over the default route before reverting file B.'),
+    protected_interface: z
+      .string()
+      .regex(/^([A-Za-z0-9_.-]{1,15})?$/)
+      .default('')
+      .describe(
+        'Name of the protected (hub-path) interface for the reachability probe and bond detection; may be empty.',
+      ),
+  }),
+  output: z.object({
+    applied: z.literal(true).describe('Present and true exactly when the delivered config converged on the host.'),
+    steps: z
+      .array(
+        z.object({
+          step: z
+            .string()
+            .min(1)
+            .describe('Stable step name: "stage_netplan", "hosts_block", "install_netplan", "stage_a", "stage_b".'),
+          status: NetworkConfigStepStatus,
+          detail: z
+            .string()
+            .optional()
+            .describe(
+              'Optional human-readable note; never payload content. reverted = reason + staged-file path; ' +
+                'pending = "pending confirmation until <ISO timestamp>"; confirmed = elapsed time.',
+            ),
+        }),
+      )
+      .describe('Ordered per-step report for operator visibility and no-op auditing.'),
   }),
 } as const;
 
@@ -192,8 +277,11 @@ export const bootstrapHost = {
         z.object({
           step: z.string().min(1).describe('Stable step name, e.g. "packages", "hostname", "nomad-service".'),
           status: z
-            .enum(['changed', 'unchanged', 'deferred'])
-            .describe('deferred = the step cannot complete yet; a later re-dispatch converges it.'),
+            .enum(['changed', 'unchanged', 'deferred', 'skipped'])
+            .describe(
+              'deferred = the step cannot complete yet; a later re-dispatch converges it. ' +
+                'skipped = the step does not apply to this host (e.g. no BMC); detail names why.',
+            ),
           detail: z.string().optional().describe('Optional human-readable note. Never carries secret values.'),
         }),
       )
@@ -203,10 +291,11 @@ export const bootstrapHost = {
 
 export const operations = {
   bootstrapHost,
+  collectNetworkPath,
   deliverZoneFacts,
   deliverStaticSecrets,
   deliverNetbirdSetupKey,
-  deliverVaultCredentials,
-  ensureVaultSession,
+  deliverNomadCerts,
+  deliverNetworkConfig,
   rotateSecret,
 } as const;

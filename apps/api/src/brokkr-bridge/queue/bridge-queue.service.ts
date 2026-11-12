@@ -1,7 +1,8 @@
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { type Aad } from '@repo/crypto';
+import { validateCoreSagaPayload } from '@repo/hub-bridge-protocol';
 import { type ObservableGaugeCallback, getBullMqTelemetry, getTelemetryMeter } from '@repo/telemetry';
-import { type JobsOptions, Job, Queue } from 'bullmq';
+import { type JobsOptions, type JobType, Job, Queue } from 'bullmq';
 import { Buffer } from 'node:buffer';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -15,6 +16,29 @@ import { JobLogWriterService } from '../job-logs/job-log-writer.service';
 import { type BridgeSagaName, type SagaJobData, JOB_NAME } from './bridge-queue.types';
 
 export type LifecycleJobData = SagaJobData | EnvelopeJson;
+
+// Every state before completed/failed, including the delayed retries of a saga waiting on the device lock.
+const LIVE_JOB_STATES: JobType[] = ['active', 'waiting', 'paused', 'delayed', 'prioritized', 'waiting-children'];
+
+// Must match the bridge's LOCKLESS_SAGAS: every other device saga holds the bridge's per-device lock while it runs.
+export const LOCKLESS_SAGAS: ReadonlySet<string> = new Set([
+  'device_health_check',
+  'heartbeat',
+  'power_status',
+  'inventory_collection',
+  'secret_reveal',
+]);
+
+// Hub and bridge both name device saga jobs `<deviceId>-<sagaName>-<planId>`; coalesced jobs use other ids and are lockless.
+export function liveDeviceLockSaga(liveJobIds: readonly string[], deviceId: string): string | null {
+  const prefix = `${deviceId}-`;
+  for (const jobId of liveJobIds) {
+    if (!jobId.startsWith(prefix)) continue;
+    const sagaName = jobId.slice(prefix.length).split('-', 1)[0];
+    if (sagaName && !LOCKLESS_SAGAS.has(sagaName)) return sagaName;
+  }
+  return null;
+}
 
 export type EnqueueSagaJobOptions = Pick<JobsOptions, 'removeOnComplete' | 'removeOnFail'> & {
   coalesceKey?: string;
@@ -100,6 +124,12 @@ export class BridgeQueueService implements OnModuleDestroy {
     return (await existing.getState()) === 'active';
   }
 
+  // Ids only: the payloads are sealed, so the job id is the one readable link to the device.
+  async findLiveDeviceLockSaga(zoneId: string, deviceId: string): Promise<string | null> {
+    const liveJobIds = await this.getLifecycleQueue(zoneId).getRanges(LIVE_JOB_STATES, 0, -1);
+    return liveDeviceLockSaga(liveJobIds, deviceId);
+  }
+
   async enqueueSagaJob(
     zoneId: string,
     sagaName: BridgeSagaName,
@@ -121,6 +151,7 @@ export class BridgeQueueService implements OnModuleDestroy {
     deviceId: string,
     opts?: EnqueueSagaJobOptions,
   ): Promise<{ job: Job<LifecycleJobData>; coalesced: boolean }> {
+    validateCoreSagaPayload(sagaName, payload);
     const queue = this.getLifecycleQueue(zoneId);
 
     const bullmqJobId = opts?.coalesceKey ?? `${deviceId}-${sagaName}-${planId}`;

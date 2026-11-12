@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { Run } from '@/contract';
 import { tsr } from '@/lib/api';
 import { usePoll } from '@/lib/use-poll';
 
@@ -11,8 +12,10 @@ export const RUN_WEDGE_TIMEOUT_MS = 90_000;
 type RunTrackerOptions = {
   // keeps busy when the run reaches a terminal status; the wedge timeout is then the only release.
   holdOnTerminal?: boolean;
-  onTerminal?: () => void;
+  onTerminal?: (status: RunEnd) => void;
 };
+
+export type RunEnd = Exclude<Run['status'], 'running'>;
 
 export function useRunTracker({ holdOnTerminal = false, onTerminal }: RunTrackerOptions = {}) {
   const [runId, setRunId] = useState<string | null>(null);
@@ -59,7 +62,7 @@ export function useRunTracker({ holdOnTerminal = false, onTerminal }: RunTracker
     if (holdOnTerminal) return;
     clearWedge();
     setRunId(null);
-    onTerminalRef.current?.();
+    onTerminalRef.current?.(run.data.body.status);
   }, [run.data, run.dataUpdatedAt, runId, holdOnTerminal, armWedge, clearWedge]);
 
   useEffect(() => clearWedge, [clearWedge]);

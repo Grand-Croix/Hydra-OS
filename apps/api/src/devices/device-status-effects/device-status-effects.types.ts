@@ -16,6 +16,10 @@ export const StatusTransitionJobSchema = z.object({
   cause: z
     .object({
       jobId: z.string().describe('LifecycleJob or legacy Job id whose outcome the status write recorded.'),
+      revert: z
+        .literal(true)
+        .optional()
+        .describe('Set by a lifecycle revert; notification handlers skip the transition.'),
     })
     .nullable()
     .optional()

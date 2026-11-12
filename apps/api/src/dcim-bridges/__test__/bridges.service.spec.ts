@@ -1,24 +1,84 @@
 import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { ActiveRecordRegistry } from '@repo/active-record';
+import { TagAssignmentRepository } from '@repo/tags';
 import { ContextService } from 'src/common/context/context.service';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BridgesService } from '../bridges.service';
 
+async function makeGatedService(onPermission?: () => void) {
+  ActiveRecordRegistry.configureForTest({ $queryRaw: vi.fn().mockResolvedValue([]) }, null);
+  const context = {
+    requireIdentity: { organization: { id: 'org-1' } },
+    requirePermission: vi.fn(onPermission),
+  };
+  const prisma = {
+    device: {
+      findMany: vi.fn().mockResolvedValue([]),
+      findUnique: vi.fn().mockResolvedValue(null),
+      count: vi.fn().mockResolvedValue(0),
+    },
+    $queryRaw: vi.fn().mockResolvedValue([]),
+  };
+  const module: TestingModule = await Test.createTestingModule({
+    providers: [
+      BridgesService,
+      { provide: ContextService, useValue: context },
+      { provide: PrismaClient, useValue: prisma },
+      { provide: REDIS_CLIENT, useValue: { hgetall: vi.fn().mockResolvedValue({}) } },
+      { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn() } },
+      { provide: 'LoggerServiceBridgesService', useValue: { warn: vi.fn(), error: vi.fn(), log: vi.fn() } },
+    ],
+  }).compile();
+  return { service: module.get<BridgesService>(BridgesService), context, prisma };
+}
+
+describe('BridgesService — dcim:read gate (DEFECT bsec-ljp.19.1)', () => {
+  it('requires dcim:read before listing bridges, and refuses without it', async () => {
+    const { service, context, prisma } = await makeGatedService();
+    await service.getBridgesPaginated({ page: 1, limit: 10 } as never);
+    expect(context.requirePermission).toHaveBeenCalledWith('dcim', 'read');
+
+    const denied = await makeGatedService(() => {
+      throw new Error('You do not have permission to perform this action (requires dcim:read)');
+    });
+    await expect(denied.service.getBridgesPaginated({ page: 1, limit: 10 } as never)).rejects.toThrow(/dcim:read/);
+    expect(denied.prisma.device.findMany).not.toHaveBeenCalled();
+    void prisma;
+  });
+
+  it('requires dcim:read before returning a single bridge', async () => {
+    const denied = await makeGatedService(() => {
+      throw new Error('You do not have permission to perform this action (requires dcim:read)');
+    });
+    await expect(denied.service.getBridgeById('bridge-1')).rejects.toThrow(/dcim:read/);
+    expect(denied.prisma.device.findUnique).not.toHaveBeenCalled();
+  });
+});
+
 describe('BridgesService', () => {
   let service: BridgesService;
 
   let mockContextService: {
     requireIdentity: { organization: { id: string } };
+    requirePermission: ReturnType<typeof vi.fn>;
   };
 
   let mockPrismaClient: {
-    device: { findMany: ReturnType<typeof vi.fn>; findUnique: ReturnType<typeof vi.fn> };
+    device: {
+      findMany: ReturnType<typeof vi.fn>;
+      findUnique: ReturnType<typeof vi.fn>;
+      count: ReturnType<typeof vi.fn>;
+    };
     $queryRaw: ReturnType<typeof vi.fn>;
   };
 
   let mockRedis: { hgetall: ReturnType<typeof vi.fn> };
+
+  const mockTagAssignments = { tagsByObject: vi.fn() };
+  const registryQueryRaw = vi.fn();
 
   let mockLogger: { warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn>; log: ReturnType<typeof vi.fn> };
 
@@ -27,7 +87,26 @@ describe('BridgesService', () => {
     name: 'Bridge-01',
     status: 'ACTIVE',
     zoneId: 'zone-uuid-a',
-    zone: { name: 'Zone A' },
+    zone: { id: 'zone-uuid-a', name: 'Zone A', region: { id: 'region-1', name: 'EU' } },
+    systemSerial: 'SYS-1',
+    serial: null,
+    assetTag: null,
+    description: null,
+    supplier: { id: 'org-1', name: 'Supplier' },
+    deviceModel: null,
+    rackAssignment: { position: 40, face: 'FRONT', heightU: 1, rack: { id: 'rack-1', name: 'R01' } },
+    primaryIp4: null,
+    primaryIp6: null,
+    oobIp: null,
+    _count: {
+      interfaces: 1,
+      consolePorts: 0,
+      consoleServerPorts: 0,
+      powerPorts: 2,
+      powerOutlets: 0,
+      frontPorts: 0,
+      rearPorts: 0,
+    },
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-02T00:00:00.000Z'),
     interfaces: [
@@ -47,14 +126,22 @@ describe('BridgesService', () => {
   beforeEach(async () => {
     mockContextService = {
       requireIdentity: { organization: { id: 'org-1' } },
+      requirePermission: vi.fn(),
     };
 
     mockPrismaClient = {
-      device: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn().mockResolvedValue(null) },
+      device: {
+        findMany: vi.fn().mockResolvedValue([]),
+        findUnique: vi.fn().mockResolvedValue(null),
+        count: vi.fn().mockResolvedValue(0),
+      },
       $queryRaw: vi.fn().mockResolvedValue([]),
     };
 
     mockRedis = { hgetall: vi.fn().mockResolvedValue({}) };
+    mockTagAssignments.tagsByObject.mockReset().mockResolvedValue(new Map());
+    registryQueryRaw.mockReset().mockResolvedValue([]);
+    ActiveRecordRegistry.configureForTest({ $queryRaw: registryQueryRaw }, null);
 
     mockLogger = { warn: vi.fn(), error: vi.fn(), log: vi.fn() };
 
@@ -64,6 +151,7 @@ describe('BridgesService', () => {
         { provide: ContextService, useValue: mockContextService },
         { provide: PrismaClient, useValue: mockPrismaClient },
         { provide: REDIS_CLIENT, useValue: mockRedis },
+        { provide: TagAssignmentRepository, useValue: mockTagAssignments },
         { provide: 'LoggerServiceBridgesService', useValue: mockLogger },
       ],
     }).compile();
@@ -76,10 +164,13 @@ describe('BridgesService', () => {
   });
 
   describe('getBridgesPaginated', () => {
-    it('maps the page, scoped to the org, and loads nested interfaces/IPs only for the returned page', async () => {
-      mockPrismaClient.device.findMany
-        .mockResolvedValueOnce([{ id: 'device-uuid-1', name: 'Bridge-01', status: 'ACTIVE', zone: { name: 'Zone A' } }])
-        .mockResolvedValueOnce([mockBridgeDevice()]);
+    it('maps the page with the shared device core, scoped to the org', async () => {
+      mockPrismaClient.device.findMany.mockResolvedValue([mockBridgeDevice()]);
+      mockPrismaClient.device.count.mockResolvedValue(1);
+      mockTagAssignments.tagsByObject.mockResolvedValue(
+        new Map([['device-uuid-1', [{ id: 'tag-1', name: 'edge', slug: 'edge', color: null }]]]),
+      );
+      registryQueryRaw.mockResolvedValue([{ deviceId: 'device-uuid-1', cables: 2n }]);
 
       const result = await service.getBridgesPaginated({ page: 1, pageSize: 20 });
 
@@ -91,7 +182,7 @@ describe('BridgesService', () => {
           status: 'active',
           type: 'managed',
           datacenter: { id: 'zone-uuid-a', name: 'Zone A' },
-          zone: { id: 'zone-uuid-a', name: 'Zone A' },
+          zone: { id: 'zone-uuid-a', name: 'Zone A', region: { id: 'region-1', name: 'EU' } },
           interfaces: [
             {
               name: 'eth0',
@@ -103,9 +194,26 @@ describe('BridgesService', () => {
               mgmt_only: false,
             },
           ],
+          serial: 'SYS-1',
+          assetTag: null,
+          description: null,
+          rackAssignment: { rack: { id: 'rack-1', name: 'R01' }, position: 40, face: 'FRONT', heightU: 1 },
+          deviceModel: null,
+          supplier: { id: 'org-1', name: 'Supplier' },
           primaryIp4: null,
           primaryIp6: null,
           oobIp: null,
+          tags: [{ id: 'tag-1', name: 'edge', slug: 'edge', color: null }],
+          counts: {
+            interfaces: 1,
+            consolePorts: 0,
+            consoleServerPorts: 0,
+            powerPorts: 2,
+            powerOutlets: 0,
+            frontPorts: 0,
+            rearPorts: 0,
+            cables: 2,
+          },
           online: false,
           is_leader: false,
           created_at: '2026-01-01T00:00:00.000Z',
@@ -113,67 +221,48 @@ describe('BridgesService', () => {
           active_plugins: [],
         },
       ]);
-
-      expect(mockPrismaClient.device.findMany).toHaveBeenNthCalledWith(
-        1,
+      expect(mockPrismaClient.device.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ role: 'Bridge', supplierId: 'org-1' }),
-          select: expect.objectContaining({ id: true }),
-        }),
-      );
-      const summaryArgs = mockPrismaClient.device.findMany.mock.calls[0][0];
-      expect(summaryArgs.include).toBeUndefined();
-
-      expect(mockPrismaClient.device.findMany).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({
-          where: expect.objectContaining({ id: { in: ['device-uuid-1'] }, role: 'Bridge', supplierId: 'org-1' }),
-          include: expect.objectContaining({ interfaces: expect.anything() }),
+          where: expect.objectContaining({ role: 'Bridge', supplierId: 'org-1', deletedAt: null }),
+          include: expect.objectContaining({ interfaces: expect.anything(), rackAssignment: expect.anything() }),
         }),
       );
     });
 
-    it('only fetches nested data for the requested page, not every bridge', async () => {
-      const summaries = Array.from({ length: 25 }, (_, i) => ({
-        id: `device-uuid-${i}`,
-        name: `Bridge-${String(i).padStart(2, '0')}`,
-        status: 'ACTIVE',
-        zone: { name: 'Zone A' },
-      }));
-      const pageDevices = Array.from({ length: 5 }, (_, i) =>
-        mockBridgeDevice({ id: `device-uuid-${20 + i}`, name: `Bridge-${20 + i}` }),
-      );
-      mockPrismaClient.device.findMany.mockResolvedValueOnce(summaries).mockResolvedValueOnce(pageDevices);
+    it('applies the shared device filters', async () => {
+      await service.getBridgesPaginated({ page: 1, zoneId: 'zone-uuid-a', deviceModelId: 'model-1', unracked: true });
 
-      const result = await service.getBridgesPaginated({ page: 2, pageSize: 20 });
+      expect(mockPrismaClient.device.findMany.mock.calls[0][0].where).toMatchObject({
+        role: 'Bridge',
+        supplierId: 'org-1',
+        zoneId: 'zone-uuid-a',
+        deviceModelId: 'model-1',
+        rackAssignment: { is: null },
+      });
+    });
 
-      expect(result.meta).toEqual({ page: 2, pageSize: 20, totalItems: 25, totalPages: 2 });
-      expect(result.data).toHaveLength(5);
-      const nestedArgs = mockPrismaClient.device.findMany.mock.calls[1][0];
-      expect(nestedArgs.where.id.in).toHaveLength(5);
-      expect(nestedArgs.where.id.in).toEqual([
-        'device-uuid-20',
-        'device-uuid-21',
-        'device-uuid-22',
-        'device-uuid-23',
-        'device-uuid-24',
+    it('resolves the shared filter pills against the database', async () => {
+      await service.getBridgesPaginated({ page: 1, filters: 'zone:eq:Zone A|unracked:eq:Yes' });
+
+      expect(mockPrismaClient.device.findMany.mock.calls[0][0].where.AND).toEqual([
+        { zone: { name: { equals: 'Zone A', mode: 'insensitive' } } },
+        { rackAssignment: { is: null } },
       ]);
     });
 
-    it('restricts the summary scan to a zone when zoneId is passed', async () => {
-      mockPrismaClient.device.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    it('narrows by the documented zoneName and datacenterName filters', async () => {
+      await service.getBridgesPaginated({ page: 1, filters: 'zoneName:eq:zz-nosuch-zone' });
+      await service.getBridgesPaginated({ page: 1, filters: 'datacenterName:contains:arizona' });
 
-      await service.getBridgesPaginated({ page: 1, pageSize: 20, zoneId: 'zone-uuid-a' });
-
-      const summaryWhere = mockPrismaClient.device.findMany.mock.calls[0][0].where;
-      expect(summaryWhere).toEqual(
-        expect.objectContaining({ role: 'Bridge', supplierId: 'org-1', zoneId: 'zone-uuid-a' }),
-      );
+      expect(mockPrismaClient.device.findMany.mock.calls[0][0].where.AND).toEqual([
+        { zone: { name: { equals: 'zz-nosuch-zone', mode: 'insensitive' } } },
+      ]);
+      expect(mockPrismaClient.device.findMany.mock.calls[1][0].where.AND).toEqual([
+        { zone: { name: { contains: 'arizona', mode: 'insensitive' } } },
+      ]);
     });
 
     it('does not add a zone filter when zoneId is omitted', async () => {
-      mockPrismaClient.device.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-
       await service.getBridgesPaginated({ page: 1, pageSize: 20 });
 
       expect(mockPrismaClient.device.findMany.mock.calls[0][0].where).not.toHaveProperty('zoneId');

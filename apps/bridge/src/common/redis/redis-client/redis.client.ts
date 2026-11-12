@@ -42,9 +42,15 @@ function isRedisError(error: unknown): boolean {
 const RENEW_LUA =
   'if redis.call("get",KEYS[1])==ARGV[1] then return redis.call("expire",KEYS[1],ARGV[2]) else return 0 end';
 const DELETE_LUA = 'if redis.call("get",KEYS[1])==ARGV[1] then return redis.call("del",KEYS[1]) else return 0 end';
+const GETDEL_LUA = 'local v=redis.call("get",KEYS[1]) if v then redis.call("del",KEYS[1]) end return v';
 const CLAIM_LUA =
   'if redis.call("set",KEYS[1],ARGV[1],"NX","EX",ARGV[2]) then return 1 ' +
   'elseif redis.call("get",KEYS[1])==ARGV[1] then return 1 else return 0 end';
+// Fixed-window rate limit: INCR + expire-if-first keeps the counter and its TTL atomic.
+const RATE_LIMIT_WINDOW_LUA =
+  'local n=redis.call("incr",KEYS[1]) if n==1 then redis.call("expire",KEYS[1],ARGV[1]) end return n';
+
+const getDelResultSchema = z.string().nullable();
 
 const lockInfoSchema = z.object({ token: z.string() }).catchall(z.string());
 
@@ -284,6 +290,18 @@ export class RedisClient {
     return this.decryptValue(value);
   }
 
+  async secretGetDel(key: string, jobId?: string): Promise<string | null> {
+    const prefixed = this.key(key);
+    const value = await this.execute(
+      'SECRET_GETDEL',
+      async (d) => getDelResultSchema.parse(await d.eval(GETDEL_LUA, [prefixed], [])),
+      jobId,
+      { retry: false },
+    );
+    if (value === null) return null;
+    return this.decryptValue(value);
+  }
+
   async secretHset(key: string, mapping: Record<string, string>, ttl?: number, jobId?: string): Promise<number> {
     const encrypted: Record<string, string> = {};
     for (const [k, v] of Object.entries(mapping)) {
@@ -312,6 +330,16 @@ export class RedisClient {
       },
       jobId,
     );
+  }
+
+  async incrWindow(key: string, ttlSeconds: number, jobId?: string): Promise<number> {
+    const prefixed = this.key(key);
+    const result = await this.execute(
+      'INCR_WINDOW',
+      (d) => d.eval(RATE_LIMIT_WINDOW_LUA, [prefixed], [String(ttlSeconds)]),
+      jobId,
+    );
+    return Number(result);
   }
 
   async setNx(key: string, value: string, ttl?: number, jobId?: string): Promise<boolean> {

@@ -25,7 +25,7 @@ type DeviceRow = Device & DevicePrimaryIpsRow;
 
 export type DeviceAggregate = DeviceRow & {
   deviceTestRuns?: DeviceTestRun[];
-  supplier: Organization;
+  supplier: Organization | null;
   interfaces?: (Interface & { ipAddresses: IpAddress[] })[];
   storageDrives: StorageDrive[];
   server:

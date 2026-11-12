@@ -114,18 +114,6 @@ async function onDemandGpuServers(api: AuthApi): Promise<ListingSummary[]> {
   );
 }
 
-export async function onDemandGpuServer(api: AuthApi): Promise<ListingSummary> {
-  const offered = await onDemandGpuServers(api);
-  const device = offered[0];
-  if (!device) {
-    const all = await offeredListings(api);
-    throw new Error(
-      `the inventory offers no GPU server on demand; found ${all.map((d) => `${d.name}:${d.stockStatus}`).join(', ') || 'none'}`,
-    );
-  }
-  return device;
-}
-
 // The runner spreads test files across workers over four shared nodes, so each test locks the node it takes.
 export async function withServer<T>(
   api: AuthApi,

@@ -76,4 +76,31 @@ describe('identifierBundleFor', () => {
     expect(bundle.mac).toBe('80:61:5f:2c:59:ac');
     expect(bundle.interface_macs).toEqual(['58:a2:e1:2e:16:88', '80:61:5f:2c:59:ac']);
   });
+
+  it('omits BIOS placeholder serials, uuid and MACs so they never become lookup keys', () => {
+    const bundle = identifierBundleFor({
+      systemUuid: 'To Be Filled By O.E.M.',
+      serial: 'Default string',
+      chassisSerial: '01234567890123456789AB',
+      baseboardSerial: 'System Serial Number',
+      interfaces: [
+        { macAddress: 'aa:bb:cc:dd:ee:ff', mgmtOnly: false },
+        { macAddress: 'Not Specified', mgmtOnly: true },
+      ],
+    });
+
+    expect(bundle).toEqual({ mac: 'aa:bb:cc:dd:ee:ff', interface_macs: ['aa:bb:cc:dd:ee:ff'] });
+  });
+
+  it('prefers the canonical systemSerial over the legacy serial', () => {
+    expect(identifierBundleFor({ systemSerial: 'SYS-1', serial: 'SN-1' }).serial).toBe('SYS-1');
+  });
+
+  it('falls back to the legacy serial when systemSerial is unset', () => {
+    expect(identifierBundleFor({ systemSerial: null, serial: 'SN-1' }).serial).toBe('SN-1');
+  });
+
+  it('falls back to the legacy serial when systemSerial is empty', () => {
+    expect(identifierBundleFor({ systemSerial: '', serial: 'SN-1' }).serial).toBe('SN-1');
+  });
 });

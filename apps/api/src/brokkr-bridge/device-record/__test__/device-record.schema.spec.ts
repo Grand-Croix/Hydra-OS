@@ -65,6 +65,14 @@ describe('DeviceRecordSchema', () => {
     }
   });
 
+  it('defaults purge_ttys to false so a record from an older hub keeps the serial console', () => {
+    const result = DeviceRecordSchema.safeParse(baseRecord);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.purge_ttys).toBe(false);
+    }
+  });
+
   it('rejects an unknown field (strict)', () => {
     const result = DeviceRecordSchema.safeParse({ ...baseRecord, unknown_field: 'x' });
     expect(result.success).toBe(false);

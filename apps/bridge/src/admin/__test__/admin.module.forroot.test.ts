@@ -23,7 +23,7 @@ function recordingResponse(): { res: unknown; recorded: RecordedResponse } {
       recorded.status = code;
       return this;
     },
-    setHeader(name: string, value: string) {
+    header(name: string, value: string) {
       recorded.headers[name] = value;
       return this;
     },

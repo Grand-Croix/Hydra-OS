@@ -1,6 +1,7 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RackRolePresenter } from '../rack-role.presenter';
 import { RackRoleRecord } from '../rack-role.record';
 
 describe('RackRoleRecord', () => {
@@ -50,6 +51,18 @@ describe('RackRoleRecord', () => {
       expect(result.meta).toEqual({ page: 1, pageSize: 50, totalItems: 1, totalPages: 1 });
     });
 
+    it('counts the racks visible to the caller org', async () => {
+      mockDelegate.findMany.mockResolvedValue([{ ...fullRole, _count: { racks: 7 } }]);
+      mockDelegate.count.mockResolvedValue(1);
+
+      const result = await RackRoleRecord.listPaginated({});
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ include: { _count: { select: { racks: { where: { organizationId: 'org-1' } } } } } }),
+      );
+      expect(RackRolePresenter.toResponse(result.data[0]).rackCount).toBe(7);
+    });
+
     it('translates `search` into OR across name and slug with case-insensitive contains', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
 
@@ -86,6 +99,7 @@ describe('RackRoleRecord', () => {
     mockDelegate.findFirst.mockResolvedValueOnce(fullRole);
     const found = await RackRoleRecord.findByIdOrThrow('rr-1');
     expect(found.data.id).toBe('rr-1');
+    expect(RackRolePresenter.toResponse(found).rackCount).toBe(0);
 
     mockDelegate.findFirst.mockResolvedValueOnce(null);
     await expect(RackRoleRecord.findByIdOrThrow('missing')).rejects.toThrow(NotFoundException);

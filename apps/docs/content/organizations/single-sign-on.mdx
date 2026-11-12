@@ -1,0 +1,769 @@
+---
+title: 'Single sign-on'
+description: 'Let members sign in through your own OIDC identity provider: IdP setup, DNS domain verification, enabling and requiring SSO, account linking, and troubleshooting.'
+section: organizations
+order: 3
+slug: organizations/single-sign-on
+---
+
+import { BRAND_NAME } from '~/lib/branding';
+
+Single sign-on lets the members of your organization sign in to {BRAND_NAME} through your own OpenID Connect (OIDC) identity provider (IdP). Any OIDC-compliant IdP works, including Okta, Microsoft Entra, Google Workspace, Authentik, and Keycloak. Each organization configures one provider for one email domain.
+
+You prove that you control the email domain before SSO can be turned on. Until you do, no one can sign in through the provider, including you.
+
+## Before you start
+
+You need an organization role that holds the `organization:configure-sso` permission, which the Owner and Admin roles have. You need access to the DNS zone of your email domain and to an administrator account at your IdP.
+
+You cannot use a consumer email domain such as `gmail.com` or `outlook.com`, or a bare public suffix such as `co.uk`. Use a domain your organization owns.
+
+## Register the app at your IdP
+
+Open **Organization Settings**, select the **Settings** tab, and find the **Single Sign-On (SSO)** card. The card shows the callback URL, which is the same for every organization — the hub resolves which organization's provider a callback belongs to from the OAuth `state` parameter, not the URL. Create an OIDC web application at your IdP with these values:
+
+| Setting                     | Value                                                                       |
+| --------------------------- | --------------------------------------------------------------------------- |
+| Client type                 | Confidential (the app keeps a client secret)                                |
+| Redirect URI                | `https://<hub>/api/v1/auth/sso/callback`, copied from the card              |
+| Scopes                      | `openid`, `email`, `profile` (the hub never requests `offline_access`)      |
+| Token claims                | `email` and `email_verified`, plus `name` or `given_name` and `family_name` |
+| Proof Key for Code Exchange | Supported (the hub sends the S256 method)                                   |
+
+`<hub>` is the public origin of your {BRAND_NAME} instance. The IdP must serve OIDC discovery at `<issuer>/.well-known/openid-configuration` over HTTPS. Copy the client ID and client secret for the next step.
+
+The hub trusts the `email_verified` claim from your IdP. Make sure your IdP sets it to true for the people who should be allowed to sign in. Microsoft Entra ID does not send `email_verified`; for an Entra issuer the hub reads the `xms_edov` claim instead. See [Account linking](#account-linking).
+
+## Setting up SSO with your provider
+
+The guides below cover the IdP-specific screens for each supported provider. Expand the one you use. Field names and navigation vary slightly by IdP version; the values you enter do not. Every provider uses the same callback URL and the same scopes (`openid`, `email`, `profile`) from [Register the app at your IdP](#register-the-app-at-your-idp) above.
+
+<ProviderGuide title="Google Workspace">
+
+1. In the [Google Cloud Console](https://console.cloud.google.com), open **APIs & Services → Credentials** for the project linked to your Workspace domain.
+2. Select **Create Credentials → OAuth client ID**, then choose **Web application**.
+3. Under **Authorized redirect URIs**, add the callback URL from the SSO card: `https://your-domain.example.com/api/v1/auth/sso/callback`.
+4. Create the client and copy the **Client ID** and **Client secret**.
+5. On the SSO card, set **Issuer URL** to `https://accounts.google.com`.
+
+Standard OIDC. No known gotchas.
+
+</ProviderGuide>
+
+<ProviderGuide title="AWS Cognito">
+
+1. In the Cognito console, open your User Pool (or create one).
+2. Under **Branding → Domain**, configure a Hosted UI domain (a Cognito-assigned prefix or your own custom domain). This is a hard prerequisite. Cognito's OAuth and OIDC endpoints return errors until a Hosted UI domain exists for the pool.
+3. Under **App integration → App clients**, create (or open) an app client with a client secret.
+4. Open that app client's own page, then its **Login pages** tab (the Hosted UI configuration). The OAuth grant type and scopes live here, not in the pool or app-client creation wizard.
+5. Enable the **Authorization code grant**, and check **OpenID**, **Email**, and **Profile** under OAuth scopes.
+6. Do not enable `offline_access`. Cognito rejects it with `invalid_scope` before the login screen even loads.
+7. On the SSO card, set **Issuer URL** to `https://cognito-idp.<your-region>.amazonaws.com/<your-user-pool-id>`.
+
+<Warning title="Leaving Profile unchecked breaks sign-in">
+  If **Profile** is left unchecked in step 5, Cognito's ID token silently omits the `name` claim (and other profile
+  fields), which can make first sign-in fail with a missing-name error. Check it even if you don't think you need it.
+</Warning>
+
+Prefer the CLI? Here's the equivalent setup, including a test group whose membership becomes the `cognito:groups`
+claim you can use for [role mapping](#syncing-roles-from-your-idp):
+
+```bash
+# --- variables ---
+AWS_REGION="us-east-2"
+USER_POOL_ID="us-east-2_xxxxxxxxx"              # existing Cognito User Pool
+POOL_DOMAIN="your-boss-pool"                    # Hosted UI domain prefix, must be globally unique
+CALLBACK_URL="https://your-hub.example.com/api/v1/auth/sso/callback"
+CLIENT_NAME="boss-sso"
+TEST_GROUP="boss-admins"
+TEST_EMAIL="sso-admin@yourcompany.com"          # this pool's UsernameAttributes must include email
+TEST_PASSWORD="ChangeMe!2026Xq"
+
+export AWS_DEFAULT_REGION="$AWS_REGION"
+
+# Hosted UI domain must exist before any OAuth endpoint works at all (fine to skip if already set)
+aws cognito-idp create-user-pool-domain --user-pool-id "$USER_POOL_ID" --domain "$POOL_DOMAIN" || true
+
+# authorization_code grant + openid/email/profile scopes only — never offline_access, Cognito rejects it
+# at the authorization redirect. An unchecked "Profile" scope silently drops `name` from the ID token.
+CLIENT_JSON=$(aws cognito-idp create-user-pool-client \
+  --user-pool-id "$USER_POOL_ID" \
+  --client-name "$CLIENT_NAME" \
+  --generate-secret \
+  --allowed-o-auth-flows code \
+  --allowed-o-auth-flows-user-pool-client \
+  --allowed-o-auth-scopes openid email profile \
+  --callback-urls "$CALLBACK_URL" \
+  --supported-identity-providers COGNITO)
+CLIENT_ID=$(echo "$CLIENT_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['UserPoolClient']['ClientId'])")
+CLIENT_SECRET=$(echo "$CLIENT_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['UserPoolClient']['ClientSecret'])")
+echo "client id: $CLIENT_ID"
+echo "client secret: $CLIENT_SECRET"   # not retrievable again later
+
+# cognito:groups is a native, ID-token-only claim (never on /oauth2/userInfo) — no Lambda needed.
+aws cognito-idp create-group --user-pool-id "$USER_POOL_ID" --group-name "$TEST_GROUP" --description "boss SSO test admins"
+
+aws cognito-idp admin-create-user --user-pool-id "$USER_POOL_ID" --username "$TEST_EMAIL" \
+  --user-attributes Name=email,Value="$TEST_EMAIL" Name=email_verified,Value=true \
+  --message-action SUPPRESS
+
+aws cognito-idp admin-set-user-password --user-pool-id "$USER_POOL_ID" --username "$TEST_EMAIL" \
+  --password "$TEST_PASSWORD" --permanent
+
+aws cognito-idp admin-add-user-to-group --user-pool-id "$USER_POOL_ID" --username "$TEST_EMAIL" --group-name "$TEST_GROUP"
+
+echo "issuer: https://cognito-idp.${AWS_REGION}.amazonaws.com/${USER_POOL_ID}"
+echo "rolesClaimName: cognito:groups"
+```
+
+</ProviderGuide>
+
+<ProviderGuide title="Microsoft Entra ID">
+
+1. In the Entra admin center, go to **App registrations → New registration**.
+2. Add a **Web** platform redirect URI with the callback URL from the SSO card.
+3. Choose a tenant-specific supported account type, not the multi-tenant default. See the issuer note below.
+4. Under **Certificates & secrets**, create a new client secret and copy its value immediately; it is shown only once.
+5. Under **Token configuration → Add optional claim**, token type **ID**, add the `email` and `xms_edov` claims. `xms_edov` tells the hub that the user's email domain owner is verified, and it takes the place of `email_verified`, which Entra does not send.
+6. Under **API permissions → Add a permission → Microsoft Graph → Delegated permissions**, add `email`, `openid`, and `profile`, then select **Grant admin consent**. Without admin consent, each member is asked to consent when they first sign in.
+
+<Warning title="Two Entra-specific requirements">
+  The **Issuer URL** you enter on the SSO card must be your tenant-specific issuer,
+  `https://login.microsoftonline.com/<your-tenant-id>/v2.0`. The generic `common` or `organizations` issuer is
+  rejected, because its discovery document never substitutes a real tenant ID and so it can't pass issuer
+  validation. Entra also omits the `email` claim from ID tokens by default, and without step 5 above, sign-in fails
+  with "SSO sign-in failed" and no further detail on the login page. Without the `xms_edov` claim from the same step,
+  members who already have an account are rejected with "This account could not be linked automatically".
+</Warning>
+
+Prefer the CLI? Here's the equivalent setup, including an App Role and a test group assigned to it for
+[role mapping](#syncing-roles-from-your-idp):
+
+```bash
+# --- variables ---
+TENANT_ID="00000000-0000-0000-0000-000000000000"
+APP_DISPLAY_NAME="boss-sso"
+CALLBACK_URL="https://your-hub.example.com/api/v1/auth/sso/callback"
+ROLE_VALUE="admin"
+GROUP_NAME="boss-admins"
+TEST_USER_UPN="sso-admin@yourtenant.onmicrosoft.com"
+TEST_USER_PASSWORD="ChangeMe!2026Xq"
+
+az login --tenant "$TENANT_ID"
+
+# App Roles manifest (az ad app create/update take this directly — no az rest needed for the role itself)
+cat > /tmp/boss-app-roles.json <<EOF
+[{
+  "allowedMemberTypes": ["User"],
+  "description": "boss SSO admin role",
+  "displayName": "Admin",
+  "isEnabled": true,
+  "value": "$ROLE_VALUE"
+}]
+EOF
+
+# Entra omits 'email' from the ID token by default — the callback rejects the sign-in with
+# missing_user_info unless this optional claim is added. 'xms_edov' stands in for the
+# 'email_verified' claim Entra never sends, so existing accounts can link.
+cat > /tmp/boss-optional-claims.json <<EOF
+{"idToken": [{"name": "email", "essential": false}, {"name": "xms_edov", "essential": false}]}
+EOF
+
+APP_JSON=$(az ad app create --display-name "$APP_DISPLAY_NAME" \
+  --sign-in-audience AzureADMyOrg \
+  --web-redirect-uris "$CALLBACK_URL" \
+  --app-roles @/tmp/boss-app-roles.json \
+  --optional-claims @/tmp/boss-optional-claims.json)
+APP_ID=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['appId'])")
+APP_ROLE_ID=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['appRoles'][0]['id'])")
+
+# a service principal is required for sign-in and role assignment — app registrations alone can't sign in
+SP_OBJECT_ID=$(az ad sp create --id "$APP_ID" --query id -o tsv)
+CLIENT_SECRET=$(az ad app credential reset --id "$APP_ID" --display-name boss-sso --years 1 --query password -o tsv)
+echo "client id: $APP_ID"
+echo "client secret: $CLIENT_SECRET"
+
+# test group + test user, then assign the group to the app role — this still asserts the role through the
+# regular 'roles' ID-token claim (group assignment needs Entra ID P1+; individual-user assignment doesn't)
+GROUP_ID=$(az ad group create --display-name "$GROUP_NAME" --mail-nickname "$GROUP_NAME" --query id -o tsv)
+USER_ID=$(az ad user create --display-name "Sso Admin" --user-principal-name "$TEST_USER_UPN" \
+  --password "$TEST_USER_PASSWORD" --force-change-password-next-sign-in false --query id -o tsv)
+az ad group member add --group "$GROUP_ID" --member-id "$USER_ID"
+
+az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$SP_OBJECT_ID/appRoleAssignedTo" \
+  --body "{\"principalId\": \"$GROUP_ID\", \"resourceId\": \"$SP_OBJECT_ID\", \"appRoleId\": \"$APP_ROLE_ID\"}"
+
+echo "issuer: https://login.microsoftonline.com/$TENANT_ID/v2.0"
+echo "rolesClaimName: roles"
+```
+
+See [Syncing roles from your IdP](#syncing-roles-from-your-idp) for how to assign that App Role to a whole security
+group instead of individual users.
+
+</ProviderGuide>
+
+<ProviderGuide title="Keycloak">
+
+1. In a realm of your choice, go to **Clients → Create client**.
+2. Client type **OpenID Connect**, enable **Client authentication** (confidential), keep **Standard flow** enabled.
+3. Under **Valid redirect URIs**, add the callback URL from the SSO card.
+4. Copy the **Client secret** from the **Credentials** tab.
+5. On the SSO card, set **Issuer URL** to `https://your-keycloak-host.example.com/realms/your-realm`.
+
+<Warning title="Reverse proxies need KC_HOSTNAME set correctly">
+  If your Keycloak instance sits behind a reverse proxy, set `KC_HOSTNAME` to the externally reachable hostname that
+  matches the issuer URL above exactly. Otherwise the `issuer` field in Keycloak's own OIDC discovery document won't
+  match what you configured, and the save is rejected with a message naming the mismatch.
+</Warning>
+
+<Warning title="Role claims need their own mapper, added to the ID token">
+  Keycloak's built-in realm-role mapper only reaches the access token and the userinfo endpoint by default. For [role
+  mapping](#syncing-roles-from-your-idp), create a protocol mapper for the claim you want and switch on its **Add to ID
+  token** option explicitly. The CLI snippet below does this for you.
+</Warning>
+
+Prefer the CLI? Here's the equivalent setup, including a realm role and a mapper that puts it on the ID token:
+
+```bash
+# --- variables ---
+KC_SERVER="https://keycloak.yourcompany.com"
+KC_ADMIN_USER="admin"
+KC_ADMIN_PASSWORD="changeme"
+REALM="boss"
+CLIENT_ID="boss-sso"
+CALLBACK_URL="https://your-hub.example.com/api/v1/auth/sso/callback"
+ROLE_NAME="boss-admin"
+TEST_GROUP="boss-admins"
+TEST_USERNAME="sso-admin"
+TEST_PASSWORD="ChangeMe!2026Xq"
+
+kcadm.sh config credentials --server "$KC_SERVER" --realm master --user "$KC_ADMIN_USER" --password "$KC_ADMIN_PASSWORD"
+
+CLIENT_UUID=$(kcadm.sh create clients -r "$REALM" -s clientId="$CLIENT_ID" -s protocol=openid-connect \
+  -s publicClient=false -s standardFlowEnabled=true -s "redirectUris=[\"$CALLBACK_URL\"]" -i)
+CLIENT_SECRET=$(kcadm.sh get clients/"$CLIENT_UUID"/client-secret -r "$REALM" --fields value --format csv --noquotes)
+echo "client secret: $CLIENT_SECRET"
+
+kcadm.sh create roles -r "$REALM" -s name="$ROLE_NAME"
+
+# id.token.claim is the part that's easy to miss: Keycloak's "Add Builtin" mapper defaults only cover
+# access-token/userinfo, not the ID token, which is what boss reads the role claim from exclusively.
+kcadm.sh create clients/"$CLIENT_UUID"/protocol-mappers/models -r "$REALM" \
+  -s name=boss-roles \
+  -s protocol=openid-connect \
+  -s protocolMapper=oidc-usermodel-realm-role-mapper \
+  -s 'config={"claim.name":"boss_roles","jsonType.label":"String","multivalued":"true","id.token.claim":"true","access.token.claim":"false","userinfo.token.claim":"false"}'
+
+kcadm.sh create groups -r "$REALM" -s name="$TEST_GROUP"
+GROUP_ID=$(kcadm.sh get groups -r "$REALM" -q search="$TEST_GROUP" --fields id --format csv --noquotes | tail -1)
+
+kcadm.sh create users -r "$REALM" -s username="$TEST_USERNAME" -s enabled=true
+USER_ID=$(kcadm.sh get users -r "$REALM" -q username="$TEST_USERNAME" --fields id --format csv --noquotes | tail -1)
+kcadm.sh set-password -r "$REALM" --userid "$USER_ID" --new-password "$TEST_PASSWORD"
+
+kcadm.sh add-roles -r "$REALM" --uusername "$TEST_USERNAME" --rolename "$ROLE_NAME"
+kcadm.sh update users/"$USER_ID"/groups/"$GROUP_ID" -r "$REALM" -s realm="$REALM" -s userId="$USER_ID" -s groupId="$GROUP_ID" -n
+
+echo "issuer: ${KC_SERVER}/realms/${REALM}"
+echo "rolesClaimName: boss_roles"
+```
+
+</ProviderGuide>
+
+<ProviderGuide title="Auth0">
+
+1. In the Auth0 dashboard, go to **Applications → Create Application → Regular Web Applications**.
+2. Under **Settings**, add the callback URL from the SSO card to **Allowed Callback URLs**.
+3. Copy the **Domain**, **Client ID**, and **Client Secret** from the same tab.
+4. On the SSO card, set **Issuer URL** to `https://your-tenant.auth0.com/`.
+
+Standard OIDC. No known gotchas for sign-in.
+
+<Warning title="Role claims need a custom Action">
+  Auth0 has no built-in claim for roles or groups on the ID token. For [role mapping](#syncing-roles-from-your-idp),
+  create a Post Login Action that calls `api.idToken.setCustomClaim(...)` with the roles you want asserted. The CLI
+  snippet below creates and binds one for you.
+</Warning>
+
+Prefer the CLI? Here's the equivalent setup, including a role, a test user, and the Action that puts roles on the ID
+token:
+
+```bash
+# --- variables ---
+AUTH0_DOMAIN="your-tenant.us.auth0.com"
+AUTH0_MGMT_CLIENT_ID="..."                      # an M2M application authorized for the Management API
+AUTH0_MGMT_CLIENT_SECRET="..."
+CALLBACK_URL="https://your-hub.example.com/api/v1/auth/sso/callback"
+APP_NAME="boss-sso"
+ROLE_NAME="boss-admin"
+TEST_EMAIL="sso-admin@yourcompany.com"
+TEST_PASSWORD="ChangeMe!2026Xq"
+
+auth0 login --domain "$AUTH0_DOMAIN" --client-id "$AUTH0_MGMT_CLIENT_ID" --client-secret "$AUTH0_MGMT_CLIENT_SECRET"
+
+# the CLI's `apps create` flags don't cover callback URLs — --data takes the full Management API payload
+APP_JSON=$(auth0 apps create --json --data "{\"name\":\"$APP_NAME\",\"app_type\":\"regular_web\",\"callbacks\":[\"$CALLBACK_URL\"],\"token_endpoint_auth_method\":\"client_secret_post\"}")
+CLIENT_ID=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['client_id'])")
+CLIENT_SECRET=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['client_secret'])")
+echo "client id: $CLIENT_ID"
+echo "client secret: $CLIENT_SECRET"
+
+ROLE_ID=$(auth0 roles create --name "$ROLE_NAME" --description "boss SSO test admins" --json | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+USER_ID=$(auth0 users create --email "$TEST_EMAIL" --password "$TEST_PASSWORD" --connection-name "Username-Password-Authentication" --json | python3 -c "import json,sys;print(json.load(sys.stdin)['user_id'])")
+auth0 users roles assign "$USER_ID" --roles "$ROLE_ID"
+
+# the CLI has no `actions` command — api.idToken.setCustomClaim is only reachable via the Management API
+TOKEN=$(curl -s -X POST "https://${AUTH0_DOMAIN}/oauth/token" -H "content-type: application/json" -d "{\"client_id\":\"$AUTH0_MGMT_CLIENT_ID\",\"client_secret\":\"$AUTH0_MGMT_CLIENT_SECRET\",\"audience\":\"https://${AUTH0_DOMAIN}/api/v2/\",\"grant_type\":\"client_credentials\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['access_token'])")
+
+ACTION_ID=$(curl -s -X POST "https://${AUTH0_DOMAIN}/api/v2/actions/actions" \
+  -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" -d '{
+  "name": "boss-sso-role-claim",
+  "supported_triggers": [{"id": "post-login", "version": "v3"}],
+  "runtime": "node22",
+  "deploy": true,
+  "code": "exports.onExecutePostLogin = async (event, api) => {\n  const roles = (event.authorization || {}).roles || [];\n  if (roles.length > 0) {\n    api.idToken.setCustomClaim(\"boss_roles\", roles);\n  }\n};"
+}' | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+
+sleep 5   # give the action a few seconds to finish building before binding it
+
+curl -s -X PATCH "https://${AUTH0_DOMAIN}/api/v2/actions/triggers/post-login/bindings" \
+  -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d "{\"bindings\":[{\"ref\":{\"type\":\"action_id\",\"value\":\"$ACTION_ID\"},\"display_name\":\"boss-sso-role-claim\"}]}"
+
+echo "issuer: https://${AUTH0_DOMAIN}/"
+echo "rolesClaimName: boss_roles"
+```
+
+</ProviderGuide>
+
+<ProviderGuide title="Okta">
+
+1. In the Okta admin console, go to **Applications → Create App Integration**.
+2. Choose **OIDC – OpenID Connect**, application type **Web Application**.
+3. Add the callback URL from the SSO card under **Sign-in redirect URIs**.
+4. Assign the integration to the users or groups who should get SSO.
+5. Copy the **Client ID** and **Client secret** from the **General** tab.
+6. On the SSO card, set **Issuer URL** to your org's authorization server issuer, for example `https://your-org.okta.com`.
+
+Okta's sign-on policy (for example, an MFA requirement) applies to SSO sign-ins the same as any other sign-in to that app. If members report being blocked or challenged unexpectedly, check the policy assigned to the app at Okta, not the SSO configuration here.
+
+<Warning title="Custom claims need the ID Token claim type">
+  For [role mapping](#syncing-roles-from-your-idp), add a custom claim on your authorization server's **Claims** tab
+  with claim type **ID Token**, not **Access Token**. The CLI snippet below sets this with `claimType: IDENTITY`.
+</Warning>
+
+Prefer the CLI? Here's the equivalent setup, including a group, a custom ID-token claim, and a test user assigned to
+the group:
+
+```bash
+# --- variables ---
+OKTA_ORG_DOMAIN="yourorg.okta.com"
+OKTA_API_TOKEN="00xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+AUTH_SERVER_ID="default"                        # the org's default Authorization Server
+CALLBACK_URL="https://your-hub.example.com/api/v1/auth/sso/callback"
+APP_LABEL="boss-sso"
+TEST_GROUP="boss-admins"
+TEST_EMAIL="sso-admin@yourcompany.com"
+TEST_PASSWORD="ChangeMe!2026Xq"
+
+BASE="https://${OKTA_ORG_DOMAIN}"
+AUTH="Authorization: SSWS ${OKTA_API_TOKEN}"
+
+APP_JSON=$(curl -s -X POST "$BASE/api/v1/apps" -H "$AUTH" -H "content-type: application/json" -d "{
+  \"name\": \"oidc_client\",
+  \"label\": \"$APP_LABEL\",
+  \"signOnMode\": \"OPENID_CONNECT\",
+  \"credentials\": {\"oauthClient\": {\"token_endpoint_auth_method\": \"client_secret_basic\"}},
+  \"settings\": {\"oauthClient\": {
+    \"redirect_uris\": [\"$CALLBACK_URL\"],
+    \"response_types\": [\"code\"],
+    \"grant_types\": [\"authorization_code\"],
+    \"application_type\": \"web\",
+    \"consent_method\": \"TRUSTED\"
+  }}
+}")
+APP_ID=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+CLIENT_ID=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['credentials']['oauthClient']['client_id'])")
+CLIENT_SECRET=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['credentials']['oauthClient']['client_secret'])")
+echo "client id: $CLIENT_ID"
+echo "client secret: $CLIENT_SECRET"
+
+GROUP_ID=$(curl -s -X POST "$BASE/api/v1/groups" -H "$AUTH" -H "content-type: application/json" \
+  -d "{\"profile\": {\"name\": \"$TEST_GROUP\", \"description\": \"boss SSO test admins\"}}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+curl -s -X POST "$BASE/api/v1/apps/$APP_ID/groups/$GROUP_ID" -H "$AUTH"
+
+# claimType IDENTITY puts this on the ID token; RESOURCE would put it on the access token instead
+curl -s -X POST "$BASE/api/v1/authorizationServers/${AUTH_SERVER_ID}/claims" -H "$AUTH" -H "content-type: application/json" -d "{
+  \"name\": \"groups\",
+  \"status\": \"ACTIVE\",
+  \"claimType\": \"IDENTITY\",
+  \"valueType\": \"GROUPS\",
+  \"group_filter_type\": \"EQUALS\",
+  \"value\": \"$TEST_GROUP\",
+  \"conditions\": {\"scopes\": []}
+}"
+
+USER_ID=$(curl -s -X POST "$BASE/api/v1/users?activate=true" -H "$AUTH" -H "content-type: application/json" -d "{
+  \"profile\": {\"firstName\": \"Sso\", \"lastName\": \"Admin\", \"email\": \"$TEST_EMAIL\", \"login\": \"$TEST_EMAIL\"},
+  \"credentials\": {\"password\": {\"value\": \"$TEST_PASSWORD\"}}
+}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+curl -s -X PUT "$BASE/api/v1/groups/$GROUP_ID/users/$USER_ID" -H "$AUTH"
+
+echo "issuer: https://${OKTA_ORG_DOMAIN}/oauth2/${AUTH_SERVER_ID}"
+echo "rolesClaimName: groups"
+```
+
+If re-running this against an email that already has a user, Okta's error is the confusing
+`InvalidParameterException: Username should be an email` rather than a duplicate error. That message means the
+email is already taken, not that it's malformed.
+
+</ProviderGuide>
+
+<ProviderGuide title="Zitadel">
+
+1. In the Zitadel console, go to your project's **Applications → New**.
+2. Application type **Web**, authentication method **Code** with a client secret (confidential).
+3. Add the callback URL from the SSO card under **Redirect URIs**.
+4. Copy the **Client ID** and **Client secret** from the application's credentials.
+5. On the SSO card, set **Issuer URL** to your instance's issuer, for example `https://your-instance.zitadel.cloud`.
+
+By default, Zitadel's ID token omits profile and email claims unless **ID Token User Info Assertion** is enabled in
+the application's token settings. You do not need to enable it for sign-in. Sign-in automatically falls back to the
+userinfo endpoint when these claims are missing from the ID token, so either setting works.
+
+<Warning title="Role mapping needs ID Token User Info Assertion enabled">
+  [Role mapping](#syncing-roles-from-your-idp) is different: it reads the claim only from the ID token, so **ID Token
+  User Info Assertion** must be enabled regardless of the profile-claims behavior above. Zitadel's native roles claim is
+  also a nested object, not a plain string or array, so point **Roles claim name** at a flattened claim built by an
+  Action instead (the CLI snippet below sets one up). Enabling **User roles inside ID Token** is not required for this
+  and does not help, since it only asserts that same unparseable nested claim.
+</Warning>
+
+Prefer the CLI? Here's the equivalent setup, including a project role, a flattening Action, and a test user granted
+the role:
+
+```bash
+# --- variables ---
+ZITADEL_DOMAIN="https://your-zitadel-instance.example.com"
+ZITADEL_PAT="<personal access token with a role that can manage projects>"
+CALLBACK_URL="https://your-hub.example.com/api/v1/auth/sso/callback"
+PROJECT_NAME="boss-sso"
+APP_NAME="boss-sso-web"
+ROLE_KEY="admin"
+FLAT_CLAIM="boss_roles"
+TEST_USERNAME="sso-admin"
+TEST_EMAIL="sso-admin@yourcompany.com"
+TEST_PASSWORD="ChangeMe12026xq!"
+
+AUTH="authorization: Bearer ${ZITADEL_PAT}"
+
+PROJECT_ID=$(curl -s -X POST "$ZITADEL_DOMAIN/management/v1/projects" -H "$AUTH" -H "content-type: application/json" \
+  -d "{\"name\": \"$PROJECT_NAME\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+
+# projectRoleAssertion is required for roles to appear on tokens at all
+curl -s -X PUT "$ZITADEL_DOMAIN/management/v1/projects/$PROJECT_ID" -H "$AUTH" -H "content-type: application/json" \
+  -d "{\"name\": \"$PROJECT_NAME\", \"projectRoleAssertion\": true}"
+
+curl -s -X POST "$ZITADEL_DOMAIN/management/v1/projects/$PROJECT_ID/roles" -H "$AUTH" -H "content-type: application/json" \
+  -d "{\"roleKey\": \"$ROLE_KEY\", \"displayName\": \"Admin\"}"
+
+# idTokenUserinfoAssertion is what matters for role mapping: it puts the Action's flattened claim (below)
+# on the ID token itself, not only userinfo/introspection. idTokenRoleAssertion is NOT needed — it only
+# asserts Zitadel's native nested roles claim, which can't be parsed as a plain string or array anyway.
+APP_JSON=$(curl -s -X POST "$ZITADEL_DOMAIN/management/v1/projects/$PROJECT_ID/apps/oidc" -H "$AUTH" -H "content-type: application/json" -d "{
+  \"name\": \"$APP_NAME\",
+  \"redirectUris\": [\"$CALLBACK_URL\"],
+  \"responseTypes\": [\"OIDC_RESPONSE_TYPE_CODE\"],
+  \"grantTypes\": [\"OIDC_GRANT_TYPE_AUTHORIZATION_CODE\"],
+  \"appType\": \"OIDC_APP_TYPE_WEB\",
+  \"authMethodType\": \"OIDC_AUTH_METHOD_TYPE_POST\",
+  \"accessTokenType\": \"OIDC_TOKEN_TYPE_BEARER\",
+  \"idTokenUserinfoAssertion\": true
+}")
+CLIENT_ID=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['clientId'])")
+CLIENT_SECRET=$(echo "$APP_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['clientSecret'])")
+echo "client id: $CLIENT_ID"
+echo "client secret: $CLIENT_SECRET"
+
+# flatten Zitadel's nested project-roles claim into a plain array via a Complement Token / Pre Userinfo
+# creation Action — combined with idTokenUserinfoAssertion above, this reaches the ID token
+ACTION_ID=$(curl -s -X POST "$ZITADEL_DOMAIN/management/v1/actions" -H "$AUTH" -H "content-type: application/json" -d "{
+  \"name\": \"flattenBossRoles\",
+  \"script\": \"function flattenBossRoles(ctx, api) {\\n  if (ctx.v1.user.grants == undefined || ctx.v1.user.grants.count == 0) { return; }\\n  let roles = [];\\n  ctx.v1.user.grants.grants.forEach(grant => { grant.roles.forEach(role => { roles.push(role); }); });\\n  api.v1.claims.setClaim('$FLAT_CLAIM', roles);\\n}\",
+  \"timeout\": \"10s\",
+  \"allowedToFail\": true
+}" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+
+# flowType 2 = Complement Token, triggerType 4 = Pre Userinfo creation
+curl -s -X POST "$ZITADEL_DOMAIN/management/v1/flows/2/trigger/4" -H "$AUTH" -H "content-type: application/json" \
+  -d "{\"actionIds\": [\"$ACTION_ID\"]}"
+
+USER_ID=$(curl -s -X POST "$ZITADEL_DOMAIN/v2/users/human" -H "$AUTH" -H "content-type: application/json" -d "{
+  \"username\": \"$TEST_USERNAME\",
+  \"profile\": {\"givenName\": \"Sso\", \"familyName\": \"Admin\"},
+  \"email\": {\"email\": \"$TEST_EMAIL\", \"isVerified\": true},
+  \"password\": {\"password\": \"$TEST_PASSWORD\", \"changeRequired\": false}
+}" | python3 -c "import json,sys;print(json.load(sys.stdin)['userId'])")
+
+curl -s -X POST "$ZITADEL_DOMAIN/management/v1/users/$USER_ID/grants" -H "$AUTH" -H "content-type: application/json" \
+  -d "{\"projectId\": \"$PROJECT_ID\", \"roleKeys\": [\"$ROLE_KEY\"]}"
+
+echo "issuer: $ZITADEL_DOMAIN"
+echo "rolesClaimName: $FLAT_CLAIM"
+```
+
+</ProviderGuide>
+
+<ProviderGuide title="Authentik">
+
+1. In the Authentik admin interface, go to **Applications → Providers → Create**, and choose **OAuth2/OpenID Provider**.
+2. Set **Client type** to **Confidential**.
+3. Add the callback URL from the SSO card under **Redirect URIs/Origins**.
+4. Create an **Application** and bind it to the provider.
+5. Copy the **Client ID** and **Client secret** from the provider's page. Set **Issuer URL** on the SSO card to the
+   provider's issuer, shown on its details page (typically `https://your-authentik-host.example.com/application/o/your-provider-slug/`).
+
+Standard OIDC. No known gotchas for sign-in.
+
+<Warning title="Role claims need Include claims in id_token enabled">
+  A scope-claim mapping for groups or roles reaches the userinfo response by default, not the ID token. For [role
+  mapping](#syncing-roles-from-your-idp), enable **Include claims in id_token** on the provider; otherwise role mapping
+  silently falls back to the default role. The CLI snippet below sets this for you.
+</Warning>
+
+Prefer the CLI? Here's the equivalent setup, including a groups claim mapping, a test group, and a test user:
+
+```bash
+# --- variables ---
+AUTHENTIK_URL="https://authentik.yourcompany.com"
+AUTHENTIK_TOKEN="<API token for a user with admin access>"
+CALLBACK_URL="https://your-hub.example.com/api/v1/auth/sso/callback"
+PROVIDER_NAME="boss-sso"
+APP_SLUG="boss-sso"
+TEST_GROUP="boss-admins"
+TEST_USERNAME="sso-admin"
+TEST_EMAIL="sso-admin@yourcompany.com"
+TEST_PASSWORD="ChangeMe!2026Xq"
+
+AK="$AUTHENTIK_URL/api/v3"
+AUTH="authorization: Bearer $AUTHENTIK_TOKEN"
+
+# reuse the default flows + signing key every authentik install ships with
+AUTH_FLOW=$(curl -s "$AK/flows/instances/?slug=default-provider-authorization-implicit-consent" -H "$AUTH" | python3 -c "import json,sys;print(json.load(sys.stdin)['results'][0]['pk'])")
+INVAL_FLOW=$(curl -s "$AK/flows/instances/?slug=default-provider-invalidation-flow" -H "$AUTH" | python3 -c "import json,sys;print(json.load(sys.stdin)['results'][0]['pk'])")
+SIGN_KEY=$(curl -s "$AK/crypto/certificatekeypairs/?name=authentik+Self-signed+Certificate" -H "$AUTH" | python3 -c "import json,sys;print(json.load(sys.stdin)['results'][0]['pk'])")
+SCOPE_OPENID=$(curl -s "$AK/propertymappings/provider/scope/?managed=goauthentik.io/providers/oauth2/scope-openid" -H "$AUTH" | python3 -c "import json,sys;print(json.load(sys.stdin)['results'][0]['pk'])")
+SCOPE_EMAIL=$(curl -s "$AK/propertymappings/provider/scope/?managed=goauthentik.io/providers/oauth2/scope-email" -H "$AUTH" | python3 -c "import json,sys;print(json.load(sys.stdin)['results'][0]['pk'])")
+SCOPE_PROFILE=$(curl -s "$AK/propertymappings/provider/scope/?managed=goauthentik.io/providers/oauth2/scope-profile" -H "$AUTH" | python3 -c "import json,sys;print(json.load(sys.stdin)['results'][0]['pk'])")
+
+# custom scope mapping: group membership as a 'groups' claim
+GROUPS_MAPPING=$(curl -s -X POST "$AK/propertymappings/provider/scope/" -H "$AUTH" -H "content-type: application/json" -d '{
+  "name": "boss-groups",
+  "scope_name": "groups",
+  "expression": "return {\"groups\": [g.name for g in request.user.ak_groups.all()]}"
+}' | python3 -c "import json,sys;print(json.load(sys.stdin)['pk'])")
+
+# include_claims_in_id_token is what puts the groups claim on the ID token itself, not only userinfo
+PROVIDER_JSON=$(curl -s -X POST "$AK/providers/oauth2/" -H "$AUTH" -H "content-type: application/json" -d "{
+  \"name\": \"$PROVIDER_NAME\",
+  \"authorization_flow\": \"$AUTH_FLOW\",
+  \"invalidation_flow\": \"$INVAL_FLOW\",
+  \"client_type\": \"confidential\",
+  \"grant_types\": [\"authorization_code\", \"refresh_token\"],
+  \"redirect_uris\": [{\"matching_mode\": \"strict\", \"url\": \"$CALLBACK_URL\"}],
+  \"property_mappings\": [\"$SCOPE_OPENID\", \"$SCOPE_EMAIL\", \"$SCOPE_PROFILE\", \"$GROUPS_MAPPING\"],
+  \"signing_key\": \"$SIGN_KEY\",
+  \"include_claims_in_id_token\": true
+}")
+CLIENT_ID=$(echo "$PROVIDER_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['client_id'])")
+CLIENT_SECRET=$(echo "$PROVIDER_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['client_secret'])")
+PROVIDER_PK=$(echo "$PROVIDER_JSON" | python3 -c "import json,sys;print(json.load(sys.stdin)['pk'])")
+echo "client id: $CLIENT_ID"
+echo "client secret: $CLIENT_SECRET"
+
+curl -s -X POST "$AK/core/applications/" -H "$AUTH" -H "content-type: application/json" \
+  -d "{\"name\": \"boss SSO\", \"slug\": \"$APP_SLUG\", \"provider\": $PROVIDER_PK}"
+
+GROUP_PK=$(curl -s -X POST "$AK/core/groups/" -H "$AUTH" -H "content-type: application/json" -d "{\"name\": \"$TEST_GROUP\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['pk'])")
+
+USER_PK=$(curl -s -X POST "$AK/core/users/" -H "$AUTH" -H "content-type: application/json" -d "{
+  \"username\": \"$TEST_USERNAME\", \"email\": \"$TEST_EMAIL\", \"name\": \"Sso Admin\", \"is_active\": true
+}" | python3 -c "import json,sys;print(json.load(sys.stdin)['pk'])")
+curl -s -X POST "$AK/core/users/$USER_PK/set_password/" -H "$AUTH" -H "content-type: application/json" -d "{\"password\": \"$TEST_PASSWORD\"}"
+curl -s -X PATCH "$AK/core/groups/$GROUP_PK/" -H "$AUTH" -H "content-type: application/json" -d "{\"users\": [$USER_PK]}"
+
+echo "issuer: $AUTHENTIK_URL/application/o/$APP_SLUG/"
+echo "rolesClaimName: groups"
+```
+
+</ProviderGuide>
+
+## Configure the provider
+
+Fill in the card and select **Save SSO Settings**.
+
+| Field         | What to enter                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------- |
+| Issuer URL    | The HTTPS issuer URL of your IdP. The hub uses it for endpoint discovery when you save.                    |
+| Email Domain  | The domain of your members' email addresses, for example `acme.com`.                                       |
+| Client ID     | The client ID from the app registration.                                                                   |
+| Client Secret | The client secret. It is stored encrypted and never shown again. Leave it blank on later edits to keep it. |
+
+The hub rejects the save if the issuer is not reachable or does not serve OIDC discovery. A new provider starts unverified, with **Enable SSO sign-in** and **Require SSO** switched off and disabled.
+
+## Verify your domain
+
+The card shows a **Domain verification** panel with a status badge and a TXT record to publish. Publish the record in the DNS zone of your email domain:
+
+| Field | Value                              |
+| ----- | ---------------------------------- |
+| Type  | `TXT`                              |
+| Name  | `_hydraos-sso.<your-domain>`       |
+| Value | `hydraos-sso-verification=<token>` |
+
+Use the copy buttons on the card to copy the exact name and value. The name above is the default: an operator can change the label with `SSO_VERIFICATION_LABEL` on installs that share one email domain, so always publish the name the card shows. The token is a long random value generated for your provider. It is not a secret, but it is unique to your provider, so a record published for another organization does not prove anything for you.
+
+Some DNS hosts append the zone name to the record name automatically. In that case enter only `_hydraos-sso`. Keep the value exactly as shown, without extra quotes if your host adds them for you. A value split into several strings by your DNS host is accepted, because the strings are joined before they are compared.
+
+When the record is live, select **Verify domain**. The result is one of three states:
+
+| Result   | Meaning                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| Verified | The record was found. The badge turns green, and Enable and Require become available.                   |
+| Pending  | No record was found yet, or a record exists with a different value. DNS changes can take a few minutes. |
+| Failed   | The DNS lookup itself failed, for example a timeout. Try again shortly.                                 |
+
+The lookup is a single DNS query for the TXT record. {BRAND_NAME} makes no other network request to your domain. You can verify up to six times per minute.
+
+## Configure SSO through the API
+
+Every SSO endpoint accepts an API key whose owner holds `organization:configure-sso`, so the whole setup can run from automation such as Terraform. The order follows the card:
+
+1. `PUT /organizations/sso-provider` with the issuer, client credentials, and domain. The response carries `domainVerification.recordName` and `domainVerification.recordValue`.
+2. Publish that TXT record from your DNS provider. The value stays the same until you change the domain, so it is safe to derive the record from the response.
+3. `POST /organizations/sso-provider/verify-domain` until the response's top-level `status` is `verified`. It is `pending` while the record is not published and `failed` when DNS could not be queried.
+4. `PUT /organizations/sso-provider` again with `enabled` and, when wanted, `required` set to `true`.
+
+You can remove the TXT record after verification. The hub does not re-check it later. If you change the email domain on the card, verification resets, SSO turns off, and linked SSO accounts are unlinked. You then publish the record for the new domain, using a new token.
+
+### Domain ownership and conflicts
+
+Several organizations can claim the same domain, but only one can verify it. A claim that is not verified cannot sign anyone in, is never offered on the login page, and does not block anyone else.
+
+If another organization verifies a domain you had verified, your provider moves to **Claimed by another organization**. SSO is switched off and Require is cleared until you publish your record and verify again. Nothing is deleted.
+
+## Enable and require SSO
+
+After verification, tick **Enable SSO sign-in** and save. Members whose email matches your domain now see **Sign in with SSO** on the login page. The domain match includes subdomains, so a provider for `acme.com` also covers `eu.acme.com`.
+
+Tick **Require SSO** to block password sign-in and password reset for members on your domain. Confirm the dialog and save. Require needs Enable to be on.
+
+<Warning title="Owners keep password sign-in">
+  Owners are always exempt from Require SSO, so an IdP outage cannot lock you out of your organization. Keep the
+  password of at least one Owner account. API keys are never affected by Require SSO.
+</Warning>
+
+To stop using SSO, untick **Enable SSO sign-in** to keep the configuration but block SSO sign-ins. Select **Remove SSO provider** to delete the configuration and unlink every SSO account. Members then sign in with their passwords. Removing the provider frees the domain claim.
+
+## Syncing roles from your IdP
+
+Role mapping lets {BRAND_NAME} read a member's organization role from a role or group claim your IdP already asserts, instead of you setting each member's role by hand. A member's role is re-synced from the claim on every sign-in when the claim carries a mapped value — granting a role, or changing which role a claim maps to, takes effect the next time they sign in. Removing a role or group assignment at the IdP does not demote an existing member — if you remove someone's access at the IdP, also change their role manually on the members page.
+
+On the SSO card, set **Roles claim name** to the name of the claim your IdP asserts, for example `roles` or `groups`. Then add one or more mapping entries below it, each pairing an **External role-claim value** with the **Internal role** it should grant. A member whose claim value matches no mapping entry keeps whatever role they already have.
+
+<Warning title="The claim has to be on the ID token">
+  {BRAND_NAME} reads the role claim from the ID token issued at sign-in, never from a separate userinfo lookup. Most
+  IdPs put the claim directly on the ID token by default. If your IdP only exposes it through a separate profile
+  endpoint, role mapping silently falls back to the default role instead of failing loudly. Check your IdP's claim and
+  token configuration, starting with the gotcha in that provider's setup guide above: Zitadel and Authentik both need an
+  extra setting turned on for this specific case.
+</Warning>
+
+A member whose role comes from a mapping shows a lock icon next to their role in the members list, and their role can't be changed by hand in {BRAND_NAME}. The IdP is the source of truth for that member's role once mapping is configured, so a manual change would just be overwritten at their next sign-in. If the role looks wrong, fix the group or role assignment at your IdP rather than in {BRAND_NAME}.
+
+A mapping can target the Owner role, so the IdP can grant owner access. Only an Owner can create such a mapping, and while one exists only an Owner can change the issuer, client credentials, domain, or roles claim name, so an Admin cannot promote themselves through the IdP. A sign-in promotes a member to Owner when their claim maps to it, but it never changes the role of someone who is already an Owner. Removing the group at the IdP does not demote them either, so an unreachable or misconfigured IdP cannot strip the last Owner. Owners also keep password sign-in when Require SSO is on.
+
+Select **Test SSO Connection** on the SSO card to check your setup without waiting for a member to sign in. Alongside the discovery check, it reports the mapping's status: **Not configured** means no claim name or mapping entries are set yet, **Configured, not yet verified** means mappings exist but no claim value has resolved to a role yet, and **Verified** means a sign-in has already resolved a claim value to a mapped role.
+
+### Getting a role claim from your IdP
+
+Each provider's setup guide above already shows how to get a role or group claim onto the ID token, either through
+its CLI snippet or, for Microsoft Entra ID, through its own App Roles feature. Microsoft Entra ID also supports
+assigning that App Role to an entire security group instead of individual users:
+
+#### Microsoft Entra ID: assign a role to a group
+
+1. In the app registration, open the **App roles** blade (or edit the application manifest directly) and select **Create app role**.
+2. Enter a display name and description, set **Allowed member types** to **Users/Groups** (not **Applications**), and enter a short **Value** string, for example `admin`. Copy this value exactly: it is what you enter as the external role-claim value on the SSO card in a later step.
+3. Save the app role.
+4. Open **Enterprise applications**, find the enterprise application that matches this app registration, and select **Users and groups → Add user/group**.
+5. Under **Groups**, choose the security group that should hold this role, assign it to the app role from step 2, and select **Assign**.
+
+<Warning title="Group assignment needs Microsoft Entra ID P1">
+  Assigning a group, rather than an individual user, to an app role requires Microsoft Entra ID P1 or higher. Confirm
+  your tenant's license tier before relying on this. Assigning an individual user to an app role works on every tier,
+  including Free.
+</Warning>
+
+Back on the SSO card, set **Roles claim name** to `roles`, Entra's default App Roles claim name. Then add a mapping entry with the exact value string from step 2 as the external role-claim value, mapped to the organization role it should grant.
+
+## What members see
+
+On the login page, a member types a work email. If the domain has SSO enabled, **Sign in with SSO** appears. Selecting it and then **Continue with SSO** redirects the member to your IdP. After the IdP signs the member in, they return to {BRAND_NAME}, signed in.
+
+If the member has more than one organization, they pick the organization after sign-in.
+
+## First sign-in and joining the organization
+
+SSO never creates accounts for strangers. What happens on a member's first SSO sign-in depends on their email and your invitations:
+
+| Situation                                                       | Result                                                               |
+| --------------------------------------------------------------- | -------------------------------------------------------------------- |
+| A pending invitation exists for the email                       | The invitation is accepted and the member gets the invited role.     |
+| No invitation, and the email domain matches the verified domain | A new user joins as **Member**, the default role.                    |
+| No invitation and the domain does not match                     | The sign-in is rejected as not eligible for SSO sign-up.             |
+| The member was removed from the organization earlier            | SSO does not re-admit them. An administrator must invite them again. |
+
+New users get their first and last name from the `given_name`, `family_name`, or `name` claims. If your IdP sends none of them, the sign-in fails with a message that a name is required.
+
+## Account linking
+
+If a user already has an account, for example one created with a password, SSO links to it only when all of these hold:
+
+- The provider's domain is verified.
+- The email address asserted by the IdP is on the provider's domain or one of its subdomains.
+- The IdP asserts `email_verified` as true. For a Microsoft Entra issuer, the hub reads the `xms_edov` claim instead.
+- The user is already a member of your organization or has a pending invitation to it.
+- The account's own email address is verified in {BRAND_NAME}.
+
+If the IdP does not assert `email_verified` (or `xms_edov` for Entra), or the account's own email address is not verified in {BRAND_NAME}, the sign-in is rejected with a message that the account could not be linked automatically, and the member signs in with the password first, then links SSO from their account settings. If the membership condition fails — the person is not a member of your organization and has no pending invitation — the sign-in is rejected with a message that SSO could not finish linking the account, and an administrator must invite them first. The invitation requirement alone is not enough, because anyone can invite any address. The domain checks are what stop an organization from taking over accounts on a domain it does not control.
+
+## Verifying your email address
+
+SSO links an existing account only when the account's own email address is verified. When the identity provider sends a member back and linking was refused, the login page offers to send a 6-digit verification code to the address they used for SSO. After they enter it they return to the SSO sign-in.
+
+A verification can be resumed at any time, however long ago it started. A member who stopped partway, even weeks ago, selects **Need to verify your email?** on the login page, enters their address, and gets a fresh code. **Resend code** is available on the code screen after a one-minute wait. Codes are short-lived, so a new one is requested instead of reusing an old one.
+
+If the server has no email delivery configured, no code can be sent, and the page says so. An administrator has to verify the account instead.
+
+## Troubleshooting
+
+| Symptom                                                     | Cause and fix                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The login page offers no SSO button                         | The provider is not enabled, or the domain is not verified. Check the badge on the card. The email must match the domain.                                                                                                                      |
+| Verify says pending, "No TXT record was found"              | The record is missing or not propagated. Check the name the card shows, for example `dig TXT _hydraos-sso.<your-domain>`. Wait a few minutes and retry.                                                                                        |
+| Verify says pending, "none carries the expected value"      | The record exists with another value. Copy the value from the card again. A token from an older domain does not work.                                                                                                                          |
+| Verify says failed                                          | The DNS lookup timed out or the resolver failed. Retry shortly.                                                                                                                                                                                |
+| Verify is refused with too many attempts                    | The limit is six per minute per organization. Wait a minute.                                                                                                                                                                                   |
+| "SSO domain has not been verified for this provider"        | A sign-in reached a provider whose domain is not verified. Verify the domain.                                                                                                                                                                  |
+| "SSO sign-in is disabled for this provider"                 | Tick **Enable SSO sign-in** and save.                                                                                                                                                                                                          |
+| Save fails with "Could not discover the OIDC configuration" | The issuer URL is wrong or unreachable. Open `<issuer>/.well-known/openid-configuration` in a browser to check it.                                                                                                                             |
+| The IdP shows a redirect URI mismatch                       | The redirect URI at the IdP differs from the callback URL on the card. Copy it again exactly. It's the same URL for every organization, with no organization-specific path segment.                                                            |
+| "Your account is not eligible for SSO sign-up"              | The email is not on your domain and has no invitation. Invite the person, or sign in with a domain email.                                                                                                                                      |
+| "This account could not be linked automatically"            | The IdP did not assert `email_verified` (for Entra, the `xms_edov` optional claim is missing or false), or the account's own email is not verified in {BRAND_NAME}. Sign in with the password first, then link SSO from your account settings. |
+| "SSO sign-in could not finish linking your account"         | The person is not a member of your organization and has no pending invitation, so the automatic link was refused. Ask an administrator to invite them, then sign in with SSO again.                                                            |
+| "SSO sign-in failed" with no detail                         | The IdP may not send `email` or a name claim. Check the claims and the scopes in the app registration.                                                                                                                                         |
+| Password sign-in says your organization requires SSO        | Require SSO is on. Use **Sign in with SSO**. Owners are exempt.                                                                                                                                                                                |
+| The IdP signs in the wrong person                           | The IdP session is reused. Sign out at the IdP first. The hub does not force a new IdP login.                                                                                                                                                  |
+
+Read [Organizations and tenancy](/organizations/orgs-and-tenancy) and [Roles and permissions](/organizations/rbac) for how organizations and roles fit together.

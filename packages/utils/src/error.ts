@@ -17,6 +17,30 @@ export function getErrorMessage(error: unknown): string {
   return 'An unknown error occurred';
 }
 
+// Property access instead of `error.cause`: consumers compile this source under
+// pre-es2022 TS libs where the Error type does not declare `cause` yet.
+function causeOf(error: unknown): unknown {
+  if (error instanceof Error) return (error as Error & { cause?: unknown }).cause;
+  return isRecord(error) ? error.cause : undefined;
+}
+
+function codeOf(error: unknown): string | undefined {
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string') return error.code;
+  return isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
+}
+
+/** Message plus the `cause` chain, so a wrapped runtime error ("fetch failed") names the real reason. */
+export function describeError(error: unknown): string {
+  const parts = [getErrorMessage(error)];
+  let cause = causeOf(error);
+  for (let depth = 0; cause !== undefined && depth < 5; depth += 1) {
+    const code = codeOf(cause);
+    parts.push(code === undefined ? getErrorMessage(cause) : `${getErrorMessage(cause)} [${code}]`);
+    cause = causeOf(cause);
+  }
+  return parts.join(': ');
+}
+
 export function ensureError(error: unknown): Error {
   if (isError(error)) {
     return error;

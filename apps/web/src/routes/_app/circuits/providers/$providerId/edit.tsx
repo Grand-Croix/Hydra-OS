@@ -1,28 +1,36 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { CircuitCatalogNameSchema, slugInputSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
-const editProviderSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  slug: z.string().min(1, 'Slug is required'),
-  description: z.string(),
-  comments: z.string(),
-});
+// The edit form resends the slug on every save, so a stored slug predating the rule stays saveable.
+const editProviderSchema = (storedSlug: string | null | undefined) =>
+  z.object({
+    name: CircuitCatalogNameSchema,
+    slug: slugInputSchema(storedSlug ?? null),
+    description: z.string(),
+    comments: z.string(),
+  });
 
-type EditProviderFormData = z.infer<typeof editProviderSchema>;
+type EditProviderFormData = z.infer<ReturnType<typeof editProviderSchema>>;
 
 export const Route = createFileRoute('/_app/circuits/providers/$providerId/edit')({
   staticData: { breadcrumb: 'Edit' },
-  component: EditProviderPage,
+  component: () => (
+    <OperatorOnly fallback={<Navigate to="/circuits/providers" replace />}>
+      <EditProviderPage />
+    </OperatorOnly>
+  ),
 });
 
 function EditProviderPage() {
@@ -42,7 +50,7 @@ function EditProviderPage() {
   const provider = data?.status === 200 ? data.body : null;
 
   const { control, handleSubmit, reset } = useForm<EditProviderFormData>({
-    resolver: zodResolver(editProviderSchema),
+    resolver: zodResolver(editProviderSchema(provider?.slug)),
     defaultValues: { name: '', slug: '', description: '', comments: '' },
   });
 

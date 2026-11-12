@@ -153,8 +153,8 @@ export class RosterService {
     }
   }
 
-  /** Sidebar Apps web-UI links from the catalog's LAB_WEB_UI markers. With no roster at all, degrade to
-   *  the catalog alone (every UI listed not-ready) rather than blanking the sidebar — mirrors defs(). */
+  /** Sidebar Apps links from the catalog's LAB_WEB_UI markers. With no roster, degrade to the catalog
+   *  alone (every UI not-ready) rather than blank it — mirrors defs(). */
   async listAppLinks(): Promise<AppLink[]> {
     const [catalog, procs] = await Promise.all([this.rendered.catalogOrEmpty(), this.procsOrRecent()]);
     const byName = procs ? new Map(procs.map((p) => [p.name, p])) : null;

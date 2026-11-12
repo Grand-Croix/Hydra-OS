@@ -2,7 +2,6 @@ import type { DcimRegion } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -67,7 +66,6 @@ function RegionLayout() {
         description={region.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={region.id} />
             <Badge variant="secondary">Zones {region.zoneCount}</Badge>
             <span>Slug: {region.slug}</span>
             <span>Priority: {region.priority}</span>

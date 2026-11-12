@@ -1,17 +1,19 @@
 import type { DeviceModel } from '@repo/api-client';
+import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
+import { useServerTable, type ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { DataTable } from '@repo/ui/components/data-table';
-import { createFileRoute, getRouteApi, useNavigate } from '@tanstack/react-router';
-import type { ColumnDef } from '@tanstack/react-table';
+import { keepPreviousData } from '@tanstack/react-query';
+import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { EntityPanel } from '~/components/entity-panel';
 import { tsr } from '~/lib/api';
 
 const parentRoute = getRouteApi('/_app/manufacturers/$manufacturerId');
 
 const DeviceModelIcon = entityIcon('deviceModel');
 
-const modelColumns: ColumnDef<DeviceModel>[] = [
+const modelColumns: ServerColumnDef<DeviceModel>[] = [
   {
     id: 'model',
     accessorKey: 'model',
@@ -41,6 +43,12 @@ const modelColumns: ColumnDef<DeviceModel>[] = [
     cell: ({ row }) => (row.original.maxPowerW == null ? <EmptyCell /> : `${row.original.maxPowerW} W`),
   },
   {
+    id: 'deviceCount',
+    accessorKey: 'deviceCount',
+    header: 'Devices',
+    size: 90,
+  },
+  {
     id: 'description',
     accessorKey: 'description',
     header: 'Description',
@@ -54,13 +62,15 @@ export const Route = createFileRoute('/_app/manufacturers/$manufacturerId/device
 });
 
 function ManufacturerDeviceModels() {
-  const { name } = parentRoute.useLoaderData();
-  const navigate = useNavigate();
-  const { data } = tsr.listDeviceModels.useQuery({
-    queryKey: ['device-models', { manufacturer: name }],
-    queryData: { query: { manufacturer: name } },
+  const { id } = parentRoute.useLoaderData();
+  const table = useServerTable<DeviceModel>({ name: 'manufacturer-device-models', columns: modelColumns });
+  const { data, isPending, isFetching } = tsr.listDeviceModels.useQuery({
+    queryKey: ['device-models', { manufacturerId: id }, table.query],
+    queryData: { query: { ...table.query, manufacturerId: id } },
+    placeholderData: keepPreviousData,
   });
-  const rows = data?.status === 200 ? data.body : [];
+  const rows = data?.status === 200 ? data.body.data : [];
+  const meta = data?.status === 200 ? data.body.meta : undefined;
 
   return (
     <Card>
@@ -72,13 +82,24 @@ function ManufacturerDeviceModels() {
         <CardDescription>Device models made by this manufacturer.</CardDescription>
       </CardHeader>
       <CardContent>
-        <DataTable
-          columns={modelColumns}
+        <ServerDataTable
+          table={table}
           data={rows}
+          meta={meta}
+          isPending={isPending}
+          isFetching={isFetching && !isPending}
+          searchPlaceholder="Search device models..."
+          searchLabel="Search device models"
           emptyMessage="No device models"
-          onRowClick={(row) => void navigate({ to: '/device-models/$modelId', params: { modelId: row.id } })}
+          onRowClick={(row) => table.openPanel(row.id)}
         />
       </CardContent>
+      <EntityPanel
+        kind="deviceModel"
+        id={table.panelId}
+        onClose={table.closePanel}
+        onStep={(delta) => table.stepPanel(rows, delta)}
+      />
     </Card>
   );
 }

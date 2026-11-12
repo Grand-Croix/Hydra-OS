@@ -4,7 +4,7 @@
 
 - Internet access from the browser (the terminal streams the CheerpX runtime from `cxrtnc.leaningtech.com` and the Debian disk image from `disks.webvm.io`).
 - A Chromium-based browser or Firefox with `SharedArrayBuffer` support (any current release).
-- The plugin enabled — it is on by default; make sure `WEBVM_TERMINAL_ENABLED` is not set to `false`.
+- The plugin enabled — it is on by default; make sure `HYDRAOS_PLUGIN_WEBVM_TERMINAL_ENABLED` is not set to `false`.
 
 ## Launch
 
@@ -28,7 +28,18 @@
   #         Cross-Origin-Embedder-Policy: credentialless
   ```
   The main app (`/`) must NOT carry `Cross-Origin-Embedder-Policy` — that would break payment iframes.
-- **Opt-out**: restart the API with `WEBVM_TERMINAL_ENABLED=false` — the sidebar entry disappears and `GET /api/v1/plugins/enabled` no longer lists `webvm-terminal`.
+- **Document headers and CSP scope** (production build only; the Vite dev server sends no CSP): build with `pnpm build --filter=web --filter=api` and start the hub with `NODE_ENV=production` (it then serves the SPA itself, on port 3000 by default). The `documents` entry of `plugin.ts` gives only the terminal document the isolation headers and the terminal sources:
+  ```bash
+  curl -sI http://localhost:3000/webvm-terminal | grep -i -e cross-origin -e content-security-policy
+  # expect: Cross-Origin-Opener-Policy: same-origin
+  #         Cross-Origin-Embedder-Policy: credentialless
+  #         Content-Security-Policy: … script-src 'self' https://cxrtnc.leaningtech.com 'wasm-unsafe-eval'; worker-src 'self' blob:; …
+  #         connect-src 'self' data: wss://disks.webvm.io https://cxrtnc.leaningtech.com; …
+  curl -sI http://localhost:3000/ | grep -i content-security-policy | grep -c -e cxrtnc -e wasm-unsafe-eval
+  # expect: 0
+  ```
+  Then open the terminal from that hub and run `brokkr --help`. The CLI's layout engine loads its WebAssembly through `connect-src data:`, so a missing source shows as a CSP violation in the popup's console.
+- **Opt-out**: restart the API with `HYDRAOS_PLUGIN_WEBVM_TERMINAL_ENABLED=false` — the sidebar entry disappears and `GET /api/v1/plugins/enabled` no longer lists `webvm-terminal`.
 
 ## Automated tests
 

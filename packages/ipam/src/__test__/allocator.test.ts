@@ -72,6 +72,49 @@ describe('allocateIpInPrefix', () => {
     expect(usedQuery?.sql).toContain('address <<= $1::cidr');
   });
 
+  it('scopes used-address counting to the prefix vrf by default', async () => {
+    const { tx, calls } = makeTx({
+      prefix: { prefix: '203.0.113.0/24', status: 'ACTIVE', vrfId: 'vrf-1' },
+      existing: [],
+    });
+
+    await allocateIpInPrefix(tx, { prefixId: 'pfx-7', organizationId: 'org-1' });
+
+    const usedQuery = calls.find((c) => c.sql.includes('FROM "IpAddress"'));
+    expect(usedQuery?.sql).toContain('"vrfId" IS NOT DISTINCT FROM $2');
+    expect(usedQuery?.values).toEqual(['203.0.113.0/24', 'vrf-1']);
+  });
+
+  it('counts used addresses across all VRFs when consumeAcrossVrfs is set', async () => {
+    const { tx, calls } = makeTx({
+      prefix: { prefix: '203.0.113.0/24', status: 'ACTIVE', vrfId: 'vrf-1' },
+      existing: ['203.0.113.1'],
+    });
+
+    const result = await allocateIpInPrefix(tx, {
+      prefixId: 'pfx-8',
+      organizationId: 'org-1',
+      consumeAcrossVrfs: true,
+    });
+
+    expect(result.address).toBe('203.0.113.2');
+    const usedQuery = calls.find((c) => c.sql.includes('FROM "IpAddress"'));
+    expect(usedQuery?.sql).toContain('address <<= $1::cidr');
+    expect(usedQuery?.sql).not.toContain('IS NOT DISTINCT FROM');
+    expect(usedQuery?.values).toEqual(['203.0.113.0/24']);
+  });
+
+  it('skips a live address held in another VRF when consumeAcrossVrfs is set', async () => {
+    const { tx } = makeTx({
+      prefix: { prefix: '203.0.113.0/30', status: 'ACTIVE', vrfId: 'vrf-1' },
+      existing: ['203.0.113.1', '203.0.113.2'],
+    });
+
+    await expect(
+      allocateIpInPrefix(tx, { prefixId: 'pfx-9', organizationId: 'org-1', consumeAcrossVrfs: true }),
+    ).rejects.toThrow('no available addresses');
+  });
+
   it('rejects a container prefix', async () => {
     const { tx } = makeTx({ prefix: { prefix: '10.0.0.0/8', status: 'CONTAINER', vrfId: null } });
     await expect(allocateIpInPrefix(tx, { prefixId: 'pfx-3', organizationId: 'org-1' })).rejects.toThrow('CONTAINER');
@@ -90,5 +133,33 @@ describe('allocateIpInPrefix', () => {
     await expect(allocateIpInPrefix(tx, { prefixId: 'pfx-4', organizationId: 'org-1' })).rejects.toThrow(
       'no available addresses',
     );
+  });
+
+  it('scopes used-address counting to the prefix vrf by default', async () => {
+    const { tx, calls } = makeTx({
+      prefix: { prefix: '203.0.113.0/24', status: 'ACTIVE', vrfId: 'vrf-1' },
+      existing: [],
+    });
+
+    await allocateIpInPrefix(tx, { prefixId: 'pfx-7', organizationId: 'org-1' });
+
+    const usedQuery = calls.find((c) => c.sql.includes('FROM "IpAddress"'));
+    expect(usedQuery?.sql).toContain('"vrfId" IS NOT DISTINCT FROM $2');
+    expect(usedQuery?.values).toContain('vrf-1');
+  });
+
+  it('counts used addresses across vrfs when consumeAcrossVrfs is set', async () => {
+    const { tx, calls } = makeTx({
+      prefix: { prefix: '203.0.113.0/24', status: 'ACTIVE', vrfId: 'vrf-1' },
+      existing: [],
+    });
+
+    await allocateIpInPrefix(tx, { prefixId: 'pfx-8', organizationId: 'org-1', consumeAcrossVrfs: true });
+
+    const usedQuery = calls.find((c) => c.sql.includes('FROM "IpAddress"'));
+    expect(usedQuery?.sql).not.toContain('"vrfId" IS NOT DISTINCT FROM');
+    expect(usedQuery?.sql).toContain('address <<= $1::cidr');
+    expect(usedQuery?.sql).toContain('"deletedAt" IS NULL');
+    expect(usedQuery?.values[0]).toBe('203.0.113.0/24');
   });
 });

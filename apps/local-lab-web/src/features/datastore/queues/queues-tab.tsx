@@ -180,7 +180,6 @@ export function QueuesTab() {
 
       {drainOpen && selected && (
         <GateModal
-          fixed
           gate={{
             label: `Drain ${selected.prefix}/${selected.name}`,
             destructive: true,
@@ -214,7 +213,6 @@ export function QueuesTab() {
 
       {cleanOpen && selected && (
         <GateModal
-          fixed
           gate={{
             label: `Clean ${selected.prefix}/${selected.name}`,
             destructive: true,

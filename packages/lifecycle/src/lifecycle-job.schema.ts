@@ -14,6 +14,7 @@ export const LifecycleJobPersistenceSchema = z.object({
   scheduledAt: z.date().nullable(),
   phoneHomeDeadline: z.date().nullable(),
   linkedJobId: z.string().nullable(),
+  deferredBy: z.string().nullable(),
   error: z.string().nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),

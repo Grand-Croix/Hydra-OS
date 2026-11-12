@@ -50,7 +50,7 @@ export const switchRoutes = c.router({
     method: 'DELETE',
     path: '/switches/:deviceId',
     pathParams: DeviceIdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Decommission switch',
     description: 'Decommissions (soft-deletes) a switch-role device by its Device UUID.',

@@ -12,7 +12,7 @@ vi.mock('~/lib/api', () => ({
 }));
 
 import { cellClass, colClass, DevicesTable } from '../devices-table';
-import { COMMISSION_COLUMNS, EMPTY_CREDS } from '../model';
+import { COMMISSION_COLUMNS, EMPTY_CREDS, type DeviceCredentials } from '../model';
 import type { UnifiedRow } from '../row-state';
 
 const noop = () => undefined;
@@ -85,6 +85,8 @@ function renderTable(
     scanEmptyLines?: string[];
     expanded?: boolean;
     onToggleExpand?: (row: UnifiedRow) => void;
+    setCred?: (key: string, patch: Partial<DeviceCredentials>) => void;
+    getCreds?: (key: string) => DeviceCredentials;
   } = {},
 ) {
   const rows = over.rows ?? [];
@@ -97,8 +99,8 @@ function renderTable(
       now={Date.parse('2026-09-22T14:10:00.000Z')}
       findings={[]}
       blockingCode={null}
-      getCreds={() => EMPTY_CREDS}
-      setCred={noop}
+      getCreds={over.getCreds ?? (() => EMPTY_CREDS)}
+      setCred={over.setCred ?? noop}
       credsPrompt={null}
       onDismissCredsPrompt={noop}
       validatingKeys={new Set()}
@@ -152,6 +154,30 @@ describe('DevicesTable live OS', () => {
 
     expect(screen.getByLabelText('Live OS')).toHaveTextContent('Zone default');
     expect(screen.getByText('Light for a simulated machine, full for real hardware')).toBeInTheDocument();
+  });
+
+  it('offers the prefix target and a serial console switch that saves on the row', () => {
+    const setCred = vi.fn();
+    const row = scannedRow();
+    renderTable({ rows: [row], expanded: true, setCred });
+
+    expect(screen.getByLabelText('iPXE boot target')).toHaveTextContent('Inherit from prefix');
+    expect(screen.getByLabelText('Boot device')).toHaveTextContent('Network (PXE)');
+    fireEvent.click(screen.getByRole('switch', { name: 'Serial console option in kernel' }));
+
+    expect(setCred).toHaveBeenCalledWith(row.key, { purgeTtys: true });
+  });
+
+  it('shows the serial console off for a saved purge and turning it back on clears the purge', () => {
+    const setCred = vi.fn();
+    const row = scannedRow();
+    renderTable({ rows: [row], expanded: true, setCred, getCreds: () => ({ ...EMPTY_CREDS, purgeTtys: true }) });
+
+    const toggle = screen.getByRole('switch', { name: 'Serial console option in kernel' });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+
+    expect(setCred).toHaveBeenCalledWith(row.key, { purgeTtys: false });
   });
 
   it('names the zone default from the zone live os query the zone card shares', () => {

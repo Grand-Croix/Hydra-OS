@@ -1,6 +1,7 @@
 import { Body, Controller, HttpStatus, Inject, Post, Res } from '@nestjs/common';
 
 import { JobIdService } from '../../common/job-id.service';
+import { apiDoc } from '../../docs/api-doc.js';
 import { logDebug, logError } from '../../logger/logger.service';
 import { resolveMetricsTarget } from '../common/device-credential-resolver.service';
 import { getMonitoringTierTracker } from '../common/monitoring-tier';
@@ -33,6 +34,29 @@ function excludeNone(value: Record<string, unknown>): Record<string, unknown> {
   }
   return out;
 }
+
+apiDoc({
+  method: 'post',
+  path: '/api/monitoring/ipmi/metrics',
+  summary: 'Run an IPMI metrics command',
+  request: { name: 'IpmiMetricsRequest', schema: ipmiMetricsRequestSchema },
+  responses: {
+    200: { name: 'IpmiMetricsResponse', schema: ipmiMetricsResponseSchema, description: 'IPMI command result' },
+  },
+});
+apiDoc({
+  method: 'post',
+  path: '/api/monitoring/ipmi/batch-metrics',
+  summary: 'Run several IPMI metrics commands',
+  request: { name: 'IpmiBatchMetricsRequest', schema: ipmiBatchMetricsRequestSchema },
+  responses: {
+    200: {
+      name: 'IpmiBatchMetricsResponse',
+      schema: ipmiBatchMetricsResponseSchema,
+      description: 'IPMI command results',
+    },
+  },
+});
 
 @Controller('api/monitoring/ipmi')
 export class MonitoringIpmiController {

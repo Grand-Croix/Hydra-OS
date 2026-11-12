@@ -2,6 +2,8 @@ import { DeviceRole, RackFace, type PrismaClient } from '@repo/database';
 import { describe, expect, it, vi } from 'vitest';
 import {
   assertRackPlacementFits,
+  describeRackPlacement,
+  lockRack,
   rackElevation,
   rackOccupancy,
   rackPlacementConflict,
@@ -241,5 +243,37 @@ describe('assertRackPlacementFits', () => {
         (message) => new RangeError(message),
       ),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('describeRackPlacement', () => {
+  it('names the unit and face of a racked device', () => {
+    expect(describeRackPlacement('rack-1', 12.5, RackFace.REAR)).toBe('rack rack-1 at U12.5 REAR');
+  });
+
+  it('names a device without a position as 0U', () => {
+    expect(describeRackPlacement('rack-1', null, RackFace.FRONT)).toBe('rack rack-1 at 0U FRONT');
+  });
+});
+
+describe('lockRack', () => {
+  it('lockRack reads the rack geometry and zone with FOR UPDATE', async () => {
+    const $queryRaw = vi.fn().mockResolvedValue([{ id: 'rack-1', heightU: 10, startingUnit: 1, zoneId: 'zone-1' }]);
+
+    await expect(lockRack({ $queryRaw }, 'rack-1')).resolves.toEqual({
+      id: 'rack-1',
+      heightU: 10,
+      startingUnit: 1,
+      zoneId: 'zone-1',
+    });
+    const [strings, ...values] = $queryRaw.mock.calls[0];
+    expect(strings.join('?')).toMatch(/FROM "Rack" WHERE id = \? FOR UPDATE/);
+    expect(values).toEqual(['rack-1']);
+  });
+
+  it('lockRack returns null when the rack does not exist', async () => {
+    const $queryRaw = vi.fn().mockResolvedValue([]);
+
+    await expect(lockRack({ $queryRaw }, 'rack-1')).resolves.toBeNull();
   });
 });

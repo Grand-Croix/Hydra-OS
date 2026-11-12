@@ -23,20 +23,18 @@ describe('RackRecord', () => {
   const mockZone = { findUnique: vi.fn() };
   const mockAssignment = { findMany: vi.fn() };
   const mockDevice = { groupBy: vi.fn(), findMany: vi.fn() };
-  const mockRackRole = { findFirst: vi.fn() };
+  const $queryRaw = vi.fn();
+  const client = {
+    rack: mockDelegate,
+    zone: mockZone,
+    deviceRackAssignment: mockAssignment,
+    device: mockDevice,
+    $queryRaw,
+    $transaction: vi.fn((callback: (tx: unknown) => Promise<unknown>) => callback(client)),
+  };
 
   const zoneId = 'zone-1';
   const orgId = 'org-1';
-
-  const computeRole = {
-    id: 'role-1',
-    name: 'Compute',
-    slug: 'compute',
-    color: null,
-    description: null,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
 
   const fullRack = {
     id: 'rack-1',
@@ -60,19 +58,12 @@ describe('RackRecord', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    ActiveRecordRegistry.configureForTest(
-      {
-        rack: mockDelegate,
-        zone: mockZone,
-        deviceRackAssignment: mockAssignment,
-        dcimRackRole: mockRackRole,
-        device: mockDevice,
-      },
-      () => ({
-        organizationId: orgId,
-        permissions: new Set(['dcim:read', 'dcim:create', 'dcim:update', 'dcim:delete']),
-      }),
-    );
+    ActiveRecordRegistry.configureForTest(client, () => ({
+      organizationId: orgId,
+      permissions: new Set(['dcim:read', 'dcim:create', 'dcim:update', 'dcim:delete']),
+    }));
+    client.$transaction.mockImplementation((callback: (tx: unknown) => Promise<unknown>) => callback(client));
+    $queryRaw.mockResolvedValue([{ id: 'rack-1', heightU: 42, startingUnit: 1, zoneId }]);
   });
 
   afterEach(() => vi.resetAllMocks());
@@ -169,24 +160,12 @@ describe('RackRecord', () => {
     it('links the rack to a catalog rack role', async () => {
       mockZone.findUnique.mockResolvedValue({ id: zoneId });
       mockDelegate.findFirst.mockResolvedValue(null);
-      mockRackRole.findFirst.mockResolvedValue(computeRole);
       mockDelegate.create.mockResolvedValue(fullRack);
 
       const rack = await RackRecord.create({ name: 'PHX1-A2', zoneId, roleId: 'role-1' });
 
       expect(mockDelegate.create.mock.calls[0][0].data.roleId).toBe('role-1');
       expect(rack.data.role).toEqual({ id: 'role-1', name: 'Compute' });
-    });
-
-    it('rejects an unknown rack role', async () => {
-      mockZone.findUnique.mockResolvedValue({ id: zoneId });
-      mockDelegate.findFirst.mockResolvedValue(null);
-      mockRackRole.findFirst.mockResolvedValue(null);
-
-      await expect(RackRecord.create({ name: 'PHX1-A2', zoneId, roleId: 'missing' })).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(mockDelegate.create).not.toHaveBeenCalled();
     });
 
     it('rejects a facility ID another rack in the zone already uses', async () => {
@@ -293,6 +272,56 @@ describe('RackRecord', () => {
       expect(mockDelegate.update).toHaveBeenCalled();
     });
 
+    it('locks the rack and checks assignments in the same transaction before shrinking', async () => {
+      const calls: string[] = [];
+      mockDelegate.findFirst.mockResolvedValueOnce(fullRack);
+      $queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+        calls.push(strings.join('?').includes('FOR UPDATE') ? 'lock' : 'query');
+        return [{ id: 'rack-1', heightU: 42, startingUnit: 1, zoneId }];
+      });
+      mockAssignment.findMany.mockImplementation(async () => {
+        calls.push('findMany');
+        return [];
+      });
+      mockDelegate.update.mockImplementation(async () => {
+        calls.push('update');
+        return { ...fullRack, heightU: 24 };
+      });
+
+      await RackRecord.updateById('rack-1', { heightU: 24 });
+
+      expect(client.$transaction).toHaveBeenCalledTimes(1);
+      expect(calls).toEqual(['lock', 'findMany', 'update']);
+      expect(mockDelegate.update.mock.calls[0][0].where).toEqual({ id: 'rack-1', organizationId: orgId });
+    });
+
+    it('ignores assignments of soft-deleted devices when shrinking', async () => {
+      mockDelegate.findFirst.mockResolvedValueOnce(fullRack);
+      mockAssignment.findMany.mockResolvedValue([]);
+      mockDelegate.update.mockResolvedValue({ ...fullRack, heightU: 24 });
+
+      await RackRecord.updateById('rack-1', { heightU: 24 });
+
+      expect(mockAssignment.findMany.mock.calls[0][0].where).toEqual({ rackId: 'rack-1', device: { deletedAt: null } });
+    });
+
+    it('checks the starting unit read under the rack lock when shrinking', async () => {
+      mockDelegate.findFirst.mockResolvedValueOnce({ ...fullRack, startingUnit: 10 });
+      $queryRaw.mockResolvedValue([{ id: 'rack-1', heightU: 42, startingUnit: 1, zoneId }]);
+      mockAssignment.findMany.mockResolvedValue([{ position: 32, heightU: 1 }]);
+
+      await expect(RackRecord.updateById('rack-1', { heightU: 30 })).rejects.toThrow(BadRequestException);
+      expect(mockDelegate.update).not.toHaveBeenCalled();
+    });
+
+    it('404s a shrink when the rack vanishes before the lock', async () => {
+      mockDelegate.findFirst.mockResolvedValueOnce(fullRack);
+      $queryRaw.mockResolvedValue([]);
+
+      await expect(RackRecord.updateById('rack-1', { heightU: 30 })).rejects.toThrow(NotFoundException);
+      expect(mockDelegate.update).not.toHaveBeenCalled();
+    });
+
     it('drops any client-supplied organizationId from the update body', async () => {
       mockDelegate.findFirst.mockResolvedValueOnce(fullRack);
       mockDelegate.update.mockResolvedValue(fullRack);
@@ -308,8 +337,12 @@ describe('RackRecord', () => {
   });
 
   describe('deleteById', () => {
-    it('deletes within the caller org, pins WHERE to the record org and drops the rack tag assignments', async () => {
-      const tx = { tagAssignment: { deleteMany: vi.fn() }, rack: mockDelegate };
+    const configureDeleteTx = (rackedDevices: number) => {
+      const tx = {
+        tagAssignment: { deleteMany: vi.fn() },
+        deviceRackAssignment: { count: vi.fn().mockResolvedValue(rackedDevices), deleteMany: vi.fn() },
+        rack: mockDelegate,
+      };
       ActiveRecordRegistry.configureForTest(
         {
           rack: mockDelegate,
@@ -318,6 +351,11 @@ describe('RackRecord', () => {
         () => ({ organizationId: orgId, permissions: new Set(['dcim:read', 'dcim:delete']) }),
       );
       mockDelegate.findFirst.mockResolvedValue(fullRack);
+      return tx;
+    };
+
+    it('deletes within the caller org, pins WHERE to the record org and drops the rack tag assignments', async () => {
+      const tx = configureDeleteTx(0);
       await RackRecord.deleteById('rack-1');
       expect(tx.tagAssignment.deleteMany).toHaveBeenCalledWith({
         where: { objectType: TagObjectType.RACK, objectId: 'rack-1' },
@@ -325,6 +363,33 @@ describe('RackRecord', () => {
       expect(mockDelegate.delete).toHaveBeenCalledWith({
         where: { id: 'rack-1', organizationId: orgId },
       });
+    });
+
+    it('refuses to delete a rack that still holds live devices', async () => {
+      const tx = configureDeleteTx(2);
+      await expect(RackRecord.deleteById('rack-1')).rejects.toThrow(
+        new ConflictException('Rack still holds 2 devices; unrack them before deleting it'),
+      );
+      expect(tx.deviceRackAssignment.count).toHaveBeenCalledWith({
+        where: { rackId: 'rack-1', device: { deletedAt: null } },
+      });
+      expect(tx.deviceRackAssignment.deleteMany).not.toHaveBeenCalled();
+      expect(tx.tagAssignment.deleteMany).not.toHaveBeenCalled();
+      expect(mockDelegate.delete).not.toHaveBeenCalled();
+    });
+
+    it('names a single racked device in the singular', async () => {
+      configureDeleteTx(1);
+      await expect(RackRecord.deleteById('rack-1')).rejects.toThrow(
+        new ConflictException('Rack still holds 1 device; unrack them before deleting it'),
+      );
+    });
+
+    it('clears the placements of decommissioned devices before deleting the rack', async () => {
+      const tx = configureDeleteTx(0);
+      await RackRecord.deleteById('rack-1');
+      expect(tx.deviceRackAssignment.deleteMany).toHaveBeenCalledWith({ where: { rackId: 'rack-1' } });
+      expect(mockDelegate.delete).toHaveBeenCalled();
     });
 
     it('throws NotFoundException for a foreign-tenant rack', async () => {

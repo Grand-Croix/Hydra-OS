@@ -3,10 +3,12 @@ import {
   VLAN_VID_MAX,
   VLAN_VID_MIN,
   VLAN_VID_RANGE_MESSAGE,
+  VlanNameSchema,
   VlanStatusSchema,
   type CreateVlanRequest,
   type Vlan,
 } from '@repo/api-client';
+import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
@@ -16,7 +18,7 @@ import { VlanGroupCombobox, VrfCombobox, ZoneCombobox } from '~/components/fk-co
 import { enumOptions } from '~/lib/enum-options';
 
 export const vlanFormSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: VlanNameSchema,
   vid: z.coerce.number().int().min(VLAN_VID_MIN, VLAN_VID_RANGE_MESSAGE).max(VLAN_VID_MAX, VLAN_VID_RANGE_MESSAGE),
   status: VlanStatusSchema,
   role: IpamRoleSchema.or(z.literal('')),
@@ -24,6 +26,8 @@ export const vlanFormSchema = z.object({
   vrfId: z.string(),
   zoneId: z.string(),
   vlanGroupId: z.string(),
+  tagServers: z.boolean(),
+  tagBridges: z.boolean(),
 });
 
 export type VlanFormData = z.infer<typeof vlanFormSchema>;
@@ -37,6 +41,8 @@ export const emptyVlanForm: VlanFormData = {
   vrfId: '',
   zoneId: '',
   vlanGroupId: '',
+  tagServers: true,
+  tagBridges: true,
 };
 
 export function vlanFormValues(vlan: Vlan): VlanFormData {
@@ -49,6 +55,8 @@ export function vlanFormValues(vlan: Vlan): VlanFormData {
     vrfId: vlan.vrfId ?? '',
     zoneId: vlan.zoneId ?? '',
     vlanGroupId: vlan.vlanGroupId ?? '',
+    tagServers: vlan.tagServers,
+    tagBridges: vlan.tagBridges,
   };
 }
 
@@ -62,6 +70,8 @@ export function vlanRequestBody(data: VlanFormData) {
     vrfId: data.vrfId || null,
     zoneId: data.zoneId || null,
     vlanGroupId: data.vlanGroupId || null,
+    tagServers: data.tagServers,
+    tagBridges: data.tagBridges,
   } satisfies CreateVlanRequest;
 }
 
@@ -89,6 +99,18 @@ export function VlanFormFields({ control, vlan }: { control: Control<VlanFormDat
       <ZoneCombobox control={control} name="zoneId" noneLabel="None" seedOption={seed(vlan?.zone)} />
       <VlanGroupCombobox control={control} name="vlanGroupId" noneLabel="None" seedOption={seed(vlan?.vlanGroup)} />
       <VrfCombobox control={control} name="vrfId" noneLabel="None (global table)" seedOption={seed(vlan?.vrf)} />
+      <FormCheckbox
+        control={control}
+        name="tagServers"
+        label="Tag on servers"
+        description="Servers render this VLAN as a tagged sub-interface. Clear it when their switch ports untag it."
+      />
+      <FormCheckbox
+        control={control}
+        name="tagBridges"
+        label="Tag on bridges"
+        description="Bridges render this VLAN as a tagged sub-interface. Clear it when their switch ports untag it."
+      />
       <div className="sm:col-span-2">
         <FormTextarea control={control} name="description" label="Description" />
       </div>

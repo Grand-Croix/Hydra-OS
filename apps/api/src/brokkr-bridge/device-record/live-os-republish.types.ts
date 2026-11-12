@@ -4,7 +4,7 @@ export const LIVE_OS_REPUBLISH_QUEUE = 'live-os-republish';
 export const LIVE_OS_CHANGED_JOB = 'live-os-changed';
 export const LIVE_OS_REPUBLISH_ALL_JOB = 'live-os-republish-all';
 export const LIVE_OS_REPUBLISH_BATCH = 200;
-export const LIVE_OS_REPUBLISH_ALL_MARKER = 'live-os:republish-all:v1';
+export const LIVE_OS_REPUBLISH_ALL_MARKER = 'live-os:republish-all:v2';
 
 export const LiveOsChangedJobSchema = z.discriminatedUnion('level', [
   z.object({

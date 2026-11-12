@@ -27,6 +27,7 @@ describe('deviceRecordSchema', () => {
     expect(record.status).toBeUndefined();
     expect(record.is_placeholder).toBe(false);
     expect(record.is_vpc).toBe(false);
+    expect(record.purge_ttys).toBe(false);
     expect(record.location_network_type).toBeUndefined();
   });
 

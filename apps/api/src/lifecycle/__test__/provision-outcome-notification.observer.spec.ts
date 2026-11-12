@@ -1,7 +1,4 @@
-import {
-  DEFERRED_ABORT_CAUSE_OPERATOR_APPROVAL_REJECTED,
-  PLUGIN_EVENT_BUS,
-} from '@hydrahost/plugin-sdk';
+import { PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
 import { BillingFrequency, JobType } from '@repo/database';
 import { Test } from '@nestjs/testing';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
@@ -99,7 +96,7 @@ describe('ProvisionOutcomeNotificationObserver', () => {
     });
   });
 
-  it('skips provision.failed publish when abort cause is operator approval rejected', async () => {
+  it('skips provision.failed publish when the plugin already notified the customer', async () => {
     mockDeployerAggregate();
 
     await handlers.get('provision.failed')!({
@@ -109,7 +106,7 @@ describe('ProvisionOutcomeNotificationObserver', () => {
       deploymentId: 'dep-1',
       organizationId: 'org-1',
       error: 'payment declined',
-      cause: DEFERRED_ABORT_CAUSE_OPERATOR_APPROVAL_REJECTED,
+      customerNotified: true,
     });
 
     expect(notifications.publish).not.toHaveBeenCalled();

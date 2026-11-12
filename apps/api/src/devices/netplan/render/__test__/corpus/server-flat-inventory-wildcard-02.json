@@ -1,0 +1,159 @@
+{
+  "scenario": {
+    "summary": "Server in a FLAT zone; lifecycle INVENTORY; template flat",
+    "features": {
+      "live": {
+        "role": "Server",
+        "zone": "FLAT",
+        "eastWest": null,
+        "status": "ACTIVE",
+        "lifecycle": "INVENTORY",
+        "template": "flat",
+        "phase": "live",
+        "bonds": [],
+        "vlans": [],
+        "ethernets": ["wildcard"],
+        "routes": [],
+        "dns": "none"
+      },
+      "deploy": {
+        "role": "Server",
+        "zone": "FLAT",
+        "eastWest": null,
+        "status": "ACTIVE",
+        "lifecycle": "INVENTORY",
+        "template": "flat",
+        "phase": "deploy",
+        "bonds": [],
+        "vlans": [],
+        "ethernets": ["wildcard"],
+        "routes": [],
+        "dns": "none"
+      },
+      "rules": []
+    }
+  },
+  "context": {
+    "device": {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "status": "ACTIVE",
+      "role": "Server",
+      "networkType": null,
+      "zoneId": "00000000-0000-4000-8000-000000000002",
+      "createdAt": {
+        "$date": "2024-04-25T07:28:21.125Z"
+      },
+      "updatedAt": {
+        "$date": "2026-01-21T10:51:31.809Z"
+      },
+      "name": "device-1",
+      "zone": {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "networkType": "FLAT",
+        "eastWestNetworkType": null,
+        "dnsUpstreamResolvers": ["1.1.1.1", "8.8.8.8"],
+        "name": "zone-1"
+      },
+      "server": {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "lifecycleStatus": "INVENTORY",
+        "deviceId": "00000000-0000-4000-8000-000000000006"
+      },
+      "interfaces": [
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "name": "IPMI",
+          "type": null,
+          "enabled": true,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:01",
+          "mgmtOnly": true,
+          "markConnected": true,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000006",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "eno1",
+          "type": null,
+          "enabled": false,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:02",
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000006",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000005",
+          "name": "eno2",
+          "type": "ETHERNET_1G",
+          "enabled": true,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:03",
+          "mgmtOnly": false,
+          "markConnected": true,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000006",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        }
+      ]
+    },
+    "ipam": {
+      "prefixes": [],
+      "gateways": [],
+      "vlans": [],
+      "vrfs": [],
+      "l3RouteIps": [],
+      "vrfPrefixes": [],
+      "vrfGateways": []
+    },
+    "tagAssignments": [],
+    "cabledInterfaceIds": [],
+    "prefixByIpId": {}
+  },
+  "expected": {
+    "live": [
+      "network:",
+      "  ethernets:",
+      "    all-interfaces:",
+      "      match:",
+      "        name: \"*\"",
+      "      dhcp4: true",
+      "      optional: true",
+      "  renderer: networkd",
+      "  version: 2"
+    ],
+    "deploy": [
+      "network:",
+      "  ethernets:",
+      "    all-interfaces:",
+      "      match:",
+      "        name: \"*\"",
+      "      dhcp4: true",
+      "      optional: true",
+      "  renderer: networkd",
+      "  version: 2"
+    ]
+  }
+}

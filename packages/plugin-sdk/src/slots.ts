@@ -1,22 +1,17 @@
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
 /** Named extension points in the host UI. Stable surface: slots are never removed or renamed in a minor SDK release. */
-export const EXTENSION_SLOTS = [
-  'dashboard-widget',
-  'sidebar-nav',
-  'public-navbar',
-  'address-autocomplete',
-  'inventory-page-extras',
-  'inventory-item-cta',
-  /** Managed-edition only: host registers contributions only when `managed-edition` is enabled. */
-  'inventory-device-provision',
-  'app-banner',
-  'deployment-header-actions',
-  'deployment-overview-cards',
-  'organization-settings-extras',
-] as const;
-
-export type ExtensionSlot = (typeof EXTENSION_SLOTS)[number];
+export type ExtensionSlot =
+  | 'dashboard-widget'
+  | 'sidebar-nav'
+  | 'public-navbar'
+  | 'inventory-page-extras'
+  | 'inventory-item-cta'
+  | 'inventory-device-provision'
+  | 'app-banner'
+  | 'deployment-header-actions'
+  | 'deployment-overview-cards'
+  | 'organization-settings-extras';
 
 export interface PluginRouteProps {
   pluginId: string;
@@ -44,6 +39,39 @@ export interface PluginPublicRoute {
   /** Absolute product URL with no query/hash. The host disables plugins that collide with core or plugin routes. */
   path: string;
   layout: PluginPublicRouteLayout;
+}
+
+/** @experimental */
+export type PluginRawSearch = Readonly<Record<string, unknown>>;
+
+/** @experimental */
+export interface PluginDeclaredRouteProps<S> {
+  pluginId: string;
+  /** `$name` segment values of the matched path. */
+  params: Readonly<Record<string, string>>;
+  /** `validateSearch` output, or the raw search when the route has no `validateSearch`. */
+  search: S;
+  userEmail?: string;
+  organizationId?: string;
+}
+
+/** `path` is relative to `/plugins/<id>`: `''` for the plugin root, and `$name` for one segment. A search type that
+ * names a key needs `validateSearch`, or the component receives the raw search. @experimental */
+export type PluginRouteDef<S = PluginRawSearch> = {
+  path: string;
+  // method syntax keeps the parameter bivariant, so one table holds routes with different search types
+  component(props: PluginDeclaredRouteProps<S>): ReactNode;
+  requiredPermission?: PluginRequiredPermission;
+} & (PluginRawSearch extends Required<S> // Required: an index signature satisfies an optional key like `tab?: string`
+  ? { validateSearch?(search: PluginRawSearch): S }
+  : { validateSearch(search: PluginRawSearch): S });
+
+/** @experimental */
+export type PluginRouteTable = readonly PluginRouteDef<unknown>[];
+
+/** @experimental */
+export function defineRoutes(routes: PluginRouteTable): PluginRouteTable {
+  return routes;
 }
 
 export interface PublicNavbarContribution {
@@ -74,6 +102,13 @@ export interface SidebarNavContribution {
   popup?: boolean;
   /** Hide this item unless the signed-in member holds the key. Omit to always show. */
   requiredPermission?: PluginRequiredPermission;
+  /** List pages this item groups; the item stays active on each, and each page renders them as tabs. */
+  tabs?: SidebarNavTab[];
+}
+
+export interface SidebarNavTab {
+  label: string;
+  to: string;
 }
 
 /** Geocoder result. All optional: the host writes only present keys, so a partial match never blanks a user-filled field. Field names mirror the zone address form. */
@@ -87,16 +122,6 @@ export interface ResolvedAddress {
   latitude?: number;
   longitude?: number;
   timezone?: string;
-}
-
-export interface AddressAutocompleteSlotProps {
-  pluginId: string;
-  /** Host applies the resolved parts to its own form (plugin never imports a form library); may fire more than once per pick (e.g. timezone resolves later). */
-  onResolved: (address: ResolvedAddress) => void;
-}
-
-export interface AddressAutocompleteContribution {
-  component: ComponentType<AddressAutocompleteSlotProps>;
 }
 
 export interface InventoryPageExtrasSlotProps {
@@ -197,7 +222,6 @@ export interface SlotContributionMap {
   'dashboard-widget': DashboardWidgetContribution;
   'sidebar-nav': SidebarNavContribution;
   'public-navbar': PublicNavbarContribution;
-  'address-autocomplete': AddressAutocompleteContribution;
   'inventory-page-extras': InventoryPageExtrasContribution;
   'inventory-item-cta': InventoryItemCtaContribution;
   'inventory-device-provision': InventoryDeviceProvisionContribution;
@@ -207,10 +231,30 @@ export interface SlotContributionMap {
   'organization-settings-extras': OrganizationSettingsExtrasContribution;
 }
 
+// the component props stay inline: a named helper would be an untagged declaration in the stable api shape
+/** @experimental Props of the plugin component that renders a whole replaced core slot. */
+export type SlotRegionProps<K extends keyof SlotContributionMap> = Omit<
+  SlotContributionMap[K] extends { component: ComponentType<infer P> } ? P : never,
+  'pluginId'
+> & {
+  /** Id of the replacing plugin. */
+  pluginId: string;
+  /** The other plugins' contributions to the slot, in host order. */
+  contributions: readonly SlotContributionEntry<K>[];
+};
+
 type PluginFrontendSlots = {
-  slots?: {
-    [K in ExtensionSlot]?: SlotContributionMap[K][];
+  // core keys use only stable types, so a change to an experimental slot type cannot narrow them
+  slots?: { [K in ExtensionSlot]?: SlotContributionMap[K][] } & {
+    [K in Exclude<SlotId, ExtensionSlot>]?: SlotContributions[K][];
   };
+  /** @experimental Renderers for the core slots this plugin replaces. Its `hydraos` key lists each one under `frontend.slots.replaces`. */
+  regions?: {
+    [K in keyof SlotContributionMap]?: ComponentType<SlotRegionProps<K>>;
+  };
+  /** `routes` match in order under `/plugins/<id>/` before the host falls back to `rootRoute`. The host reads them
+   * only from a module that has a `rootRoute`, and logs and ignores them beside `publicRoutes`. @experimental */
+  routes?: PluginRouteTable;
 };
 
 /** `rootRoute` is ignored at runtime when `publicRoutes` is non-empty — the type forbids both. */
@@ -230,4 +274,91 @@ export type PluginFrontendModule = PluginFrontendSlots &
 
 export function defineFrontendModule(module: PluginFrontendModule): PluginFrontendModule {
   return module;
+}
+
+/** `<plugin-id>/<name>` keys that plugins add by declaration merging, each mapped to its contribution shape.
+ * @experimental */
+export interface PluginSlotContributions {} // eslint-disable-line @typescript-eslint/no-empty-object-type
+
+/** @experimental */
+export interface SlotContributions extends SlotContributionMap, PluginSlotContributions {}
+
+/** @experimental */
+export type SlotId = keyof SlotContributions & string;
+
+/** Each kind with the interface that types its contributions. Only the keys form the union.
+ * @experimental */
+export type SlotKind = keyof {
+  'nav.item': NavItemSlotContribution;
+  page: PageSlotContribution<unknown>;
+  block: BlockSlotContribution<unknown>;
+  action: ActionSlotContribution<unknown>;
+  provider: ProviderSlotContribution<unknown>;
+  banner: BannerSlotContribution<unknown>;
+};
+
+/** `nav.item`: data, not a component. The host renders the link and sorts by `rank`, lowest first.
+ * @experimental */
+export interface NavItemSlotContribution {
+  label: string;
+  to: string;
+  rank?: number;
+  external?: boolean;
+  requiredPermission?: PluginRequiredPermission;
+}
+
+/** @experimental */
+export interface PageSlotContribution<P> {
+  label: string;
+  component: ComponentType<P>;
+}
+
+/** @experimental */
+export interface BlockSlotContribution<P> {
+  component: ComponentType<P>;
+  label?: string;
+}
+
+/** @experimental */
+export interface ActionSlotContribution<P> {
+  component: ComponentType<P>;
+}
+
+/** `provider`: the host renders one contribution, the one that the hub binds.
+ * @experimental */
+export interface ProviderSlotContribution<P> {
+  component: ComponentType<P>;
+}
+
+/** @experimental */
+export interface BannerSlotContribution<P> {
+  component: ComponentType<P>;
+}
+
+/** @experimental */
+export interface SlotDefinition<Id extends string = string, Kind extends SlotKind = SlotKind> {
+  id: Id;
+  kind: Kind;
+  description: string;
+}
+
+/** `id` is a `<plugin-id>/<name>` key of `PluginSlotContributions` for a plugin slot. A core slot keeps its bare id.
+ * @experimental */
+export function defineSlot<
+  const Id extends Extract<SlotId, `${string}/${string}` | ExtensionSlot>,
+  const Kind extends SlotKind,
+>(definition: SlotDefinition<Id, Kind>): SlotDefinition<Id, Kind> {
+  return definition;
+}
+
+/** @experimental */
+export interface SlotContributionEntry<K extends SlotId> {
+  pluginId: string;
+  contribution: SlotContributions[K];
+}
+
+/** `read` returns the accepted contributions for one slot. The host provides it through `SlotContributionsContext`.
+ * @experimental */
+export interface SlotContributionsReader {
+  read<K extends SlotId>(slot: K): readonly SlotContributionEntry<K>[];
 }

@@ -1,6 +1,7 @@
 import { InventoryVisibilityFilterRegistry } from '@hydrahost/plugin-sdk';
 import { resetInventoryVisibilityFiltersForTest } from '@hydrahost/plugin-sdk/testing';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { GPU_TYPE_VALUES } from '@repo/api-client';
 import { RequestSource, WebhookEventType } from '@repo/database';
 import { buildCustomizationCatalog, LayerRecord, resolveZoneBuildId } from '@repo/layers';
 import { ContractType } from '@repo/utils';
@@ -275,7 +276,7 @@ describe('InventoryService.triggerListingEvent webhook payload', () => {
       logger as never,
     );
     vi.spyOn(InventoryRecord, 'findById').mockResolvedValue(aggregateWithInvite as never);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([]);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([]);
   });
 
   afterEach(() => vi.restoreAllMocks());
@@ -545,11 +546,11 @@ describe('InventoryService catalog wiring', () => {
 
   it('list path uses base-only catalog (no componentsByBase)', async () => {
     vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([aggregate] as never);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue(mockBaseLayers as never);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue(mockBaseLayers as never);
 
     const result = await service.getListings();
 
-    expect(LayerRecord.findBaseLayerSummaries).toHaveBeenCalledTimes(1);
+    expect(LayerRecord.findLayerSummaries).toHaveBeenCalledTimes(1);
     expect(result.data[0].availableBaseLayers).toEqual(mockBaseLayers);
     expect(result.data[0].availableComponentLayersByBase).toEqual({});
   });
@@ -567,7 +568,7 @@ describe('InventoryService catalog wiring', () => {
 
   it('layer query failure falls back to empty catalog on list path', async () => {
     vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([aggregate] as never);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockRejectedValue(new Error('DB down'));
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockRejectedValue(new Error('DB down'));
 
     const result = await service.getListings();
 
@@ -578,7 +579,7 @@ describe('InventoryService catalog wiring', () => {
 
   it('buildCatalog falls soft (empty catalog + error log) when hydration throws', async () => {
     vi.spyOn(InventoryRecord, 'findListableById').mockResolvedValue(aggregate as never);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue(mockBaseLayers as never);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue(mockBaseLayers as never);
     vi.mocked(buildCustomizationCatalog).mockRejectedValueOnce(new Error('hydration down'));
 
     const result = await service.getListingById('device-1');
@@ -591,7 +592,7 @@ describe('InventoryService catalog wiring', () => {
 
   it('propagates ConflictException from resolveZoneBuildId in buildCatalog (business error, not fail-soft)', async () => {
     vi.spyOn(InventoryRecord, 'findListableById').mockResolvedValue(aggregate as never);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue(mockBaseLayers as never);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue(mockBaseLayers as never);
     vi.mocked(resolveZoneBuildId).mockRejectedValueOnce(new ConflictException('no ready build'));
 
     await expect(service.getListingById('device-1')).rejects.toThrow(ConflictException);
@@ -599,7 +600,7 @@ describe('InventoryService catalog wiring', () => {
 
   it('triggerListingEvent includes base layers in webhook payload', async () => {
     vi.spyOn(InventoryRecord, 'findById').mockResolvedValue(aggregate as never);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue(mockBaseLayers as never);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue(mockBaseLayers as never);
 
     const scheduleDelivery = vi.fn().mockResolvedValue(undefined);
     const webhookService = new InventoryService(
@@ -616,7 +617,7 @@ describe('InventoryService catalog wiring', () => {
 
     await webhookService.triggerListingEvent(WebhookEventType.DEVICE_LISTING_CREATED, 'device-1');
 
-    expect(LayerRecord.findBaseLayerSummaries).toHaveBeenCalledTimes(1);
+    expect(LayerRecord.findLayerSummaries).toHaveBeenCalledTimes(1);
     const [, eventDto] = scheduleDelivery.mock.calls[0];
     expect(eventDto.data.availableBaseLayers).toEqual(mockBaseLayers);
     expect(eventDto.data.availableComponentLayersByBase).toEqual({});
@@ -792,7 +793,7 @@ describe('InventoryService plugin catalog visibility', () => {
     });
     vi.spyOn(InventoryRecord, 'listedSupplierIds').mockResolvedValue(['supplier-org']);
     const findListings = vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([listedDevice] as never);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([]);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([]);
 
     const result = await service.getListings();
 
@@ -806,7 +807,7 @@ describe('InventoryService plugin catalog visibility', () => {
     });
     vi.spyOn(InventoryRecord, 'listedSupplierIds').mockResolvedValue(['supplier-org']);
     const findListings = vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([]);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([]);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([]);
 
     const result = await service.getListings();
 
@@ -836,7 +837,7 @@ describe('InventoryService plugin catalog visibility', () => {
 
   it('shows listed devices when commerce is off (no visibility filter)', async () => {
     vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([listedDevice] as never);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([]);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([]);
 
     const result = await service.getListings();
 
@@ -851,7 +852,7 @@ describe('InventoryService plugin catalog visibility', () => {
     });
     vi.spyOn(InventoryRecord, 'listedSupplierIds').mockResolvedValue(['supplier-org']);
     const findListings = vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([]);
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([]);
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([]);
 
     const result = await service.getListings();
 
@@ -872,5 +873,106 @@ describe('InventoryService plugin catalog visibility', () => {
 
     expect(prices).toHaveBeenCalledWith(['supplier-org']);
     expect(availability).toHaveBeenCalledWith(['supplier-org']);
+  });
+});
+
+describe('InventoryService.getListings same-field OR filters', () => {
+  const identity = { organizationId: 'org-1', authType: 'Session' as const, session: { user: { email: 'a@b.c' } } };
+  const contextService = { requireIdentity: identity, identity };
+  const logger = { warn: vi.fn(), error: vi.fn(), log: vi.fn() };
+
+  const device = (id: string) => ({ id, server: { isListed: true, deployments: [], serversInReservationInvite: [] } });
+  const b300 = device('b300-1');
+  const h100 = device('h100-1');
+  const stock: Record<string, 'on demand' | 'reserve'> = { 'b300-1': 'on demand', 'h100-1': 'reserve' };
+
+  let service: InventoryService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetInventoryVisibilityFiltersForTest();
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([]);
+    vi.spyOn(InventoryPresenter, 'toResponse').mockImplementation(
+      (ctx) => ({ id: ctx.device.id, specs: { gpu: { model: null } } }) as never,
+    );
+    vi.spyOn(InventoryPresenter, 'stockStatus').mockImplementation((ctx) => stock[ctx.device.id]);
+    service = new InventoryService(
+      {} as never,
+      {} as never,
+      {} as never,
+      contextService as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      logger as never,
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const byCategory = (category?: string) => {
+    if (category === 'b300') return [b300];
+    if (category === 'h100') return [];
+    return [b300, h100];
+  };
+
+  it('returns the union of a repeated category instead of only the last value', async () => {
+    vi.spyOn(InventoryRecord, 'findListings').mockImplementation(async (category) => byCategory(category) as never);
+
+    const result = await service.getListings('category:eq:b300|category:eq:h100');
+
+    expect(result.data.map((listing) => listing.id)).toEqual(['b300-1']);
+    expect(result.meta.totalItems).toBe(1);
+  });
+
+  it('lists a device matched by several repeated categories once', async () => {
+    vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([b300] as never);
+
+    const result = await service.getListings('category:eq:b300|category:eq:gb300');
+
+    expect(result.data.map((listing) => listing.id)).toEqual(['b300-1']);
+  });
+
+  it('OR-combines a repeated status', async () => {
+    vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([b300, h100] as never);
+
+    const result = await service.getListings('status:eq:on demand|status:eq:reserve');
+
+    expect(result.data.map((listing) => listing.id)).toEqual(['b300-1', 'h100-1']);
+  });
+
+  it('ANDs different fields', async () => {
+    vi.spyOn(InventoryRecord, 'findListings').mockImplementation(async (category) => byCategory(category) as never);
+
+    const result = await service.getListings('category:eq:b300|category:eq:h100|status:eq:reserve');
+
+    expect(result.data).toEqual([]);
+  });
+
+  it('runs one listings query for a category repeated many times', async () => {
+    const findListings = vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([b300] as never);
+
+    await service.getListings(Array.from({ length: 50 }, () => 'category:eq:b300').join('|'));
+
+    expect(findListings).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects more distinct categories than there are GPU types', async () => {
+    const findListings = vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([] as never);
+    const filters = Array.from({ length: GPU_TYPE_VALUES.length + 1 }, (_, i) => `category:eq:junk-${i}`).join('|');
+
+    await expect(service.getListings(filters)).rejects.toBeInstanceOf(BadRequestException);
+    expect(findListings).not.toHaveBeenCalled();
+  });
+
+  it('leaves interruptibleReady unfiltered when false is OR-ed with true', async () => {
+    const findListings = vi.spyOn(InventoryRecord, 'findListings').mockResolvedValue([] as never);
+
+    await service.getListings('interruptibleReady:eq:false|interruptibleReady:eq:true');
+
+    expect(findListings).toHaveBeenCalledWith(undefined, false, []);
   });
 });

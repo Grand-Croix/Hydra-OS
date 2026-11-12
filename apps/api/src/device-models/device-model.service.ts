@@ -1,37 +1,53 @@
 import { Injectable } from '@nestjs/common';
-import { CreateDeviceModelRequest, UpdateDeviceModelRequest } from '@repo/api-client';
+import type {
+  CreateDeviceModelRequest,
+  DeviceModel,
+  DeviceModelDetail,
+  DeviceModelListQuery,
+  DeviceModelListResponse,
+  UpdateDeviceModelRequest,
+} from '@repo/api-client';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { ContextService } from 'src/common/context/context.service';
-import { DeviceModelRepository } from './device-model.repository';
+import { DeviceModelPresenter } from './device-model.presenter';
+import { DeviceModelRecord } from './device-model.record';
 
 @Injectable()
 export class DeviceModelService {
   constructor(
-    private readonly repo: DeviceModelRepository,
     private readonly contextService: ContextService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
-  async list(manufacturer?: string) {
+  async list(query: DeviceModelListQuery): Promise<DeviceModelListResponse> {
     this.contextService.requirePermission('device-model', 'read');
-    return this.repo.list(manufacturer);
+    const page = await DeviceModelRecord.listPaginated(query);
+    return { ...page, data: page.data.map((record) => DeviceModelPresenter.toResponse(record)) };
   }
 
-  async findById(id: string) {
+  async findById(id: string): Promise<DeviceModelDetail> {
     this.contextService.requirePermission('device-model', 'read');
-    return this.repo.findById(id);
+    const [record, devicesByRole] = await Promise.all([
+      DeviceModelRecord.findByIdOrThrow(id),
+      DeviceModelRecord.devicesByRole(id),
+    ]);
+    return DeviceModelPresenter.toDetail(record, devicesByRole);
   }
 
-  async create(input: CreateDeviceModelRequest) {
+  async create(input: CreateDeviceModelRequest): Promise<DeviceModel> {
     this.contextService.requirePermission('device-model', 'create');
-    return this.repo.create(input);
+    return DeviceModelPresenter.toResponse(await DeviceModelRecord.createOne(input));
   }
 
-  async update(id: string, input: UpdateDeviceModelRequest) {
+  async update(id: string, input: UpdateDeviceModelRequest): Promise<DeviceModel> {
     this.contextService.requirePermission('device-model', 'update');
-    return this.repo.update(id, input);
+    const updated = DeviceModelPresenter.toResponse(await DeviceModelRecord.updateById(id, input));
+    await this.deviceTelemetrySync.markModelDirty(id);
+    return updated;
   }
 
-  async delete(id: string) {
+  async delete(id: string): Promise<void> {
     this.contextService.requirePermission('device-model', 'delete');
-    return this.repo.delete(id);
+    await this.deviceTelemetrySync.deleteModel(id, () => DeviceModelRecord.deleteById(id));
   }
 }

@@ -10,7 +10,7 @@ const FIXED_NOW = 1_730_000_000_123;
 
 describe('ConfigAtomWriter', () => {
   let writer: ConfigAtomWriter;
-  let redis: { set: Mock; get: Mock; del: Mock; multi: Mock; eval: Mock };
+  let redis: { set: Mock; get: Mock; mget: Mock; del: Mock; multi: Mock; eval: Mock };
   let pipeline: { set: Mock; del: Mock; exec: Mock };
 
   beforeEach(async () => {
@@ -22,6 +22,7 @@ describe('ConfigAtomWriter', () => {
     redis = {
       set: vi.fn().mockResolvedValue('OK'),
       get: vi.fn().mockResolvedValue(null),
+      mget: vi.fn().mockResolvedValue([]),
       del: vi.fn().mockResolvedValue(1),
       multi: vi.fn().mockReturnValue(pipeline),
       eval: vi.fn().mockResolvedValue('OK'),
@@ -550,6 +551,38 @@ describe('ConfigAtomWriter', () => {
 
       await expect(writer.deleteKeysIfValue(ZONE_ID, ['device:lookup:serial:sn-100'], 'device-1')).rejects.toThrow(
         /Failed to compare-and-delete 1 atom\(s\).*connection refused/,
+      );
+    });
+  });
+
+  describe('readStrings', () => {
+    it('makes no Redis call for an empty key list', async () => {
+      await expect(writer.readStrings(ZONE_ID, [])).resolves.toEqual([]);
+
+      expect(redis.mget).not.toHaveBeenCalled();
+    });
+
+    it('reads the zone-prefixed keys in one MGET and keeps key order, null where absent', async () => {
+      redis.mget.mockResolvedValueOnce(['device-1', null]);
+
+      const values = await writer.readStrings(ZONE_ID, [
+        'device:lookup:mac:aa-bb-cc-dd-ee-ff',
+        'device:lookup:serial:sn-1',
+      ]);
+
+      expect(values).toEqual(['device-1', null]);
+      expect(redis.mget).toHaveBeenCalledTimes(1);
+      expect(redis.mget).toHaveBeenCalledWith(
+        `${ZONE_ID}:device:lookup:mac:aa-bb-cc-dd-ee-ff`,
+        `${ZONE_ID}:device:lookup:serial:sn-1`,
+      );
+    });
+
+    it('wraps Redis errors with the key count', async () => {
+      redis.mget.mockRejectedValueOnce(new Error('connection refused'));
+
+      await expect(writer.readStrings(ZONE_ID, ['device:lookup:serial:sn-1'])).rejects.toThrow(
+        /Failed to read 1 key\(s\).*connection refused/,
       );
     });
   });

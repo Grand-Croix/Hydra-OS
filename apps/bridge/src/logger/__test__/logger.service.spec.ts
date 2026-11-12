@@ -154,6 +154,44 @@ describe('ContextLogger NIL_JOB_ID propagation', () => {
   });
 });
 
+describe('ContextLogger job-id context isolation', () => {
+  beforeEach(() => {
+    resetLoggerForTests();
+  });
+
+  afterEach(() => {
+    resetLoggerForTests();
+  });
+
+  it('does not pin a job id into the ambient context when no scope is active', async () => {
+    const logger = new ContextLogger(null, { LOG_LEVEL: 'info' });
+
+    await logger.log('info', 'unscoped job line', { jobId: 'deploy-saga-leak', appClassName: 'service-x' });
+
+    expect(getJobId()).toBe('');
+  });
+
+  it('labels the bare call with its own job id but leaves the next unrelated line unattributed', async () => {
+    const writes: string[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    (process.stdout as any).write = (s: string) => writes.push(s);
+    try {
+      const logger = new ContextLogger(null, { LOG_LEVEL: 'info' });
+      await logger.log('info', 'job line', { jobId: 'deploy-saga-leak', appClassName: 'service-x' });
+      await logger.log('info', 'unrelated line', { appClassName: 'other-service' });
+    } finally {
+      (process.stdout as any).write = originalWrite;
+    }
+
+    const emitted = writes.map((line) => JSON.parse(line));
+    expect(emitted).toHaveLength(2);
+    // an explicit job id still belongs on its own record ...
+    expect(emitted[0].job_id).toBe('deploy-saga-leak');
+    // ... but a later unrelated call must not inherit it, or job logs get cross-attributed
+    expect(emitted[1].job_id).toBe('');
+  });
+});
+
 describe('BridgeJsonFormatter output shape', () => {
   it('emits ordered JSON keys with default separators', () => {
     const f = new BridgeJsonFormatter();

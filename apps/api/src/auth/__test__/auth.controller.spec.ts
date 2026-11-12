@@ -44,12 +44,6 @@ describe('AuthController client-IP stamping', () => {
     await controller.handleAuth(req, res);
     expect(captured.req?.headers[INTERNAL_CLIENT_IP_HEADER]).toBeUndefined();
   });
-
-  it('stamps the peer IP on the sign-up handler', async () => {
-    const req = fakeRequest('198.51.100.4', { [INTERNAL_CLIENT_IP_HEADER]: '10.0.0.2' });
-    await controller.handleSignUp(req, res);
-    expect(captured.req?.headers[INTERNAL_CLIENT_IP_HEADER]).toBe('198.51.100.4');
-  });
 });
 
 describe('AuthController built-in organization block', () => {

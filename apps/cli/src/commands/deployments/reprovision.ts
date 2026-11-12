@@ -54,7 +54,7 @@ Examples:
           json: boolean;
         },
       ) => {
-        requireManagePermission();
+        requireManagePermission('deployment:update');
         const client = getAuthenticatedClient();
         const id = await resolveDeploymentId(client, idArg);
 

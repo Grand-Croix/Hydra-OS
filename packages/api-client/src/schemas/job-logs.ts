@@ -11,9 +11,14 @@ export const JobLogEntrySchema = z.object({
 
 export type JobLogEntry = z.infer<typeof JobLogEntrySchema>;
 
+// 19 digits is a deliberate cap below the u64 width: entries are XADDed with auto IDs (13-digit ms
+// plus a small sequence), so widening it would only admit values XRANGE still rejects.
+const STREAM_ID_REGEX = /^\d{1,19}-\d{1,19}$/;
+
 export const JobLogsQuerySchema = z.object({
   cursor: z
     .string()
+    .regex(STREAM_ID_REGEX, 'must be a stream ID like 1793996858114-1')
     .optional()
     .describe('Stream ID of the last entry from the previous page; entries strictly after it are returned'),
   limit: z.coerce.number().int().min(1).max(1000).default(500).describe('Maximum entries to return per page'),
@@ -69,6 +74,7 @@ export const JobSolLogsQuerySchema = z.object({
     .number()
     .int()
     .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER)
     .default(0)
     .describe('List offset to start reading from; 0 reads from the first captured line'),
   limit: z.coerce.number().int().min(1).max(1000).default(500).describe('Maximum entries to return per page'),

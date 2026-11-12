@@ -20,6 +20,7 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { ProvisionModule } from 'src/provision/provision.module';
 import { ReservationsModule } from '../reservations/reservations.module';
 import { ClusterNetworkService } from './cluster-network.service';
+import { DeviceLifecycleClaim } from './device-lifecycle-claim';
 import { LifecycleInboundService } from './inbound/lifecycle-inbound.service';
 import { LifecycleScheduledConsumer } from './inbound/lifecycle-scheduled.consumer';
 import { LifecycleStuckSweepCron } from './inbound/lifecycle-stuck-sweep.cron';
@@ -28,6 +29,7 @@ import { InterruptibleApprovalsController } from './interruptible-approvals.cont
 import { InterruptibleApprovalsService } from './interruptible-approvals.service';
 import { LifecycleRepository } from './lifecycle.repository';
 import { LifecycleService } from './lifecycle.service';
+import { MaintenanceGateService } from './maintenance-gate.service';
 import { DeploymentLifecycleActionObserver } from './observers/deployment-lifecycle-action.observer';
 import { DeploymentWebhookObserver } from './observers/deployment-webhook.observer';
 import { FabricHoldObserver } from './observers/fabric-hold.observer';
@@ -63,7 +65,9 @@ import { PowerStatusWatchdogCron } from './power-status-watchdog.cron';
   controllers: [InterruptibleApprovalsController],
   providers: [
     LifecycleService,
+    MaintenanceGateService,
     ClusterNetworkService,
+    DeviceLifecycleClaim,
     InterruptibleApprovalsService,
     InstanceOperatorGuard,
     LifecycleInboundService,
@@ -86,7 +90,7 @@ import { PowerStatusWatchdogCron } from './power-status-watchdog.cron';
     FabricHoldObserver,
     OperatorDeviceOpsService,
   ],
-  exports: [LifecycleService, LifecycleInboundService, OperatorDeviceOpsService],
+  exports: [LifecycleService, LifecycleInboundService, OperatorDeviceOpsService, MaintenanceGateService],
 })
 export class LifecycleModule implements OnModuleInit {
   constructor(

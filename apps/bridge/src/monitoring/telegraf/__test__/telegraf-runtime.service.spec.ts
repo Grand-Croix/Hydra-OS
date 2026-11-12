@@ -25,24 +25,7 @@ function makeDeferred<T = void>(): {
 }
 
 function defaultConfig(): TelegrafRuntimeConfig {
-  return {
-    outputPath: '/local/telegraf.d/owned.conf',
-    renderConfig: {
-      bridgeApiUrl: 'http://127.0.0.1:80',
-      pollInterval: '30s',
-      timeout: '10s',
-      intervals: {
-        icmp: '60s',
-        chassis_status: '120s',
-        sensors: '300s',
-        health: '600s',
-        inventory: '3600s',
-        pdu_snmp: '300s',
-      },
-    },
-    debounceSeconds: 30,
-    pollIntervalSeconds: 10,
-  };
+  return { outputPath: '/local/telegraf.d/owned.conf' };
 }
 
 describe('TelegrafRuntimeService', () => {
@@ -157,80 +140,17 @@ describe('gatherAsyncio', () => {
 });
 
 describe('readTelegrafRuntimeConfigFromEnv', () => {
-  it('returns defaults when env is empty', () => {
-    const cfg = readTelegrafRuntimeConfigFromEnv({});
-    expect(cfg.outputPath).toBe('/local/telegraf.d/owned.conf');
-    expect(cfg.renderConfig.bridgeApiUrl).toBe('http://127.0.0.1:80');
-    expect(cfg.renderConfig.pollInterval).toBe('30s');
-    expect(cfg.renderConfig.timeout).toBe('10s');
-    expect(cfg.debounceSeconds).toBe(30);
-    expect(cfg.pollIntervalSeconds).toBe(10);
+  it('defaults the owned.conf path', () => {
+    expect(readTelegrafRuntimeConfigFromEnv({})).toEqual({ outputPath: '/local/telegraf.d/owned.conf' });
   });
 
-  it('defaults each interval tier and appends the telegraf duration suffix', () => {
-    const cfg = readTelegrafRuntimeConfigFromEnv({});
-    expect(cfg.renderConfig.intervals).toEqual({
-      icmp: '60s',
-      chassis_status: '120s',
-      sensors: '300s',
-      health: '600s',
-      inventory: '3600s',
-      pdu_snmp: '300s',
-    });
-  });
-
-  it('overrides a single tier from TELEGRAF_INTERVAL_<TIER> integer seconds', () => {
-    const cfg = readTelegrafRuntimeConfigFromEnv({ TELEGRAF_INTERVAL_SENSORS: '900', TELEGRAF_INTERVAL_ICMP: '30' });
-    expect(cfg.renderConfig.intervals.sensors).toBe('900s');
-    expect(cfg.renderConfig.intervals.icmp).toBe('30s');
-    expect(cfg.renderConfig.intervals.health).toBe('600s');
-  });
-
-  it('rejects a non-integer interval', () => {
-    expect(() => readTelegrafRuntimeConfigFromEnv({ TELEGRAF_INTERVAL_SENSORS: '5m' })).toThrow(
-      /TELEGRAF_INTERVAL_SENSORS/,
+  it('reads the owned.conf path from env', () => {
+    expect(readTelegrafRuntimeConfigFromEnv({ TELEGRAF_OWNED_CONF_PATH: '/tmp/owned.conf' }).outputPath).toBe(
+      '/tmp/owned.conf',
     );
   });
 
-  it('reads from env overrides', () => {
-    const cfg = readTelegrafRuntimeConfigFromEnv({
-      TELEGRAF_OWNED_CONF_PATH: '/tmp/owned.conf',
-      BRIDGE_API_URL: 'http://1.2.3.4:8080',
-      TELEGRAF_POLL_INTERVAL: '15s',
-      TELEGRAF_HTTP_TIMEOUT: '5s',
-      TELEGRAF_WRITER_DEBOUNCE: '12.5',
-      TELEGRAF_WRITER_POLL_INTERVAL: '3.25',
-    });
-    expect(cfg.outputPath).toBe('/tmp/owned.conf');
-    expect(cfg.renderConfig.bridgeApiUrl).toBe('http://1.2.3.4:8080');
-    expect(cfg.renderConfig.pollInterval).toBe('15s');
-    expect(cfg.renderConfig.timeout).toBe('5s');
-    expect(cfg.debounceSeconds).toBe(12.5);
-    expect(cfg.pollIntervalSeconds).toBe(3.25);
-  });
-
-  it('accepts IEEE 754 specials (case-insensitive inf/-inf/nan)', () => {
-    expect(readTelegrafRuntimeConfigFromEnv({ TELEGRAF_WRITER_DEBOUNCE: 'inf' }).debounceSeconds).toBe(
-      Number.POSITIVE_INFINITY,
-    );
-    expect(readTelegrafRuntimeConfigFromEnv({ TELEGRAF_WRITER_DEBOUNCE: '-Infinity' }).debounceSeconds).toBe(
-      Number.NEGATIVE_INFINITY,
-    );
-    expect(Number.isNaN(readTelegrafRuntimeConfigFromEnv({ TELEGRAF_WRITER_DEBOUNCE: 'NaN' }).debounceSeconds)).toBe(
-      true,
-    );
-  });
-
-  it('rejects malformed float env values', () => {
-    expect(() => readTelegrafRuntimeConfigFromEnv({ TELEGRAF_WRITER_DEBOUNCE: 'abc' })).toThrow(
-      /could not convert string to float/,
-    );
-    expect(() => readTelegrafRuntimeConfigFromEnv({ TELEGRAF_WRITER_POLL_INTERVAL: '' })).toThrow(
-      /could not convert string to float/,
-    );
-  });
-
-  it('accepts PEP 515 underscore separators', () => {
-    expect(readTelegrafRuntimeConfigFromEnv({ TELEGRAF_WRITER_DEBOUNCE: '1_000.5' }).debounceSeconds).toBe(1000.5);
+  it('no longer fails boot on render knobs only telegraf-manager reads', () => {
+    expect(() => readTelegrafRuntimeConfigFromEnv({ TELEGRAF_INTERVAL_SENSORS: '5m' })).not.toThrow();
   });
 });

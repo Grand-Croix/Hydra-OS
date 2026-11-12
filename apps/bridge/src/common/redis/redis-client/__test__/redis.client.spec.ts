@@ -121,6 +121,39 @@ describe('RedisClient — encrypted secrets', () => {
   });
 });
 
+describe('RedisClient — secretGetDel', () => {
+  it('returns the decrypted value once and deletes the key', async () => {
+    const { client } = makeClient();
+    await client.secretSet('once', 'single-use');
+
+    expect(await client.secretGetDel('once')).toBe('single-use');
+    expect(await client.get('once')).toBeNull();
+    expect(await client.secretGetDel('once')).toBeNull();
+  });
+
+  it('returns null for a missing key', async () => {
+    const { client } = makeClient();
+    expect(await client.secretGetDel('absent')).toBeNull();
+  });
+
+  it('hands the value to exactly one of many concurrent callers', async () => {
+    const { client } = makeClient();
+    await client.secretSet('race', 'winner-takes-all');
+
+    const results = await Promise.all(Array.from({ length: 8 }, () => client.secretGetDel('race')));
+
+    expect(results.filter((r) => r === 'winner-takes-all')).toHaveLength(1);
+    expect(results.filter((r) => r === null)).toHaveLength(7);
+  });
+
+  it('throws RedisEncryptionError for a non-ciphertext value', async () => {
+    const { client } = makeClient();
+    await client.set('plain', 'not-encrypted');
+
+    await expect(client.secretGetDel('plain')).rejects.toBeInstanceOf(RedisEncryptionError);
+  });
+});
+
 describe('RedisClient — reconnect & error wrapping', () => {
   it('reconnects and retries once after a connection error, returning the value', async () => {
     const { client, backend } = makeClient();

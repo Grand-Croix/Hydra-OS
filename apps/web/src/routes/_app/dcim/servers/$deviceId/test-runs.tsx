@@ -5,7 +5,7 @@ import { createFileRoute, getRouteApi, useNavigate, useSearch } from '@tanstack/
 import { FlaskConical } from 'lucide-react';
 import { DeviceTestRunsTable } from '../../-components/device-test-runs-table';
 
-const TEST_TYPE_VALUES = ['GpuBurnIn', 'NcclPerformance'] as const;
+const TEST_TYPE_VALUES = ['GpuValidation', 'GpuBurnIn', 'NcclPerformance'] as const;
 type TestTypeFilter = (typeof TEST_TYPE_VALUES)[number];
 
 const TEST_STATUS_VALUES = ['Running', 'Completed'] as const;
@@ -29,6 +29,7 @@ export const Route = createFileRoute('/_app/dcim/servers/$deviceId/test-runs')({
 
 const TYPE_ITEMS = [
   { value: 'all', label: 'All Types' },
+  { value: 'GpuValidation', label: 'GPU Validation' },
   { value: 'GpuBurnIn', label: 'GPU Burn-in' },
   { value: 'NcclPerformance', label: 'NCCL Performance' },
 ];

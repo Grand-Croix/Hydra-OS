@@ -110,7 +110,7 @@ export const webhooksRoutes = c.router({
     method: 'DELETE',
     path: '/organizations/webhooks/:webhookId',
     pathParams: WebhookIdParamsSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: {
       ...authedRoleGatedErrorResponses,
       204: z.void(),
@@ -133,7 +133,7 @@ export const webhooksRoutes = c.router({
     },
     summary: 'Retry a failed webhook delivery',
     description:
-      'Re-sends the payload for a previously failed webhook delivery attempt. A new delivery record is created with the retry result.',
+      'Re-sends the payload for a previously failed webhook delivery attempt. A new delivery record is created with the retry result and returned; the original record is left unchanged.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 });

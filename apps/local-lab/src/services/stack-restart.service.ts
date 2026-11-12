@@ -1,23 +1,31 @@
-import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import { execFile, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, statSync } from 'node:fs';
+import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { RESTART_STALE_AFTER_MS, type RestartState } from '@repo/local-lab-contract';
 import { getErrorMessage } from '@repo/utils';
+import { RunLedgerService } from '../ledger/run-ledger.service';
+import { STACK_SLOT } from '../ports';
 import type { RunState } from '../runner/runner.service';
 import { RunnerService } from '../runner/runner.service';
 import { SudoService } from '../sudo/sudo.service';
 import { devenvRoot } from './paths';
+import { RESTART_LAUNCHER, type RestartLauncher } from './restart-launcher';
 import {
-  clearRestartExit,
+  clearRestartJob,
   clearRestartMarker,
-  readRestartExit,
+  creditRestartApplies,
   readRestartMarker,
-  restartExitPath,
   restartLogPath,
+  restartVerdict,
+  stampRunnerPid,
+  writeRestartJob,
   writeRestartMarker,
+  type RestartApplies,
+  type RestartMarker,
+  type RestartVerdict,
   type RestartWipe,
 } from './restart-marker';
 
@@ -27,41 +35,31 @@ const execFileP = promisify(execFile);
 const ABANDON_AFTER_MS = 6 * 60 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 15_000;
 
-/** One discriminant, pure and testable: a non-zero child exit is `failed`, never something a
- *  consumer's `if (!pending) return` can swallow. A clean exit is `idle` — there is nothing to show. */
-export function restartStatus(exit: number | null, ageMs: number): RestartState['status'] {
-  if (exit !== null) return exit === 0 ? 'idle' : 'failed';
+/** One discriminant, pure and testable: a non-zero runner exit — or a runner that died without one —
+ *  is `failed`, never something a consumer's `if (!pending) return` can swallow. A clean exit is `idle`. */
+export function restartStatus(verdict: RestartVerdict, ageMs: number): RestartState['status'] {
+  if (verdict.state === 'done') return verdict.exitCode === 0 ? 'idle' : 'failed';
   return ageMs > RESTART_STALE_AFTER_MS ? 'stale' : 'pending';
+}
+
+function abandonVerdict(marker: RestartMarker): Extract<RestartVerdict, { state: 'done' }> {
+  const hours = ABANDON_AFTER_MS / (60 * 60 * 1000);
+  // 'start' is restartVerdict's label for a runner that has not entered its first phase
+  return {
+    state: 'done',
+    exitCode: null,
+    note: `abandoning a stack restart still running after ${hours}h in phase ${marker.phase ?? 'start'} — see ${marker.logPath}`,
+    retire: true,
+  };
 }
 
 export interface RestartOpts {
   reason: string;
   wipe?: RestartWipe;
-  /** Called when the child never got off the ground, so a caller's own retry latch can re-arm. */
+  /** Credited only when the run finalizes passed, by whichever lab process finalizes it. */
+  applies?: RestartApplies;
+  /** Called when the runner never got off the ground, so a caller's own retry latch can re-arm. */
   onLaunchFailure?: () => void;
-}
-
-/** The wipe half of the chain. `stack-down` is followed by `;`, not `&&`: its body is three `|| true`
- *  statements, so its exit code proves nothing — `stack-await-down` is the real gate. */
-function wipeStage(wipe: RestartWipe): string {
-  // reslot carries its own down+teardown — don't double-down
-  if (wipe === 'stack-reslot') return 'stack-reslot';
-  return wipe === 'stack-wipe-data' ? 'stack-down; stack-await-down && stack-wipe-data' : wipe;
-}
-
-/** The chain as an operator reads it in the run log and the op's task line. */
-export function restartChain(wipe: RestartWipe | undefined): string {
-  return wipe === undefined ? 'stack-down; stack-up' : `${wipeStage(wipe)}; stack-up`;
-}
-
-/** `stack-down` kills THIS lab process, so the child must outlive it (detached, unref'd); the `;`
- *  before `stack-up` is load-bearing — a refused wipe must never leave the operator without a cockpit. */
-export function restartScript(wipe: RestartWipe | undefined, exitPath: string | null): string {
-  const body = wipe === undefined ? 'stack-down; stack-up; up=$?' : `${wipeStage(wipe)}; wipe=$?; stack-up; up=$?`;
-  // the bring-up runs either way, so its code alone would report a refused wipe as a clean recreation
-  const code = wipe === undefined ? '$up' : '$(( wipe != 0 ? wipe : up ))';
-  const sidecar = exitPath ? `; printf '%s\\n' "${code}" >>"$LAB_RESTART_EXIT"` : '';
-  return `sleep 2; ${body}${sidecar}`;
 }
 
 @Injectable()
@@ -71,11 +69,13 @@ export class StackRestartService implements OnApplicationBootstrap {
 
   private restartInFlight = false;
   private sweeper?: NodeJS.Timeout;
-  private failureLogged = false;
+  private settledFailureRunId: string | null = null;
 
   constructor(
     private readonly sudo: SudoService,
     private readonly runner: RunnerService,
+    @Inject(RESTART_LAUNCHER) private readonly launcher: RestartLauncher,
+    @Inject(RunLedgerService) private readonly ledger: Pick<RunLedgerService, 'finalizeFromMarker'>,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -85,7 +85,7 @@ export class StackRestartService implements OnApplicationBootstrap {
   }
 
   async restartStackDetached(run: RunState, opts: RestartOpts): Promise<void> {
-    if (this.restartInFlight) {
+    if (this.restartInFlight || this.runnerInFlight()) {
       this.refuse(run, 'a full stack restart is already in flight — ignoring the duplicate request');
       return;
     }
@@ -117,13 +117,11 @@ export class StackRestartService implements OnApplicationBootstrap {
     }
 
     const logFile = restartLogPath();
-    const exitPath = restartExitPath();
-    const script = restartScript(opts.wipe, exitPath);
-    const chain = restartChain(opts.wipe);
-    this.log.warn(`${opts.reason} — recreating the stack (${chain}). Progress: ${logFile}`);
+    const what = opts.wipe ? `${opts.wipe}, then stack-up` : 'stack-down, then stack-up';
+    this.log.warn(`${opts.reason} — recreating the stack (${what}). Progress: ${logFile}`);
     this.runner.emit(
       run,
-      `${opts.reason} — recreating the stack (${chain}). Progress: ${logFile}. ` +
+      `${opts.reason} — recreating the stack (${what}). Progress: ${logFile}. ` +
         `the control-center API is going down now; the UI reconnects when the stack is back.\n`,
     );
     try {
@@ -134,38 +132,29 @@ export class StackRestartService implements OnApplicationBootstrap {
         wipe: opts.wipe,
         startedAt: Date.now(),
         logPath: logFile,
+        applies: opts.applies,
       });
       mkdirSync(dirname(logFile), { recursive: true });
-      const out = openSync(logFile, 'a');
-      const child = spawn('bash', ['-c', script], {
+      const job = writeRestartJob({
+        runId: run.runId,
+        wipe: opts.wipe,
+        slot: STACK_SLOT,
         cwd: this.devenvRoot,
-        env: exitPath ? { ...process.env, LAB_RESTART_EXIT: exitPath } : process.env,
-        detached: true,
-        stdio: ['ignore', out, out],
+        env: process.env,
       });
-      const launchFailed = (detail: string) => {
-        this.restartInFlight = false;
-        clearRestartMarker();
-        opts.onLaunchFailure?.();
-        this.log.error(`full stack restart ${detail}`);
-        this.runner.emit(run, `full stack restart ${detail}\n`);
-        this.runner.finalize(run, 1);
-      };
-      // 'spawn' and 'error' are mutually exclusive (Node >=15.1); success is finalized by the caller
-      // at this detach point, so this handler must never finalize a launched child.
-      child.on('error', (err) => launchFailed(`failed to launch: ${err.message}`));
-      child.on('exit', (code, signal) => {
-        if (code !== 0) launchFailed(`exited abnormally (code=${code}, signal=${signal})`);
-      });
-      child.unref();
-      closeSync(out);
+      const { launcher, pid } = await this.launcher.launch(job);
+      const started = `restart runner started via ${launcher}${pid === null ? '' : ` (pid ${pid})`}`;
+      this.log.log(started);
+      this.runner.emit(run, `${started}\n`);
+      if (pid !== null) this.stampPid(run.runId, pid);
     } catch (e) {
       this.restartInFlight = false;
       clearRestartMarker();
+      clearRestartJob();
       opts.onLaunchFailure?.();
       const msg = getErrorMessage(e);
       this.log.error(`failed to launch the full stack restart: ${msg}`);
-      this.runner.emit(run, `${msg}\n`);
+      this.runner.emit(run, `failed to launch the full stack restart: ${msg}\n`);
       this.runner.finalize(run, 1);
     }
   }
@@ -173,7 +162,7 @@ export class StackRestartService implements OnApplicationBootstrap {
   restartState(): RestartState {
     const marker = readRestartMarker();
     if (!marker) return { status: 'idle' };
-    const status = restartStatus(readRestartExit(), Date.now() - marker.startedAt);
+    const status = restartStatus(restartVerdict(marker), Date.now() - marker.startedAt);
     if (status === 'idle') return { status };
     return {
       status,
@@ -185,43 +174,73 @@ export class StackRestartService implements OnApplicationBootstrap {
     };
   }
 
+  /** The runner is already running here, so a failed stamp must not reach the launch-failure path. */
+  private stampPid(runId: string, pid: number): void {
+    try {
+      stampRunnerPid(runId, pid);
+    } catch (error) {
+      this.log.warn(`could not record restart runner pid ${pid}: ${getErrorMessage(error)}`);
+    }
+  }
+
   private refuse(run: RunState, reason: string): void {
     this.log.warn(reason);
     this.runner.emit(run, `${reason}\n`);
     this.runner.finalize(run, 1);
   }
 
-  /** Retires the marker only on positive evidence the child is gone; a healthy read is NOT evidence —
-   *  the child sleeps 2s before teardown, so a tick in that window would release the latch mid-wipe. */
+  /** A runner a previous lab process launched is known only to the marker, and a second launch would
+   *  replace its service-manager job mid-chain. */
+  private runnerInFlight(): boolean {
+    const marker = readRestartMarker();
+    if (!marker || Date.now() - marker.startedAt > ABANDON_AFTER_MS) return false;
+    return restartVerdict(marker).state === 'running';
+  }
+
+  /** Retires the marker only on positive evidence the runner is gone; a healthy read is NOT evidence —
+   *  the runner sleeps 2s before teardown, so a tick in that window would release the latch mid-wipe. */
   private sweepMarker(): void {
     const marker = readRestartMarker();
     if (!marker) return;
-    const exit = readRestartExit();
-    if (exit === null) {
-      // the child died before writing a sidecar (SIGKILL, host reboot); the floor is generous because
-      // a cold purge legitimately rebuilds for a long time with nothing to report
-      if (Date.now() - marker.startedAt > ABANDON_AFTER_MS)
-        this.retire(`abandoning a stack restart that never reported an exit — see ${marker.logPath}`);
+    const verdict = restartVerdict(marker);
+    if (verdict.state === 'running') {
+      // a runner still alive this long; the floor is generous because a
+      // cold purge legitimately rebuilds for a long time
+      if (Date.now() - marker.startedAt <= ABANDON_AFTER_MS) return;
+      const abandoned = abandonVerdict(marker);
+      this.settleRun(marker, abandoned);
+      this.retire(abandoned.note);
       return;
     }
-    // it wrote its own exit code, so it ran to completion and nothing is in flight
     this.restartInFlight = false;
-    if (exit === 0) {
-      this.retire('detached stack restart completed');
+    if (verdict.retire) {
+      this.settleRun(marker, verdict);
+      this.retire(verdict.note);
       return;
     }
-    // the marker stays so restartState keeps reporting the failure until the next restart supersedes it
-    if (!this.failureLogged) {
-      this.failureLogged = true;
-      this.log.warn(`the detached stack restart exited ${exit} — see ${marker.logPath}`);
+    if (this.settledFailureRunId === marker.runId) return;
+    this.settledFailureRunId = marker.runId;
+    this.settleRun(marker, verdict);
+    this.log.warn(verdict.note);
+  }
+
+  /** The launch leaves its run running: in memory only if this lab survived its own restart, otherwise
+   *  a ledger row the runner's verdict finishes. */
+  private settleRun(marker: RestartMarker, verdict: Extract<RestartVerdict, { state: 'done' }>): void {
+    const run = this.runner.getRun(marker.runId);
+    if (run?.status !== 'running') {
+      this.ledger.finalizeFromMarker(marker, verdict);
+      return;
     }
+    if (verdict.exitCode === 0) creditRestartApplies(marker, this.log);
+    this.runner.emit(run, `${verdict.note}\n`);
+    this.runner.finalize(run, verdict.exitCode);
   }
 
   private retire(message: string): void {
     clearRestartMarker();
-    clearRestartExit();
     this.restartInFlight = false;
-    this.failureLogged = false;
+    this.settledFailureRunId = null;
     this.log.log(message);
   }
 

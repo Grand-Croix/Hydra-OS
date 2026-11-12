@@ -13,17 +13,24 @@ import {
 import type { PaginatedResult } from '@repo/database/pagination';
 import {
   CABLE_TERMINATION_COMPATIBILITY,
-  type CableTrace,
-  type ConnectionKind,
+  CABLE_WRITE_RETRY_MESSAGE,
+  cableEndsLive,
+  findHeldCableEnd,
+  findPortRows,
+  groupIdsByType,
   hasProviderNetworkCircuitSide,
   listCablePage,
   listConnectionPage,
+  lockLiveCable,
+  portOwnership,
   traceCable,
+  withCableEndLocks,
+  type CableTrace,
+  type ConnectionKind,
   type TracePortRef,
 } from '@repo/device-domain';
 import { deleteObjectTagAssignments, taggedObjectIds } from '@repo/tags';
 import { z } from 'zod';
-import { findSupplierPorts, groupIdsByType } from './port-dispatch';
 
 const CablePersistenceSchema = z.object({
   id: z.string(),
@@ -96,13 +103,13 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
 
   static async findByIdOrThrow(id: string, supplierId?: string): Promise<CableRecord> {
     this.requireAction('read');
-    const record = await this.findOne({ where: { id } });
+    const record = await this.findOne({ where: { id, deletedAt: null } });
     if (!record) {
       throw new NotFoundException('Cable not found');
     }
     if (supplierId) {
       const terminations = await this.loadTerminations(id);
-      const ok = await this.terminationsOwnedBy(terminations, supplierId);
+      const ok = await this.cableOwnedBy(terminations, supplierId);
       if (!ok) {
         // 404 (not 403) so we don't disclose which IDs map to foreign cables.
         throw new NotFoundException('Cable not found');
@@ -123,12 +130,11 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
       }
     }
 
-    await this.assertTerminationsCableable(input.terminations);
-    await this.assertTerminationsFree(input.terminations);
-
-    const delegate = this._delegate();
-    try {
-      const created = await delegate.create({
+    const created = await this.writeUnderEndLocks(input.terminations, async (tx) => {
+      await this.assertTerminationsLive(tx, input.terminations);
+      await this.assertTerminationsCableable(tx, input.terminations);
+      await this.assertTerminationsFree(tx, input.terminations);
+      return this._delegate(tx).create({
         data: {
           type: input.type ?? undefined,
           status: input.status ?? CableStatus.CONNECTED,
@@ -147,33 +153,48 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
           },
         },
       });
+    });
 
-      return new this(created, 'persisted');
-    } catch (error) {
-      // Race backstop: concurrent create can pass assertTerminationsFree and hit the unique index → 409.
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException('One or more ports are already connected to another cable');
-      }
-      throw error;
+    return new this(created, 'persisted');
+  }
+
+  private static writeUnderEndLocks<T>(
+    ends: CableTerminationInput[],
+    write: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return withCableEndLocks(
+      ActiveRecordRegistry.client,
+      ends,
+      write,
+      () => new ConflictException(CABLE_WRITE_RETRY_MESSAGE),
+    );
+  }
+
+  // Ownership is checked before the locks, so a port that reaches here and is dead went away meanwhile.
+  private static async assertTerminationsLive(
+    tx: Prisma.TransactionClient,
+    terminations: CableTerminationInput[],
+  ): Promise<void> {
+    if (!(await cableEndsLive(tx, terminations))) {
+      throw new NotFoundException('One or more termination ports were not found');
     }
   }
 
-  private static async assertTerminationsCableable(terminations: CableTerminationInput[]): Promise<void> {
-    if (await hasProviderNetworkCircuitSide(ActiveRecordRegistry.client, terminations)) {
+  private static async assertTerminationsCableable(
+    tx: Prisma.TransactionClient,
+    terminations: CableTerminationInput[],
+  ): Promise<void> {
+    if (await hasProviderNetworkCircuitSide(tx, terminations)) {
       throw new BadRequestException('Circuit terminations attached to a provider network may not be cabled');
     }
   }
 
-  // Clean-409 pre-check (a port hosts at most one cable end); the DB unique index is the race backstop.
-  private static async assertTerminationsFree(terminations: CableTerminationInput[]): Promise<void> {
-    const orConditions: Prisma.CableTerminationWhereInput[] = [...groupIdsByType(terminations)].map(
-      ([terminationType, ids]) => ({ terminationType, terminationId: { in: ids } }),
-    );
-
-    const occupied = await ActiveRecordRegistry.client.cableTermination.findFirst({
-      where: { OR: orConditions },
-      select: { terminationType: true, terminationId: true },
-    });
+  // A port hosts at most one live cable end; the caller holds the end locks.
+  private static async assertTerminationsFree(
+    tx: Prisma.TransactionClient,
+    terminations: CableTerminationInput[],
+  ): Promise<void> {
+    const occupied = await findHeldCableEnd(tx, terminations);
     if (occupied) {
       throw new ConflictException(
         `Port ${occupied.terminationType}:${occupied.terminationId} is already connected to another cable`,
@@ -207,23 +228,27 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
   ): Promise<void> {
     this.requireAction('update');
     await this.findByIdOrThrow(id, supplierId);
-    const existing = await ActiveRecordRegistry.client.cableTermination.findMany({
-      where: { cableId: id },
-      select: { cableSide: true, terminationType: true, terminationId: true },
-    });
-    if (existing.some((end) => end.cableSide === side)) {
-      throw new ConflictException(`Side ${side} of this cable is already connected`);
-    }
     const input = { cableSide: side, ...termination };
-    const other = existing[0];
-    if (other) this.validateTerminations([input, other]);
-    if (supplierId && !(await this.terminationsOwnedBy([input], supplierId))) {
-      throw new ForbiddenException('The termination references a port outside your organization');
-    }
-    await this.assertTerminationsCableable([input]);
-    await this.assertTerminationsFree([input]);
     try {
-      await ActiveRecordRegistry.client.cableTermination.create({ data: { cableId: id, ...input } });
+      await this.writeUnderEndLocks([input], async (tx) => {
+        if (!(await lockLiveCable(tx, id))) throw new NotFoundException('Cable not found');
+        const existing = await tx.cableTermination.findMany({
+          where: { cableId: id },
+          select: { cableSide: true, terminationType: true, terminationId: true },
+        });
+        if (existing.some((end) => end.cableSide === side)) {
+          throw new ConflictException(`Side ${side} of this cable is already connected`);
+        }
+        const other = existing[0];
+        if (other) this.validateTerminations([input, other]);
+        if (supplierId && !(await this.terminationsOwnedBy([input], supplierId))) {
+          throw new ForbiddenException('The termination references a port outside your organization');
+        }
+        await this.assertTerminationsLive(tx, [input]);
+        await this.assertTerminationsCableable(tx, [input]);
+        await this.assertTerminationsFree(tx, [input]);
+        await tx.cableTermination.create({ data: { cableId: id, ...input } });
+      });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictException('The port or cable side is already connected');
@@ -246,7 +271,7 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
   ): Promise<Array<{ terminationType: CableTerminationType; terminationId: string }>> {
     const client = ActiveRecordRegistry.client;
     return client.cableTermination.findMany({
-      where: { cableId },
+      where: { cableId, cable: { deletedAt: null } },
       select: { terminationType: true, terminationId: true },
     });
   }
@@ -262,12 +287,21 @@ export class CableRecord extends createActiveRecord(CablePersistenceSchema, 'cab
     const client = ActiveRecordRegistry.client;
 
     const checks = [...groupIdsByType(terminations)].map(async ([terminationType, ids]) => {
-      const owned = await findSupplierPorts(client, terminationType, { ids, supplierId });
+      const owned = await findPortRows(client, terminationType, ids, { supplierId });
       return { count: owned.length, expected: ids.length };
     });
 
     const results = await Promise.all(checks);
     return results.every((r) => r.count === r.expected);
+  }
+
+  // An end whose port was deleted before ports refused that belongs to nobody, so the cable stays its live ends' owner's.
+  private static async cableOwnedBy(
+    terminations: Array<{ terminationType: CableTerminationType; terminationId: string }>,
+    supplierId: string,
+  ): Promise<boolean> {
+    const { owned, foreign } = await portOwnership(ActiveRecordRegistry.client, terminations, supplierId);
+    return owned.size > 0 && foreign.size === 0;
   }
 
   static validateLengthUnit(length?: unknown, lengthUnit?: CableLengthUnit | string | null) {

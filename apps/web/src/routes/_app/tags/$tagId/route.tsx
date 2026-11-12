@@ -2,8 +2,6 @@ import type { TagWithCounts } from '@repo/api-client';
 import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tabs';
 import { TAG_OBJECT_TYPES, TAG_OBJECT_TYPE_LABELS } from '@repo/domain-ui/components/tag-counts';
 import { Badge } from '@repo/ui/components/badge';
-import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -11,6 +9,7 @@ import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute, useLocation } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { PermissionButtonLink } from '~/components/permission-button-link';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/tags/$tagId')({
@@ -78,7 +77,6 @@ function TagLayout() {
         description={tag.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={tag.id} />
             <Badge variant="outline">{isGlobal ? 'Global' : 'Organization'}</Badge>
             <Badge variant="secondary">Assigned {tag.counts.total.toLocaleString()}</Badge>
             {tag.color && <ColorSwatch color={tag.color} />}
@@ -88,14 +86,28 @@ function TagLayout() {
         actions={
           !isGlobal && (
             <>
-              <ButtonLink variant="outline" size="sm" to="/tags/$tagId/edit" params={{ tagId }}>
+              <PermissionButtonLink
+                resource="tag"
+                action="update"
+                variant="outline"
+                size="sm"
+                to="/tags/$tagId/edit"
+                params={{ tagId }}
+              >
                 <Pencil className="mr-2 h-4 w-4" />
                 Edit
-              </ButtonLink>
-              <ButtonLink variant="destructive" size="sm" to="/tags/$tagId/delete" params={{ tagId }}>
+              </PermissionButtonLink>
+              <PermissionButtonLink
+                resource="tag"
+                action="delete"
+                variant="destructive"
+                size="sm"
+                to="/tags/$tagId/delete"
+                params={{ tagId }}
+              >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
-              </ButtonLink>
+              </PermissionButtonLink>
             </>
           )
         }

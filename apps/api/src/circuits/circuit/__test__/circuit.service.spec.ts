@@ -1,7 +1,8 @@
 import { NotFoundException } from '@nestjs/common';
 import { CircuitStatus, CircuitTerminationSide } from '@repo/database';
+import { NOT_CABLED } from '@repo/device-domain';
 import type { TagAssignmentRepository } from '@repo/tags';
-import { type ConnectedEndpointService, NOT_CABLED } from 'src/dcim/connected-endpoint/connected-endpoint.service';
+import type { ConnectedEndpointService } from 'src/dcim/connected-endpoint/connected-endpoint.service';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CircuitTerminationRecord } from '../../circuit-termination/circuit-termination.record';
@@ -58,6 +59,7 @@ const row = {
       updatedAt: new Date('2026-09-01T00:00:00Z'),
     },
   ],
+  _count: { bgpSessions: 2 },
   createdAt: new Date('2026-09-01T00:00:00Z'),
   updatedAt: new Date('2026-09-02T00:00:00Z'),
 };
@@ -107,6 +109,10 @@ describe('CircuitService', () => {
       expect(presented.circuitTypeId).toBe('ct-1');
       expect(presented.circuitType).toEqual({ id: 'ct-1', name: 'Transit', color: 'aa1409' });
       expect(presented.organization).toEqual({ id: 'org-1', name: 'Acme' });
+    });
+
+    it('presents the count of BGP sessions on the circuit', async () => {
+      expect(CircuitPresenter.toResponse(CircuitRecord.fromRow(row), [], notCabled).bgpSessionCount).toBe(2);
     });
 
     it('presents the A side in a zone with its region and the Z side on a provider network', async () => {

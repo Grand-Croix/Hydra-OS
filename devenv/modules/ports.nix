@@ -14,6 +14,7 @@ let
   ports = {
     lab = 3002; # control-center API (NestJS)
     labWeb = 5175; # control-center web (Vite)
+    docs = 5200; # docs site (Vite; processes.docs, off with stack.docs.enable)
     hubApi = {
       base = 3000;
       step = 2;
@@ -35,10 +36,11 @@ let
     telegrafManager = {
       base = 18090;
       step = 1;
-    }; # telegraf-manager i -> 18090 + i (one per bridge; scrape target once telegraf flips in hydra-zlt.5)
+    }; # telegraf-manager i -> 18090 + i (one per bridge; telegraf scrapes it once its scrape target moves to it)
     nginx = 8888; # OS-layer cache
     mailpitSmtp = 1025; # local email catcher (processes.mailpit) — SMTP ingest
     mailpitWeb = 8025; # mailpit web UI / API (view captured email)
+    dex = 5556; # dex OIDC IdP (processes.dex) — local SSO issuer (dex's conventional port)
     redfish = 8443; # sushy-emulator (SIM_REDFISH_PORT)
     postgres = 5432;
     redis = 6379;
@@ -290,10 +292,12 @@ let
         nginx = B + 6;
         mailpitSmtp = B + 7;
         mailpitWeb = B + 8;
+        dex = B + 18;
         thanosHttp = B + 9;
         thanosGrpc = B + 10;
         thanosRemoteWrite = B + 11;
         thanosCapnproto = B + 16;
+        docs = B + 17;
         thanosQueryHttp = B + 12;
         thanosQueryGrpc = B + 13;
         postgres = B + 14;

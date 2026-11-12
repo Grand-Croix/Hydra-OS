@@ -2,6 +2,7 @@ import { type LayersManifestGroup } from '@repo/local-lab-contract';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ConsoleControls, SectionHeading, wrapClass } from '@/components/console';
+import { IconButton } from '@/components/ui/icon-button';
 import { streamPaths } from '@/contract';
 import { tsr } from '@/lib/api';
 import { bodyError, errorMessage } from '@/lib/errors';
@@ -404,9 +405,14 @@ function PrimeConsole({ runId, title, onClose }: { runId: string; title: string;
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
         <SectionHeading>{title}</SectionHeading>
-        <button onClick={onClose} className="text-text-dim hover:text-text-primary text-xs" title="dismiss">
+        <IconButton
+          label={`Dismiss ${title}`}
+          title="dismiss"
+          onClick={onClose}
+          className="text-text-dim hover:text-text-primary text-xs"
+        >
           ✕
-        </button>
+        </IconButton>
       </div>
       <div className="relative">
         <ConsoleControls

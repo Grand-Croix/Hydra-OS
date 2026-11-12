@@ -84,7 +84,7 @@ const makeHarness = ({
   const ipRows = ipAddresses.map((row) => ({ ...row }));
   let ipSeq = ipAddresses.length;
   const queryRaw = vi.fn(async ({ values }: { values: unknown[] }) => {
-    const address = values[1];
+    const address = values.find((v) => typeof v === 'string' && /[.:]/.test(v));
     if (typeof address !== 'string') return [];
     const row = ipRows.find((r) => host(r.address) === host(address));
     return row ? [{ id: row.id, interfaceId: row.interfaceId, deviceId: row.interfaceId ? DEVICE_ID : null }] : [];
@@ -101,7 +101,7 @@ const makeHarness = ({
 
   const tx = {
     $queryRaw: queryRaw,
-    device: { update: vi.fn(), findUnique: vi.fn().mockResolvedValue({ supplierId: 'org-1', zone: null }) },
+    device: { update: vi.fn(), findUnique: vi.fn().mockResolvedValue({ supplierId: 'org-1', zoneId: 'zone-1', zone: null }) },
     cpu: { upsert: vi.fn() },
     gpu: { upsert: gpuUpsert, deleteMany: gpuDeleteMany },
     nvlinkEdge: { upsert: vi.fn(), deleteMany: nvlinkDeleteMany },
@@ -126,6 +126,7 @@ const makeHarness = ({
     interfaceUpdate,
     ifaceRows,
     ipRows,
+    queryRaw,
     driveRemoveArgs: () => storageDriveDeleteMany.mock.calls.map((call) => (call[0] as { where: unknown }).where),
     gpuRemoveArgs: () => gpuDeleteMany.mock.calls.map((call) => (call[0] as { where: unknown }).where),
   };
@@ -492,5 +493,19 @@ describe('applyMutations — one row per NIC', () => {
     ]);
     expect(harness.ipRows).toEqual([{ id: 'ip-1', address: ADDRESS, interfaceId: 'if-1' }]);
     expect(result.interfaceMacClashes).toEqual([{ owner: 'eth0', twin: 'enp0s2', macAddress: MAC }]);
+  });
+
+  it("scopes discovered addresses to the device's zone", async () => {
+    const harness = makeHarness(commissioned());
+
+    await applyMutations(
+      harness.prisma,
+      DEVICE_ID,
+      { upserts: { interfaces: [{ name: 'eth0', macAddress: MAC, ipAddresses: [ADDRESS] }] } },
+      silentLogger,
+    );
+
+    expect(harness.queryRaw).toHaveBeenCalled();
+    expect(harness.queryRaw.mock.calls.some(([query]) => query.values.includes('zone-1'))).toBe(true);
   });
 });

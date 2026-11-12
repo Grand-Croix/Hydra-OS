@@ -18,7 +18,7 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "dev:mcp": "tsx src/mcp/index.ts",
-    "build": "tsc && node build-browser.mjs",
+    "build": "tsc && node build-browser.mjs && node build-node.mjs --dist",
     "build:browser": "node build-browser.mjs",
     "build:npm": "pnpm --filter @repo/api-client build && node build-node.mjs && node publish-prepare.mjs",
     "publish:npm:dry": "pnpm build:npm && cd npm-package && npm publish --dry-run",

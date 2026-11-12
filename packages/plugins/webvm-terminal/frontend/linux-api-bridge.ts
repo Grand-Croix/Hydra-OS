@@ -1,4 +1,6 @@
-// Bridge protocol markers — null-delimited JSON payloads in VM stdout/stdin.
+import { z } from 'zod';
+
+// Bridge protocol markers — null-delimited JSON payloads in the VM console's output/input.
 // BROKKR_CMD runs the full CLI in the browser; BROKKR_REQ makes a single API call.
 export const REQUEST_START = '\x00BROKKR_REQ:';
 export const REQUEST_END = '\x00';
@@ -6,6 +8,39 @@ export const COMMAND_START = '\x00BROKKR_CMD:';
 export const COMMAND_END = '\x00';
 export const RESPONSE_START = '\x00BROKKR_RES:';
 export const RESPONSE_END = '\x00';
+
+/** BROKKR_CMD payload from the guest shell wrapper. Args are base64 per element (bash
+ * can't JSON-escape arbitrary control characters portably); `id` names the result files. */
+export const CommandPayloadSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9]{1,64}$/),
+  args64: z.array(z.string()),
+  tty: z.object({ stdout: z.boolean(), stderr: z.boolean() }),
+});
+
+export type CommandPayload = z.infer<typeof CommandPayloadSchema>;
+
+export interface CommandResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
+export interface CommandResultDevice {
+  writeFile: (path: string, content: Uint8Array) => Promise<void>;
+}
+
+/** Hands a finished command back to the guest wrapper. `.rc` goes last: the wrapper
+ * polls for it, then copies `.out` to its stdout and `.err` to its stderr. */
+export async function writeCommandResult(
+  device: CommandResultDevice,
+  id: string,
+  result: CommandResult,
+): Promise<void> {
+  const encoder = new TextEncoder();
+  await device.writeFile(`/${id}.out`, encoder.encode(result.stdout));
+  await device.writeFile(`/${id}.err`, encoder.encode(result.stderr));
+  await device.writeFile(`/${id}.rc`, encoder.encode(String(result.exitCode)));
+}
 
 export function normalizeApiPath(url: string): string {
   const raw = url.startsWith('/') ? url : '/' + url;

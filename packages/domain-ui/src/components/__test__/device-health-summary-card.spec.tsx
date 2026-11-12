@@ -18,6 +18,7 @@ const summary = (checks: Partial<NonNullable<DeviceHealthSummary['checks']>> = {
     bmcCredsValid: true,
     poweredOn: true,
     brokkrLiveRunning: false,
+    pxeLinkClean: true,
     reachability: 'ok',
     ...checks,
   },
@@ -64,5 +65,18 @@ describe('DeviceHealthSummaryCard', () => {
     expect(screen.getByLabelText('power: failed')).toBeInTheDocument();
     expect(screen.getByLabelText('ipmi: not tested')).toBeInTheDocument();
     expect(screen.getAllByTitle(DORMANT_TITLE)).toHaveLength(1);
+  });
+
+  it('warns about packet loss when the last pxe transfer to the device was lossy', () => {
+    renderCard(false, { pxeLinkClean: false });
+
+    expect(screen.getByLabelText('pxe link: failed')).toBeInTheDocument();
+    expect(screen.getByText(/PXE transfers to this device are losing packets/)).toBeInTheDocument();
+  });
+
+  it.each([true, null])('shows no packet-loss warning when pxeLinkClean is %s', (pxeLinkClean) => {
+    renderCard(false, { pxeLinkClean });
+
+    expect(screen.queryByText(/PXE transfers to this device are losing packets/)).not.toBeInTheDocument();
   });
 });

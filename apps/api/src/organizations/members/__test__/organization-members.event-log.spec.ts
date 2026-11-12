@@ -60,6 +60,8 @@ function build(targetUserId: string = TARGET_USER) {
     delete: vi.fn().mockResolvedValue(membership),
   };
 
+  const ssoRepository = { findLockGateInfo: vi.fn().mockResolvedValue(null) };
+
   const writes: EventLogWrite[] = [];
   const txSeen: Prisma.TransactionClient[] = [];
   const eventLog = {
@@ -93,6 +95,7 @@ function build(targetUserId: string = TARGET_USER) {
     eventBus as never,
     eventLog as never,
     prisma as never,
+    ssoRepository as never,
     logger as never,
   );
 
@@ -208,7 +211,7 @@ describe('OrganizationMembershipsService event capture', () => {
 
     await run(async () => {
       await service.removeOrganizationMembership(MEMBERSHIP);
-      gated = contextService.hasRecordedIntents;
+      gated = contextService.hasSupersededIntents;
       pending = contextService.drainIntents();
       return undefined;
     });

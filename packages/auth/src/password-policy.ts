@@ -2,14 +2,14 @@ import { Logger } from '@nestjs/common';
 import { isAPIError } from 'better-auth/api';
 import { haveIBeenPwned } from 'better-auth/plugins';
 
+import { PASSWORD_COMPROMISED_CODE, SIGN_UP_COMPLETE_PATH } from './sign-up-schemas.ts';
+
 // NIST SP 800-63B screens secrets against known breaches and advises against composition rules, so
 // length plus the breach check below is the whole policy — deliberately no character-class rules.
 export const MIN_PASSWORD_LENGTH = 12;
 
 export const BREACHED_PASSWORD_MESSAGE =
   'This password has appeared in a known data breach. Please choose a different password.';
-
-const PASSWORD_COMPROMISED_CODE = 'PASSWORD_COMPROMISED';
 
 // The plugin calls betterFetch with no signal, so a TCP-established-but-silent api.pwnedpasswords.com
 // leaves the lookup unsettled forever and stalls sign-up. Cap our own wait and fall back unscreened.
@@ -36,8 +36,22 @@ function isBreachedPasswordError(error: unknown): boolean {
 
 // The plugin fails closed, so an api.pwnedpasswords.com outage would block every sign-up and reset.
 // Wrapping its own `init` (rather than registering it alongside) keeps the unscreened hash to fall back to.
+export const SCREENED_PASSWORD_PATHS = [
+  '/sign-up/email',
+  SIGN_UP_COMPLETE_PATH,
+  '/change-password',
+  '/reset-password',
+  '/email-otp/reset-password',
+  '/phone-number/reset-password',
+  '/admin/create-user',
+  '/admin/set-user-password',
+];
+
 export const breachedPasswordCheck = () => {
-  const plugin = haveIBeenPwned({ customPasswordCompromisedMessage: BREACHED_PASSWORD_MESSAGE });
+  const plugin = haveIBeenPwned({
+    customPasswordCompromisedMessage: BREACHED_PASSWORD_MESSAGE,
+    paths: SCREENED_PASSWORD_PATHS,
+  });
   return {
     ...plugin,
     init: (ctx: PluginAuthContext) => {

@@ -1,10 +1,13 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
+import { CascadeDeleteAudit } from 'src/common/cascade-delete/cascade-delete-audit.service';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,19 +16,12 @@ import { IpAddressRepository } from '../ip-address/ip-address.repository';
 import { IpAddressService } from '../ip-address/ip-address.service';
 import { IpRangeRepository } from '../ip-range/ip-range.repository';
 import { PrefixRepository } from '../prefix/prefix.repository';
+import { PrefixService } from '../prefix/prefix.service';
 import { VlanRepository } from '../vlan/vlan.repository';
 import { VlanService } from '../vlan/vlan.service';
 import { VrfRepository } from '../vrf/vrf.repository';
 import { VrfService } from '../vrf/vrf.service';
-
-class TestContextService extends ContextService {
-  override requirePermission(): undefined {
-    return undefined;
-  }
-  override get organizationId(): string {
-    return '11111111-1111-1111-1111-111111111111';
-  }
-}
+import { ORG_ID, TestContextService } from './test-context-service';
 
 describe('IPAM resource repositories validations', () => {
   const makeVlanRow = (overrides?: Record<string, unknown>) => ({
@@ -35,7 +31,7 @@ describe('IPAM resource repositories validations', () => {
     description: 'before',
     status: 'ACTIVE',
     role: null,
-    organizationId: '11111111-1111-1111-1111-111111111111',
+    organizationId: ORG_ID,
     vrfId: null,
     zoneId: null,
     vlanGroupId: null,
@@ -57,6 +53,10 @@ describe('IPAM resource repositories validations', () => {
     };
     const moduleRef = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         VlanRepository,
         VlanService,
         IpAddressService,
@@ -75,6 +75,9 @@ describe('IPAM resource repositories validations', () => {
         IpAddressRepository,
         VrfService,
         VrfRepository,
+        { provide: PrefixService, useValue: {} },
+        { provide: CascadeDeleteAudit, useValue: {} },
+        { provide: `LoggerService${VrfService.name}`, useValue: { log: vi.fn() } },
         IpamChangelogRepository,
         {
           provide: PrismaClient,
@@ -162,6 +165,45 @@ describe('IPAM resource repositories validations', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('returns ConflictException when the pg driver adapter reports the raced duplicate', async () => {
+    const queryRawSpy = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('duplicate', {
+          code: 'P2010',
+          clientVersion: 'test',
+          meta: {
+            driverAdapterError: {
+              name: 'DriverAdapterError',
+              cause: { originalCode: '23505', kind: 'UniqueConstraintViolation' },
+            },
+          },
+        }),
+      );
+    const moduleRef = await createModule(queryRawSpy);
+    const service = moduleRef.get(VlanService);
+
+    await expect(service.createVlan({ name: 'prod-vlan', vid: 100 })).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('returns BadRequestException when the pg driver adapter reports a check violation', async () => {
+    const queryRawSpy = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('check', {
+          code: 'P2010',
+          clientVersion: 'test',
+          meta: { driverAdapterError: { name: 'DriverAdapterError', cause: { originalCode: '23514' } } },
+        }),
+      );
+    const moduleRef = await createModule(queryRawSpy);
+    const service = moduleRef.get(VlanService);
+
+    await expect(service.createVlan({ name: 'prod-vlan', vid: 100 })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('rejects VLAN update when uniqueness check finds conflict', async () => {
     const queryRawSpy = vi.fn();
     queryRawSpy.mockResolvedValueOnce([makeVlanRow()]).mockResolvedValueOnce([{ id: 'existing-vlan-id' }]);
@@ -212,9 +254,9 @@ describe('IPAM resource repositories validations', () => {
     expect(moduleRef.get(PrismaClient).vlanGroup.findFirst).toHaveBeenCalledWith({
       where: {
         id: '33333333-3333-3333-3333-333333333333',
-        OR: [{ zone: { organizationId: '11111111-1111-1111-1111-111111111111' } }, { zoneId: null }],
+        OR: [{ zone: { organizationId: ORG_ID } }, { zoneId: null }],
       },
-      select: { id: true },
+      select: { minVid: true, maxVid: true },
     });
   });
 
@@ -241,7 +283,7 @@ describe('IPAM resource repositories validations', () => {
           id: 'prefix-id',
           prefix: '10.0.0.0/24',
           status: 'ACTIVE',
-          organizationId: '11111111-1111-1111-1111-111111111111',
+          organizationId: ORG_ID,
           vrfId: null,
           parentId: null,
           vlanId: null,
@@ -279,7 +321,7 @@ describe('IPAM resource repositories validations', () => {
           id: 'prefix-id',
           prefix: '10.0.0.0/24',
           status: 'ACTIVE',
-          organizationId: '11111111-1111-1111-1111-111111111111',
+          organizationId: ORG_ID,
           vrfId: null,
           parentId: null,
           vlanId: null,
@@ -329,12 +371,12 @@ describe('IPAM resource repositories validations', () => {
     Reflect.set(changelog, 'findMany', findManyMock);
     Reflect.set(changelog, 'count', vi.fn().mockResolvedValue(0));
 
-    await repository.listIpamChangelog({ page: 1 }, '11111111-1111-1111-1111-111111111111');
+    await repository.listIpamChangelog({ page: 1 }, ORG_ID);
 
     expect(findManyMock).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          OR: expect.arrayContaining([{ organizationId: '11111111-1111-1111-1111-111111111111' }]),
+          OR: expect.arrayContaining([{ organizationId: ORG_ID }]),
         }),
       }),
     );
@@ -353,17 +395,14 @@ describe('IPAM resource repositories validations', () => {
     Reflect.set(changelog, 'findMany', findManyMock);
     Reflect.set(changelog, 'count', vi.fn().mockResolvedValue(0));
 
-    await repository.listIpamChangelog(
-      { page: 1, tableName: 'Prefix', pk: 'pfx-foreign' },
-      '11111111-1111-1111-1111-111111111111',
-    );
+    await repository.listIpamChangelog({ page: 1, tableName: 'Prefix', pk: 'pfx-foreign' }, ORG_ID);
 
     expect(findManyMock).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           tableName: 'Prefix',
           pk: 'pfx-foreign',
-          OR: expect.arrayContaining([{ organizationId: '11111111-1111-1111-1111-111111111111' }]),
+          OR: expect.arrayContaining([{ organizationId: ORG_ID }]),
         }),
       }),
     );

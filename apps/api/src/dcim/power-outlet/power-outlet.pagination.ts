@@ -1,5 +1,6 @@
 import type { Device, PowerOutlet } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
+import { PORT_PILL_FIELDS } from '@repo/device-domain';
 
 type PowerOutletField = ModelFieldPaths<PowerOutlet, { device: Device }>;
 
@@ -22,4 +23,5 @@ export const powerOutletPaginationConfig = createPaginationConfig<PowerOutletFie
   },
   defaultSort: [{ field: 'name', direction: 'asc' }],
   defaultPageSize: 50,
+  advancedFilterFields: { ...PORT_PILL_FIELDS, feedLegPhase: { prismaField: 'feedLegPhase', type: 'enum' } },
 });

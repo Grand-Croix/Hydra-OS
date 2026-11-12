@@ -1,0 +1,224 @@
+{
+  "version": "agent-unit-env-merge-v1",
+  "comment": "Cross-language test-vector corpus for the agent-unit operator-env merger (bridge/services/server/agent_unit_render.py::merge_operator_env). Test-only — never loaded by production code. Both runtimes' CI must produce byte-identical rewritten unit text against these inputs. Cross-runtime drift would silently mis-place Environment= lines outside [Service], breaking the operator-env push channel.",
+  "constants": {
+    "BEGIN_MARKER": "# BEGIN BROKKR OPERATOR ENV",
+    "END_MARKER": "# END BROKKR OPERATOR ENV"
+  },
+  "rules": {
+    "marker_balance": "BEGIN and END marker counts must be equal across the whole file (substring match per line); mismatch raises ValueError.",
+    "block_strip": "Any existing block between BEGIN and END markers (inclusive of marker lines) is removed. The single blank line immediately preceding the first BEGIN is dropped to keep gap width stable across re-renders.",
+    "adjacent_blank_collapse": "After strip, any two adjacent blank lines are collapsed to one.",
+    "trailing_blank_strip": "All trailing blank lines are removed before the final emit decision.",
+    "empty_env_terminator": "When env is empty, the function appends a single empty string and returns join('\\n') — the original file shape minus the block, with one trailing newline.",
+    "block_emission": "When env is non-empty, the block is [BEGIN, 'Environment=K=V' for K in sorted(env), END], wrapped with one blank line before and after.",
+    "install_anchor": "If a line whose .strip() == '[Install]' exists, the wrapped block is inserted immediately before that line; otherwise it is appended to the end.",
+    "key_sort": "Keys are sorted with Python's default str ordering. For ASCII-only keys this is byte-lex and matches JS Array.sort default; non-ASCII keys would diverge and are not exercised here.",
+    "value_passthrough": "Env values are emitted verbatim — no quoting, no escaping; values containing '=' or spaces survive untouched.",
+    "marker_match_semantics": "Marker matching uses substring containment per line — any line that contains the marker string anchors the block, regardless of surrounding text.",
+    "idempotency": "Most accept vectors are idempotent: merge(merge(x, env), env) == merge(x, env). Vectors carry an explicit 'idempotent' bool: false for inputs where re-application drifts (currently: [Install]-anchored inputs that do not end with a newline, where the trailing-blank strip eats the post-block blank on the first pass and the second pass then double-injects it). Both runtimes must produce identical idempotency results."
+  },
+  "vectors": [
+    {
+      "name": "empty_input_empty_env",
+      "description": "Empty unit content + empty env: trailing blank from final append yields a single newline, then join produces ''.",
+      "input": "",
+      "env": {},
+      "expected": "",
+      "idempotent": true
+    },
+    {
+      "name": "empty_input_with_env",
+      "description": "Empty unit content + non-empty env: block is appended with leading blank (no [Install] anchor).",
+      "input": "",
+      "env": {
+        "A": "1"
+      },
+      "expected": "\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "trailing_newline_normalized",
+      "description": "Trailing-newline variations normalize identically — the trailing-blank strip discards them before re-emission.",
+      "input": "[Service]\n",
+      "env": {
+        "A": "1"
+      },
+      "expected": "[Service]\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "service_only_inject",
+      "description": "Unit with only [Service] section — block is appended at end with blanks before+after.",
+      "input": "[Service]\nExecStart=/x\n",
+      "env": {
+        "A": "1"
+      },
+      "expected": "[Service]\nExecStart=/x\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "service_then_install_inject",
+      "description": "Unit with [Install] anchor — block is inserted before [Install] so Environment= lands under [Service].",
+      "input": "[Service]\nExecStart=/bin/x\n\n[Install]\nWantedBy=multi-user.target\n",
+      "env": {
+        "A": "1"
+      },
+      "expected": "[Service]\nExecStart=/bin/x\n\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\n# END BROKKR OPERATOR ENV\n\n[Install]\nWantedBy=multi-user.target",
+      "idempotent": true
+    },
+    {
+      "name": "realistic_unit_full_pipeline",
+      "description": "Full realistic systemd unit with [Unit] / [Service] / [Install] sections — primary happy-path.",
+      "input": "[Unit]\nDescription=Brokkr Agent\nAfter=network.target\n\n[Service]\nType=simple\nExecStart=/usr/local/bin/brokkr-agent\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\n",
+      "env": {
+        "BRIDGE_URL": "https://b.example.com",
+        "ZONE_PREFIX": "z1"
+      },
+      "expected": "[Unit]\nDescription=Brokkr Agent\nAfter=network.target\n\n[Service]\nType=simple\nExecStart=/usr/local/bin/brokkr-agent\nRestart=on-failure\n\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=BRIDGE_URL=https://b.example.com\nEnvironment=ZONE_PREFIX=z1\n# END BROKKR OPERATOR ENV\n\n[Install]\nWantedBy=multi-user.target",
+      "idempotent": true
+    },
+    {
+      "name": "keys_sorted_ascii",
+      "description": "Keys are emitted in ASCII-ascending order regardless of insertion order. Python sorted() / JS Array.sort() agree on ASCII keys.",
+      "input": "[Service]\nExecStart=/x\n",
+      "env": {
+        "Z": "9",
+        "A": "1",
+        "M": "5"
+      },
+      "expected": "[Service]\nExecStart=/x\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\nEnvironment=M=5\nEnvironment=Z=9\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "replace_existing_block_no_install",
+      "description": "Existing block replaced with new env, no [Install] section — preceding blank dropped then re-added.",
+      "input": "[Service]\nExecStart=/x\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=OLD=val\n# END BROKKR OPERATOR ENV\n",
+      "env": {
+        "NEW": "val"
+      },
+      "expected": "[Service]\nExecStart=/x\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=NEW=val\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "replace_existing_block_with_install",
+      "description": "Existing block replaced and [Install] preserved past the block — confirms two-pass strip then insert.",
+      "input": "[Service]\nExecStart=/x\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=OLD=val\n# END BROKKR OPERATOR ENV\n\n[Install]\nWantedBy=multi-user.target\n",
+      "env": {
+        "NEW": "val"
+      },
+      "expected": "[Service]\nExecStart=/x\n\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=NEW=val\n# END BROKKR OPERATOR ENV\n\n[Install]\nWantedBy=multi-user.target",
+      "idempotent": true
+    },
+    {
+      "name": "idempotent_double_apply",
+      "description": "Applying the same env twice yields identical output — feed prior output back in and confirm no drift.",
+      "input": "[Unit]\nDescription=test\n\n[Service]\nExecStart=/bin/x\n\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\nEnvironment=B=2\n# END BROKKR OPERATOR ENV\n\n[Install]\nWantedBy=multi-user.target",
+      "env": {
+        "A": "1",
+        "B": "2"
+      },
+      "expected": "[Unit]\nDescription=test\n\n[Service]\nExecStart=/bin/x\n\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\nEnvironment=B=2\n# END BROKKR OPERATOR ENV\n\n[Install]\nWantedBy=multi-user.target",
+      "idempotent": true
+    },
+    {
+      "name": "empty_env_strips_existing_block",
+      "description": "Empty env on a unit containing a block — block removed, no replacement emitted, surrounding section structure preserved.",
+      "input": "[Service]\nExecStart=/x\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=OLD=val\n# END BROKKR OPERATOR ENV\n",
+      "env": {},
+      "expected": "[Service]\nExecStart=/x\n",
+      "idempotent": true
+    },
+    {
+      "name": "empty_env_no_existing_block",
+      "description": "Empty env on a unit with no block — only trailing-blank normalization occurs.",
+      "input": "[Service]\nA=B\n[Install]\nW=mu\n",
+      "env": {},
+      "expected": "[Service]\nA=B\n[Install]\nW=mu\n",
+      "idempotent": true
+    },
+    {
+      "name": "collapse_adjacent_blanks_after_strip",
+      "description": "Two blank lines straddle the existing block; after strip the preceding-blank pop + adjacent-blank dedup leaves one blank.",
+      "input": "[Service]\nA=B\n\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=X=1\n# END BROKKR OPERATOR ENV\n",
+      "env": {
+        "A": "1"
+      },
+      "expected": "[Service]\nA=B\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "no_preceding_blank_before_begin",
+      "description": "BEGIN marker appears on line 0 — no blank to pop, block is stripped cleanly.",
+      "input": "# BEGIN BROKKR OPERATOR ENV\nEnvironment=X=1\n# END BROKKR OPERATOR ENV\n[Service]\nA=B\n",
+      "env": {
+        "A": "1"
+      },
+      "expected": "[Service]\nA=B\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "marker_substring_match",
+      "description": "BEGIN/END markers are matched via substring containment — a comment with junk around the marker still anchors the block.",
+      "input": "prefix # BEGIN BROKKR OPERATOR ENV suffix\nEnvironment=X=1\nbar # END BROKKR OPERATOR ENV foo\n[Service]\nA=B\n",
+      "env": {
+        "A": "1"
+      },
+      "expected": "[Service]\nA=B\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "install_header_with_whitespace",
+      "description": "[Install] header with leading/trailing whitespace still anchors the insertion because .trim() == '[Install]'.",
+      "input": "[Service]\nx=y\n   [Install]   \nWantedBy=multi-user\n",
+      "env": {
+        "A": "1"
+      },
+      "expected": "[Service]\nx=y\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=A=1\n# END BROKKR OPERATOR ENV\n\n   [Install]   \nWantedBy=multi-user",
+      "idempotent": false
+    },
+    {
+      "name": "value_with_equals_and_spaces",
+      "description": "Environment values may contain '=' and spaces — function does no escaping, value is emitted verbatim.",
+      "input": "[Service]\nExecStart=/x\n",
+      "env": {
+        "KEY": "val=with=eq spaces"
+      },
+      "expected": "[Service]\nExecStart=/x\n\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=KEY=val=with=eq spaces\n# END BROKKR OPERATOR ENV\n",
+      "idempotent": true
+    },
+    {
+      "name": "block_at_eof_no_trailing_newline",
+      "description": "Existing block ends the file without a trailing newline; balance check passes; strip removes everything.",
+      "input": "[Service]\nA=B\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=X=1\n# END BROKKR OPERATOR ENV",
+      "env": {},
+      "expected": "[Service]\nA=B\n",
+      "idempotent": true
+    },
+    {
+      "name": "reject_two_begin_one_end",
+      "description": "Two BEGIN markers, one END — ValueError before any rewrite happens, file is left untouched.",
+      "input": "# BEGIN BROKKR OPERATOR ENV\n# BEGIN BROKKR OPERATOR ENV\n# END BROKKR OPERATOR ENV\n",
+      "env": {
+        "A": "1"
+      },
+      "reject_reason": "unbalanced_markers"
+    },
+    {
+      "name": "reject_zero_begin_one_end",
+      "description": "Orphaned END marker with no BEGIN — also a balance failure.",
+      "input": "foo\n# END BROKKR OPERATOR ENV\n",
+      "env": {},
+      "reject_reason": "unbalanced_markers"
+    },
+    {
+      "name": "reject_one_begin_zero_end",
+      "description": "BEGIN with no matching END — caller would otherwise consume the rest of the file as block contents.",
+      "input": "[Service]\nA=B\n# BEGIN BROKKR OPERATOR ENV\nEnvironment=X=1\n",
+      "env": {
+        "A": "1"
+      },
+      "reject_reason": "unbalanced_markers"
+    }
+  ]
+}

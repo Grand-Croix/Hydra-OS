@@ -3,7 +3,7 @@ import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
@@ -19,6 +19,7 @@ export const Route = createFileRoute('/_app/dcim/facilities/$facilityId/edit')({
 function EditFacilityPage() {
   const { facilityId } = Route.useParams();
   const navigate = useNavigate();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { isInstanceOperator, isPending: isCapabilityPending } = useIsInstanceOperator();
 
@@ -64,6 +65,9 @@ function EditFacilityPage() {
       queryClient.invalidateQueries({ queryKey: ['facilities'] }),
       queryClient.invalidateQueries({ queryKey: ['facility', facilityId] }),
     ]);
+    // The Overview and Metadata tabs read the facility loader data, and that match stays mounted from edit back to
+    // the Overview, so its loader does not re-run on its own.
+    await router.invalidate();
     goBack();
   };
 

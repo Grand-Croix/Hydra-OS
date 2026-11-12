@@ -19,8 +19,17 @@ from local.schema import Fleet
 
 
 def _virsh_domstate(name: str) -> str:
+    """A domain's state, 'undefined' when libvirt lists no such domain; raises VirshUnusable when virsh
+    cannot answer. Decided by the list's exit code and membership, never by stderr text."""
     r = process_utils.virsh("domstate", name, check=False, capture=True)
-    return r.stdout.strip() if r.returncode == 0 else "undefined"
+    if r.returncode == 0:
+        return r.stdout.strip()
+    listed = process_utils.virsh("list", "--all", "--name", check=False, capture=True)
+    if listed.returncode != 0:
+        raise process_utils.VirshUnusable(listed.stderr or r.stderr)
+    if name in listed.stdout.split():
+        raise process_utils.VirshUnusable(r.stderr)
+    return "undefined"
 
 
 def _ipmi_sim_status(name: str) -> str:
@@ -166,16 +175,20 @@ def main(fleet: str | None, ready_check: bool, running_check: bool) -> None:
     f = Fleet.model_validate(yaml.safe_load(fleet_path.read_text()))
     from local import applied, progress
 
-    if ready_check or running_check:
-        ok = not ready_check or bringup_ready(progress.read())
-        if running_check:
-            vm_ok = not f.has_vm or fleet_ready([n.name for n in f.nodes if n.seeded_in_hub], _virsh_domstate)
-            bm_ok = not f.has_bm or bm_ready(f, applied.read())
-            ok = ok and vm_ok and bm_ok
-        raise SystemExit(0 if ok else 1)
+    try:
+        if ready_check or running_check:
+            ok = not ready_check or bringup_ready(progress.read())
+            if running_check:
+                vm_ok = not f.has_vm or fleet_ready([n.name for n in f.nodes if n.seeded_in_hub], _virsh_domstate)
+                bm_ok = not f.has_bm or bm_ready(f, applied.read())
+                ok = ok and vm_ok and bm_ok
+            raise SystemExit(0 if ok else 1)
 
-    if f.has_vm:
-        _print_vm_table(f)
+        if f.has_vm:
+            _print_vm_table(f)
+    except process_utils.VirshUnusable as e:
+        Console().print(str(e), style="red", markup=False)
+        raise SystemExit(1) from e
     if f.has_bm:
         _print_bm_table(f)
     if (accel_footer := _accel_footer()) is not None:

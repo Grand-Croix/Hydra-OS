@@ -61,7 +61,7 @@ export function bridgeDetailFields(b: BridgeDetail): { label: string; value: str
     { label: 'Status', value: b.status },
     { label: 'Type', value: b.type },
     { label: 'Data Center', value: b.datacenter.name },
-    { label: 'Zone', value: b.zone.name },
+    { label: 'Zone', value: b.zone?.name ?? '—' },
   ];
 }
 

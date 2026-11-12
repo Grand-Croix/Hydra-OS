@@ -1,13 +1,9 @@
-import {
-  DEFERRED_ABORT_CAUSE_OPERATOR_APPROVAL_REJECTED,
-  LifecycleGateDeferral,
-  LifecycleGateRejection,
-  PLUGIN_EVENT_BUS,
-} from '@hydrahost/plugin-sdk';
+import { LifecycleGateDeferral, LifecycleGateRejection, PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
 import { getQueueToken } from '@nestjs/bullmq';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
+import { MAINTENANCE_GATED_JOB_TYPES } from '@repo/api-client';
 import { BillingFrequency, JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
 import { TRANSITIONAL_SERVER_POWER_STATUSES } from '@repo/device-domain';
 import {
@@ -18,12 +14,16 @@ import {
   START_LINKED_PROVISION_JOB,
 } from '@repo/lifecycle';
 import { ContractType, reservedRollingOnlyRejectionMessage } from '@repo/utils';
+import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
+import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
-import { GateUnavailableError, HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
+import { AttributedGateDeferral, GateUnavailableError, HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
 import { ReservationsService } from 'src/reservations/reservations.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClusterNetworkService } from '../cluster-network.service';
+import { DeviceLifecycleClaim } from '../device-lifecycle-claim';
 import { LifecycleService } from '../lifecycle.service';
+import { MaintenanceGateService } from '../maintenance-gate.service';
 import { DeprovisionOperation } from '../operations/deprovision.operation';
 import { PowerControlOperation } from '../operations/power-control.operation';
 import { ProvisionOperation } from '../operations/provision.operation';
@@ -42,6 +42,7 @@ function makeMockClient() {
           scheduledAt: null,
           phoneHomeDeadline: null,
           linkedJobId: null,
+          deferredBy: null,
           error: null,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -72,6 +73,22 @@ function makeMockClient() {
   };
 }
 
+function makeDeviceClaim() {
+  const held = new Map<string, string>();
+  let issued = 0;
+  return {
+    acquire: vi.fn(async (deviceId: string) => {
+      if (held.has(deviceId)) return null;
+      const token = `claim-${++issued}`;
+      held.set(deviceId, token);
+      return token;
+    }),
+    release: vi.fn(async (deviceId: string, token: string) => {
+      if (held.get(deviceId) === token) held.delete(deviceId);
+    }),
+  };
+}
+
 describe('LifecycleService', () => {
   const eventBus = { emit: vi.fn(), on: vi.fn(), off: vi.fn() };
   const gateBus = { runGate: vi.fn().mockResolvedValue(undefined), register: vi.fn(), markFailClosed: vi.fn() };
@@ -81,6 +98,7 @@ describe('LifecycleService', () => {
     assembleContext: vi.fn().mockResolvedValue({ deploymentId: 'dep-1' }),
     dispatch: vi.fn().mockResolvedValue(undefined),
     dispatchWithoutDeployment: vi.fn().mockResolvedValue(undefined),
+    assertDispatchable: vi.fn().mockResolvedValue(undefined),
   };
   const reprovisionOperation = {
     assembleContext: vi
@@ -116,11 +134,18 @@ describe('LifecycleService', () => {
     attach: vi.fn().mockResolvedValue({ pendingReason: null }),
     detach: vi.fn().mockResolvedValue(undefined),
   };
+  const maintenanceGate = {
+    assertDeviceNotUnderMaintenance: vi.fn().mockResolvedValue(undefined),
+    activeWindowMessage: vi.fn<(deviceId: string) => Promise<string | null>>().mockResolvedValue(null),
+  };
+  const bridgeQueue = { findLiveDeviceLockSaga: vi.fn() };
+  const deviceContext = { getDeviceZoneId: vi.fn() };
   const scheduledQueue = { add: vi.fn().mockResolvedValue({ id: 'bull-1' }) };
   const watchdogQueue = { add: vi.fn().mockResolvedValue({ id: 'bull-2' }) };
 
   let service: LifecycleService;
   let client: ReturnType<typeof makeMockClient>;
+  let deviceClaim: ReturnType<typeof makeDeviceClaim>;
 
   beforeEach(async () => {
     vi.restoreAllMocks();
@@ -156,7 +181,12 @@ describe('LifecycleService', () => {
       supplierOrganizationId: 'supplier-org-1',
     });
     reservationsService.endReservation.mockResolvedValue(undefined);
+    maintenanceGate.assertDeviceNotUnderMaintenance.mockResolvedValue(undefined);
+    maintenanceGate.activeWindowMessage.mockResolvedValue(null);
+    bridgeQueue.findLiveDeviceLockSaga.mockResolvedValue(null);
+    deviceContext.getDeviceZoneId.mockResolvedValue(null);
     client = makeMockClient();
+    deviceClaim = makeDeviceClaim();
     ActiveRecordRegistry.configureForTest(client, null);
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -170,6 +200,10 @@ describe('LifecycleService', () => {
         { provide: ProvisionOperation, useValue: provisionOperation },
         { provide: ReservationsService, useValue: reservationsService },
         { provide: ClusterNetworkService, useValue: clusterNetwork },
+        { provide: MaintenanceGateService, useValue: maintenanceGate },
+        { provide: BridgeQueueService, useValue: bridgeQueue },
+        { provide: DeviceContextService, useValue: deviceContext },
+        { provide: DeviceLifecycleClaim, useValue: deviceClaim },
         { provide: getQueueToken(LIFECYCLE_SCHEDULED_QUEUE), useValue: scheduledQueue },
         { provide: getQueueToken(LIFECYCLE_WATCHDOG_QUEUE), useValue: watchdogQueue },
         { provide: 'LoggerServiceLifecycleService', useValue: logger },
@@ -638,6 +672,18 @@ describe('LifecycleService', () => {
       );
     });
 
+    it('rejects an undispatchable device before any job, gate, reservation, deployment or publish', async () => {
+      const ipmiError = new BadRequestException('Device device-1 has no IPv4 IPMI address on its management interface');
+      provisionOperation.assembleContext.mockRejectedValueOnce(ipmiError);
+
+      await expect(service.requestProvision(input)).rejects.toBe(ipmiError);
+      expect(client.lifecycleJob.create).not.toHaveBeenCalled();
+      expect(gateBus.runGate).not.toHaveBeenCalled();
+      expect(provisionOperation.createReservation).not.toHaveBeenCalled();
+      expect(provisionOperation.createDeployment).not.toHaveBeenCalled();
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+    });
+
     it('still emits provision.started when billed-line lookup fails after dispatch', async () => {
       provisionOperation.billedLineForDeployment.mockRejectedValueOnce(new Error('deployment missing'));
 
@@ -867,6 +913,66 @@ describe('LifecycleService', () => {
       expect(clusterNetwork.attach).not.toHaveBeenCalled();
     });
 
+    it('records the deferring plugin on the job and the event when a gate parks a provision', async () => {
+      gateBus.runGate.mockRejectedValueOnce(new AttributedGateDeferral('pending operator approval', 'operator-hub'));
+
+      const job = await service.requestProvision(provisionInput);
+
+      expect(job.data.deferredBy).toBe('operator-hub');
+      expect(client.lifecycleJob.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ phase: LifecycleJobPhase.DEFERRED, deferredBy: 'operator-hub' }),
+        }),
+      );
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.deferred',
+        expect.objectContaining({ cause: 'gate', deferredBy: 'operator-hub' }),
+      );
+    });
+
+    it('records null for a gate deferral that no plugin attributed', async () => {
+      gateBus.runGate.mockRejectedValueOnce(new LifecycleGateDeferral('pending operator approval'));
+
+      const job = await service.requestProvision(provisionInput);
+
+      expect(job.data.deferredBy).toBeNull();
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.deferred',
+        expect.objectContaining({ cause: 'gate', deferredBy: null }),
+      );
+    });
+
+    it('records null when the fabric holds a provision', async () => {
+      clusterNetwork.attach.mockResolvedValueOnce({
+        pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
+      });
+
+      const job = await service.requestProvision(provisionInput);
+
+      expect(job.data.deferredBy).toBeNull();
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.deferred',
+        expect.objectContaining({ cause: 'fabric', deferredBy: null }),
+      );
+    });
+
+    it('claims DEFERRED with null when resumeDeferred parks the job again for the fabric', async () => {
+      const job = deferredProvisionJob();
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      const claimDeferral = vi.spyOn(LifecycleJobRecord, 'claimDeferral');
+      clusterNetwork.attach.mockResolvedValueOnce({
+        pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
+      });
+
+      await expect(service.resumeDeferred('job-1')).resolves.toBe(false);
+
+      expect(claimDeferral).toHaveBeenCalledWith('job-1', LifecycleJobPhase.AUTHORIZING, null);
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.deferred',
+        expect.objectContaining({ cause: 'fabric', deferredBy: null }),
+      );
+    });
+
     it('parks a provision in DEFERRED while the fabric apply is pending — the bridge never hears of it', async () => {
       clusterNetwork.attach.mockResolvedValueOnce({
         pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
@@ -925,7 +1031,8 @@ describe('LifecycleService', () => {
     it('resumeDeferred releases the fabric when the hold loses its claim to a concurrent abort', async () => {
       const job = deferredProvisionJob();
       vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
-      vi.spyOn(LifecycleJobRecord, 'claimTransition').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      vi.spyOn(LifecycleJobRecord, 'claimTransition').mockResolvedValueOnce(true);
+      vi.spyOn(LifecycleJobRecord, 'claimDeferral').mockResolvedValueOnce(false);
       clusterNetwork.attach.mockResolvedValueOnce({
         pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
       });
@@ -1037,7 +1144,7 @@ describe('LifecycleService', () => {
       expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
     });
 
-    it('abortDeferred forwards an operator-approval cause on provision.failed', async () => {
+    it('abortDeferred marks provision.failed when the plugin already notified the customer', async () => {
       const job = deferredProvisionJob();
       const deployment = {
         data: { reservationId: 'res-1', endDate: null, isLocked: false },
@@ -1047,18 +1154,29 @@ describe('LifecycleService', () => {
       vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
       vi.spyOn(DeploymentRecord, 'findOneUnscoped').mockResolvedValue(deployment);
 
-      await service.abortDeferred('job-1', 'dfgdfg', {
-        cause: DEFERRED_ABORT_CAUSE_OPERATOR_APPROVAL_REJECTED,
-      });
+      await service.abortDeferred('job-1', 'dfgdfg', { customerNotified: true });
 
       expect(eventBus.emit).toHaveBeenCalledWith(
         'provision.failed',
-        expect.objectContaining({
-          jobId: 'job-1',
-          error: 'dfgdfg',
-          cause: DEFERRED_ABORT_CAUSE_OPERATOR_APPROVAL_REJECTED,
-        }),
+        expect.objectContaining({ jobId: 'job-1', error: 'dfgdfg', customerNotified: true }),
       );
+    });
+
+    it('abortDeferred leaves customerNotified off provision.failed when the plugin passes no options', async () => {
+      const job = deferredProvisionJob();
+      const deployment = {
+        data: { reservationId: 'res-1', endDate: null, isLocked: false },
+        endDeployment: vi.fn().mockReturnThis(),
+        save: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      vi.spyOn(DeploymentRecord, 'findOneUnscoped').mockResolvedValue(deployment);
+
+      await service.abortDeferred('job-1', 'dfgdfg');
+
+      const failed = eventBus.emit.mock.calls.filter(([name]) => name === 'provision.failed');
+      expect(failed).toHaveLength(1);
+      expect(failed[0]?.[1]).not.toHaveProperty('customerNotified');
     });
 
     it('abortDeferred returns true when it aborts and false on a no-op', async () => {
@@ -1113,6 +1231,66 @@ describe('LifecycleService', () => {
           billingFrequency: BillingFrequency.WEEKLY,
         }),
       );
+    });
+  });
+
+  describe('maintenance gate', () => {
+    const provisionInput = {
+      deviceId: 'device-1',
+      userId: 'user-1',
+      organizationId: 'org-1',
+      deploymentName: 'my-box',
+      operatingSystemSlug: 'ubuntu-22' as const,
+      sshKeyIds: ['key-1'],
+      diskLayouts: [],
+      cloudInit: null,
+      ipxeUrl: null,
+      customizations: null,
+      source: RequestSource.API,
+    };
+    const powerInput = { deviceId: 'device-1', userId: 'user-1', organizationId: 'org-1', source: RequestSource.API };
+
+    const gatedRequests: Array<[string, JobType, (svc: LifecycleService) => Promise<unknown>]> = [
+      ['requestProvision', JobType.Provision, (svc) => svc.requestProvision(provisionInput)],
+      ['requestProvisionAsOperator', JobType.Provision, (svc) => svc.requestProvisionAsOperator(provisionInput)],
+      ['requestReprovision', JobType.Reprovision, (svc) => svc.requestReprovision(provisionInput)],
+      ['requestReboot', JobType.Reboot, (svc) => svc.requestReboot(powerInput)],
+      ['requestPowerControl on', JobType.PowerOn, (svc) => svc.requestPowerControl({ ...powerInput, operation: 'on' })],
+      [
+        'requestPowerControl off',
+        JobType.PowerOff,
+        (svc) => svc.requestPowerControl({ ...powerInput, operation: 'off' }),
+      ],
+    ];
+
+    it('covers every gated job type and leaves deprovision out', () => {
+      expect(new Set(gatedRequests.map(([, jobType]) => jobType))).toEqual(MAINTENANCE_GATED_JOB_TYPES);
+      expect(MAINTENANCE_GATED_JOB_TYPES.has(JobType.Deprovision)).toBe(false);
+    });
+
+    it.each(gatedRequests)('%s rejects with 409 before creating a job', async (_name, _jobType, call) => {
+      maintenanceGate.assertDeviceNotUnderMaintenance.mockRejectedValue(
+        new ConflictException('This data center is under maintenance'),
+      );
+
+      await expect(call(service)).rejects.toBeInstanceOf(ConflictException);
+      expect(maintenanceGate.assertDeviceNotUnderMaintenance).toHaveBeenCalledOnce();
+      expect(maintenanceGate.assertDeviceNotUnderMaintenance).toHaveBeenCalledWith('device-1');
+      expect(client.lifecycleJob.create).not.toHaveBeenCalled();
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(rebootOperation.dispatch).not.toHaveBeenCalled();
+      expect(powerControlOperation.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('leaves the customer end-rental deprovision ungated', async () => {
+      maintenanceGate.assertDeviceNotUnderMaintenance.mockRejectedValue(
+        new ConflictException('This server is under maintenance'),
+      );
+
+      await service.requestDeprovision(powerInput);
+
+      expect(maintenanceGate.assertDeviceNotUnderMaintenance).not.toHaveBeenCalled();
+      expect(deprovisionOperation.dispatch).toHaveBeenCalled();
     });
   });
 
@@ -1176,6 +1354,17 @@ describe('LifecycleService', () => {
       expect(deprovisionOperation.dispatch).toHaveBeenCalled();
       expect(job.data.phase).toBe(LifecycleJobPhase.DISPATCHED);
     });
+
+    it('rejects an undispatchable device before any job, gate, fabric detach or dispatch', async () => {
+      const ipmiError = new BadRequestException('Device device-1 has no IPv4 IPMI address on its management interface');
+      deprovisionOperation.assembleContext.mockRejectedValueOnce(ipmiError);
+
+      await expect(service.requestDeprovision(input)).rejects.toBe(ipmiError);
+      expect(client.lifecycleJob.create).not.toHaveBeenCalled();
+      expect(gateBus.runGate).not.toHaveBeenCalled();
+      expect(clusterNetwork.detach).not.toHaveBeenCalled();
+      expect(deprovisionOperation.dispatch).not.toHaveBeenCalled();
+    });
   });
 
   describe('requestDeprovisionWithoutDeployment', () => {
@@ -1212,6 +1401,17 @@ describe('LifecycleService', () => {
           organizationId: null,
         }),
       );
+    });
+
+    it('rejects an undispatchable device before any job or wipe dispatch', async () => {
+      vi.spyOn(DeploymentRecord, 'findAggregateUnscoped').mockResolvedValue(null);
+      const ipmiError = new BadRequestException('Device device-1 has no IPv4 IPMI address on its management interface');
+      deprovisionOperation.assertDispatchable.mockRejectedValueOnce(ipmiError);
+
+      await expect(service.requestDeprovisionWithoutDeployment(input)).rejects.toBe(ipmiError);
+      expect(deprovisionOperation.assertDispatchable).toHaveBeenCalledWith('device-1');
+      expect(client.lifecycleJob.create).not.toHaveBeenCalled();
+      expect(deprovisionOperation.dispatchWithoutDeployment).not.toHaveBeenCalled();
     });
   });
 
@@ -1419,6 +1619,110 @@ describe('LifecycleService', () => {
     });
   });
 
+  describe('resumeScheduled (linked eviction)', () => {
+    const evictionJob = (linkedJobId: string | null = 'incoming-1') =>
+      LifecycleJobRecord.build({
+        id: 'job-1',
+        jobType: JobType.Deprovision,
+        phase: LifecycleJobPhase.SCHEDULED,
+        deviceId: 'device-1',
+        deploymentId: 'dep-1',
+        organizationId: 'org-1',
+        performedBy: 'user-1',
+        source: RequestSource.API,
+        linkedJobId,
+        payload: { interruptible: true, interruptionWarningTime: 300_000 },
+      });
+    const incomingJob = () =>
+      LifecycleJobRecord.build({
+        id: 'incoming-1',
+        jobType: JobType.Provision,
+        phase: LifecycleJobPhase.REQUESTED,
+        deviceId: 'device-1',
+        organizationId: 'org-2',
+        performedBy: 'user-2',
+        source: RequestSource.API,
+        payload: { interruptible: true, interruptibleClaimId: 'claim-1', request: {} },
+      });
+
+    const arrange = () => {
+      const outgoing = evictionJob();
+      const incoming = incomingJob();
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockImplementation(async (id: string) =>
+        id === 'incoming-1' ? incoming : outgoing,
+      );
+      const clearSpy = vi.spyOn(DeploymentRecord, 'clearScheduledInterruption').mockResolvedValue(undefined);
+      return { outgoing, incoming, clearSpy };
+    };
+
+    it('keeps the outgoing deployment and aborts the incoming provision when the host entered maintenance', async () => {
+      const { outgoing, incoming, clearSpy } = arrange();
+      maintenanceGate.activeWindowMessage.mockResolvedValue('This server is under maintenance');
+
+      await expect(service.resumeScheduled('job-1')).resolves.toBeUndefined();
+
+      expect(maintenanceGate.activeWindowMessage).toHaveBeenCalledWith('device-1');
+      expect(outgoing.data.error).toBe('This server is under maintenance');
+      expect(gateBus.runGate).not.toHaveBeenCalled();
+      expect(clusterNetwork.detach).not.toHaveBeenCalled();
+      expect(deprovisionOperation.dispatch).not.toHaveBeenCalled();
+      expect(outgoing.data.phase).toBe(LifecycleJobPhase.ABORTED);
+      expect(clearSpy).toHaveBeenCalledWith('dep-1', 'org-1');
+      expect(incoming.data.phase).toBe(LifecycleJobPhase.ABORTED);
+      expect(client.interruptibleClaim.delete).toHaveBeenCalledWith({ where: { id: 'claim-1' } });
+      expect(scheduledQueue.add).not.toHaveBeenCalled();
+      expect(provisionOperation.createDeployment).not.toHaveBeenCalled();
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
+      expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
+    });
+
+    it('dispatches the eviction when the host is not under maintenance', async () => {
+      const { outgoing, incoming } = arrange();
+
+      await service.resumeScheduled('job-1');
+
+      expect(maintenanceGate.activeWindowMessage).toHaveBeenCalledWith('device-1');
+      expect(deprovisionOperation.dispatch).toHaveBeenCalled();
+      expect(outgoing.data.phase).toBe(LifecycleJobPhase.DISPATCHED);
+      expect(incoming.data.phase).toBe(LifecycleJobPhase.REQUESTED);
+    });
+
+    it('reschedules when the maintenance lookup itself fails transiently', async () => {
+      const { outgoing, incoming, clearSpy } = arrange();
+      maintenanceGate.activeWindowMessage.mockRejectedValue(new Error('db unreachable'));
+
+      await expect(service.resumeScheduled('job-1')).rejects.toThrow('db unreachable');
+
+      expect(deprovisionOperation.dispatch).not.toHaveBeenCalled();
+      expect(outgoing.data.phase).toBe(LifecycleJobPhase.SCHEDULED);
+      expect(incoming.data.phase).toBe(LifecycleJobPhase.REQUESTED);
+      expect(clearSpy).not.toHaveBeenCalled();
+    });
+
+    it('aborts the incoming provision when the deprovision gate vetoes the eviction', async () => {
+      const { outgoing, incoming } = arrange();
+      gateBus.runGate.mockRejectedValueOnce(new LifecycleGateRejection('not allowed'));
+
+      await expect(service.resumeScheduled('job-1')).resolves.toBeUndefined();
+
+      expect(deprovisionOperation.dispatch).not.toHaveBeenCalled();
+      expect(outgoing.data.phase).toBe(LifecycleJobPhase.ABORTED);
+      expect(incoming.data.phase).toBe(LifecycleJobPhase.ABORTED);
+      expect(client.interruptibleClaim.delete).toHaveBeenCalledWith({ where: { id: 'claim-1' } });
+    });
+
+    it('leaves a scheduled end-of-rental deprovision without a linked provision ungated', async () => {
+      const job = evictionJob(null);
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      maintenanceGate.activeWindowMessage.mockResolvedValue('This server is under maintenance');
+
+      await service.resumeScheduled('job-1');
+
+      expect(maintenanceGate.activeWindowMessage).not.toHaveBeenCalled();
+      expect(deprovisionOperation.dispatch).toHaveBeenCalled();
+    });
+  });
+
   describe('executeInterruptibleProvision', () => {
     it('rejects interruptible takeovers until commerce billing is ready', async () => {
       await expect(
@@ -1608,7 +1912,8 @@ describe('LifecycleService', () => {
     it('releases the fabric when the hold loses its claim to a concurrent abort', async () => {
       const job = parkedJob(LifecycleJobPhase.REQUESTED);
       vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
-      vi.spyOn(LifecycleJobRecord, 'claimTransition').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      vi.spyOn(LifecycleJobRecord, 'claimTransition').mockResolvedValueOnce(true);
+      vi.spyOn(LifecycleJobRecord, 'claimDeferral').mockResolvedValueOnce(false);
       clusterNetwork.attach.mockResolvedValueOnce({
         pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
       });
@@ -1727,6 +2032,24 @@ describe('LifecycleService', () => {
       expect(provisionOperation.createDeployment).not.toHaveBeenCalled();
     });
 
+    it('claims DEFERRED with the deferring plugin when a gate parks the linked provision', async () => {
+      const job = parkedJob(LifecycleJobPhase.REQUESTED);
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      gateBus.runGate.mockRejectedValueOnce(new AttributedGateDeferral('pending operator approval', 'operator-hub'));
+
+      await service.startLinkedProvision('incoming-1');
+
+      expect(client.lifecycleJob.updateMany).toHaveBeenCalledWith({
+        where: { id: 'incoming-1', phase: LifecycleJobPhase.AUTHORIZING },
+        data: { phase: LifecycleJobPhase.DEFERRED, deferredBy: 'operator-hub' },
+      });
+      expect(job.data.deferredBy).toBe('operator-hub');
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.deferred',
+        expect.objectContaining({ jobId: 'incoming-1', cause: 'gate', deferredBy: 'operator-hub' }),
+      );
+    });
+
     it('parks the linked provision in DEFERRED on a gate deferral, holding the claim and reservation', async () => {
       const job = parkedJob(LifecycleJobPhase.REQUESTED);
       vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
@@ -1830,6 +2153,201 @@ describe('LifecycleService', () => {
           data: expect.objectContaining({ phase: LifecycleJobPhase.FAILED, error: 'queue down' }),
         }),
       );
+    });
+  });
+
+  describe('per-device claim', () => {
+    const provisionInput = {
+      deviceId: 'device-1',
+      userId: 'user-1',
+      organizationId: 'org-1',
+      deploymentName: 'my-box',
+      operatingSystemSlug: 'ubuntu-22' as const,
+      sshKeyIds: ['key-1'],
+      diskLayouts: [],
+      cloudInit: null,
+      ipxeUrl: null,
+      customizations: null,
+      source: RequestSource.API,
+    };
+
+    it('accepts exactly one of two provisions sent together for the same device and enqueues one saga', async () => {
+      let releasePublish = (): void => undefined;
+      provisionOperation.publish.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (releasePublish = resolve)),
+      );
+
+      const settled = Promise.allSettled([
+        service.requestProvision(provisionInput),
+        service.requestProvision(provisionInput),
+      ]);
+      await vi.waitFor(() => expect(provisionOperation.publish).toHaveBeenCalledTimes(1));
+      releasePublish();
+      const [first, second] = await settled;
+
+      expect(first).toMatchObject({ status: 'fulfilled', value: { data: { phase: LifecycleJobPhase.DISPATCHED } } });
+      expect(second).toMatchObject({ status: 'rejected', reason: expect.any(ConflictException) });
+
+      expect(client.lifecycleJob.create).toHaveBeenCalledTimes(1);
+      expect(provisionOperation.createReservation).toHaveBeenCalledTimes(1);
+      expect(provisionOperation.createDeployment).toHaveBeenCalledTimes(1);
+      expect(provisionOperation.publish).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses before any job, reservation or deployment write', async () => {
+      await deviceClaim.acquire('device-1');
+
+      await expect(service.requestProvision(provisionInput)).rejects.toThrow(
+        'Another lifecycle request for this server is still being processed',
+      );
+      await expect(
+        service.requestReboot({ deviceId: 'device-1', userId: 'u', organizationId: 'o', source: RequestSource.UI }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(client.lifecycleJob.create).not.toHaveBeenCalled();
+      expect(provisionOperation.createReservation).not.toHaveBeenCalled();
+      expect(provisionOperation.createDeployment).not.toHaveBeenCalled();
+      expect(rebootOperation.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('releases the claim after a request finishes so the next one is accepted', async () => {
+      await service.requestProvision(provisionInput);
+      const next = await service.requestReboot({
+        deviceId: 'device-1',
+        userId: 'u',
+        organizationId: 'o',
+        source: RequestSource.UI,
+      });
+
+      expect(next.data.phase).toBe(LifecycleJobPhase.DISPATCHED);
+      expect(deviceClaim.release).toHaveBeenCalledWith('device-1', 'claim-1');
+    });
+
+    it('releases the claim when the dispatch fails', async () => {
+      rebootOperation.dispatch.mockRejectedValueOnce(new Error('queue down'));
+      const reboot = { deviceId: 'device-1', userId: 'u', organizationId: 'o', source: RequestSource.UI };
+
+      await expect(service.requestReboot(reboot)).rejects.toThrow('queue down');
+      await expect(service.requestReboot(reboot)).resolves.toMatchObject({
+        data: { phase: LifecycleJobPhase.DISPATCHED },
+      });
+    });
+
+    it('does not hold other devices', async () => {
+      await deviceClaim.acquire('device-2');
+
+      await expect(service.requestProvision(provisionInput)).resolves.toMatchObject({
+        data: { phase: LifecycleJobPhase.DISPATCHED },
+      });
+    });
+
+    it('refuses a maintenance window before taking the claim, so the device is left unclaimed', async () => {
+      maintenanceGate.assertDeviceNotUnderMaintenance.mockRejectedValueOnce(
+        new ConflictException('This server is under maintenance'),
+      );
+
+      await expect(service.requestProvision(provisionInput)).rejects.toThrow('This server is under maintenance');
+
+      expect(deviceClaim.acquire).not.toHaveBeenCalled();
+    });
+
+    it('does not apply to system jobs', async () => {
+      await deviceClaim.acquire('device-1');
+      const dispatch = vi.fn().mockResolvedValue(undefined);
+
+      await service.runSystem({
+        jobType: JobType.Benchmarks,
+        deviceId: 'device-1',
+        zoneId: 'zone-1',
+        source: 'discovery',
+        dispatch,
+      });
+
+      expect(dispatch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('bridge saga guard', () => {
+    const ZONE_ID = 'zone-1';
+    const DEVICE_ID = 'device-1';
+    const provisionInput = {
+      deviceId: DEVICE_ID,
+      userId: 'user-1',
+      organizationId: 'org-1',
+      deploymentName: 'my-box',
+      operatingSystemSlug: 'ubuntu-22' as const,
+      sshKeyIds: ['key-1'],
+      diskLayouts: [],
+      cloudInit: null,
+      ipxeUrl: null,
+      customizations: null,
+      source: RequestSource.API,
+    };
+    const owned = { deviceId: DEVICE_ID, userId: 'user-1', organizationId: 'org-1', source: RequestSource.API };
+
+    const entrypoints: Array<[string, () => Promise<unknown>]> = [
+      ['requestReboot', () => service.requestReboot(owned)],
+      ['requestPowerControl', () => service.requestPowerControl({ ...owned, operation: 'off' })],
+      ['requestProvision', () => service.requestProvision(provisionInput)],
+      ['requestProvisionAsOperator', () => service.requestProvisionAsOperator(provisionInput)],
+      ['requestReprovision', () => service.requestReprovision(provisionInput)],
+      ['requestDeprovision', () => service.requestDeprovision(owned)],
+      [
+        'requestDeprovisionWithoutDeployment',
+        () =>
+          service.requestDeprovisionWithoutDeployment({
+            deviceId: DEVICE_ID,
+            userId: 'user-1',
+            source: RequestSource.API,
+          }),
+      ],
+    ];
+
+    const dispatchMocks = () => [
+      rebootOperation.dispatch,
+      powerControlOperation.dispatch,
+      deprovisionOperation.dispatch,
+      deprovisionOperation.dispatchWithoutDeployment,
+      reprovisionOperation.dispatch,
+      provisionOperation.publish,
+    ];
+
+    beforeEach(() => {
+      vi.spyOn(DeploymentRecord, 'findAggregateUnscoped').mockResolvedValue(null);
+      deviceContext.getDeviceZoneId.mockResolvedValue(ZONE_ID);
+    });
+
+    it.each(entrypoints)('%s refuses with 409 before any write while a lock saga is live', async (_name, call) => {
+      bridgeQueue.findLiveDeviceLockSaga.mockResolvedValue('power_off');
+
+      const error = await call().catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error).toMatchObject({
+        message: 'A previous power off is still running on this server. Try again once it has finished.',
+      });
+      expect(deviceContext.getDeviceZoneId).toHaveBeenCalledWith(DEVICE_ID);
+      expect(bridgeQueue.findLiveDeviceLockSaga).toHaveBeenCalledWith(ZONE_ID, DEVICE_ID);
+      expect(client.lifecycleJob.create).not.toHaveBeenCalled();
+      expect(provisionOperation.createReservation).not.toHaveBeenCalled();
+      for (const dispatch of dispatchMocks()) expect(dispatch).not.toHaveBeenCalled();
+    });
+
+    it.each(entrypoints)('%s proceeds when no lock saga is live', async (_name, call) => {
+      await call();
+
+      expect(deviceContext.getDeviceZoneId).toHaveBeenCalledWith(DEVICE_ID);
+      expect(bridgeQueue.findLiveDeviceLockSaga).toHaveBeenCalledWith(ZONE_ID, DEVICE_ID);
+      expect(client.lifecycleJob.create).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(entrypoints)('%s skips the queue read when the device has no zone', async (_name, call) => {
+      deviceContext.getDeviceZoneId.mockResolvedValue(null);
+
+      await call();
+
+      expect(bridgeQueue.findLiveDeviceLockSaga).not.toHaveBeenCalled();
+      expect(client.lifecycleJob.create).toHaveBeenCalledTimes(1);
     });
   });
 });

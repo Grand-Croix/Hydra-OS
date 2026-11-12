@@ -23,7 +23,9 @@ export function registerMdadmConfigurer(): void {
       return { configured: false };
     }
 
-    const finalContent = output.replace(/brokkr-discovery/g, hostname) + '\n';
+    // curtin stamps the live env's homehost (often empty) into the superblock, so the placeholder is
+    // usually absent; HOMEHOST binds the arrays instead. Rewriting name= would fail mdadm's name match.
+    const finalContent = `HOMEHOST ${hostname}\n` + output.replace(/brokkr-discovery/g, hostname) + '\n';
 
     const mdadmDir = join(target_path, 'etc', 'mdadm');
     await mkdir(mdadmDir, { recursive: true });

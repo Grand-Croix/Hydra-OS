@@ -10,6 +10,8 @@ export async function runCollectCli(config: AgentConfig, collectorFilter: string
   registerCoreOperations({
     agentVersion: AGENT_VERSION,
     collectionSnapshotDir: config.agent.collection_snapshot_path,
+    deviceId: config.device_id,
+    stacksEnabled: config.stacks?.enabled === true,
   });
 
   const reg = getHandler('collection.collectAll');

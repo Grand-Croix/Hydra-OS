@@ -1,6 +1,9 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { IpAddress } from '@repo/api-client';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
+import { TagAssignmentRepository } from '@repo/tags';
 import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { ContextService } from 'src/common/context/context.service';
@@ -16,12 +19,15 @@ const dhcpPublisher = {
 } as unknown as DhcpConfigPublisherService;
 const netplanLive = { forInterface: vi.fn() };
 const logger = { log: vi.fn() };
+const deviceTelemetrySync = createDeviceTelemetrySyncMock();
 
 async function buildService(repo: object, contextService: object): Promise<IpAddressService> {
   const module = await Test.createTestingModule({
     providers: [
+      { provide: DeviceTelemetrySync, useValue: deviceTelemetrySync },
       IpAddressService,
-      { provide: IpAddressRepository, useValue: repo },
+      { provide: IpAddressRepository, useValue: { findReadById: vi.fn(async (id: string) => ({ id })), ...repo } },
+      { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn(async () => new Map()) } },
       { provide: ContextService, useValue: contextService },
       { provide: DhcpConfigPublisherService, useValue: dhcpPublisher },
       { provide: NetplanLiveInvalidatorService, useValue: netplanLive },
@@ -347,6 +353,21 @@ describe('IpAddressService live netplan invalidation', () => {
     );
   });
 
+  it('refreshes the device data behind both the new and the old interface when an address moves', async () => {
+    await service.updateIpAddress(IP_ID, { interfaceId: NEW_IFACE_ID });
+
+    expect(deviceTelemetrySync.markIpAddressesDirty).toHaveBeenCalledExactlyOnceWith([IP_ID, undefined]);
+    expect(deviceTelemetrySync.markInterfacesDirty).toHaveBeenCalledExactlyOnceWith([OLD_IFACE_ID]);
+  });
+
+  it('refreshes the device behind the previous nat inside address, which loses its public address', async () => {
+    repo.restore.mockResolvedValue({ id: IP_ID, vrfId: null, interfaceId: null, natInsideId: 'ip-old-inside' });
+
+    await service.updateIpAddress(IP_ID, { dnsName: 'nat.example' });
+
+    expect(deviceTelemetrySync.markIpAddressesDirty).toHaveBeenCalledExactlyOnceWith([IP_ID, 'ip-old-inside']);
+  });
+
   it('invalidates only the old interface when an address is unlinked from its interface', async () => {
     await service.updateIpAddress(IP_ID, { interfaceId: null });
 
@@ -363,5 +384,41 @@ describe('IpAddressService live netplan invalidation', () => {
 
     expect(netplanLive.forInterface).toHaveBeenCalledTimes(1);
     expect(netplanLive.forInterface).toHaveBeenCalledWith(OLD_IFACE_ID);
+  });
+});
+
+describe('IpAddressService read shapes', () => {
+  const references = { parentPrefixes: [], primaryForDevices: [], deployments: [] };
+  const repo = {
+    findReadById: vi.fn(),
+    findReferences: vi.fn(),
+    assertNatInsideValid: vi.fn(),
+    normalizeAddress: vi.fn(),
+  };
+  const contextService = { requirePermission: vi.fn(), organizationId: 'org-1' };
+  let service: IpAddressService;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    service = await buildService(repo, contextService);
+    repo.findReadById.mockResolvedValue({ id: IP_ID, address: '10.0.1.5/24' });
+    repo.findReferences.mockResolvedValue(references);
+  });
+
+  it('returns the address with its tags and references', async () => {
+    const detail = await service.findById(IP_ID);
+
+    expect(detail).toEqual({ id: IP_ID, address: '10.0.1.5/24', tags: [], ...references });
+    expect(repo.findReferences).toHaveBeenCalledWith(expect.objectContaining({ id: IP_ID }));
+  });
+
+  it('checks the nat inside address before creating', async () => {
+    repo.assertNatInsideValid.mockRejectedValue(new NotFoundException('NAT inside IP address not found'));
+
+    await expect(service.createIpAddress({ address: '203.0.113.10', natInsideId: 'ip-0' })).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(repo.assertNatInsideValid).toHaveBeenCalledWith(null, 'ip-0');
+    expect(repo.normalizeAddress).not.toHaveBeenCalled();
   });
 });

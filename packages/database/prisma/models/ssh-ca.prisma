@@ -1,0 +1,32 @@
+// Hub-side SSH certificate authority custody: one row per logical CA slot.
+// The ed25519 private key is stored only KEK-wrapped (AES-256-GCM); plaintext exists in memory only while signing.
+
+model SshCaKey {
+  id                String   @id @default(uuid())
+  name              String   @unique // logical CA slot, e.g. "operator-ca"
+  publicKeyOpenSsh  String // "ssh-ed25519 AAAA... <comment>" line, served to bridges for TrustedUserCAKeys
+  privateKeyWrapped String // base64(nonce|tag|ciphertext) of the PKCS8 DER key, wrapped per ssh-ca.crypto
+  createdAt         DateTime @default(now())
+  createdById       String? // admin user whose request triggered generation (lazy init or bootstrap)
+  createdBy         User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+}
+
+// Append-only issuance ledger: the serial is the revocation (KRL) handle and the validity
+// window drives rotation accounting. No-FK audit references outlive CA/user rows; no key material.
+model SshCaCertificateIssuance {
+  id                 String   @id @default(uuid())
+  caKeyId            String // SshCaKey.id reference (no FK; history outlives the key row)
+  serial             String   @unique // decimal 63-bit certificate serial embedded in the cert
+  keyId              String // OpenSSH key ID line, e.g. "brokkr-ssh-ca:<email>:<target>"
+  principals         String[] @default([]) // operator email + hydra-admin OS login principal + target principal, exactly as signed
+  userKeyFingerprint String // SHA256:<b64> of the certified operator public key
+  validAfter         DateTime
+  validBefore        DateTime
+  issuedById         String? // admin user id (audit reference, no FK)
+  requestId          String? // admin-api request correlation id
+  createdAt          DateTime @default(now())
+
+  // Rotation accounting: certs still valid under a given CA at a point in time.
+  @@index([caKeyId, validBefore])
+  @@index([createdAt])
+}

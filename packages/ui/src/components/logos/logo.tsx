@@ -1,6 +1,6 @@
 import { SVGProps } from 'react';
 
-interface LogoProps extends SVGProps<SVGSVGElement> {
+export interface LogoProps extends SVGProps<SVGSVGElement> {
   className?: string;
 }
 
@@ -73,7 +73,7 @@ export function LogoMark({ className, ...props }: LogoProps) {
   );
 }
 
-function LogoMarkPaths() {
+export function LogoMarkPaths() {
   return (
     <>
       <path

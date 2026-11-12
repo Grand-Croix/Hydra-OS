@@ -19,21 +19,50 @@ Read [Plugins Overview](/extend/plugins-overview) first.
 
 ## The package contract
 
-A plugin package contains two manifests, and the manifests never reference each other. The host API imports the backend manifest, which is the package's default export. The host web app imports the frontend manifest from the `./frontend-manifest` subpath. This separation keeps NestJS out of the web bundle.
+A plugin package contains two manifests, and the manifests never reference each other. The host API loads the backend manifest, which is the package's default export. The host web app imports the frontend manifest from the `./frontend-manifest` subpath. This separation keeps NestJS out of the web bundle.
+
+The `hydraos` key in `package.json` tells the host where both manifests are. The host reads the key without running plugin code:
+
+```json
+"hydraos": {
+  "id": "hello-world",
+  "backend": ".",
+  "frontend": { "kind": "bundled", "entry": "./frontend-manifest" },
+  "enable": true
+}
+```
+
+`id` must equal the manifest `id`. `backend` names the subpath whose default export is the backend manifest, and `frontend.entry` names the subpath of the frontend manifest. `enable` sets the default state. It is `true` or `false`, or `"when-configured"` to enable the plugin when its settings are valid. An optional `rank` places the frontend in the sidebar, where lower ranks come first. Also add `"./package.json": "./package.json"` to `exports`, so the host can read the key directly.
 
 ```
 hello-world/
-├── plugin.ts            # backend manifest (default export)
-├── plugin-frontend.ts   # frontend manifest (./frontend-manifest subpath)
-├── contract.ts          # ts-rest fragment, shared by both manifests
-├── schemas.ts           # Zod schemas: config + response shapes
-├── backend/             # NestJS module, controller, service
-├── frontend/            # React components + slot contributions
-├── database/migrations/ # numbered SQL files
-└── dist/                # compiled CJS, published to npm
+├── manifest.ts            # id, version and operatorOnly, spread by both manifests
+├── plugin.ts              # backend manifest (default export)
+├── plugin-frontend.ts     # frontend manifest (./frontend-manifest subpath)
+├── contract.ts            # ts-rest fragment, shared by both manifests
+├── schemas.ts             # Zod schemas: config + response shapes
+├── backend/               # NestJS module, controller, service
+├── frontend/              # React components + slot contributions
+├── database/migrations/   # numbered SQL files
+├── tsconfig.json          # references the two builds below
+├── tsconfig.backend.json  # CommonJS build into dist/cjs
+├── tsconfig.frontend.json # ESM build into dist/esm
+└── dist/                  # compiled output, published to npm
 ```
 
-Compile to `dist/`. The host loads compiled CJS through your `exports` map and does not load source `.ts`. Ship `database/migrations/` in the tarball. Migrations are read at runtime and are not compiled.
+Compile the backend half to CommonJS in `dist/cjs` and the frontend half to ESM in `dist/esm`. The host API loads `dist/cjs` through the `require` conditions of your `exports` map. The web build imports `dist/esm` through the `import` conditions. Neither one loads source `.ts`. Ship `database/migrations/` in the tarball. Migrations are read at runtime and are not compiled.
+
+Both manifests spread one constant from `manifest.ts`, so their `id`, `version` and `operatorOnly` cannot drift:
+
+```typescript
+// manifest.ts
+import { defineManifest } from '@hydrahost/plugin-sdk';
+
+export const pluginManifest = defineManifest({
+  id: 'hello-world',
+  version: '0.1.0',
+});
+```
 
 The backend manifest declares everything the host needs:
 
@@ -42,13 +71,13 @@ The backend manifest declares everything the host needs:
 import { join } from 'path';
 import { definePlugin } from '@hydrahost/plugin-sdk';
 import { contractFragment } from './contract';
+import { pluginManifest } from './manifest';
 import { HelloWorldConfigSchema } from './schemas';
 
 export const helloWorldManifest = definePlugin({
-  id: 'hello-world',
-  version: '0.1.0',
-  schemaName: 'plugin_hello_world',
-  migrationsDir: join(__dirname, '..', 'database', 'migrations'),
+  ...pluginManifest,
+  schemaName: 'plugin_hello_world', // plugin_ plus the id, with each - as _
+  migrationsDir: join(__dirname, '..', '..', 'database', 'migrations'), // from dist/cjs back to the package root
   backendModule: () => import('./backend'), // lazy thunk, never a static class reference
   contract: contractFragment,
   configSchema: HelloWorldConfigSchema,
@@ -56,7 +85,7 @@ export const helloWorldManifest = definePlugin({
 export default helloWorldManifest;
 ```
 
-Export the manifest by name first, then add `export default`. Installers import the named export to avoid ESM-to-CJS default-import quirks. Plugins with no state of their own omit `schemaName` and `migrationsDir`, and the migrator skips them entirely.
+Export the manifest by name, then add `export default`. The host loads the default export of the `backend` subpath. Plugins with no state of their own omit `schemaName` and `migrationsDir`, and the migrator skips them entirely. When `schemaName` is present, it must be `plugin_` plus the plugin id with each `-` changed to `_`. Any other name fails boot, and the message names the plugin, the actual name, and the expected name.
 
 ## Own a Postgres schema
 
@@ -145,25 +174,87 @@ export const HelloWorldConfigSchema = z.object({
 export type HelloWorldConfig = z.infer<typeof HelloWorldConfigSchema>;
 ```
 
-Secrets come from environment variables in the installer's config. Never hardcode them. Use `.default(...)` wherever possible so the plugin boots with `settings: {}`.
+Secrets come from environment variables. Read them in the schema with `.default(envDefault('NAME'))` from `@hydrahost/plugin-sdk`, so the installer only sets the variable. Never hardcode them. Use `.default(...)` wherever possible so the plugin boots with `settings: {}`.
+
+## Provide or require a contract
+
+A contract is a role that one plugin implements and the host or another plugin reads, such as `hydraos/geocoder/v1`. A contract id has three segments: the owner, the name and the major version. Core owns `hydraos/`. Your plugin defines its own contracts under its plugin id. The contract exports of the SDK are `@experimental` in 1.0.
+
+Declare the contract fields in `manifest.ts`. A plugin that defines a contract also adds its implementation type to `PluginContractImplementations`:
+
+```typescript
+// manifest.ts
+import { defineContract, defineManifest } from '@hydrahost/plugin-sdk';
+
+export interface HelloWorldGreeter {
+  greet(name: string): string;
+}
+
+declare module '@hydrahost/plugin-sdk' {
+  interface PluginContractImplementations {
+    'hello-world/greeter/v1': HelloWorldGreeter;
+  }
+}
+
+export const pluginManifest = defineManifest({
+  id: 'hello-world',
+  version: '0.1.0',
+  defines: [defineContract({ id: 'hello-world/greeter/v1', cardinality: 'one', runsOn: 'hub' })],
+  provides: ['hello-world/greeter/v1'],
+});
+```
+
+`provides` makes your plugin a candidate. `requires` fails boot when no provider is bound and no owner fallback runs. For a `many` contract, it fails only when no candidate exists. `optional` lists contracts that your plugin reads without that check.
+
+List the implementation and `provideContract` in the backend module. The hub collects the implementation while it creates the Nest app:
+
+```typescript
+@Module({
+  controllers: [HelloWorldController],
+  providers: [
+    HelloWorldService,
+    HelloWorldGreeterService,
+    provideContract('hello-world/greeter/v1', HelloWorldGreeterService),
+  ],
+})
+export class HelloWorldModule {}
+```
+
+`provideContract(id, Class, { key })` returns `{ provide: getContractToken(id, key), useExisting: Class }`. A provider of a contract that takes one provider per key passes its key, such as `{ key: 'INFINIBAND' }`.
+
+Read a contract through `PLUGIN_CONTRACTS`, at call time and never in a constructor:
+
+```typescript
+constructor(@Inject(PLUGIN_CONTRACTS) private readonly contracts: PluginContracts) {}
+
+welcome(name: string): string {
+  return this.contracts.get('hello-world/greeter/v1')?.greet(name) ?? `hello, ${name}`;
+}
+```
+
+`get` returns `undefined` when the owner fallback runs or no candidate exists. It throws when the bound provider has not attached yet, so a read in a constructor can fail boot. `all` and `choose` read a `many` contract, and `provider` names the plugin that holds a binding. The plugin can read only the ids that its manifest lists under `provides`, `requires` or `optional`.
+
+A plugin without a `backend` entry in its `hydraos` key cannot take part in a contract in SDK 1.0. The operator picks a provider with `bind` or `prefer` in the operator file. See [Contract bindings](/extend/installing-plugins#contract-bindings).
 
 ## Ship your own UI
 
-The frontend manifest mirrors the backend manifest: the same `id`, the same `contract` reference, and a lazy thunk to your React code. It must contain nothing Node-only:
+The frontend manifest mirrors the backend manifest: the same `pluginManifest` spread, the same `contract` reference, and a lazy thunk to your React code. It must contain nothing Node-only:
 
 ```typescript
 // plugin-frontend.ts
 import { defineFrontendPlugin } from '@hydrahost/plugin-sdk';
 import { contractFragment } from './contract';
+import { pluginManifest } from './manifest';
 
 export const helloWorldFrontendManifest = defineFrontendPlugin({
-  id: 'hello-world',
-  version: '0.1.0',
+  ...pluginManifest,
   frontend: () => import('./frontend'),
   contract: contractFragment,
 });
 export default helloWorldFrontendManifest;
 ```
+
+The web build imports the frontend manifest by name. The name is `<name>FrontendManifest`, where `<name>` is the camelCase form of the package name without its scope. A leading `plugin-` is dropped, so `@hydrahost/plugin-hello-world` exports `helloWorldFrontendManifest`.
 
 Your frontend module contributes components to named slots, and optionally a root route:
 
@@ -184,34 +275,66 @@ export default defineFrontendModule({
 
 The `sidebar-nav` entry appears in the host sidebar, and the root route mounts at its URL.
 
-Public-only frontends declare `publicRoutes` instead of `rootRoute`. A public route may use any absolute product URL. Unlike authenticated plugin pages (mounted at `/plugins/{id}`), public routes are not required to live under `/market` (the bid-ask marketplace) or a plugin-id prefix. Query strings and fragments belong in navigation, not the declaration. The host disables plugins whose paths collide with another enabled plugin or a concrete host route; unaffected plugins continue loading.
-
-<Note>
-  The `dashboard-widget` slot is declared in the SDK, but no host page renders it yet. Host support is in development.
-  The contribution registers, but nothing displays.
-</Note>
+Public-only frontends declare `publicRoutes` instead of `rootRoute`. A public route may use any absolute product URL. Unlike authenticated plugin pages (mounted at `/plugins/{id}`), public routes are not required to live under a plugin-id prefix. Query strings and fragments belong in navigation, not the declaration. The host disables plugins whose paths collide with another enabled plugin or a concrete host route; unaffected plugins continue loading.
 
 Every slot the host renders is wrapped in an error boundary, as is the root route. A plugin render crash never takes down the host page. The root route owns the whole `/plugins/hello-world` URL namespace. The component receives a `splat` prop (`''` at the bare URL, `about` at `/plugins/hello-world/about`) and dispatches its own sub-views.
 
 Call your endpoint with a typed client built from the same contract: `initClient(contractFragment, { baseUrl: '', baseHeaders: {} })`, then plain `useState` and `useEffect`.
 
-<Warning>
-  Do not import router, query, or state libraries in plugin code. The plugin chunk and the host
-  bundle can resolve them to different module instances at runtime. Use plain `<a>` anchors for
-  internal navigation.
-</Warning>
+<Note>
+  Plugins navigate with the host router. `@tanstack/react-router` is a shared singleton, so declare it as a peer with
+  `^1`, and build links to your own pages with `pluginPath`. The SDK's `useSlotContributions` hook is safe for the same
+  reason when the plugin declares the SDK as a peer. Do not import query or state libraries in plugin code: the plugin
+  chunk and the host bundle can resolve them to different module instances at runtime.
+</Note>
+
+The slot and route APIs in the next sections are `@experimental`: a minor SDK release can change them (see [Stability promises](/extend/plugins-overview#stability-promises)).
+
+### Define and fill slots
+
+A plugin can define a slot with the id `<plugin-id>/<name>`. It lists the id under `frontend.slots.defines` in its `hydraos` key and adds the contribution type to `PluginSlotContributions` by declaration merging. It renders the fills with `useSlotContributions` from `@hydrahost/plugin-sdk/react`. Another plugin fills the slot under the same key and gets a type check against that contribution type. The host accepts a fill only while the defining plugin is enabled.
+
+### Replace a core slot
+
+One plugin can replace a core slot that core marks replaceable, such as `dashboard-widget`. The plugin lists the slot under `frontend.slots.replaces` and exports a renderer for it under `regions`. The renderer receives the slot props and the contributions of the other plugins. Two enabled replacers of one slot stop the hub at boot.
+
+### Declare routes
+
+A frontend module can declare `routes` beside `rootRoute`. The host matches them in order under `/plugins/{id}/` and falls back to `rootRoute`. A route can check its search parameters with a plain `validateSearch` function and can name a `requiredPermission`. Build links to your own pages with `pluginPath`.
+
+### Version skew
+
+The web loads a bundled plugin UI only when its version equals the version that the hub reports. During a rolling deploy, a page that loaded before the deploy skips a plugin UI with another version and logs one warning. A reload loads it.
+
+## Document your plugin
+
+A package can ship pages for the docs site. Add a `docs` entry to the `hydraos` key:
+
+```json
+"hydraos": {
+  "id": "hello-world",
+  "docs": { "dir": "./docs", "label": "Hello World" }
+}
+```
+
+`dir` is a folder of `.mdx` files inside the package. `label` is the sidebar section title, and it defaults to the plugin id. Each page needs a `title` in its frontmatter. `description` and `order` are optional. The `section` field is ignored, because every page of a plugin lands in that plugin's own section, which appears after Extend.
+
+Page URLs start with `/docs/plugins/<id>`. A file `guides/setup.mdx` becomes `/docs/plugins/<id>/guides/setup`, and `index.mdx` is the landing page. A plugin cannot take a URL outside its own prefix.
+
+The docs build reads the key through the same discovery as the hub and includes the pages of every plugin enabled in the build's plugin configuration (operator file, operator root and base preset). Enabling or disabling a plugin therefore changes what the site shows after the next docs build. The published docs image does not yet receive an operator root, so plugin pages appear in builds run from a checkout that has one. Pages are searchable like core pages and have no "Edit" link to the core repository. `hello-world` ships a page as a worked example.
 
 ## Publish checklist
 
 Before `npm publish`, verify:
 
-1. `files` includes `dist`, `database`, both manifest sources, `contract.ts`, `schemas.ts`, `backend`, and `frontend`.
-2. Both manifests use a named export first, then `export default`.
-3. `backendModule` and `frontend` are lazy thunks rather than static references.
-4. All route paths start with `/plugins/{id}/` and all route keys are prefixed with the plugin id.
-5. Peer dependencies are declared: `@nestjs/common`, `@ts-rest/core`, `@ts-rest/nest`, and `react` if shipping UI. Context-bearing UI libraries are excluded.
-6. `@hydrahost/plugin-sdk` is pinned with a caret. The SDK follows semver, and these fields are stable within the 0.x line.
-7. At least one migration is tested against a real Postgres, and `npm pack --dry-run` shows `dist/` and `database/migrations/` in the tarball.
-8. The README documents what the plugin reads, writes, and contacts over the network.
+1. `package.json` has a `hydraos` key whose `id` equals the manifest `id`, and `exports` includes `"./package.json"`.
+2. `files` includes `dist`, `database`, both manifest sources, `contract.ts`, `schemas.ts`, `backend`, and `frontend`, plus the `docs` folder when the key declares one.
+3. The backend manifest is the default export of the `backend` subpath, and the frontend manifest is exported as `<name>FrontendManifest`.
+4. `backendModule` and `frontend` are lazy thunks rather than static references.
+5. All route paths start with `/plugins/{id}/` and all route keys are prefixed with the plugin id.
+6. Peer dependencies are declared: `@nestjs/common`, `@ts-rest/core`, `@ts-rest/nest`, `react` if shipping UI, and `@tanstack/react-router` as `^1` if the UI imports the router. Other context-bearing UI libraries are excluded.
+7. `@hydrahost/plugin-sdk` is a peer dependency with a caret range. The SDK follows semver from 1.0.0, and these fields are stable within a major.
+8. At least one migration is tested against a real Postgres, and `npm pack --dry-run` shows `dist/` and `database/migrations/` in the tarball.
+9. The README documents what the plugin reads, writes, and contacts over the network.
 
-To install the finished package into a host, register it in both plugins-config files. See [Installing Plugins](/extend/installing-plugins).
+When the finished package lives in this repository's tree, add it as a dependency of `@hydrahost/plugins-config`. The host finds it through its `hydraos` key, and you edit no host source file. List it in the operator file when you want to set `enabled` or `settings`. See [Installing Plugins](/extend/installing-plugins).

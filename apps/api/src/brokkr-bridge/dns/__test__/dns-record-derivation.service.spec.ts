@@ -43,7 +43,7 @@ function setupDeriveForZone(
   opts: {
     deviceRows?: Array<{ deviceId: string; hostname: string; ipAddressId: string; address: string }>;
     dnsNameRows?: Array<{ ipAddressId: string; dnsName: string; address: string }>;
-    prefixRows?: Array<{ network: string; prefixLength: number }>;
+    prefixRows?: Array<{ network: string; prefixLength: number; isNat?: boolean; isDeleted?: boolean }>;
     forwardDomain?: { id: string; name: string } | null;
     reverseDomains?: Array<{ id: string }>;
     upsertedIds?: Array<{ id: string }>;
@@ -169,6 +169,72 @@ describe('DnsRecordDerivationService', () => {
         },
         data: { deletedAt: expect.any(Date) },
       });
+    });
+
+    it('selects empty reverse domains of deleted and nat prefixes as orphan candidates', async () => {
+      setupDeriveForZone(prisma, {
+        deviceRows: [],
+        prefixRows: [
+          { network: '172.16.8.0', prefixLength: 22 },
+          { network: '203.0.113.64', prefixLength: 26, isNat: true },
+          { network: '10.250.250.0', prefixLength: 24, isDeleted: true },
+        ],
+        reverseDomains: [{ id: 'domain-rev-live' }],
+        upsertedIds: [],
+      });
+      prisma.dnsDomain.findMany.mockResolvedValueOnce([{ id: 'domain-nat' }, { id: 'domain-deleted' }]);
+
+      await service.deriveForZone('zone-1');
+
+      expect(prisma.dnsDomain.create).toHaveBeenCalledTimes(2);
+      expect(prisma.dnsDomain.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { zoneId: 'zone-1', name: '16.172.in-addr.arpa', type: 'REVERSE' } }),
+      );
+      expect(prisma.dnsDomain.findMany).toHaveBeenCalledWith({
+        where: {
+          zoneId: 'zone-1',
+          type: 'REVERSE',
+          deletedAt: null,
+          id: { notIn: ['domain-rev-live'] },
+          OR: [
+            { records: { some: { source: 'AUTO', deletedAt: null } } },
+            {
+              name: {
+                in: expect.arrayContaining([
+                  '16.172.in-addr.arpa',
+                  '113.0.203.in-addr.arpa',
+                  '250.250.10.in-addr.arpa',
+                ]),
+              },
+            },
+          ],
+        },
+        select: { id: true },
+      });
+      expect(prisma.dnsDomain.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['domain-nat', 'domain-deleted'] },
+          deletedAt: null,
+          records: { none: { deletedAt: null } },
+        },
+        data: { deletedAt: expect.any(Date) },
+      });
+    });
+
+    it('does not derive reverse domains or suppress addresses for deleted prefixes', async () => {
+      setupDeriveForZone(prisma, {
+        deviceRows: [{ deviceId: 'dev-1', hostname: 'gpu-0001', ipAddressId: 'ip-1', address: '10.0.1.5' }],
+        prefixRows: [{ network: '10.0.1.0', prefixLength: 24, isNat: true, isDeleted: true }],
+        upsertedIds: [{ id: 'rec-a' }],
+      });
+
+      await service.deriveForZone('zone-1');
+
+      expect(prisma.dnsDomain.create).toHaveBeenCalledTimes(1);
+      expect(prisma.dnsDomain.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { zoneId: 'zone-1', name: 'lan', type: 'FORWARD' } }),
+      );
+      expect(JSON.stringify(prisma.$queryRaw.mock.calls[3])).toContain('10.0.1.5');
     });
 
     it('resolves the forward domain by oldest forward type, not by name', async () => {
@@ -622,6 +688,24 @@ describe('DnsRecordDerivationService', () => {
       await service.rederiveAll();
 
       expect(deriveForZoneSpy).toHaveBeenCalledWith('zone-orphan');
+      expect(deriveForZoneSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('derives for zones that only hold live reverse domains so orphans are retired', async () => {
+      const deriveForZoneSpy = vi.spyOn(service, 'deriveForZone').mockResolvedValue(undefined);
+      let queryCallCount = 0;
+      prisma.$queryRaw.mockImplementation(() => {
+        queryCallCount++;
+        if (queryCallCount === 4) return Promise.resolve([{ zoneId: 'zone-empty-reverse' }]);
+        return Promise.resolve([]);
+      });
+
+      await service.rederiveAll();
+
+      const reverseZoneQuery = prisma.$queryRaw.mock.calls[3][0].join('');
+      expect(reverseZoneQuery).toContain(`d.type = 'REVERSE'`);
+      expect(reverseZoneQuery).toContain('EXISTS (SELECT 1 FROM "Prefix" p WHERE p."zoneId" = d."zoneId")');
+      expect(deriveForZoneSpy).toHaveBeenCalledWith('zone-empty-reverse');
       expect(deriveForZoneSpy).toHaveBeenCalledTimes(1);
     });
 

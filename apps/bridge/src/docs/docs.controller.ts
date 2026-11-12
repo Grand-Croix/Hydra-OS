@@ -36,19 +36,21 @@ export class DocsController {
     }
   }
 
+  // Nest sets 200 on the reply before the handler runs and Fastify's redirect()
+  // keeps an already-set status, so the code must be passed or /docs answers 200.
   @Get('docs')
   async docsRedirect(@Res() reply: FastifyReply): Promise<void> {
     try {
       const defaultFormat = this.docsService.getDefaultDocsFormat();
 
       if (defaultFormat === 'redoc' && this.docsService.isRedocEnabled()) {
-        await reply.redirect('/docs/redoc');
+        await reply.redirect('/docs/redoc', 302);
       } else if (defaultFormat === 'swagger' && this.docsService.isSwaggerEnabled()) {
-        await reply.redirect('/docs/swagger');
+        await reply.redirect('/docs/swagger', 302);
       } else if (this.docsService.isSwaggerEnabled()) {
-        await reply.redirect('/docs/swagger');
+        await reply.redirect('/docs/swagger', 302);
       } else if (this.docsService.isRedocEnabled()) {
-        await reply.redirect('/docs/redoc');
+        await reply.redirect('/docs/redoc', 302);
       } else {
         await reply.status(404).send(errorResponse('No documentation UI enabled'));
       }

@@ -8,6 +8,7 @@ import { formatShortDateTime } from '@repo/utils';
 import { linkOptions } from '@tanstack/react-router';
 import { Clock, Info, Network } from 'lucide-react';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { PermittedAction } from '~/components/permitted-action';
 import { usePrefix } from '~/components/prefixes/use-prefix';
 import { SummaryChip } from '~/components/summary-chips';
 import { IpamRoleBadge, IpamStatusBadge } from '~/components/vlans/vlan-cells';
@@ -57,9 +58,18 @@ export const prefixPanel = definePanel<PrefixDetail>(entityIcon('prefix'), {
     </>
   ),
   actions: (prefix) => (
-    <ButtonLink variant="outline" to="/ipam/prefixes/$prefixId/edit" params={{ prefixId: prefix.id }}>
-      Edit
-    </ButtonLink>
+    <PermittedAction resource="ipam" action="update">
+      {(pending) => (
+        <ButtonLink
+          disabled={pending}
+          variant="outline"
+          to="/ipam/prefixes/$prefixId/edit"
+          params={{ prefixId: prefix.id }}
+        >
+          Edit
+        </ButtonLink>
+      )}
+    </PermittedAction>
   ),
   fullPage: (prefix) => linkOptions({ to: '/ipam/prefixes/$prefixId', params: { prefixId: prefix.id } }),
 });

@@ -9,7 +9,13 @@ import { TERMINAL_STATUSES } from '../saga-framework/state.types';
 import { coerceEnvelopeId, hasEnvelopeId } from '../saga-framework/dispatch-payload';
 import type { SagaDef } from '../saga-framework/saga.types';
 
-import { BridgeLocalPlanMissing, DEVICELESS_SAGAS, EPHEMERAL_SAGAS, UnknownSagaWorkflow } from './bullmq.types';
+import {
+  BridgeLocalPlanMissing,
+  DEVICELESS_SAGAS,
+  EPHEMERAL_SAGAS,
+  FRESH_PLAN_ID_SAGAS,
+  UnknownSagaWorkflow,
+} from './bullmq.types';
 import { DeviceLockUnavailable, type JobHandler, type ProcessableJob } from './handlers.service';
 import { lockWaitRedisKey, parseLockWaitState } from './lock-wait';
 import { redactPayloadForLog } from './redact';
@@ -177,7 +183,8 @@ export class SagaJobHandler {
 
     await this.planManager.start();
     const existing = await this.planManager.getPlan(planId);
-    const persistedPayload: Record<string, unknown> | undefined = EPHEMERAL_SAGAS.has(sagaName)
+    const isEphemeral = EPHEMERAL_SAGAS.has(sagaName);
+    const persistedPayload: Record<string, unknown> | undefined = isEphemeral
       ? undefined
       : JSON.parse(JSON.stringify(payload));
     const settledBefore = job.isBridgeLocal === true ? null : settledBeforeJob(existing, job.createdAtMs);
@@ -188,7 +195,7 @@ export class SagaJobHandler {
       );
     }
     if (existing == null || settledBefore !== null) {
-      if (job.isBridgeLocal === true) {
+      if (job.isBridgeLocal === true && !isEphemeral) {
         await this.logger.error(
           `Bridge-local pickup for saga '${sagaName}' found no persisted plan ${planId} — failing closed instead of re-running device-mutating steps from scratch`,
           { jobId: planId },
@@ -197,7 +204,7 @@ export class SagaJobHandler {
       }
       // a hub re-enqueue reuses the plan id once the old plan expired, while its dispatch results
       // live a day longer and would replay the wipe and the collection instead of running them
-      const purged = (await this.workResults?.purgeWorkForPlan(planId)) ?? 0;
+      const purged = FRESH_PLAN_ID_SAGAS.has(sagaName) ? 0 : ((await this.workResults?.purgeWorkForPlan(planId)) ?? 0);
       if (purged > 0) {
         await this.logger.info(`Purged ${purged} cached work results an earlier run of plan ${planId} left behind`, {
           jobId: planId,
@@ -216,7 +223,10 @@ export class SagaJobHandler {
         queueName: this.config.bullmqQueueName,
         metadata,
       });
-      await this.logger.info(`Created plan for hub-enqueued saga '${sagaName}'`, { jobId: planId });
+      await this.logger.info(
+        `Created plan for ${job.isBridgeLocal === true ? 'bridge-local' : 'hub-enqueued'} saga '${sagaName}'`,
+        { jobId: planId },
+      );
     } else if (persistedPayload !== undefined) {
       await this.planManager.backfillOriginalPayload(planId, persistedPayload);
     }

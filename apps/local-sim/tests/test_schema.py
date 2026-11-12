@@ -1,3 +1,6 @@
+import json
+import re
+
 import local.config as cfg
 import pytest
 import yaml
@@ -713,3 +716,168 @@ def test_require_fleet_raises_when_the_path_is_missing(tmp_path, monkeypatch):
     assert load_fleet() is None
     with pytest.raises(RuntimeError, match=r"no fleet\.yml"):
         require_fleet()
+
+
+@pytest.mark.parametrize(("field", "cap"), [("cpus", 256), ("memory_mb", 1048576), ("disk_gb", 4096)])
+def test_a_node_may_ask_for_the_cap_but_not_past_it(field: str, cap: int):
+    assert getattr(_with_first_node(**{field: cap}).nodes[0], field) == cap
+    with pytest.raises(ValidationError, match=rf"nodes\.0\.{field}\n.*less than or equal to {cap}"):
+        _with_first_node(**{field: cap + 1})
+
+
+@pytest.mark.parametrize(("field", "cap"), [("cpus", 256), ("memory_mb", 1048576), ("disk_gb", 4096)])
+def test_a_default_past_the_cap_is_rejected(field: str, cap: int):
+    with pytest.raises(ValidationError, match=rf"defaults\.{field}\n.*less than or equal to {cap}"):
+        Fleet.model_validate({**VALID_FLEET, "defaults": {**VALID_FLEET["defaults"], field: cap + 1}})
+
+
+def _with_network(**fields) -> dict:
+    return {**VALID_FLEET, "network": {**VALID_FLEET["network"], **fields}}
+
+
+@pytest.mark.parametrize(
+    ("cidr", "bmc_cidr"),
+    [("10.0.0.0/8", "10.1.0.0/24"), ("10.1.0.0/24", "10.0.0.0/8"), ("192.168.200.0/24", "192.168.200.0/24")],
+)
+def test_overlapping_planes_are_rejected(cidr: str, bmc_cidr: str):
+    with pytest.raises(ValidationError, match=rf"network\.cidr {cidr} overlaps network\.bmc_cidr {bmc_cidr}"):
+        Fleet.model_validate(_with_network(cidr=cidr, bmc_cidr=bmc_cidr))
+
+
+@pytest.mark.parametrize("field", ["cidr", "bmc_cidr"])
+def test_a_plane_too_small_for_its_first_node_is_rejected(field: str):
+    with pytest.raises(ValidationError, match=rf"network\.{field} 10\.9\.0\.0/29 is too small"):
+        Fleet.model_validate(_with_network(**{field: "10.9.0.0/29"}))
+    assert Fleet.model_validate(_with_network(**{field: "10.9.0.0/28"})).network
+
+
+def _with_machine(**fields) -> dict:
+    return {**VALID_FLEET, "baremetal": {**VALID_BM["baremetal"], "nodes": [{**BM_NODE, **fields}]}}
+
+
+@pytest.mark.parametrize("field", ["pxe_mac", "bmc_mac"])
+def test_a_machine_mac_colliding_with_a_vm_mac_is_rejected(field: str):
+    reason = rf"baremetal node 'bm-1': {field} 52:54:00:da:00:02 collides with a mac of VM node 'gpu-2'"
+    with pytest.raises(ValidationError, match=reason):
+        Fleet.model_validate(_with_machine(**{field: "52:54:00:da:00:02"}))
+
+
+def _first_node_ip(ip: str, **network) -> dict:
+    return {
+        **_with_network(**network),
+        "nodes": [{**VALID_FLEET["nodes"][0], "ip": ip}, VALID_FLEET["nodes"][1]],
+    }
+
+
+ENGINE_REFUSALS = [
+    pytest.param(
+        _first_node_ip("192.168.200.50", cidr="10.20.0.0/24"),
+        "ip 192.168.200.50 is outside the data network 10.20.0.0/24",
+        id="an override outside the submitted cidr",
+    ),
+    pytest.param(
+        _first_node_ip("192.168.200.11"),
+        "data IP 192.168.200.11 collides with node 'gpu-1'",
+        id="an override equal to another node's derived ip",
+    ),
+    pytest.param(
+        _first_node_ip("192.168.200.255"),
+        "ip 192.168.200.255 is reserved (network/gateway/broadcast)",
+        id="an override on the broadcast address",
+    ),
+    pytest.param(
+        _first_node_ip("192.168.200.0"),
+        "ip 192.168.200.0 is reserved (network/gateway/broadcast)",
+        id="an override on the network address",
+    ),
+    pytest.param(
+        _first_node_ip("192.168.200.1", cidr="192.168.200.77/24"),
+        "ip 192.168.200.1 is reserved (network/gateway/broadcast)",
+        id="the masked gateway on a non-canonical cidr",
+    ),
+    pytest.param(
+        _with_machine(pxe_mac="52:54:00:da:00:02"),
+        "pxe_mac 52:54:00:da:00:02 collides with a mac of VM node 'gpu-2'",
+        id="a machine mac equal to a vm mac",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fleet", "reason"), ENGINE_REFUSALS)
+def test_the_engine_refuses_with_an_operator_grade_reason(fleet: dict, reason: str):
+    with pytest.raises(ValidationError, match=re.escape(reason)):
+        Fleet.model_validate(fleet)
+
+
+def test_an_override_inside_the_submitted_cidr_is_accepted():
+    fleet = Fleet.model_validate(_first_node_ip("10.20.0.50", cidr="10.20.0.0/24"))
+    assert fleet.nodes[0].ip == "10.20.0.50"
+
+
+def test_an_invalid_document_exits_with_its_own_code_and_prints_the_reason(tmp_path, monkeypatch, capsys):
+    from local import fleet as fleet_mod
+
+    monkeypatch.setenv("LOCAL_STATE", str(tmp_path / "state"))
+    cfg.get_settings.cache_clear()
+    source = tmp_path / "fleet.yaml"
+    source.write_text(yaml.safe_dump(_fleet_with_name("cpu 1")))
+    monkeypatch.setattr("sys.argv", ["fleet", "diff", "--source", str(source)])
+
+    assert fleet_mod.main() == fleet_mod.INVALID_DOCUMENT_EXIT == 4
+    error = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["error"]
+    assert error.startswith("nodes.0.name: invalid node name 'cpu 1'")
+
+
+def test_an_invalid_document_keeps_a_rejected_credential_out_of_the_reason(tmp_path, monkeypatch, capsys):
+    from local import fleet as fleet_mod
+
+    monkeypatch.setenv("LOCAL_STATE", str(tmp_path / "state"))
+    cfg.get_settings.cache_clear()
+    source = tmp_path / "fleet.yaml"
+    bad = {**VALID_FLEET, "defaults": {**VALID_FLEET["defaults"], "bmc": {"username": "admin", "password": 'pa"ss'}}}
+    source.write_text(yaml.safe_dump(bad))
+    monkeypatch.setattr("sys.argv", ["fleet", "diff", "--source", str(source)])
+
+    assert fleet_mod.main() == 4
+    error = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["error"]
+    assert error.startswith("defaults.bmc.password: invalid BMC credential")
+    assert 'pa"ss' not in error
+
+
+def _stage_refused_document(tmp_path, monkeypatch) -> str:
+    monkeypatch.setenv("LOCAL_STATE", str(tmp_path / "state"))
+    cfg.get_settings.cache_clear()
+    source = tmp_path / "fleet.yaml"
+    source.write_text(yaml.safe_dump(_fleet_with_name("cpu 1")))
+    return str(source)
+
+
+@pytest.mark.parametrize("existing", [None, '{"step": "ready", "error": null}'])
+def test_a_refused_dry_run_leaves_the_progress_record_alone(existing, tmp_path, monkeypatch):
+    from local import fleet as fleet_mod
+    from local import progress
+
+    source = _stage_refused_document(tmp_path, monkeypatch)
+    record = progress.progress_path()
+    if existing is not None:
+        record.parent.mkdir(parents=True)
+        record.write_text(existing)
+    monkeypatch.setattr("sys.argv", ["fleet", "apply", "--plan", "--source", source])
+
+    assert fleet_mod.main() == fleet_mod.INVALID_DOCUMENT_EXIT
+    if existing is None:
+        assert not record.exists()
+    else:
+        assert record.read_text() == existing
+
+
+def test_a_refused_apply_still_records_its_failure(tmp_path, monkeypatch):
+    from local import fleet as fleet_mod
+    from local import progress
+
+    monkeypatch.setenv("LOCAL_FLEET_PATH", _stage_refused_document(tmp_path, monkeypatch))
+    cfg.get_settings.cache_clear()
+    monkeypatch.setattr("sys.argv", ["fleet", "apply"])
+
+    assert fleet_mod.main() == fleet_mod.INVALID_DOCUMENT_EXIT
+    assert progress.read()["error"].startswith("fleet apply failed: ")

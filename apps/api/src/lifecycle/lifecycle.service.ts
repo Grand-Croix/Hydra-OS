@@ -10,6 +10,7 @@ import {
 import { InjectQueue } from '@nestjs/bullmq';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
+import { MAINTENANCE_GATED_JOB_TYPES } from '@repo/api-client';
 import {
   AdminLifecycleRequestStatus,
   AdminLifecycleRequestType,
@@ -24,28 +25,32 @@ import { TRANSITIONAL_SERVER_POWER_STATUSES } from '@repo/device-domain';
 import {
   DEFAULT_INTERRUPTIBLE_NOTICE_MS,
   FAIL_CLOSED_GATES,
+  interruptibleEvictionRequiresApproval,
   LIFECYCLE_SCHEDULED_QUEUE,
   LIFECYCLE_WATCHDOG_QUEUE,
   LifecycleJobRecord,
   POWER_WATCHDOG_JOB,
   RESUME_SCHEDULED_JOB,
   START_LINKED_PROVISION_JOB,
-  interruptibleEvictionRequiresApproval,
   type ScheduledJobData,
   type SystemJobPayload,
   type SystemJobType,
 } from '@repo/lifecycle';
 import { provisionContractTypeWriteRejection } from '@repo/utils';
 import { Queue } from 'bullmq';
+import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
+import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { LoggerService } from 'src/logger/logger.service';
-import { GateUnavailableError, HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
+import { deferringPlugin, GateUnavailableError, HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
 import { type BilledProvisionLine } from 'src/reservations/reservation-provisioning.service';
 import { ReservationsService } from 'src/reservations/reservations.service';
 import { z } from 'zod';
 import { getErrorMessage } from '../common/error-utils';
 import { ClusterNetworkService } from './cluster-network.service';
+import { DeviceLifecycleClaim } from './device-lifecycle-claim';
+import { MaintenanceGateService } from './maintenance-gate.service';
 import { DeprovisionOperation } from './operations/deprovision.operation';
 import { PowerControlOperation } from './operations/power-control.operation';
 import {
@@ -153,7 +158,9 @@ interface RunParams {
 
 type DeferralCause = BrokkrEventMap['lifecycle.deferred']['cause'];
 
-type ProceedOutcome = { outcome: 'dispatched' } | { outcome: 'deferred'; reason: string; cause: DeferralCause };
+type ProceedOutcome =
+  | { outcome: 'dispatched' }
+  | { outcome: 'deferred'; reason: string; cause: DeferralCause; deferredBy: string | null };
 
 export type SystemJobSource = 'manual' | 'cron' | 'phone-home' | 'discovery';
 
@@ -179,6 +186,10 @@ export class LifecycleService {
     private readonly provisionOperation: ProvisionOperation,
     private readonly reservationsService: ReservationsService,
     private readonly clusterNetwork: ClusterNetworkService,
+    private readonly maintenanceGate: MaintenanceGateService,
+    private readonly bridgeQueue: BridgeQueueService,
+    private readonly deviceContext: DeviceContextService,
+    private readonly deviceClaim: DeviceLifecycleClaim,
     @Logger(LifecycleService.name) private readonly logger: LoggerService,
   ) {
     for (const gate of FAIL_CLOSED_GATES) this.gateBus.markFailClosed(gate);
@@ -374,7 +385,7 @@ export class LifecycleService {
           override ? input.userId : undefined,
         ),
       dispatch: async (jobId) => {
-        await this.clusterNetwork.detach(deploymentId, input.deviceId);
+        await this.clusterNetwork.detach(deploymentId, input.deviceId, { propagateClientErrors: true });
         await this.deprovisionOperation.dispatch({
           deviceId: input.deviceId,
           organizationId: input.organizationId,
@@ -394,6 +405,7 @@ export class LifecycleService {
     if (existing) {
       throw new BadRequestException('Device has an active deployment — end the rental instead of deprovisioning it');
     }
+    await this.deprovisionOperation.assertDispatchable(input.deviceId);
 
     return this.run({
       jobType: JobType.Deprovision,
@@ -496,6 +508,7 @@ export class LifecycleService {
     const deprovisionPayload = z.object({ gateOverride: z.literal(true).optional() }).safeParse(job.data.payload);
     const gateOverride = deprovisionPayload.success && deprovisionPayload.data.gateOverride === true;
     try {
+      if (job.data.linkedJobId) await this.assertEvictionNotUnderMaintenance(deviceId);
       await this.runDeprovisionGate(
         jobId,
         deviceId,
@@ -693,6 +706,7 @@ export class LifecycleService {
     let deploymentId: string;
     let ctx: ProvisionContext;
     let deferredReason: string | undefined;
+    let deferredBy: string | null = null;
     try {
       ctx = await this.provisionOperation.assembleContextForReplay(request);
     } catch (error) {
@@ -718,6 +732,7 @@ export class LifecycleService {
     } catch (error) {
       if (error instanceof LifecycleGateDeferral) {
         deferredReason = error.reason;
+        deferredBy = deferringPlugin(error);
       } else {
         await this.failLinkedProvision(job, payload.interruptibleClaimId, error);
         return;
@@ -749,10 +764,8 @@ export class LifecycleService {
     }
 
     if (deferredReason !== undefined) {
-      if (
-        await LifecycleJobRecord.claimTransition(linkedJobId, LifecycleJobPhase.AUTHORIZING, LifecycleJobPhase.DEFERRED)
-      ) {
-        job.defer();
+      if (await LifecycleJobRecord.claimDeferral(linkedJobId, LifecycleJobPhase.AUTHORIZING, deferredBy)) {
+        job.defer(deferredBy);
         this.eventBus.emit('lifecycle.deferred', {
           jobId: linkedJobId,
           jobType: JobType.Provision,
@@ -763,6 +776,7 @@ export class LifecycleService {
           performedBy: request.userId,
           reason: deferredReason,
           cause: deferralCause,
+          deferredBy,
         });
       } else {
         this.logger.warn(`startLinkedProvision: job ${linkedJobId} left AUTHORIZING concurrently — skipping defer`);
@@ -900,16 +914,14 @@ export class LifecycleService {
       throw error;
     }
     if (pendingReason !== null) {
-      if (
-        !(await LifecycleJobRecord.claimTransition(jobId, LifecycleJobPhase.AUTHORIZING, LifecycleJobPhase.DEFERRED))
-      ) {
+      if (!(await LifecycleJobRecord.claimDeferral(jobId, LifecycleJobPhase.AUTHORIZING, null))) {
         this.logger.warn(
           `resumeDeferred: job ${jobId} resolved concurrently — releasing the fabric instead of holding`,
         );
         await this.clusterNetwork.detach(deploymentId, request.deviceId);
         return false;
       }
-      job.defer();
+      job.defer(null);
       this.eventBus.emit('lifecycle.deferred', {
         jobId,
         jobType: JobType.Provision,
@@ -920,6 +932,7 @@ export class LifecycleService {
         performedBy,
         reason: pendingReason,
         cause: 'fabric',
+        deferredBy: null,
       });
       return false;
     }
@@ -987,7 +1000,7 @@ export class LifecycleService {
       return false;
     }
     job.abort(reason);
-    this.emitRequestFailure(job, options?.cause);
+    this.emitRequestFailure(job, options?.customerNotified);
     if (job.data.deploymentId) await this.endReservationForDeployment(job.data.deploymentId);
     const claimId = this.tryReadClaimId(job.data.payload);
     if (claimId) await this.releaseInterruptibleClaim(claimId);
@@ -1147,6 +1160,12 @@ export class LifecycleService {
       if (to === LifecycleJobPhase.FAILED) job.fail(getErrorMessage(error));
       else job.abort(getErrorMessage(error));
       await DeploymentRecord.clearScheduledInterruption(deploymentId, organizationId);
+      if (job.data.linkedJobId) {
+        await this.abortLinkedProvision(
+          job.data.linkedJobId,
+          `outgoing deprovision ${job.data.id} ${to}: ${getErrorMessage(error)}`,
+        );
+      }
       this.logger.warn(`resumeScheduled: job ${job.data.id} terminated (permanent): ${getErrorMessage(error)}`);
       return;
     }
@@ -1157,6 +1176,11 @@ export class LifecycleService {
     }
     job.reschedule();
     throw error;
+  }
+
+  private async assertEvictionNotUnderMaintenance(deviceId: string): Promise<void> {
+    const message = await this.maintenanceGate.activeWindowMessage(deviceId);
+    if (message) throw new LifecycleGateRejection(message);
   }
 
   // GateUnavailableError is a fail-closed deny, not a retryable outage.
@@ -1278,7 +1302,43 @@ export class LifecycleService {
     return job;
   }
 
+  // The bridge runs one device-lock saga at a time and fails a second after the lock-wait cap, so refuse before any write.
+  private async assertNoBridgeSagaInFlight(deviceId: string): Promise<void> {
+    const zoneId = await this.deviceContext.getDeviceZoneId(deviceId);
+    if (!zoneId) return;
+    const sagaName = await this.bridgeQueue.findLiveDeviceLockSaga(zoneId, deviceId);
+    if (!sagaName) return;
+    this.logger.warn(
+      `Refusing lifecycle request for device ${deviceId}: ${sagaName} saga still live in zone ${zoneId}`,
+    );
+    throw new ConflictException(
+      `A previous ${sagaName.replaceAll('_', ' ')} is still running on this server. Try again once it has finished.`,
+    );
+  }
+
+  // Atomic per-device claim: two requests that arrive together cannot both create a job and enqueue a saga.
   private async run(params: RunParams): Promise<LifecycleJobRecord> {
+    // Read-only refusal, so it stays ahead of the claim: a device under maintenance answers the specific
+    // maintenance message even when two requests arrive together.
+    if (MAINTENANCE_GATED_JOB_TYPES.has(params.jobType)) {
+      await this.maintenanceGate.assertDeviceNotUnderMaintenance(params.deviceId);
+    }
+
+    const claim = await this.deviceClaim.acquire(params.deviceId);
+    if (!claim) {
+      throw new ConflictException(
+        'Another lifecycle request for this server is still being processed. Try again once it has finished.',
+      );
+    }
+    try {
+      return await this.runClaimed(params);
+    } finally {
+      await this.deviceClaim.release(params.deviceId, claim);
+    }
+  }
+
+  private async runClaimed(params: RunParams): Promise<LifecycleJobRecord> {
+    await this.assertNoBridgeSagaInFlight(params.deviceId);
     const job: LifecycleJobRecord = LifecycleJobRecord.build({
       jobType: params.jobType,
       phase: LifecycleJobPhase.REQUESTED,
@@ -1349,6 +1409,7 @@ export class LifecycleService {
         performedBy: params.performedBy,
         reason: result.reason,
         cause: result.cause,
+        deferredBy: result.deferredBy,
       });
       return job;
     }
@@ -1374,7 +1435,7 @@ export class LifecycleService {
     return job;
   }
 
-  private emitRequestFailure(job: LifecycleJobRecord, cause?: string): void {
+  private emitRequestFailure(job: LifecycleJobRecord, customerNotified?: boolean): void {
     const jobType = job.data.jobType;
     if (jobType !== JobType.Provision && jobType !== JobType.Reprovision) return;
     if (jobType === JobType.Provision && !job.data.deploymentId) return;
@@ -1385,7 +1446,7 @@ export class LifecycleService {
       deploymentId: job.data.deploymentId,
       organizationId: job.data.organizationId,
       error: job.data.error ?? 'lifecycle request failed before dispatch',
-      ...(cause !== undefined ? { cause } : {}),
+      ...(customerNotified === true ? { customerNotified } : {}),
     });
   }
 
@@ -1402,6 +1463,7 @@ export class LifecycleService {
     await job.save();
 
     let deferredReason: string | undefined;
+    let deferredBy: string | null = null;
     if (ops.gate) {
       try {
         await ops.gate(job.data.id);
@@ -1409,6 +1471,7 @@ export class LifecycleService {
         if (error instanceof LifecycleGateDeferral) {
           if (job.data.jobType === JobType.Provision) {
             deferredReason = error.reason;
+            deferredBy = deferringPlugin(error);
           } else {
             this.logger.warn(
               `proceed: gate deferred a ${job.data.jobType} job (${job.data.id}) that cannot be resumed — rejecting`,
@@ -1438,9 +1501,9 @@ export class LifecycleService {
     }
 
     if (deferredReason !== undefined) {
-      job.defer();
+      job.defer(deferredBy);
       await job.save();
-      return { outcome: 'deferred', reason: deferredReason, cause: 'gate' };
+      return { outcome: 'deferred', reason: deferredReason, cause: 'gate', deferredBy };
     }
 
     if (ops.hold) {
@@ -1453,9 +1516,9 @@ export class LifecycleService {
         throw error;
       }
       if (holdReason !== null) {
-        job.defer();
+        job.defer(null);
         await job.save();
-        return { outcome: 'deferred', reason: holdReason, cause: 'fabric' };
+        return { outcome: 'deferred', reason: holdReason, cause: 'fabric', deferredBy: null };
       }
     }
 

@@ -3,30 +3,32 @@ import type { FastifyRequest } from 'fastify';
 
 import { getGrpcServerStatus } from '@repo/agent-channel-server';
 import { getBullmqConfig } from '../bullmq/bullmq.config.js';
-import { BullmqQueueService } from '../bullmq/queue.service.js';
+import { BullmqQueueService, type BullmqQueue } from '../bullmq/queue.service.js';
 import { extractClientIpFromRequest } from '../common/middleware/client-ip.js';
 import { RedisService } from '../common/redis/redis.service.js';
+import { apiDoc } from '../docs/api-doc.js';
 import { getLeaderService } from '../leader-election/leader-election.service.js';
 import { logDebug } from '../logger/logger.service.js';
 import { SnmpEngine } from '../snmp/engine.js';
 import { getBridgeVersion } from './bridge.config.js';
 import { LIVE_CONTACT_RECORDER, type LiveContactRecorder } from './live-contact.recorder.js';
 
-interface CountableQueue {
-  getJobCounts(...states: string[]): Promise<Record<string, number>>;
-}
-
-async function safeQueueDepth(queue: unknown): Promise<number | null> {
-  const candidate = queue as Partial<CountableQueue> | null | undefined;
-  if (candidate === null || candidate === undefined) return null;
-  if (typeof candidate.getJobCounts !== 'function') return null;
+async function safeQueueDepth(queue: BullmqQueue | null): Promise<number | null> {
+  if (queue === null || queue.getJobCounts === undefined) return null;
   try {
-    const counts = await candidate.getJobCounts('wait', 'active', 'delayed');
+    const counts = await queue.getJobCounts('wait', 'active', 'delayed');
     return (counts.wait ?? 0) + (counts.active ?? 0) + (counts.delayed ?? 0);
   } catch {
     return null;
   }
 }
+
+apiDoc({
+  method: 'get',
+  path: '/api/health',
+  summary: 'Bridge health and readiness',
+  responses: { 200: 'Subsystem health; the body status is OK or degraded' },
+});
 
 @Controller()
 export class HealthController {

@@ -1,3 +1,4 @@
+import { redfishTlsVerifyFrom } from '@repo/monitoring-common';
 import { z } from 'zod';
 
 // python int() parity, as bridge-network/network.config.ts declared this variable before the move
@@ -37,7 +38,7 @@ export function buildRedfishConfig(env: NodeJS.ProcessEnv = process.env): Redfis
     realRedfishPort: parsePort(parsed.NETWORK_REDFISH_PORT, 443),
     simRedfishPort: parsePort(parsed.SIM_REDFISH_PORT, 8443),
     simBmcCidr: parsed.SIM_BMC_CIDR ?? null,
-    tlsVerify: (parsed.REDFISH_TLS_VERIFY ?? 'false').toLowerCase() === 'true',
+    tlsVerify: redfishTlsVerifyFrom(parsed.REDFISH_TLS_VERIFY),
   };
 }
 
@@ -75,31 +76,7 @@ export function resetRedfishTlsVerificationDisabledWarningForTest(): void {
   warnedTlsVerificationDisabled = false;
 }
 
-const TLS_CERT_VERIFICATION_ERROR_CODES: ReadonlySet<string> = new Set([
-  'UNABLE_TO_GET_ISSUER_CERT',
-  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
-  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
-  'CERT_UNTRUSTED',
-  'SELF_SIGNED_CERT_IN_CHAIN',
-  'DEPTH_ZERO_SELF_SIGNED_CERT',
-  'CERT_HAS_EXPIRED',
-  'CERT_NOT_YET_VALID',
-  'ERR_TLS_CERT_ALTNAME_INVALID',
-]);
-
-export function isTlsCertVerificationError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  const code = 'code' in err ? (err as { code?: unknown }).code : undefined;
-  return typeof code === 'string' && TLS_CERT_VERIFICATION_ERROR_CODES.has(code);
-}
-
-export function redfishTlsVerificationFailureHint(host?: string): string {
-  const target = host ? ` to BMC ${host}` : '';
-  return (
-    `Redfish TLS certificate verification failed${target}. ` +
-    'Install a trusted CA on the BMC, or unset REDFISH_TLS_VERIFY to disable verification.'
-  );
-}
+export { isTlsCertVerificationError, redfishTlsVerificationFailureHint } from '@repo/monitoring-common';
 
 export function getBrokkrEnv(env: NodeJS.ProcessEnv = process.env): string {
   return buildRedfishConfig(env).brokkrEnv;

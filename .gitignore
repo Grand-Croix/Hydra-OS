@@ -18,7 +18,15 @@ node_modules
 .env.test.local
 .env.production.local
 # Extra plugins for this checkout. Shape: hydraos.config.example.json. A missing file adds nothing.
+/hydraos.config.ts
+/hydraos.config.mts
+/hydraos.config.cts
+/hydraos.config.js
+/hydraos.config.mjs
+/hydraos.config.cjs
 /hydraos.config.json
+# community plugins for this checkout; pnpm plugins:root init creates the operator root.
+/plugins/
 
 # Testing
 .nyc_output
@@ -91,6 +99,7 @@ apps/bridge/ca/*.crt
 .terraform*
 plan.out
 .env*
+env.sh
 !terraform/.env
 # the tracked sample the real (ignored) file is copied from. `.env*` above is the pattern that
 # would otherwise swallow it; git takes the LAST match, so this must stay below it.

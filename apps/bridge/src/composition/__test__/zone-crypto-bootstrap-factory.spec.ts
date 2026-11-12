@@ -21,6 +21,7 @@ function sampleSnapshot(): ZoneCryptoSnapshot {
     zonePriv: Buffer.from(Array.from({ length: KEY_SIZE }, (_, b) => b)),
     zonePub: Buffer.from(Array.from({ length: KEY_SIZE }, (_, b) => (b + 1) % 256)),
     hubPub: Buffer.from(Array.from({ length: KEY_SIZE }, (_, b) => (b + 2) % 256)),
+    bridgeLocalRoot: Buffer.from(Array.from({ length: KEY_SIZE }, (_, b) => (b + 3) % 256)),
     enrolledAt: 1_730_000_000_000,
   };
 }
@@ -103,6 +104,7 @@ describe('buildZoneCryptoBootstrapFactory (wiring)', () => {
     expect(active!.zonePriv.equals(snapshot.zonePriv)).toBe(true);
     expect(active!.zonePub.equals(snapshot.zonePub)).toBe(true);
     expect(active!.hubPub.equals(snapshot.hubPub)).toBe(true);
+    expect(active!.bridgeLocalRoot.equals(snapshot.bridgeLocalRoot)).toBe(true);
     expect(active!.enrolledAt).toBe(snapshot.enrolledAt);
     const nestService = new ZoneCryptoService();
     expect(nestService.get()?.enrolledAt).toBe(snapshot.enrolledAt);

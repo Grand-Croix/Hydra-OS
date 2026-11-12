@@ -66,7 +66,11 @@ export class DeploymentsProjectsService {
       const projects = await DeploymentProjectRecord.findActiveAggregates();
       this.logger.log(`Found ${projects.length} deployment projects`);
       const responses = await this.mapProjects(projects);
-      return paginateArray(responses, query, { searchableFields: [] });
+      return paginateArray(responses, query, {
+        searchableFields: [],
+        sortableFields: { name: 'name', createdAt: 'createdAt' },
+        defaultSort: [{ field: 'createdAt', direction: 'asc' }],
+      });
     } catch (error) {
       this.logger.error(`Failed to fetch deployment projects: ${getErrorMessage(error)}`);
       throw error;

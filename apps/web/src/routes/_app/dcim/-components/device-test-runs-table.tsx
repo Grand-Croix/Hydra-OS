@@ -16,6 +16,7 @@ import { tsr } from '~/lib/api';
 const TEST_TYPE_LABELS: Record<string, string> = {
   GpuBurnIn: 'GPU Burn-in',
   NcclPerformance: 'NCCL Performance',
+  GpuValidation: 'GPU Validation',
 };
 
 function formatDate(dateString: string): string {
@@ -44,7 +45,7 @@ function TestPassedIndicator({ passed }: { passed: boolean | null }) {
   return <XCircle className="h-5 w-5 text-red-600" />;
 }
 
-type TestType = 'GpuBurnIn' | 'NcclPerformance';
+type TestType = 'GpuBurnIn' | 'NcclPerformance' | 'GpuValidation';
 type TestStatus = 'Running' | 'Completed';
 
 interface DeviceTestRunsTableProps {

@@ -66,7 +66,10 @@ export interface GrpcMethodDefinitionLike {
 
 export type GrpcServiceDefinitionLike = Record<string, GrpcMethodDefinitionLike>;
 
-export type GrpcServiceImplementation = Record<string, GrpcUnaryHandler | GrpcServerStreamHandler>;
+export type GrpcServiceImplementation = Record<
+  string,
+  GrpcUnaryHandler | GrpcServerStreamHandler | GrpcBidiStreamHandler
+>;
 
 export interface GrpcMetadataLike {
   get(key: string): readonly (string | Buffer)[];
@@ -89,6 +92,19 @@ export interface GrpcServerWritableStreamLike<TRequest, TResponse> {
   emit(event: 'error', err: GrpcServerErrorLike): boolean;
 }
 
+// grpc-js ServerDuplexStream surface: a Duplex whose readable side is the request stream.
+export interface GrpcServerDuplexStreamLike<TRequest, TResponse> {
+  readonly metadata: GrpcMetadataLike;
+  getPeer(): string;
+  write(msg: TResponse, cb?: (err?: Error | null) => void): boolean;
+  end(): void;
+  on(event: 'data', cb: (msg: TRequest) => void): void;
+  on(event: 'end', cb: () => void): void;
+  on(event: 'error', cb: (err: Error) => void): void;
+  on(event: 'cancelled', cb: () => void): void;
+  emit(event: 'error', err: GrpcServerErrorLike): boolean;
+}
+
 export type GrpcSendUnaryData<TResponse> = (err: GrpcServerErrorLike | null, value?: TResponse) => void;
 
 export interface GrpcServerErrorLike extends Error {
@@ -103,6 +119,8 @@ export type GrpcUnaryHandler = (
 ) => void;
 
 export type GrpcServerStreamHandler = (call: GrpcServerWritableStreamLike<unknown, unknown>) => void;
+
+export type GrpcBidiStreamHandler = (call: GrpcServerDuplexStreamLike<unknown, unknown>) => void;
 
 export interface GrpcRuntimeBindings {
   buildServer(options: GrpcServerNativeOptions): GrpcServerLike;
@@ -194,7 +212,7 @@ function buildUnaryContext(
 }
 
 function buildStreamContext(
-  call: GrpcServerWritableStreamLike<unknown, unknown>,
+  call: { getPeer(): string; readonly metadata: GrpcMetadataLike },
   bindings: GrpcRuntimeBindings,
   registerCancel: (cb: () => void) => void,
 ): {
@@ -213,10 +231,76 @@ function buildStreamContext(
   };
 }
 
+// Turns the Duplex's readable side into the AsyncIterable the servicer consumes.
+// 'cancelled' is wired eagerly so a cancel during auth settles any parked next().
+// 'data'/'end'/'error' are attached lazily on first iteration — the stream stays in
+// paused (HTTP/2 flow-controlled) mode until then, bounding pre-auth buffer growth.
+export function inboundMessages<TRequest>(call: {
+  on(event: 'data', cb: (msg: TRequest) => void): void;
+  on(event: 'end', cb: () => void): void;
+  on(event: 'error', cb: (err: Error) => void): void;
+  on(event: 'cancelled', cb: () => void): void;
+}): AsyncIterable<TRequest> {
+  const buffered: TRequest[] = [];
+  let done = false;
+  let failure: Error | null = null;
+  let wake: (() => void) | null = null;
+  const notify = (): void => {
+    const w = wake;
+    wake = null;
+    w?.();
+  };
+  call.on('cancelled', () => {
+    done = true;
+    notify();
+  });
+  let listenersAttached = false;
+  return {
+    [Symbol.asyncIterator]() {
+      if (!listenersAttached) {
+        listenersAttached = true;
+        call.on('data', (msg) => {
+          buffered.push(msg);
+          notify();
+        });
+        call.on('end', () => {
+          done = true;
+          notify();
+        });
+        call.on('error', (err) => {
+          failure = err;
+          done = true;
+          notify();
+        });
+      }
+      return {
+        async next(): Promise<IteratorResult<TRequest>> {
+          while (true) {
+            const head = buffered.shift();
+            if (head !== undefined) return { value: head, done: false };
+            if (done) {
+              if (failure !== null) throw failure;
+              return { value: undefined, done: true };
+            }
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+            });
+          }
+        },
+        async return(): Promise<IteratorResult<TRequest>> {
+          done = true;
+          buffered.length = 0;
+          return { value: undefined, done: true };
+        },
+      };
+    },
+  };
+}
+
 /** New RPCs must extend BOTH this map AND EXPECTED_METHODS in __test__/interceptor-coverage.spec.ts. */
 export const AGENT_SERVICE_RPC_TO_HANDLER: ReadonlyArray<{
   rpc: string;
-  type: 'unary' | 'serverStream';
+  type: 'unary' | 'serverStream' | 'bidi';
   servicerMethod:
     | 'OpenSession'
     | 'ReportResult'
@@ -226,7 +310,8 @@ export const AGENT_SERVICE_RPC_TO_HANDLER: ReadonlyArray<{
     | 'ReportLogs'
     | 'ReportTraces'
     | 'RenewToken'
-    | 'PhoneHome';
+    | 'PhoneHome'
+    | 'ConsoleStream';
 }> = [
   { rpc: 'OpenSession', type: 'serverStream', servicerMethod: 'OpenSession' },
   { rpc: 'ReportResult', type: 'unary', servicerMethod: 'ReportResult' },
@@ -237,6 +322,7 @@ export const AGENT_SERVICE_RPC_TO_HANDLER: ReadonlyArray<{
   { rpc: 'ReportTraces', type: 'unary', servicerMethod: 'ReportTraces' },
   { rpc: 'RenewToken', type: 'unary', servicerMethod: 'RenewToken' },
   { rpc: 'PhoneHome', type: 'unary', servicerMethod: 'PhoneHome' },
+  { rpc: 'ConsoleStream', type: 'bidi', servicerMethod: 'ConsoleStream' },
 ];
 
 const METHOD_PATH_PREFIX = `/${PROTO_PACKAGE}.${SERVICE_NAME}`;
@@ -271,120 +357,166 @@ export function buildServiceImplementation(args: {
           (err: unknown) => cb(toServerError(err, args.bindings)),
         );
       }) as GrpcUnaryHandler;
-    } else {
+    } else if (route.type === 'serverStream') {
       impl[route.rpc] = ((call: GrpcServerWritableStreamLike<unknown, unknown>): void => {
-        const interceptable = buildInterceptableCall({
-          methodPath: path_,
-          metadata: call.metadata,
+        runStreamingCall({
+          call,
+          path_,
+          interceptors: args.interceptors,
           bindings: args.bindings,
+          invoke: (ctx) => {
+            const method = args.servicer[handlerName] as unknown as (
+              req: unknown,
+              ctx: unknown,
+            ) => AsyncIterable<unknown>;
+            return method.call(args.servicer, call.request, ctx);
+          },
         });
-        let cancelled = false;
-        const cancelCallbacks: Array<() => void> = [];
-        const ctx = buildStreamContext(call, args.bindings, (cb) => {
-          if (cancelled) {
-            try {
-              cb();
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error);
-              logWarning(`gRPC stream ${path_} cancel callback failed: ${message}`, {
-                appClassName: APP_CLASS_NAME,
-                jobId: NIL_JOB_ID,
-              });
-            }
-            return;
-          }
-          cancelCallbacks.push(cb);
+      }) as GrpcServerStreamHandler;
+    } else {
+      impl[route.rpc] = ((call: GrpcServerDuplexStreamLike<unknown, unknown>): void => {
+        const inbound = inboundMessages<unknown>(call);
+        runStreamingCall({
+          call,
+          path_,
+          interceptors: args.interceptors,
+          bindings: args.bindings,
+          invoke: (ctx) => {
+            const method = args.servicer[handlerName] as unknown as (
+              requests: AsyncIterable<unknown>,
+              ctx: unknown,
+            ) => AsyncIterable<unknown>;
+            return method.call(args.servicer, inbound, ctx);
+          },
         });
+      }) as GrpcBidiStreamHandler;
+    }
+  }
+  return impl;
+}
+
+interface StreamingCallLike {
+  readonly metadata: GrpcMetadataLike;
+  getPeer(): string;
+  write(msg: unknown, cb?: (err?: Error | null) => void): boolean;
+  end(): void;
+  on(event: 'cancelled', cb: () => void): void;
+  emit(event: 'error', err: GrpcServerErrorLike): boolean;
+}
+
+// Shared pump for server-stream and bidi RPCs: interceptors, cancellation, write loop, error emit.
+function runStreamingCall(args: {
+  call: StreamingCallLike;
+  path_: string;
+  interceptors: readonly { intercept: <T>(call: InterceptableCall, next: () => Promise<T>) => Promise<T> }[];
+  bindings: GrpcRuntimeBindings;
+  invoke: (ctx: ReturnType<typeof buildStreamContext>) => AsyncIterable<unknown>;
+}): void {
+  const { call, path_ } = args;
+  const interceptable = buildInterceptableCall({
+    methodPath: path_,
+    metadata: call.metadata,
+    bindings: args.bindings,
+  });
+  let cancelled = false;
+  const cancelCallbacks: Array<() => void> = [];
+  const ctx = buildStreamContext(call, args.bindings, (cb) => {
+    if (cancelled) {
+      try {
+        cb();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logWarning(`gRPC stream ${path_} cancel callback failed: ${message}`, {
+          appClassName: APP_CLASS_NAME,
+          jobId: NIL_JOB_ID,
+        });
+      }
+      return;
+    }
+    cancelCallbacks.push(cb);
+  });
+  try {
+    call.on('cancelled', () => {
+      cancelled = true;
+      for (const cb of cancelCallbacks.splice(0)) {
         try {
-          call.on('cancelled', () => {
-            cancelled = true;
-            for (const cb of cancelCallbacks.splice(0)) {
-              try {
-                cb();
-              } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                logWarning(`gRPC stream ${path_} cancel callback failed: ${message}`, {
-                  appClassName: APP_CLASS_NAME,
-                  jobId: NIL_JOB_ID,
-                });
-              }
-            }
-          });
+          cb();
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          logDebug(`gRPC stream ${path_} cancel listener setup failed: ${message}`, {
+          logWarning(`gRPC stream ${path_} cancel callback failed: ${message}`, {
             appClassName: APP_CLASS_NAME,
             jobId: NIL_JOB_ID,
           });
         }
-        const terminal = async (): Promise<unknown> => {
-          const method = args.servicer[handlerName] as unknown as (
-            req: unknown,
-            ctx: unknown,
-          ) => AsyncIterable<unknown>;
-          const iterable = method.call(args.servicer, call.request, ctx);
-          const iterator = (iterable as AsyncIterable<unknown>)[Symbol.asyncIterator]();
-          try {
-            while (true) {
-              if (cancelled) break;
-              const next = await iterator.next();
-              if (next.done === true) break;
-              if (cancelled) break;
-              call.write(next.value);
-            }
-          } finally {
-            if (cancelled && typeof iterator.return === 'function') {
-              try {
-                await iterator.return(undefined);
-              } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                logDebug(`gRPC stream ${path_} iterator cleanup failed: ${message}`, {
-                  appClassName: APP_CLASS_NAME,
-                  jobId: NIL_JOB_ID,
-                });
-              }
-            }
-          }
-          if (!cancelled) {
-            call.end();
-          }
-          return undefined;
-        };
-        composeInterceptors(args.interceptors, interceptable, terminal).catch((err: unknown) => {
-          const status = toServerError(err, args.bindings);
-          logWarning(`gRPC stream handler ${path_} aborted code=${status.code}: ${status.message}`, {
+      }
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logDebug(`gRPC stream ${path_} cancel listener setup failed: ${message}`, {
+      appClassName: APP_CLASS_NAME,
+      jobId: NIL_JOB_ID,
+    });
+  }
+  const terminal = async (): Promise<unknown> => {
+    const iterable = args.invoke(ctx);
+    const iterator = iterable[Symbol.asyncIterator]();
+    try {
+      while (true) {
+        if (cancelled) break;
+        const next = await iterator.next();
+        if (next.done === true) break;
+        if (cancelled) break;
+        call.write(next.value);
+      }
+    } finally {
+      if (cancelled && typeof iterator.return === 'function') {
+        try {
+          await iterator.return(undefined);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          logDebug(`gRPC stream ${path_} iterator cleanup failed: ${message}`, {
             appClassName: APP_CLASS_NAME,
             jobId: NIL_JOB_ID,
           });
-          let emitted = false;
-          try {
-            if (typeof call.emit === 'function') {
-              call.emit('error', status);
-              emitted = true;
-            }
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            logDebug(`gRPC stream ${path_} error emit failed: ${message}`, {
-              appClassName: APP_CLASS_NAME,
-              jobId: NIL_JOB_ID,
-            });
-          }
-          if (!emitted) {
-            try {
-              call.end();
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error);
-              logDebug(`gRPC stream ${path_} end failed: ${message}`, {
-                appClassName: APP_CLASS_NAME,
-                jobId: NIL_JOB_ID,
-              });
-            }
-          }
-        });
-      }) as GrpcServerStreamHandler;
+        }
+      }
     }
-  }
-  return impl;
+    if (!cancelled) {
+      call.end();
+    }
+    return undefined;
+  };
+  composeInterceptors(args.interceptors, interceptable, terminal).catch((err: unknown) => {
+    const status = toServerError(err, args.bindings);
+    logWarning(`gRPC stream handler ${path_} aborted code=${status.code}: ${status.message}`, {
+      appClassName: APP_CLASS_NAME,
+      jobId: NIL_JOB_ID,
+    });
+    let emitted = false;
+    try {
+      if (typeof call.emit === 'function') {
+        call.emit('error', status);
+        emitted = true;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logDebug(`gRPC stream ${path_} error emit failed: ${message}`, {
+        appClassName: APP_CLASS_NAME,
+        jobId: NIL_JOB_ID,
+      });
+    }
+    if (!emitted) {
+      try {
+        call.end();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logDebug(`gRPC stream ${path_} end failed: ${message}`, {
+          appClassName: APP_CLASS_NAME,
+          jobId: NIL_JOB_ID,
+        });
+      }
+    }
+  });
 }
 
 export interface AgentServicerHandlersLike {
@@ -397,6 +529,7 @@ export interface AgentServicerHandlersLike {
   ReportTraces(req: unknown, ctx: unknown): Promise<unknown>;
   RenewToken(req: unknown, ctx: unknown): Promise<unknown>;
   PhoneHome(req: unknown, ctx: unknown): Promise<unknown>;
+  ConsoleStream(requests: AsyncIterable<unknown>, ctx: unknown): AsyncIterable<unknown>;
 }
 
 export function createDefaultGrpcRuntimeBindings(): GrpcRuntimeBindings {

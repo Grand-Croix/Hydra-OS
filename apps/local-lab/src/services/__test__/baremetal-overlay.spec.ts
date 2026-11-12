@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { NULL_OP_LEASE_GATE } from '../../runner/op-lease-gate';
 import { OverlayStoreService } from '../overlay-store';
 import type { ProcessComposeClient } from '../process-compose.client';
 import { RenderedConfigService } from '../rendered-config.service';
@@ -42,7 +43,7 @@ function makeService(): { svc: OverlayStoreService; overlay: () => string } {
   const pc = {} as unknown as ProcessComposeClient;
   const root = mkdtempSync(join(tmpdir(), 'lab-bm-'));
   vi.stubEnv('DEVENV_ROOT', root);
-  const svc = new OverlayStoreService(new RenderedConfigService(pc));
+  const svc = new OverlayStoreService(new RenderedConfigService(pc), NULL_OP_LEASE_GATE);
   const t = svc as unknown as Internals;
   t.mirror = {
     seeded: true,

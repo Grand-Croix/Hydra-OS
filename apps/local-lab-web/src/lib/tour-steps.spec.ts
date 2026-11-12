@@ -38,3 +38,14 @@ describe.each(DECKS)('%s steps', (_name, steps) => {
     }
   });
 });
+
+describe('stacks-panel copy', () => {
+  it('never says the stacks panel hides on a single-stack host', () => {
+    const stale = /stays hidden|once (?:this machine runs more than one|a second) stack/;
+    const offenders = [...ORIENTATION_STEPS, ...OPS_STEPS]
+      .filter((step) => stale.test(step.description))
+      .map((step) => step.title);
+
+    expect(offenders).toEqual([]);
+  });
+});

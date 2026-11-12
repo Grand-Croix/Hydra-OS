@@ -10,7 +10,6 @@ import { LayerArtifactRecord } from '../layer-artifact.record';
 import { LayerRecord } from '../layer.record';
 import * as resolveEffectiveBuildModule from '../resolve-effective-build';
 
-
 const GPU = 'NVIDIA H100 80GB';
 const BUILD_ID = 'test-layer-build-id';
 
@@ -31,7 +30,7 @@ function artifact(slug: string, name: string, group: ReturnType<typeof driverGro
 
 describe('buildCustomizationCatalog', () => {
   beforeEach(() => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
     vi.spyOn(LayerRecord, 'findBaseLayersWithOsSample').mockResolvedValue([
@@ -92,12 +91,12 @@ describe('buildCustomizationCatalog', () => {
     expect(fw.options.map((o) => o.value)).toEqual(['cuda-12.9', 'cuda-12.10']);
   });
 
-  it('returns an empty componentsByBase for hardware with no eligible layers (no artifact query)', async () => {
+  it('still queries rke2 for an unrecognized GPU — orchestrators are not GPU-gated', async () => {
     const spy = vi.spyOn(LayerArtifactRecord, 'findActiveComponentsForOsPairs').mockResolvedValue([]);
     const catalog = await buildCustomizationCatalog('Some Random GPU', false, 'amd64', { buildId: BUILD_ID });
-    expect(catalog.componentsByBase).toEqual({});
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ slugs: ['rke2-1.36'] }));
+    expect(catalog.componentsByBase).toEqual({ 'ubuntu-noble': [] });
     expect(catalog.bases).toHaveLength(1);
-    expect(spy).not.toHaveBeenCalled();
   });
 
   it('preserves base summaries when the component query fails, reporting the error', async () => {
@@ -114,13 +113,13 @@ describe('buildCustomizationCatalog', () => {
   });
 
   it('rejects when base summaries fail (no buildId), leaving the total fallback to the caller', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockRejectedValue(new Error('base query down'));
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockRejectedValue(new Error('base query down'));
     vi.spyOn(LayerArtifactRecord, 'findActiveComponentsForOsPairs').mockResolvedValue([]);
     await expect(buildCustomizationCatalog(GPU, false, 'amd64')).rejects.toThrow('base query down');
   });
 
   it('rejects when base summaries fail with buildId present', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockRejectedValue(new Error('base query down'));
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockRejectedValue(new Error('base query down'));
     vi.spyOn(LayerArtifactRecord, 'findActiveComponentsForOsPairs').mockResolvedValue([]);
     await expect(buildCustomizationCatalog(GPU, false, 'amd64', { buildId: BUILD_ID })).rejects.toThrow(
       'base query down',
@@ -140,13 +139,13 @@ describe('hydrateCustomizationCatalogs', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('skips immediately for an empty device list', async () => {
-    const spy = vi.spyOn(LayerRecord, 'findBaseLayerSummaries');
+    const spy = vi.spyOn(LayerRecord, 'findLayerSummaries');
     await hydrateCustomizationCatalogs([]);
     expect(spy).not.toHaveBeenCalled();
   });
 
   it('attaches a catalog to each device, deduping queries by (gpu, tee, arch, buildId)', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
     vi.spyOn(LayerRecord, 'findBaseLayersWithOsSample').mockResolvedValue([
@@ -185,7 +184,7 @@ describe('hydrateCustomizationCatalogs', () => {
   });
 
   it('assigns an empty componentsByBase to devices without a zone', async () => {
-    vi.spyOn(LayerRecord, 'findBaseLayerSummaries').mockResolvedValue([
+    vi.spyOn(LayerRecord, 'findLayerSummaries').mockResolvedValue([
       { id: 'b-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' },
     ]);
 

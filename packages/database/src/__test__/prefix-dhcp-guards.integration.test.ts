@@ -265,6 +265,44 @@ describe.skipIf(!connectionString)('Prefix DHCP DB invariants', () => {
       await prisma.$executeRawUnsafe(`DELETE FROM "Prefix" WHERE "id" = $1`, firstId);
     });
 
+    it('lets two RESERVED prefixes in one zone share a relay agent IP (index is ACTIVE-only)', async () => {
+      const firstId = randomUUID();
+      const secondId = randomUUID();
+      for (const id of [firstId, secondId]) {
+        await prisma.$executeRawUnsafe(
+          `INSERT INTO "Prefix"
+             ("id", "prefix", "organizationId", "status", "createdAt", "updatedAt",
+              "dhcpMode", "zoneId", "dhcpRelayAgentIp")
+           VALUES ($1, $4::cidr, $2, 'RESERVED', now(), now(),
+                   'AUTHORITATIVE', $3, '172.16.0.50'::inet)`,
+          id,
+          orgId,
+          zoneId,
+          id === firstId ? '10.99.13.0/24' : '10.99.14.0/24',
+        );
+      }
+      await prisma.$executeRawUnsafe(
+        `DELETE FROM "Prefix" WHERE "id" IN ($1, $2)`,
+        firstId,
+        secondId,
+      );
+    });
+
+    it('rejects dhcpRelayAgentIp without a zone', async () => {
+      const id = randomUUID();
+      await expect(
+        prisma.$executeRawUnsafe(
+          `INSERT INTO "Prefix"
+             ("id", "prefix", "organizationId", "status", "createdAt", "updatedAt",
+              "dhcpRelayAgentIp", "zoneId")
+           VALUES ($1, '10.99.20.0/24'::cidr, $2, 'ACTIVE', now(), now(),
+                   '172.16.0.99'::inet, NULL)`,
+          id,
+          orgId,
+        ),
+      ).rejects.toThrow(/Prefix_relay_requires_zone_check/);
+    });
+
     it('rejects an IPv6 DHCP relay agent IP', async () => {
       const id = randomUUID();
       await expect(

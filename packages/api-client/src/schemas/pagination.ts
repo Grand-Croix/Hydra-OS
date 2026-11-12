@@ -1,15 +1,24 @@
 import { z } from 'zod';
 
+export const PAGINATION_MAX_PAGE = 1_000_000_000;
+export const PAGINATION_MAX_PAGE_SIZE = 100;
+
 export const PaginationQuerySchema = z.object({
   page: z.coerce
     .number()
     .int()
     .min(1)
-    .max(1_000_000_000)
+    .max(PAGINATION_MAX_PAGE)
     .optional()
     .default(1)
     .describe('Page number (1-indexed). Capped so (page-1)*pageSize cannot overflow the SQL OFFSET.'),
-  pageSize: z.coerce.number().int().min(1).max(100).optional().describe('Number of items per page (max 100)'),
+  pageSize: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(PAGINATION_MAX_PAGE_SIZE)
+    .optional()
+    .describe('Number of items per page (max 100)'),
   sort: z
     .string()
     .optional()
@@ -19,6 +28,7 @@ export const PaginationQuerySchema = z.object({
   search: z
     .string()
     .max(200)
+    .refine((s) => !s.includes('\0'), 'search must not contain a NUL character')
     .optional()
     .describe(
       'Free-text query (max 200 chars). Case-insensitive substring match across a resource-specific set of searchable fields.',

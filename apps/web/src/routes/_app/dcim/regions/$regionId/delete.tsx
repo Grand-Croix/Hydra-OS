@@ -40,8 +40,8 @@ export function DeleteRegionRoute() {
   const onClose = () => navigate({ to: '/dcim/regions/$regionId', params: { regionId } });
 
   useEffect(() => {
-    if (!isCapabilityPending && !isInstanceOperator) onClose();
-  });
+    if (!isCapabilityPending && !isInstanceOperator) navigate({ to: '/dcim/regions/$regionId', params: { regionId } });
+  }, [isCapabilityPending, isInstanceOperator, navigate, regionId]);
 
   if (isCapabilityPending || !isInstanceOperator) return <Skeleton className="h-64" />;
 

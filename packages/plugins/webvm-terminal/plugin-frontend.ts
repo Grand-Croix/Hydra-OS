@@ -1,8 +1,9 @@
 import { defineFrontendPlugin } from '@hydrahost/plugin-sdk';
 
+import { pluginManifest } from './manifest';
+
 export const webvmTerminalFrontendManifest = defineFrontendPlugin({
-  id: 'webvm-terminal',
-  version: '0.1.0',
+  ...pluginManifest,
   frontend: () => import('./frontend'),
 });
 

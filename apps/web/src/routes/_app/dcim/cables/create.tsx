@@ -1,5 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  DcimCableColorInputSchema,
+  DcimCableLabelInputSchema,
+  DcimCableLengthInputSchema,
   DcimCableLengthUnitSchema,
   DcimCableStatusSchema,
   DcimCableTerminationTypeSchema,
@@ -21,12 +24,12 @@ import { CableTerminationPicker } from '~/components/cables/cable-termination-pi
 import { tsr } from '~/lib/api';
 import { enumOptions } from '~/lib/enum-options';
 
-const createSchema = z.object({
+export const createSchema = z.object({
   type: DcimCableTypeSchema.or(z.literal('')),
   status: DcimCableStatusSchema.or(z.literal('')),
-  label: z.string(),
-  color: z.string(),
-  length: z.string(),
+  label: DcimCableLabelInputSchema,
+  color: DcimCableColorInputSchema,
+  length: DcimCableLengthInputSchema,
   lengthUnit: DcimCableLengthUnitSchema.or(z.literal('')),
   description: z.string(),
   cableDetails: z.string(),

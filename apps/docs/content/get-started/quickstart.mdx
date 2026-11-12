@@ -14,7 +14,7 @@ This quickstart boots a simulated bare-metal cloud on your laptop. One command, 
 
 | Component       | What it is                                                                           | Where                              |
 | --------------- | ------------------------------------------------------------------------------------ | ---------------------------------- |
-| Brokkr          | The control plane: API, customer web UI, and admin UI                                | `:3000`, `:5173`, `:5174`          |
+| Brokkr          | The control plane: API and customer web UI                                           | `:3000`, `:5173`                   |
 | Bridge          | The zone gateway that talks to BMCs and serves boot artifacts                        | `:8000`                            |
 | Simulated fleet | Four qemu VMs (`cpu-1` through `cpu-4`), 2 vCPUs / 2 GB RAM / 40 GB sparse disk each | data plane `192.168.200.10`+       |
 | BMCs            | One per VM: IPMI (OpenIPMI `ipmi_sim`) and Redfish (`sushy-emulator`)                | `192.168.105.10`+ `:623` / `:8443` |
@@ -35,7 +35,7 @@ Everything else in the toolchain (Node, Python, qemu) comes from a declarative N
 Everything below runs from a checkout of the {BRAND_NAME} repository:
 
 ```bash
-git clone https://github.com/Hydra-Host/Brokkr.git brokkr
+git clone https://github.com/Hydra-Host/Hydra-OS.git brokkr
 cd brokkr
 ```
 
@@ -60,11 +60,12 @@ task logs        # live TUI: per-process status, health, and logs (q detaches)
 
 ## First login
 
-The seed creates an owner account with the email `brokkr@brokkr.local` and the password `brokkr`.
+The seed creates an owner account with the email `brokkr@brokkr.local` and the password `brokkr`. The account owns the supply organization that holds the simulated fleet.
 
-- **Admin UI**: `http://localhost:5174`. Sign in here. The four simulated servers already appear in the device list. They are inventoried and ready to provision.
-- **Customer UI**: `http://localhost:5173`.
+- **Customer UI**: `http://localhost:5173`. Sign in here. Under **Operations**, **Servers** lists the four simulated servers. They are inventoried and ready to provision.
 - **Control center**: `http://localhost:5175`. Use it for fleet power and interactive consoles. It also runs lifecycle tests and stack operations.
+
+The admin UI belongs to the managed edition. The open-source tree does not contain it, so `task up` does not start it.
 
 <Warning>
   The control center binds to loopback by default because its API is a privileged control surface. Keep the loopback
@@ -80,7 +81,7 @@ task sim:node:console NAME=cpu-1    # tail one node's serial console
 task sim:fleet:consoles             # or a tmux window with one pane per VM
 ```
 
-In the admin UI, pick `cpu-1` from the devices list and start a provision. On the console, the VM powers on. iPXE brings up the NIC and chains to the Bridge. The Bridge boots the discovery OS. The discovery OS wipes and partitions the disk and installs Ubuntu. The machine then reboots into the freshly installed OS.
+In the customer UI, select `cpu-1` under **Operations** > **Servers**. On its **Provision** tab, pick an operating system and your SSH key, then start the provision. The [CLI](/api/cli) starts the same provision with `brokkr dcim servers:provision`. On the console, the VM powers on. iPXE brings up the NIC and chains to the Bridge. The Bridge boots the discovery OS. The discovery OS wipes and partitions the disk and installs Ubuntu. The machine then reboots into the freshly installed OS.
 
 When the device reaches `provisioned`, SSH in. Data-plane IPs are deterministic and count up from `.10`. `cpu-1` is `.10` and `cpu-2` is `.11`:
 

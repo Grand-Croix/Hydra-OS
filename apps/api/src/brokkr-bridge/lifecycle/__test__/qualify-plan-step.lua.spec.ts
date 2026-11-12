@@ -3,10 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { ServerLifecycleStatus } from '@repo/database';
-import { PHONE_HOME_OPERATION } from '@repo/lifecycle';
+import { DeviceTelemetrySync, PHONE_HOME_OPERATION } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { SanitizationReportService } from 'src/sanitization-reports/sanitization-report.service';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -132,9 +134,14 @@ describe('QualifyOrchestrationService plan-step script', () => {
           useValue: { deprovisionDevice: vi.fn().mockResolvedValue({ success: true }) },
         },
         { provide: BridgeCommissioningService, useValue: { enqueueQualifyProvision: vi.fn() } },
-        { provide: LifecyclePreparationService, useValue: { prepareForDeprovision: vi.fn().mockResolvedValue(undefined) } },
+        {
+          provide: LifecyclePreparationService,
+          useValue: { prepareForDeprovision: vi.fn().mockResolvedValue(undefined) },
+        },
+        { provide: SanitizationReportService, useValue: { persistPending: vi.fn().mockResolvedValue(undefined) } },
         { provide: ConfigService, useValue: { get: vi.fn().mockReturnValue(undefined) } },
         { provide: REDIS_CLIENT, useValue: client },
+        { provide: DeviceTelemetrySync, useValue: createDeviceTelemetrySyncMock() },
         {
           provide: `LoggerService${QualifyOrchestrationService.name}`,
           useValue: {

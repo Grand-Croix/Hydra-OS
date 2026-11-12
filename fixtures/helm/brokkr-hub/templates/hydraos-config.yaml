@@ -1,0 +1,12 @@
+{{- if .Values.hydraosConfig }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "brokkr-hub.fullname" . }}-hydraos-config
+  labels:
+    {{- include "brokkr-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+data:
+  hydraos.config.json: |
+    {{- .Values.hydraosConfig | toPrettyJson | nindent 4 }}
+{{- end }}

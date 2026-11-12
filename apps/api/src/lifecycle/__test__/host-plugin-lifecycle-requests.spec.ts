@@ -1,7 +1,9 @@
+import { ConflictException } from '@nestjs/common';
 import { RequestSource } from '@repo/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostPluginLifecycleRequests } from '../host-plugin-lifecycle-requests';
 import type { LifecycleService } from '../lifecycle.service';
+import type { MaintenanceGateService } from '../maintenance-gate.service';
 
 const JOB = {
   data: { id: 'job-1', jobType: 'Provision', phase: 'DISPATCHED' },
@@ -27,11 +29,17 @@ describe('HostPluginLifecycleRequests', () => {
     requestPowerControl: vi.fn().mockResolvedValue(JOB),
   };
 
+  const maintenanceGate = { assertDeviceNotUnderMaintenance: vi.fn().mockResolvedValue(undefined) };
+
   let adapter: HostPluginLifecycleRequests;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    adapter = new HostPluginLifecycleRequests(lifecycle as unknown as LifecycleService);
+    maintenanceGate.assertDeviceNotUnderMaintenance.mockResolvedValue(undefined);
+    adapter = new HostPluginLifecycleRequests(
+      lifecycle as unknown as LifecycleService,
+      maintenanceGate as unknown as MaintenanceGateService,
+    );
   });
 
   it('routes requestProvision through requestProvisionAsOperator (not requestProvision)', async () => {
@@ -215,5 +223,34 @@ describe('HostPluginLifecycleRequests', () => {
     });
     expect(lifecycle.requestDeprovision).not.toHaveBeenCalled();
     expect(ref.jobId).toBe('job-1');
+  });
+
+  describe('maintenance gate', () => {
+    beforeEach(() => {
+      maintenanceGate.assertDeviceNotUnderMaintenance.mockRejectedValue(
+        new ConflictException('This server is under maintenance'),
+      );
+    });
+
+    it('rejects an operator end-rental deprovision without reaching the engine', async () => {
+      await expect(
+        adapter.requestDeprovision({
+          deviceId: 'device-1',
+          userId: 'user-1',
+          organizationId: 'org-1',
+          source: RequestSource.UI,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(maintenanceGate.assertDeviceNotUnderMaintenance).toHaveBeenCalledWith('device-1');
+      expect(lifecycle.requestDeprovision).not.toHaveBeenCalled();
+    });
+
+    it('rejects a lifecycle-only deprovision without reaching the engine', async () => {
+      await expect(
+        adapter.requestLifecycleDeprovision({ deviceId: 'device-1', userId: 'user-1', source: RequestSource.UI }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(maintenanceGate.assertDeviceNotUnderMaintenance).toHaveBeenCalledWith('device-1');
+      expect(lifecycle.requestDeprovisionWithoutDeployment).not.toHaveBeenCalled();
+    });
   });
 });

@@ -1,7 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@repo/database';
+import { IPXE_CUSTOM_SLUG } from '@repo/utils';
 import { Client } from 'pg';
-import { z } from 'zod';
 import {
   keepSlugsFor,
   LIVE_OS_GROUP,
@@ -9,6 +9,7 @@ import {
   manifestEntryToDbKind,
   type DbLayerKind,
 } from './live-os-catalog';
+import { ManifestSchema, type ManifestEntry } from './manifest-schema';
 import { buildPrunableLayerFilter, buildReferencedLayerFilter } from './prune-filters';
 import { resolveImportAction } from './resolve-import-action';
 
@@ -20,100 +21,6 @@ if (!connectionString) {
 }
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
-
-const LAYER_GROUP_SLUGS = [
-  'baseOS',
-  'legacy',
-  'gpuDriver',
-  'gpuFramework',
-  'mlFramework',
-  'miscSoftware',
-  'tee',
-  'liveOS',
-] as const;
-const COMPONENT_GROUP_SLUGS = ['gpuDriver', 'gpuFramework', 'mlFramework', 'miscSoftware', 'tee'] as const;
-const COMPONENT_CAPABLE_GROUPS: ReadonlySet<string> = new Set([...COMPONENT_GROUP_SLUGS, 'liveOS']);
-
-const RequiresGroupSchema = z.object({
-  group: z.enum(LAYER_GROUP_SLUGS),
-  layers: z.array(z.string()).default([]),
-});
-
-const ManifestEntrySchema = z
-  .object({
-    kind: z.enum(['base', 'component', 'legacy']),
-    name: z.string().min(1),
-    version: z.string().nullable(),
-    filename: z.string(),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/i),
-    size: z.number().int().nonnegative(),
-    os_distro: z.string(),
-    os_version: z.string(),
-    os_codename: z.string(),
-    arch: z.enum(['amd64', 'arm64']),
-    variant: z.string().nullable(),
-    kernel: z.string().nullable(),
-    release_version: z.string().nullable(),
-    source_version: z.string().nullable(),
-    built_at: z.string().datetime(),
-    built_by_pipeline_id: z.number().int().positive(),
-    url: z.string().url(),
-    group: z.enum(LAYER_GROUP_SLUGS),
-    family: z.string().optional(),
-    display_name: z.string().min(1),
-    requires: z.array(RequiresGroupSchema).default([]),
-  })
-  .strict()
-  .superRefine((entry, ctx) => {
-    if (entry.kind === 'base' && entry.group !== 'baseOS') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['group'],
-        message: `base entries must have group='baseOS', got '${entry.group}'`,
-      });
-    }
-    if (entry.kind === 'legacy' && entry.group !== 'legacy') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['group'],
-        message: `legacy entries must have group='legacy', got '${entry.group}'`,
-      });
-    }
-    if (entry.kind === 'component' && !COMPONENT_CAPABLE_GROUPS.has(entry.group)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['group'],
-        message: `component entries must use one of [${[...COMPONENT_CAPABLE_GROUPS].join(', ')}], got '${entry.group}'`,
-      });
-    }
-  });
-
-const ManifestGroupSchema = z
-  .object({
-    slug: z.string().min(1),
-    name: z.string().min(1),
-    selection_type: z.enum(['SINGLE_SELECT', 'MULTI_SELECT']),
-  })
-  .strict();
-
-const MANIFEST_SCHEMA_VERSION = 7;
-
-const ManifestSchema = z
-  .object({
-    schema_version: z.literal(MANIFEST_SCHEMA_VERSION),
-    version: z.string().min(1),
-    env: z.enum(['dev', 'stg', 'prod']),
-    generated_at: z.string().datetime(),
-    pipeline_id: z.number().int().positive(),
-    promoted_from: z.string().optional(),
-    promoted_at: z.string().datetime().optional(),
-    promoted_by_pipeline_id: z.number().int().positive().optional(),
-    groups: z.array(ManifestGroupSchema).default([]),
-    layers: z.array(ManifestEntrySchema),
-  })
-  .strict();
-
-type ManifestEntry = z.infer<typeof ManifestEntrySchema>;
 
 function familyForSlug(slug: string, kind: DbLayerKind): string {
   if (kind === 'LIVE') return 'image';
@@ -136,7 +43,7 @@ const SYSTEM_LAYERS: ReadonlyArray<{
   family: string;
 }> = [
   { slug: 'brokkr-discovery', name: 'Brokkr Live (discovery)', kind: 'LIVE', group: 'liveOS', family: 'live' },
-  { slug: 'ipxe-custom', name: 'iPXE Custom', kind: 'BASE', group: 'baseOS', family: 'base' },
+  { slug: IPXE_CUSTOM_SLUG, name: 'iPXE Custom', kind: 'BASE', group: 'baseOS', family: 'base' },
 ];
 
 async function ensureLayerGroup(slug: string, name: string): Promise<string> {
@@ -193,7 +100,9 @@ async function main() {
   }
   const raw = await response.json();
   const manifest = ManifestSchema.parse(raw);
-  console.log(`  Manifest version: ${manifest.version} (env=${manifest.env}, pipeline=${manifest.pipeline_id})`);
+  console.log(
+    `  Manifest version: ${manifest.version} (env=${manifest.env}, pipeline=${manifest.pipeline_id ?? 'none'})`,
+  );
   console.log(`  Generated at:     ${manifest.generated_at}`);
   console.log(`  Schema version:   ${manifest.schema_version}`);
   console.log(`  Groups:           ${manifest.groups.length}`);
@@ -222,7 +131,7 @@ async function main() {
       schemaVersion: manifest.schema_version,
       manifestUrl: url,
       status: 'IMPORTING',
-      pipelineId: BigInt(manifest.pipeline_id),
+      pipelineId: manifest.pipeline_id == null ? null : BigInt(manifest.pipeline_id),
       generatedAt: new Date(manifest.generated_at),
       promotedFrom: manifest.promoted_from ?? null,
       promotedAt: manifest.promoted_at ? new Date(manifest.promoted_at) : null,
@@ -449,10 +358,10 @@ async function main() {
       compression,
       kernel: entry.kernel,
       releaseVersion: entry.release_version,
-      sourceVersion: entry.source_version,
+      sourceVersion: entry.source_version ?? null,
       filename: entry.filename,
       builtAt: new Date(entry.built_at),
-      builtByPipelineId: BigInt(entry.built_by_pipeline_id),
+      builtByPipelineId: entry.built_by_pipeline_id == null ? null : BigInt(entry.built_by_pipeline_id),
     };
 
     const created = await prisma.layerArtifact.create({ data: artifactData, select: { id: true } });

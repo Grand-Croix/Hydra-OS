@@ -27,7 +27,7 @@ function parseHealth(raw: string): z.infer<typeof HealthDemotionFields> | null {
 }
 
 // Reuses device-health's record (no dedicated atom): demote to ICMP-only when the BMC is reachable but
-// its creds don't work — bmc_creds_valid===false, or reachable-but-unverifiable (creds_valid null). (hydra-zlt.8)
+// its creds don't work — bmc_creds_valid===false, or reachable-but-unverifiable (creds_valid null).
 export class HealthRecordSensorDemotion implements SensorDemotionPort {
   constructor(
     private readonly redis: HealthRecordReader,

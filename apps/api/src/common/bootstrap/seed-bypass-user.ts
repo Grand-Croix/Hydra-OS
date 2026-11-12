@@ -4,6 +4,7 @@ import { requireSystemRoleId } from '@repo/auth/rbac';
 import { OrganizationMembershipRole, type TenantType } from '@repo/database';
 import { getErrorMessage } from 'src/common/error-utils';
 import { PrismaClient } from '../../prisma/prisma.client';
+import { OPERATOR_POLICY, type OperatorPolicy } from '../authz/operator-policy';
 import { resolveAuthBypassPolicy } from '../local-simulation';
 
 const SIM_USER_EMAIL = 'brokkr@brokkr.local';
@@ -32,6 +33,42 @@ const EXTRA_ORG_SPECS: OrgOwnerSpec[] = [
     name: 'supply',
     firstName: 'Supply',
     lastName: 'Local',
+  },
+  {
+    orgId: '00000000-0000-0000-0000-000000000003',
+    orgName: 'SSO Org',
+    tenantType: 'DemandCustomer',
+    email: 'sso-owner@brokkr.local',
+    name: 'sso-owner',
+    firstName: 'Sso',
+    lastName: 'Owner',
+    members: [
+      {
+        email: 'sso-member@sso.brokkr.local',
+        name: 'sso-member',
+        firstName: 'Sso',
+        lastName: 'Member',
+        role: OrganizationMembershipRole.Member,
+      },
+    ],
+  },
+  {
+    orgId: '00000000-0000-0000-0000-000000000004',
+    orgName: 'SSO Required Org',
+    tenantType: 'DemandCustomer',
+    email: 'sso-required-owner@brokkr.local',
+    name: 'sso-required-owner',
+    firstName: 'Sso',
+    lastName: 'RequiredOwner',
+    members: [
+      {
+        email: 'sso-required-member@sso-required.brokkr.local',
+        name: 'sso-required-member',
+        firstName: 'Sso',
+        lastName: 'RequiredMember',
+        role: OrganizationMembershipRole.Member,
+      },
+    ],
   },
 ];
 
@@ -62,6 +99,7 @@ interface OrgOwnerSpec {
   lastName: string;
   isInstanceOperator?: boolean;
   preserveExistingAssignedRole?: boolean;
+  members?: LocalUserSpec[];
 }
 
 interface LocalUserSpec {
@@ -94,7 +132,9 @@ async function seedOrgWithOwner(
   const isInstanceOperator = spec.isInstanceOperator ?? false;
   await prisma.organization.upsert({
     where: { id: spec.orgId },
-    update: { isInstanceOperator },
+    // bootstrapInstanceOperator creates this row first, under the brand name, so the name only
+    // reaches the sim org when the update branch carries it too.
+    update: { isInstanceOperator, name: spec.orgName },
     create: {
       id: spec.orgId,
       name: spec.orgName,
@@ -111,6 +151,10 @@ async function seedOrgWithOwner(
     role: OrganizationMembershipRole.Owner,
     preserveExistingAssignedRole: spec.preserveExistingAssignedRole,
   });
+
+  for (const member of spec.members ?? []) {
+    await seedLocalMembership(prisma, auth, rehashCredential, spec.orgId, spec.orgName, member);
+  }
 }
 
 async function seedLocalMembership(
@@ -146,6 +190,10 @@ async function seedLocalMembership(
   const user = await prisma.user.findUnique({ where: { email: spec.email } });
   if (!user) return;
 
+  if (!user.emailVerified) {
+    await prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } });
+  }
+
   const update = spec.preserveExistingAssignedRole
     ? { role: spec.role, deletedAt: null }
     : { role: spec.role, assignedRoleId, deletedAt: null };
@@ -179,9 +227,9 @@ export async function seedBypassUser(
   const prisma = app.get(PrismaClient);
   const auth = app.get<AuthClientLike>(authClientToken);
 
-  const forceBoss = process.env.HH_FORCE_BOSS === 'true';
+  const designationAllowed = app.get<OperatorPolicy>(OPERATOR_POLICY).isInstanceOperator({ isInstanceOperator: true });
 
-  if (forceBoss) {
+  if (designationAllowed) {
     await prisma.organization.updateMany({
       where: { isInstanceOperator: true, id: { not: SIM_ORG_ID } },
       data: { isInstanceOperator: false },
@@ -192,7 +240,7 @@ export async function seedBypassUser(
     orgId: SIM_ORG_ID,
     orgName: SIM_ORG_NAME,
     tenantType: 'SupplyCustomer',
-    isInstanceOperator: forceBoss,
+    isInstanceOperator: designationAllowed,
     email: SIM_USER_EMAIL,
     name: SIM_USER_NAME,
     firstName: SIM_USER_FIRST_NAME,

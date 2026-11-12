@@ -6,7 +6,8 @@
 # (both 1500) and conflict; mkDefault stays weaker than any plain-priority pin
 # (stack.local.nix / devenv.local.nix).
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+# the claim's checkout, the eval below and DEVENV_RUNTIME/STATE must all name one devenv
+cd "${DEVENV_ROOT:?DEVENV_ROOT unset — run inside the devenv shell}"
 . devenv/lib/stack-registry.sh
 
 : "${DEVENV_RUNTIME:?DEVENV_RUNTIME unset — run inside the devenv shell}"

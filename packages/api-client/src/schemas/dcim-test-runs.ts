@@ -16,7 +16,9 @@ export const DcimDeviceTestRunWithDeviceSchema = DeviceTestRunResponseSchema.ext
 
 export const DcimDeviceTestRunsQuerySchema = PaginationQuerySchema.extend({
   deviceId: z.string().uuid().optional().describe('Filter test runs by a specific device UUID'),
-  type: DeviceTestTypeSchema.optional().describe('Filter by test type (GpuBurnIn or NcclPerformance)'),
+  type: DeviceTestTypeSchema.optional().describe(
+    'Filter by test type (GpuValidation, GpuBurnIn, NcclPerformance or Inference)',
+  ),
   status: DeviceTestStatusSchema.optional().describe('Filter by test status (Running or Completed)'),
 });
 

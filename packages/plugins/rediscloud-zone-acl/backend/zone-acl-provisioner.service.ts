@@ -9,6 +9,11 @@ import { ZoneAclLedgerRepository } from './zone-acl-ledger.repository';
 
 const REDISCLOUD_ZONE_ACL_CONFIG_TOKEN = getPluginConfigToken('rediscloud-zone-acl');
 
+export interface ZoneAclProvisionTarget {
+  subscriptionId: number;
+  databaseId: number;
+}
+
 @Injectable()
 export class ZoneAclProvisionerService {
   private readonly logger = new Logger(ZoneAclProvisionerService.name);
@@ -20,15 +25,20 @@ export class ZoneAclProvisionerService {
     @Inject(PLUGIN_REQUEST_CONTEXT) private readonly ctx: PluginRequestContext,
   ) {}
 
-  async provisionZone(zoneId: string): Promise<void> {
+  async resolveTarget(): Promise<ZoneAclProvisionTarget> {
+    const subscription = await this.client.resolveSubscription(this.config.subscriptionName);
+    const databaseId = await this.client.resolveDatabaseId(subscription, this.config.databaseName);
+    return { subscriptionId: subscription.id, databaseId };
+  }
+
+  async provisionZone(zoneId: string, target?: ZoneAclProvisionTarget): Promise<void> {
     try {
       const existing = await this.ledger.findByZoneId(zoneId);
       if (existing?.state === 'active') {
         return;
       }
 
-      const subscriptionId = await this.client.resolveSubscriptionId(this.config.subscriptionName);
-      const databaseId = await this.client.resolveDatabaseId(subscriptionId, this.config.databaseName);
+      const { subscriptionId, databaseId } = target ?? (await this.resolveTarget());
 
       const password = generateSpokePassword();
       const encKey = generateEncryptionKey();

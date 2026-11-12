@@ -68,7 +68,10 @@ function build(args: { identity?: IdentityContext; ownerUserId?: string } = {}) 
   const tx = { apiKey: apiKeyDelegate };
   const prisma = {
     apiKey: apiKeyDelegate,
-    member: { findFirst: vi.fn().mockResolvedValue({ assignedRoleId: 'role-1' }) },
+    member: {
+      findFirst: vi.fn().mockResolvedValue({ assignedRoleId: 'role-1' }),
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
     $transaction: vi.fn((fn: (client: typeof tx) => unknown) => fn(tx)),
   };
 
@@ -316,7 +319,7 @@ describe('OrganizationApiKeysService own-key management', () => {
 
     await run(async () => {
       await service.deleteApiKey(KEY_ID);
-      recorded = contextService.hasRecordedIntents;
+      recorded = contextService.hasSupersededIntents;
       pending = contextService.drainIntents();
     });
 

@@ -10,18 +10,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
-
-const createSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  slug: z.string().min(1, 'Slug is required'),
-  color: z.string(),
-  description: z.string(),
-});
-
-type CreateFormData = z.infer<typeof createSchema>;
+import { type RackRoleFormData, rackRoleCreateFormSchema } from './-rack-role-form';
 
 export const Route = createFileRoute('/_app/dcim/rack-roles/create')({
   staticData: { breadcrumb: 'Create' },
@@ -38,8 +29,8 @@ function CreateRackRolePage() {
     meta: { successMessage: 'Rack role created' },
   });
 
-  const { control, handleSubmit } = useForm<CreateFormData>({
-    resolver: zodResolver(createSchema),
+  const { control, handleSubmit } = useForm<RackRoleFormData>({
+    resolver: zodResolver(rackRoleCreateFormSchema),
     defaultValues: {
       name: '',
       slug: '',
@@ -56,7 +47,7 @@ function CreateRackRolePage() {
 
   if (isCapabilityPending || !isInstanceOperator) return <Skeleton className="h-64" />;
 
-  const onSubmit = async (data: CreateFormData) => {
+  const onSubmit = async (data: RackRoleFormData) => {
     await create({
       body: {
         name: data.name,

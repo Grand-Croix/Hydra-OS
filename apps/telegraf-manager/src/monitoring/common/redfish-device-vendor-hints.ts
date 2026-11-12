@@ -1,6 +1,6 @@
 import { isRecord } from '@repo/utils';
 
-import { logWarning } from '../../logger';
+import { logInfo, logWarning } from '../../logger';
 
 import type { VendorHints } from './device-vendor-hints';
 import { GpuLayout, defaultVendorHints } from './device-vendor-hints';
@@ -262,7 +262,15 @@ export class RedfishDeviceVendorHints {
     const { vendor } = identifyVendor(root);
 
     const chassis = await this.probe.get(bmcIp, '/redfish/v1/Chassis', { username, password, jobId: deviceId });
-    const chassisMemberIds = extractChassisMemberIds(chassis ?? {});
+    // without Chassis the GPU layout is unknowable; a blank result gets the short negative TTL
+    if (chassis === null) {
+      logWarning(`vendor-hints: /redfish/v1/Chassis unreachable for ${deviceId}`, {
+        appClassName: APP_CLASS_NAME,
+        jobId: deviceId,
+      });
+      return defaultVendorHints();
+    }
+    const chassisMemberIds = extractChassisMemberIds(chassis);
 
     const baselineChassisId = pickBaselineChassisId(chassisMemberIds);
     const unrecognized = unrecognizedChassisMembers(chassisMemberIds, baselineChassisId);
@@ -306,7 +314,8 @@ export class RedfishDeviceVendorHints {
         gpuLayout = GpuLayout.SUPERMICRO_ASPEED;
         gpuSlots = slots;
       }
-    } else if (vendor === 'aivres') {
+    } else if (vendor === 'aivres' || vendor === 'ami') {
+      // ami: hgx hosts such as the nationgate nh9246 list their gpus only under GraphicsControllers
       const n = await this.probeGraphicsControllerGpus(bmcIp, username, password, deviceId);
       if (n) {
         gpuLayout = GpuLayout.GRAPHICS_CONTROLLER;
@@ -336,7 +345,7 @@ export class RedfishDeviceVendorHints {
       deviceId,
       gpuChassisMemberIds,
     );
-    const { drivePaths, nicPaths } = await this.probeStorageAndNicPaths(
+    const { drivePaths, nicPaths, systemPath } = await this.probeStorageAndNicPaths(
       bmcIp,
       username,
       password,
@@ -356,7 +365,15 @@ export class RedfishDeviceVendorHints {
           )
         : [];
 
+    logInfo(
+      `vendor-hints: ${deviceId} vendor=${vendor || 'unknown'} layout=${gpuLayout} baseline=${baselineChassisId} ` +
+        `gpus=${gpuCount || gpuChassisIds.length || gpuSlots.length} nvswitches=${nvswitchChassisIds.length} ` +
+        `gpuProcessors=${gpuProcessorPaths.length} cpus=${cpuProcessorPaths.length} drives=${drivePaths.length} nics=${nicPaths.length}`,
+      { appClassName: APP_CLASS_NAME, jobId: deviceId },
+    );
     return {
+      vendor,
+      systemPath: systemPath ?? defaultVendorHints().systemPath,
       baselineChassisId,
       baselineUrlTrailingSlash,
       gpuLayout,
@@ -380,23 +397,39 @@ export class RedfishDeviceVendorHints {
     password: string,
     deviceId: string,
     baselineChassisId: string,
-  ): Promise<{ drivePaths: readonly string[]; nicPaths: readonly string[] }> {
+  ): Promise<{ drivePaths: readonly string[]; nicPaths: readonly string[]; systemPath: string | null }> {
     const drives = new Set<string>();
     const nics = new Set<string>();
     const get = (path: string) => this.probe.get(bmcIp, path, { username, password, jobId: deviceId });
 
     const systems = await get('/redfish/v1/Systems');
-    for (const systemPath of extractMemberPaths(systems ?? {})
-      .filter(isHostSystemPath)
-      .slice(0, MAX_SYSTEMS_WALKED)) {
+    const hostSystems = extractMemberPaths(systems ?? {}).filter(isHostSystemPath);
+    for (const systemPath of hostSystems.slice(0, MAX_SYSTEMS_WALKED)) {
       const nicCollection = await get(`${systemPath}/EthernetInterfaces`);
       for (const p of extractMemberPaths(nicCollection ?? {}).slice(0, MAX_MEMBERS_COLLECTED)) nics.add(p);
 
       const storage = await get(`${systemPath}/Storage`);
-      for (const controllerPath of extractMemberPaths(storage ?? {}).slice(0, MAX_STORAGE_CONTROLLERS)) {
+      // ami lists storage as Storages, linking drives under Chassis/1/Drives that answer 500 while the same
+      // drive answers under its storage unit
+      const storages = storage === null ? await get(`${systemPath}/Storages`) : null;
+      for (const controllerPath of extractMemberPaths(storage ?? storages ?? {}).slice(0, MAX_STORAGE_CONTROLLERS)) {
         const body = await get(controllerPath);
         if (!body) continue;
-        for (const p of extractDriveMemberPaths(body).slice(0, MAX_MEMBERS_COLLECTED)) drives.add(p);
+        for (const p of extractDriveMemberPaths(body).slice(0, MAX_MEMBERS_COLLECTED)) {
+          if (storages === null) {
+            drives.add(p);
+            continue;
+          }
+          // a drive answering at neither path is dropped, or every scrape would record its 500 against the bmc
+          const local = `${controllerPath}/Drives/${p.split('/').pop() ?? ''}`;
+          if ((await get(local)) !== null) drives.add(local);
+          else if (local !== p && (await get(p)) !== null) drives.add(p);
+          else
+            logWarning(`vendor-hints: drive ${p} answers at no path for ${deviceId}, skipped`, {
+              appClassName: APP_CLASS_NAME,
+              jobId: deviceId,
+            });
+        }
       }
     }
 
@@ -409,7 +442,7 @@ export class RedfishDeviceVendorHints {
         for (const p of extractMemberPaths(ports ?? {}).slice(0, MAX_MEMBERS_COLLECTED)) nics.add(p);
       }
     }
-    return { drivePaths: [...drives].sort(), nicPaths: [...nics].sort() };
+    return { drivePaths: [...drives].sort(), nicPaths: [...nics].sort(), systemPath: hostSystems[0] ?? null };
   }
 
   // Two firmware topologies, each blind to the other's GPUs: Dell lists GPUs in the host's

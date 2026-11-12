@@ -53,6 +53,7 @@ function makeDeps(overrides: Partial<InitrdServingDeps> = {}): InitrdServingDeps
     resolveDeviceRecordByMac: overrides.resolveDeviceRecordByMac ?? (async () => null),
     getDeviceById: overrides.getDeviceById ?? (async () => null),
     buildBrokkrDiscoveryInitrd: overrides.buildBrokkrDiscoveryInitrd ?? (async () => undefined),
+    agentBootstrap: overrides.agentBootstrap,
   };
 }
 
@@ -480,5 +481,137 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — deployment keys on 
     expect(readKeys(cache)).not.toContain(rescueKeyAtom);
     expect(readKeys(cache).some((key) => key.includes(':rescue-'))).toBe(false);
     expect(buildDiscovery).not.toHaveBeenCalled();
+  });
+});
+
+describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap grant', () => {
+  const deviceUuid = 'abcdef00-1111-2222-3333-888855556666';
+  const buildName = `brokkr-discovery-${deviceUuid}.img`;
+  const rescueKeyAtom = `device:${deviceUuid}:rescue:ssh_pub_keys`;
+
+  function writingBuilder(builds: string, name: string): InitrdServingDeps['buildBrokkrDiscoveryInitrd'] {
+    return vi.fn<InitrdServingDeps['buildBrokkrDiscoveryInitrd']>(async () => {
+      await mkdir(builds, { recursive: true });
+      await writeFile(join(builds, name), Buffer.from('img-bytes'));
+    });
+  }
+
+  it('returns a device grant and keys the cache apart for a token-less device image', async () => {
+    const builds = await mkTmpBuildsDir('bootstrap-device');
+    const cache = makeCache();
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({
+        cache,
+        agentBootstrap: true,
+        getDeviceById: async () => ({ id: deviceUuid }),
+        buildBrokkrDiscoveryInitrd: writingBuilder(builds, buildName),
+      }),
+    );
+
+    expect(await svc.buildDeviceInitrdOnDemand(buildName)).toEqual({
+      ready: true,
+      grant: { grants: 'device', subjectId: deviceUuid },
+    });
+    expect(cache.set.mock.calls[0]?.[0]).toMatch(
+      new RegExp(`^device:${deviceUuid}:initrd:brokkr-discovery:[^:]+:bootstrap$`),
+    );
+  });
+
+  it('returns a discovery grant keyed on the colon MAC for a MAC-keyed image', async () => {
+    const builds = await mkTmpBuildsDir('bootstrap-mac');
+    const name = 'brokkr-discovery-mac-aabbccddeeff.img';
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({
+        agentBootstrap: true,
+        cache: makeCache({ hgetall: vi.fn(async () => ({ serial: 'S1' })) }),
+        buildBrokkrDiscoveryInitrd: writingBuilder(builds, name),
+      }),
+    );
+
+    expect(await svc.buildDeviceInitrdOnDemand(name)).toEqual({
+      ready: true,
+      grant: { grants: 'discovery', subjectId: 'aa:bb:cc:dd:ee:ff' },
+    });
+  });
+
+  it('returns the grant when serving a cached image without rebuilding', async () => {
+    await mkTmpBuildsDir('bootstrap-cache-hit');
+    const cache = makeCache({ get: vi.fn(async () => Buffer.from('cached').toString('base64')) });
+    const build = vi.fn();
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({
+        cache,
+        agentBootstrap: true,
+        getDeviceById: async () => ({ id: deviceUuid }),
+        buildBrokkrDiscoveryInitrd: build,
+      }),
+    );
+
+    expect(await svc.buildDeviceInitrdOnDemand(buildName)).toEqual({
+      ready: true,
+      grant: { grants: 'device', subjectId: deviceUuid },
+    });
+    expect(build).not.toHaveBeenCalled();
+    expect(String(cache.get.mock.calls.at(-1)?.[0])).toMatch(/:bootstrap$/);
+  });
+
+  it('returns no grant for a rescue image', async () => {
+    const builds = await mkTmpBuildsDir('bootstrap-rescue');
+    const cache = makeCache({
+      get: vi.fn(async (key: string) => (key === rescueKeyAtom ? 'ssh-ed25519 AAAADEPLOY renter@host' : null)),
+    });
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({
+        cache,
+        agentBootstrap: true,
+        getDeviceById: async () => ({ id: deviceUuid, rescue_os: 'brokkr-live' }),
+        buildBrokkrDiscoveryInitrd: writingBuilder(builds, buildName),
+      }),
+    );
+
+    expect(await svc.buildDeviceInitrdOnDemand(buildName)).toEqual({ ready: true, grant: null });
+    expect(cache.set.mock.calls[0]?.[0]).not.toContain(':bootstrap');
+  });
+
+  it('returns no grant and keeps the cache key when the flag is off', async () => {
+    const builds = await mkTmpBuildsDir('bootstrap-off');
+    const cache = makeCache();
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({
+        cache,
+        getDeviceById: async () => ({ id: deviceUuid }),
+        buildBrokkrDiscoveryInitrd: writingBuilder(builds, buildName),
+      }),
+    );
+
+    expect(await svc.buildDeviceInitrdOnDemand(buildName)).toEqual({ ready: true, grant: null });
+    expect(cache.set.mock.calls[0]?.[0]).not.toContain(':bootstrap');
+  });
+
+  it('reports not ready when the device record is missing', async () => {
+    await mkTmpBuildsDir('bootstrap-no-device');
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({ agentBootstrap: true, getDeviceById: async () => null, buildBrokkrDiscoveryInitrd: vi.fn() }),
+    );
+
+    expect(await svc.buildDeviceInitrdOnDemand(buildName)).toEqual({ ready: false, grant: null });
+  });
+
+  it('reports not ready when the builder runs but writes no image', async () => {
+    await mkTmpBuildsDir('bootstrap-no-file');
+    const build = vi.fn(async () => undefined);
+    const svc = new InitrdServingService(
+      't',
+      makeDeps({ agentBootstrap: true, getDeviceById: async () => ({ id: deviceUuid }), buildBrokkrDiscoveryInitrd: build }),
+    );
+
+    expect(await svc.buildDeviceInitrdOnDemand(buildName)).toEqual({ ready: false, grant: null });
+    expect(build).toHaveBeenCalledTimes(1);
   });
 });

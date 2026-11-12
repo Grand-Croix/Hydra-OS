@@ -40,6 +40,7 @@ describe('DeviceSecretAuditService', () => {
         deviceId: 'dev-1',
         event: DeviceSecretAuditEventType.WRITE,
         purpose: DeviceSecretPurpose.BMC,
+        zoneSecretPurpose: null,
         kind: DeviceSecretKind.USER,
         version: 3,
         actorType: DeviceSecretActorType.USER,

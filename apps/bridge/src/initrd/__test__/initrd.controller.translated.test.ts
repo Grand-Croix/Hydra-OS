@@ -30,7 +30,7 @@ function recordingReply(): { reply: any; recorded: RecordedResponse } {
 }
 
 function makeRequest(): any {
-  return { headers: {}, ip: '127.0.0.1' };
+  return { headers: {}, ip: '127.0.0.1', method: 'GET' };
 }
 
 interface OrchestrationStub {
@@ -132,6 +132,7 @@ describe('routes/download — initrd', () => {
         expect.any(String),
         'brokkr-live.img',
         expect.any(String),
+        'GET',
       );
     });
 
@@ -171,13 +172,14 @@ describe('routes/download — initrd', () => {
       const { reply } = recordingReply();
       await controller.downloadInitrdByPath(
         'brokkr-discovery-42.img',
-        { headers: { 'x-forwarded-for': '172.16.8.10' }, ip: '172.16.8.10' },
+        { headers: { 'x-forwarded-for': '172.16.8.10' }, ip: '172.16.8.10', method: 'GET' },
         reply,
       );
       expect(orch.resolveDownloadByPath).toHaveBeenCalledWith(
         expect.any(String),
         'brokkr-discovery-42.img',
         '172.16.8.10',
+        'GET',
       );
       expect(vi.mocked(sendFileAttachment)).toHaveBeenCalledOnce();
     });

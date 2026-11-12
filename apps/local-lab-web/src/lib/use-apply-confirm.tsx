@@ -68,7 +68,7 @@ export function ApplyConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <ApplyConfirmContext.Provider value={api}>
       {children}
-      {gate && <GateModal gate={gate} fixed />}
+      {gate && <GateModal gate={gate} />}
     </ApplyConfirmContext.Provider>
   );
 }
@@ -81,6 +81,17 @@ function ApplyPlanView({ plan }: { plan: ApplyPlan }) {
   return (
     <span className="block space-y-2">
       <span className="block">{headline}</span>
+      <ApplyPlanItems plan={plan} />
+    </span>
+  );
+}
+
+/** What an apply plan does to each item, and its total. Inline-level, so it also fits the gate's <p>. */
+export function ApplyPlanItems({ plan }: { plan: ApplyPlan }) {
+  // a full rebuild runs no per-node step, so only its total is an estimate
+  const itemEta = !plan.fallbackFullRebuild;
+  return (
+    <span className="block space-y-2">
       <span className="block space-y-1">
         {plan.items.map((item) => (
           <span key={item.name} className="flex flex-wrap items-baseline gap-1.5 font-mono text-[11px]">
@@ -90,7 +101,7 @@ function ApplyPlanView({ plan }: { plan: ApplyPlan }) {
             </span>
             <span className="text-text-dim">{item.reason}</span>
             {item.fields.length > 0 && <span className="text-text-dim">[{item.fields.join(', ')}]</span>}
-            <span className="text-text-dim ml-auto">~{fmtSpan(item.etaSec)}</span>
+            {itemEta && <span className="text-text-dim ml-auto">~{fmtSpan(item.etaSec)}</span>}
           </span>
         ))}
       </span>

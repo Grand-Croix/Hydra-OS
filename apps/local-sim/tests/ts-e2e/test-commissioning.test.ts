@@ -5,8 +5,7 @@
  *
  * - **Network scan = REAL.** `scanNetwork` enqueues a real `network_scan`
  *   saga; the bridge nmaps the sim BMC plane (ipmi_sim/sushy are real responders on
- *   192.168.105.0/24). We poll the bridge-side Redis result key for completeness
- *   (the hub's `pollNetworkScan` 500s in sim on its NetBox dedup).
+ *   192.168.105.0/24). We poll the bridge-side Redis result key for completeness.
  * - **iPXE -> IPMI -> Redis enrichment = FAKE.** It can never arrive from real
  *   iPXE in this local setup, so we `HSET` the `{zone}:discovery:pending:{mac}`
  *   hash the hub's `enrichWithPendingDeviceData` merges into scanned devices by
@@ -164,7 +163,6 @@ describe.skip('commissioning', () => {
     );
     const planId = scanResult.body.planId as string;
 
-    // Poll the bridge-side raw Redis key (avoids the NetBox-dedup 500).
     const rawResult = await pollUntil(
       () => bridgeRedis.getNetworkScanResult(planId),
       (r) => {
@@ -186,8 +184,7 @@ describe.skip('commissioning', () => {
       console.log(`[commissioning] scan found no hosts on ${BMC_SUBNET} (result=${JSON.stringify(rawResult)})`);
     }
 
-    // Best-effort merge assertion via the API. In sim this often 500s on
-    // the NetBox dedup; only assert the merge when it returns cleanly.
+    // Best-effort merge assertion via the API; only assert the merge when it returns cleanly.
     const pollResult = await pollNetworkScan(hubAdmin, planId);
     if (pollResult.status === 200 && pollResult.body?.status === 'complete') {
       const target = ipmiMac.replace(/[:\-]/g, '').toUpperCase();

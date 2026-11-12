@@ -225,15 +225,18 @@ export class HubDB {
     return job?.id ?? null;
   }
 
-  /** Resolve seeded Device ids by their IPMI/BMC plane address -- the fleet.yml <-> Hub join the smoke test asserts. */
+  /** Resolve live seeded Device ids by their IPMI/BMC plane address -- the fleet.yml <-> Hub join the smoke test asserts. */
   async getDeviceIdsByBmcIps(bmcIps: string[]): Promise<{ id: string; ipmiIp: string }[]> {
     if (bmcIps.length === 0) return [];
     return this.prisma.$queryRaw<{ id: string; ipmiIp: string }[]>`
-      SELECT d.id, host(ipmi.address) AS "ipmiIp"
+      SELECT DISTINCT d.id, host(ipmi.address) AS "ipmiIp"
       FROM "Device" d
       JOIN "Interface" ii ON ii."deviceId" = d.id AND ii.name = 'IPMI'
       JOIN "IpAddress" ipmi ON ipmi."interfaceId" = ii.id
       WHERE host(ipmi.address) = ANY(${bmcIps})
+        AND d."deletedAt" IS NULL
+        AND ii."deletedAt" IS NULL
+        AND ipmi."deletedAt" IS NULL
     `;
   }
 

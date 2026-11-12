@@ -6,14 +6,14 @@ import { SagaJobHandler, type SagaPlanManagerLike, type SagaRunnerLike } from '.
 
 function makeJob(
   payload: Record<string, unknown>,
-  opts: { isBridgeLocal?: boolean } = {},
+  opts: { isBridgeLocal?: boolean; sagaName?: string } = {},
 ): ProcessableJob<Record<string, unknown>> {
   return {
     id: 'job-1',
     name: 'saga.run',
     data: {
       plan_id: 'plan-1',
-      saga_name: 'power_status',
+      saga_name: opts.sagaName ?? 'power_status',
       payload,
     },
     ...(opts.isBridgeLocal === undefined ? {} : { isBridgeLocal: opts.isBridgeLocal }),
@@ -32,8 +32,8 @@ function makeHandler(planManager: SagaPlanManagerLike, runner?: SagaRunnerLike):
     planManager,
     runner ?? { execute: async () => ({ status: 'completed' }) },
     {
-      getSagaDef: () => ({
-        name: 'power_status',
+      getSagaDef: (sagaName) => ({
+        name: sagaName,
         steps: [],
       }),
     },
@@ -110,6 +110,18 @@ describe('bridge-local pickup with a missing plan', () => {
     const fakes = manager(null);
     await makeHandler(fakes.planManager).handle(makeJob({ device_id: 'device-1' }, { isBridgeLocal: false }));
     expect(fakes.createPlanFromSaga).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates a fresh plan for an ephemeral bridge-local pickup without persisting the payload', async () => {
+    const fakes = manager(null);
+    const execute = vi.fn<SagaRunnerLike['execute']>(async () => ({ status: 'completed' }));
+    await makeHandler(fakes.planManager, { execute }).handle(
+      makeJob({ device_id: 'device-1' }, { isBridgeLocal: true, sagaName: 'inventory_collection' }),
+    );
+    expect(fakes.createPlanFromSaga).toHaveBeenCalledTimes(1);
+    expect(fakes.createPlanFromSaga.mock.calls[0][0].metadata?.bullmq_job_id).toBe('job-1');
+    expect(fakes.createPlanFromSaga.mock.calls[0][0].metadata).not.toHaveProperty('original_payload');
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 
   it('resumes a bridge-local pickup with an existing plan without resetting it', async () => {

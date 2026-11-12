@@ -44,6 +44,7 @@ STUB
   chmod +x "$TMP/lsof"
   export REAP_LSOF="$TMP/lsof"
   export PORTMAP=""
+  export PORT_GUARD_RETRY_DELAY=0.05
   HELD_PID=""
 }
 
@@ -69,15 +70,26 @@ finally:
 ' "$1"
 }
 
-hold_port() { # <port>
+hold_port() { # <port> [address]
   python3 -c '
 import socket, sys, time
-s = socket.socket(); s.bind(("0.0.0.0", int(sys.argv[1]))); s.listen(1)
+s = socket.socket(); s.bind((sys.argv[2], int(sys.argv[1]))); s.listen(1)
 sys.stderr.write("up\n"); sys.stderr.flush()
 time.sleep(120)
-' "$1" 2>"$TMP/held.$1" &
+' "$1" "${2:-0.0.0.0}" 2>"$TMP/held.$1" &
   HELD_PID=$!
   await 10 test -s "$TMP/held.$1"
+}
+
+time_wait() { # <port>
+  python3 -c '
+import socket, sys
+port = int(sys.argv[1])
+l = socket.socket(); l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+l.bind(("127.0.0.1", port)); l.listen(1)
+c = socket.create_connection(("127.0.0.1", port)); s, _ = l.accept()
+s.close(); c.close(); l.close()
+' "$1"
 }
 
 guard() { # <slot> <spec>...
@@ -156,6 +168,40 @@ guard() { # <slot> <spec>...
   [ "$status" -eq 1 ]
   [[ "$output" == *"the owner is not visible to this user"* ]]
   [[ "$output" == *"sudo lsof -nP -iTCP:$port"* ]]
+}
+
+@test "a port a just-stopped server left in TIME_WAIT passes" {
+  port=$(free_port)
+  time_wait "$port"
+  run port_is_free "$port"
+  [ "$status" -ne 0 ]
+  guard 0 "redis:$port"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"port $port (redis) is free"* ]]
+}
+
+@test "a holder bound to loopback only still blocks" {
+  port=$(free_port)
+  hold_port "$port" 127.0.0.1
+  export PORTMAP="$port=999105"
+  guard 0 "postgres:$port"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"is held by another program"* ]]
+}
+
+@test "a port with no visible holder that frees within the retries passes" {
+  port=$(free_port)
+  hold_port "$port"
+  export PORT_GUARD_RETRY_DELAY=1
+  (
+    sleep 1
+    kill "$HELD_PID"
+  ) >/dev/null 2>&1 &
+  guard 0 "postgres:$port"
+  HELD_PID=""
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"port $port (postgres) is free"* ]]
+  [[ "$output" != *"not visible"* ]]
 }
 
 @test "the same port passes once the holder releases it" {

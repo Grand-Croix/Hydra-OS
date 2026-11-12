@@ -14,7 +14,7 @@ document.title = `${BRAND_NAME} Linux Terminal`;
 // Entry for the /webvm-terminal popup — the only page served with COOP/COEP; it
 // only wires the browser CLI bundle into the plugin-owned terminal.
 
-const handleBrokkrCommand: BrokkrCommandHandler = (args, write, options) => {
+const handleBrokkrCommand: BrokkrCommandHandler = (args, io, options) => {
   // A handle must be returned synchronously, but the CLI bundle loads async.
   // Return a deferred handle that delegates once the module resolves.
   let resolvedSendInput: ((data: string) => void) | null = null;
@@ -23,8 +23,9 @@ const handleBrokkrCommand: BrokkrCommandHandler = (args, write, options) => {
   // and `done` would never settle — leaving output suppression on forever.
   let killed = false;
   const done = import('@repo/cli/browser').then(({ runBrokkrCommand }) => {
-    if (killed) return;
-    const handle = runBrokkrCommand(args, write, options);
+    // 130: the shell's status for a command ended by Ctrl+C.
+    if (killed) return 130;
+    const handle = runBrokkrCommand(args, io, options);
     resolvedSendInput = handle.sendInput;
     resolvedKill = handle.kill;
     return handle.done;

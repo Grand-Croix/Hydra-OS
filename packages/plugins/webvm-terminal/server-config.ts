@@ -8,15 +8,9 @@ export const WEBVM_TERMINAL_HTML = '/webvm-terminal.html';
 
 // COEP must NOT be app-wide — it breaks embedded third-party iframes (e.g. Stripe
 // Elements) — so it applies only to WEBVM_TERMINAL_PATHS.
-export const WEBVM_TERMINAL_COEP_HEADERS = {
-  'Cross-Origin-Embedder-Policy': 'credentialless',
-} as const;
-
-// Full isolation policy (COOP + COEP) for hosts with no app-wide COOP baseline
-// (e.g. the Vite dev server); hosts with COOP apply WEBVM_TERMINAL_COEP_HEADERS.
 export const WEBVM_TERMINAL_ISOLATION_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
-  ...WEBVM_TERMINAL_COEP_HEADERS,
+  'Cross-Origin-Embedder-Policy': 'credentialless',
 } as const;
 
 /** Whether a request pathname is one the isolation headers + rewrite apply to. */

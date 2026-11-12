@@ -24,24 +24,27 @@ shift || true
 pg_blocked=0
 pg_suggested=""
 
-# A bind probe, not an lsof read, is the authority. Two measured reasons: a probe of 127.0.0.1
-# SUCCEEDS while another process holds the same port on a LAN address (so it misses the conflict a
-# wildcard bind will hit), and lsof as a normal user does not reliably attribute a socket owned by
-# root or _postgres on macOS, so a PID-only gate passes and lets the refusal happen anyway.
-# No SO_REUSEADDR, and no listen() — bind alone raises EADDRINUSE, and listening on a non-loopback
-# address is what makes the macOS application firewall prompt.
+# A bind probe, not an lsof read, is the authority: lsof as a normal user does not reliably
+# attribute a socket owned by root or _postgres on macOS, so a PID-only gate passes and lets the
+# refusal happen anyway. SO_REUSEADDR, because a just-stopped datastore leaves TIME_WAIT sockets
+# that fail a plain bind for up to a minute with no listener to name. On macOS that option lets a
+# wildcard bind coexist with a loopback listener (measured), hence the separate 127.0.0.1 probe;
+# a listener on a LAN address alone passes there, as it does for postgres and redis, which bind
+# with the same option. No listen() — bind alone raises EADDRINUSE, and listening on a
+# non-loopback address is what makes the macOS application firewall prompt.
 port_free() { # <port> → 0 when nothing holds it
   python3 - "$1" <<'PROBE'
 import errno, socket, sys
 
 TOLERATED = (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT)
 port = int(sys.argv[1])
-for family, addr in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::1")):
+for family, addr in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
     try:
         s = socket.socket(family, socket.SOCK_STREAM)
     except OSError:
         continue
     try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind((addr, port))
     except OSError as e:
         # a host with no IPv6, or no such address, is not a conflict
@@ -179,6 +182,17 @@ check_port() { # <label:port>
   fi
 
   pid="$(holder_pid "$port")"
+  # a socket mid-teardown can hold the port for a moment with no listener left to name
+  if [ -z "$pid" ]; then
+    for _ in 1 2 3 4 5; do
+      sleep "${PORT_GUARD_RETRY_DELAY:-2}"
+      if port_free "$port"; then
+        printf '✓ port %s (%s) is free\n' "$port" "$label"
+        return 0
+      fi
+    done
+    pid="$(holder_pid "$port")"
+  fi
   class=foreign
   [ -z "$pid" ] || class="$(owner_class "$pid")"
 

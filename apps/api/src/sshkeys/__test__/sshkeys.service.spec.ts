@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
+import { sshKeyCreateLockKey } from '@repo/utils';
 import { ContextService } from 'src/common/context/context.service';
 import { EventLogService } from 'src/event-log/event-log.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -44,6 +45,7 @@ describe('SshKeysService', () => {
     member: {
       findMany: vi.fn(),
     },
+    $executeRaw: vi.fn(),
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
   };
 
@@ -241,6 +243,38 @@ describe('SshKeysService', () => {
           dateDeleted: null,
         },
       });
+      expect(mockPrisma.sshKeys.create).not.toHaveBeenCalled();
+    });
+
+    it('locks the user inside the transaction before the duplicate check and the insert', async () => {
+      mockPrisma.sshKeys.findFirst.mockResolvedValue(null);
+      mockPrisma.sshKeys.create.mockResolvedValue({ id: 'created' });
+
+      await service.createSshKey({ name: 'workstation', key: ED25519_KEY });
+
+      expect(mockPrisma.$executeRaw).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.stringContaining('pg_advisory_xact_lock')]),
+        sshKeyCreateLockKey(CURRENT_USER_ID),
+      );
+      const [transactionOrder] = mockPrisma.$transaction.mock.invocationCallOrder;
+      const [lockOrder] = mockPrisma.$executeRaw.mock.invocationCallOrder;
+      const [checkOrder] = mockPrisma.sshKeys.findFirst.mock.invocationCallOrder;
+      const [insertOrder] = mockPrisma.sshKeys.create.mock.invocationCallOrder;
+      expect(transactionOrder).toBeLessThan(lockOrder);
+      expect(lockOrder).toBeLessThan(checkOrder);
+      expect(checkOrder).toBeLessThan(insertOrder);
+    });
+
+    it('holds the lock while rejecting a duplicate', async () => {
+      mockPrisma.sshKeys.findFirst.mockResolvedValue({ id: 'legacy', fingerprint: ED25519_FP });
+
+      await expect(service.createSshKey({ name: 'workstation', key: ED25519_KEY })).rejects.toThrow(
+        'SSH key already exists',
+      );
+
+      const [lockOrder] = mockPrisma.$executeRaw.mock.invocationCallOrder;
+      const [checkOrder] = mockPrisma.sshKeys.findFirst.mock.invocationCallOrder;
+      expect(lockOrder).toBeLessThan(checkOrder);
       expect(mockPrisma.sshKeys.create).not.toHaveBeenCalled();
     });
 

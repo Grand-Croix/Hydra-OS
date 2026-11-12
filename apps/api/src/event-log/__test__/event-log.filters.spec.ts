@@ -20,41 +20,28 @@ const valuesOf = (query: EventLogFilterQuery) =>
 
 const whereOf = (query: EventLogFilterQuery) => toEventLogWhere(toEventLogFilter(ORGANIZATION_ID, query));
 
-describe('event-log filter actor exclusivity', () => {
-  it('accepts an explicit actor type on its own', () => {
-    const filter: EventLogFilter = { organizationId: ORGANIZATION_ID, actorType: 'DEVICE' };
+describe('event-log filter actor predicates', () => {
+  it('keeps the default exclusion under an explicit hidden actorType, so nothing matches', () => {
+    const filter = toEventLogFilter(ORGANIZATION_ID, { actorType: 'DEVICE' });
 
-    expect(toEventLogWhere(filter).actorType).toBe('DEVICE');
+    expect(filter.hiddenActorTypes).toEqual(HIDDEN);
+    expect(toEventLogWhere(filter).actorType).toEqual({ equals: 'DEVICE', notIn: ['DEVICE', 'SYSTEM'] });
+    expect(sqlOf({ actorType: 'DEVICE' })).toContain('"actorType" = ?::"RequestSource" AND "actorType" NOT IN');
   });
 
-  it('accepts a hidden-actor exclusion on its own', () => {
-    const filter: EventLogFilter = { organizationId: ORGANIZATION_ID, hiddenActorTypes: HIDDEN };
+  it('narrows to the explicit actorType alone once system actors are included', () => {
+    const query: EventLogFilterQuery = { actorType: 'SYSTEM', includeSystemActors: true };
 
-    expect(toEventLogWhere(filter).actorType).toEqual({ notIn: ['DEVICE', 'SYSTEM'] });
+    expect(whereOf(query).actorType).toEqual({ equals: 'SYSTEM' });
+    expect(sqlOf(query)).not.toContain('NOT IN');
+    expect(valuesOf(query)).toEqual([ORGANIZATION_ID, 'SYSTEM']);
   });
 
-  it('accepts neither', () => {
-    const filter: EventLogFilter = { organizationId: ORGANIZATION_ID };
+  it('compiles a hand-built filter with both predicates the same way in both paths', () => {
+    const filter: EventLogFilter = { organizationId: ORGANIZATION_ID, actorType: 'UI', hiddenActorTypes: HIDDEN };
 
-    expect(toEventLogWhere(filter).actorType).toBeUndefined();
-  });
-
-  it('rejects both together, so the two compilations cannot diverge', () => {
-    const both = {
-      organizationId: ORGANIZATION_ID,
-      actorType: 'DEVICE',
-      hiddenActorTypes: HIDDEN,
-      // @ts-expect-error actorType and hiddenActorTypes are mutually exclusive
-    } satisfies EventLogFilter;
-
-    expect(both.actorType).toBe('DEVICE');
-  });
-
-  it('never emits both predicates for a filter the constructor produced', () => {
-    const withActorType = toEventLogFilter(ORGANIZATION_ID, { actorType: 'DEVICE' });
-
-    expect(withActorType.hiddenActorTypes).toBeUndefined();
-    expect(toEventLogSqlConditions(withActorType).filter((c) => c.sql.includes('actorType'))).toHaveLength(1);
+    expect(toEventLogWhere(filter).actorType).toEqual({ equals: 'UI', notIn: ['DEVICE', 'SYSTEM'] });
+    expect(toEventLogSqlConditions(filter).filter((c) => c.sql.includes('actorType'))).toHaveLength(2);
   });
 });
 
@@ -74,11 +61,6 @@ describe('event-log filter compilation', () => {
   it('drops the hidden-actor exclusion when system actors are requested', () => {
     expect(whereOf({ includeSystemActors: true }).actorType).toBeUndefined();
     expect(sqlOf({ includeSystemActors: true })).not.toContain('NOT IN');
-  });
-
-  it('lets an explicit actorType replace the default exclusion', () => {
-    expect(whereOf({ actorType: 'SYSTEM' }).actorType).toBe('SYSTEM');
-    expect(sqlOf({ actorType: 'SYSTEM' })).toContain('"actorType" = ?::"RequestSource"');
   });
 
   it('compiles a createdAt window in both compilations', () => {
@@ -114,6 +96,6 @@ describe('event-log filter compilation', () => {
     expect(Object.keys(whereOf(query)).sort()).toEqual(
       ['organizationId', 'actionKey', 'resource', 'tier', 'durability', 'actorId', 'outcome', 'targetId', 'actorType', 'createdAt'].sort(),
     );
-    expect(valuesOf(query)).toHaveLength(11);
+    expect(valuesOf(query)).toHaveLength(13);
   });
 });

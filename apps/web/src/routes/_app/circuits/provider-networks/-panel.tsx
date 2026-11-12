@@ -7,6 +7,7 @@ import { linkOptions } from '@tanstack/react-router';
 import { Clock, Info } from 'lucide-react';
 
 import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
 function useProviderNetwork(id: string) {
@@ -37,9 +38,11 @@ export const providerNetworkPanel = definePanel<ProviderNetwork>(entityIcon('pro
     </>
   ),
   actions: (network) => (
-    <ButtonLink variant="outline" to="/circuits/provider-networks/$networkId/edit" params={{ networkId: network.id }}>
-      Edit
-    </ButtonLink>
+    <OperatorOnly>
+      <ButtonLink variant="outline" to="/circuits/provider-networks/$networkId/edit" params={{ networkId: network.id }}>
+        Edit
+      </ButtonLink>
+    </OperatorOnly>
   ),
   fullPage: (network) =>
     linkOptions({ to: '/circuits/provider-networks/$networkId', params: { networkId: network.id } }),

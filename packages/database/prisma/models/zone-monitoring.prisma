@@ -1,0 +1,16 @@
+// monitoring settings for a zone, one row per key, so a new setting needs no migration. keys and value
+// shapes are defined in code (monitoring-common zone-monitoring-settings.ts); a missing row means the default.
+// classification: internal; the addendum value can name internal hosts and carry inline scrape credentials
+model ZoneMonitoring {
+  id    String @id @default(uuid())
+  key   String
+  value Json
+
+  zoneId String
+  zone   Zone   @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([zoneId, key])
+}

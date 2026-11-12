@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "private": true,
-  "description": "Brokkr telegraf manager — profiles devices and renders the Telegraf owned.conf, reaching hardware only through the bridge OOB proxy. Deploys independently of bridge-api.",
+  "description": "Brokkr telegraf manager — profiles devices and renders the Telegraf owned.conf, reading Redfish directly with bridge-supplied BMC credentials. Deploys independently of bridge-api.",
   "scripts": {
     "dev": "nest start --watch",
     "build": "nest build",

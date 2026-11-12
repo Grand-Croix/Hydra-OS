@@ -7,31 +7,49 @@ const BASE = '/dcim/servers/dev-1';
 
 describe('SERVER_TABS gating', () => {
   it('hides Jobs without either job gate', () => {
-    const names = visibleTabs(SERVER_TABS, { canAccessJobLogs: false, canViewJobs: false }, GATE_PASSES).map(
-      (t) => t.name,
-    );
+    const names = visibleTabs(
+      SERVER_TABS,
+      { canAccessJobLogs: false, canViewJobs: false, canAccessSecrets: true },
+      GATE_PASSES,
+    ).map((t) => t.name);
     expect(names).not.toContain('Jobs');
     expect(names).toContain('Overview');
   });
 
   it('shows Jobs with job-log access alone', () => {
-    const names = visibleTabs(SERVER_TABS, { canAccessJobLogs: true, canViewJobs: false }, GATE_PASSES).map(
-      (t) => t.name,
-    );
+    const names = visibleTabs(
+      SERVER_TABS,
+      { canAccessJobLogs: true, canViewJobs: false, canAccessSecrets: true },
+      GATE_PASSES,
+    ).map((t) => t.name);
     expect(names).toContain('Jobs');
   });
 
   it('shows Jobs with the operator job gate alone', () => {
-    const names = visibleTabs(SERVER_TABS, { canAccessJobLogs: false, canViewJobs: true }, GATE_PASSES).map(
-      (t) => t.name,
-    );
+    const names = visibleTabs(
+      SERVER_TABS,
+      { canAccessJobLogs: false, canViewJobs: true, canAccessSecrets: true },
+      GATE_PASSES,
+    ).map((t) => t.name);
     expect(names).toContain('Jobs');
   });
 
+  it('hides BMC Secrets without secret access', () => {
+    const names = visibleTabs(
+      SERVER_TABS,
+      { canAccessJobLogs: true, canViewJobs: true, canAccessSecrets: false },
+      GATE_PASSES,
+    ).map((t) => t.name);
+    expect(names).not.toContain('BMC Secrets');
+    expect(names).toContain('Networking');
+  });
+
   it('keeps the catalog order', () => {
-    const names = visibleTabs(SERVER_TABS, { canAccessJobLogs: true, canViewJobs: true }, GATE_PASSES).map(
-      (t) => t.name,
-    );
+    const names = visibleTabs(
+      SERVER_TABS,
+      { canAccessJobLogs: true, canViewJobs: true, canAccessSecrets: true },
+      GATE_PASSES,
+    ).map((t) => t.name);
     expect(names).toHaveLength(11);
     expect(names.slice(0, 3)).toEqual(['Overview', 'Networking', 'BMC Secrets']);
     expect(names.at(-1)).toBe('Metadata');

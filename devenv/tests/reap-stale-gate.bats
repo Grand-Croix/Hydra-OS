@@ -204,6 +204,43 @@ EOF
   [ "$(cat "$REAPLOG")" = "$(printf '999201\n999204')" ]
 }
 
+start_prod_orphan_rows() {
+  cat >> "$TMP/proctable" <<EOF
+999205|MainThread|1|node dist/main|$OWN/apps/api
+999206|node|1|node dist/main|$SIB/apps/api
+999207|node|1|node dist/main|$OWN/tools
+EOF
+}
+
+@test "the build matcher claims a start:prod orphan whose argv is a relative dist/main" {
+  start_prod_orphan_rows
+  reaper hub_spoke_build 999205 "$OWN"
+  [ "$status" -eq 0 ]
+}
+
+@test "the build matcher spares a relative dist/main outside this checkout's app dirs" {
+  start_prod_orphan_rows
+  reaper hub_spoke_build 999206 "$OWN"
+  [ "$status" -eq 1 ]
+  reaper hub_spoke_build 999207 "$OWN"
+  [ "$status" -eq 1 ]
+  reaper hub_spoke_build 999205 ""
+  [ "$status" -eq 1 ]
+}
+
+@test "reaps a start:prod orphan whose argv is a relative dist/main" {
+  make_nested_worktree
+  start_prod_orphan_rows
+  run_orphan_gate 0
+  [ "$status" -eq 0 ]
+  [ "$(cat "$REAPLOG")" = "$(printf '999201\n999205')" ]
+}
+
+@test "the task up port preflight classifies a squatter with the shared build matcher" {
+  run grep -cF 'pc_ancestored "$pid" && hub_spoke_build "$pid" "$repo"' devenv/modules/polyrepo.nix
+  [ "$output" -eq 1 ]
+}
+
 @test "the bridge-orphan matcher claims a --watch orphan's listener whose parent is not PID 1" {
   watch_orphan_rows
   reaper bridge_orphan 999302 "$OWN"

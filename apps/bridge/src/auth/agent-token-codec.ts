@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 
+import { z } from 'zod';
+
 export const AGENT_TOKEN_HASH_PREFIX = 'agent-token:hash:';
 export const AGENT_TOKEN_DEVICE_PREFIX = 'agent-token:device:';
 export const AGENT_TOKEN_DISCOVERY_PREFIX = 'agent-token:discovery:';
+export const AGENT_TOKEN_BOOTSTRAP_PREFIX = 'agent-token:bootstrap:';
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token, 'utf-8').digest('hex');
@@ -18,6 +21,10 @@ export function deviceKey(deviceId: string): string {
 
 export function discoveryKey(discoveryId: string): string {
   return `${AGENT_TOKEN_DISCOVERY_PREFIX}${discoveryId}`;
+}
+
+export function bootstrapKey(grants: RenewableKind, subjectId: string): string {
+  return `${AGENT_TOKEN_BOOTSTRAP_PREFIX}${grants}:${subjectId}`;
 }
 
 function escapeJsonString(s: string): string {
@@ -69,31 +76,37 @@ export function serializeTokenPayload(payload: Record<string, unknown>): string 
   return serializeValue(payload);
 }
 
-export interface DeviceHashPayload {
-  kind: 'device';
-  device_id: string;
-  issued_at: number;
-}
+const nonEmpty = z.string().min(1);
+const epochS = z.number().int();
 
-export interface DiscoveryHashPayload {
-  kind: 'discovery';
-  discovery_id: string;
-  issued_at: number;
-  expires_at: number;
-}
+export const renewableKindSchema = z.enum(['device', 'discovery']);
+export type RenewableKind = z.infer<typeof renewableKindSchema>;
 
-export interface DeviceReusePayload {
-  token: string;
-  hash: string;
-  issued_at: number;
-}
+export const hashPayloadSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('device'), device_id: nonEmpty, issued_at: epochS }),
+  z.object({ kind: z.literal('discovery'), discovery_id: nonEmpty, issued_at: epochS, expires_at: epochS }),
+  z.object({
+    kind: z.literal('bootstrap'),
+    grants: renewableKindSchema,
+    subject_id: nonEmpty,
+    issued_at: epochS,
+    expires_at: epochS,
+  }),
+]);
+export type TokenHashPayload = z.infer<typeof hashPayloadSchema>;
 
-export interface DiscoveryReusePayload {
-  token: string;
-  hash: string;
-  issued_at: number;
-  expires_at: number;
-}
+export const reusePayloadSchema = z.object({ token: nonEmpty, hash: nonEmpty, issued_at: epochS.optional() });
+export type ReusePayload = z.infer<typeof reusePayloadSchema>;
 
-export type TokenHashPayload = DeviceHashPayload | DiscoveryHashPayload;
-export type TokenReusePayload = DeviceReusePayload | DiscoveryReusePayload;
+export const indexedHashSchema = z.object({ hash: nonEmpty });
+
+export function parseTokenPayload<T extends z.ZodTypeAny>(raw: string, schema: T): z.infer<T> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const result = schema.safeParse(parsed);
+  return result.success ? result.data : null;
+}

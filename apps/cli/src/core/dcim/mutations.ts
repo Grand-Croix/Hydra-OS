@@ -1,5 +1,5 @@
 import { OperatingSystemSlugSchema } from '@repo/api-client';
-import { ContractType } from '@repo/utils';
+import { ContractType } from '@repo/utils/enums';
 import type { CliApiClient } from '../client.js';
 import type { DiskLayout } from '../deployments/deployments.js';
 

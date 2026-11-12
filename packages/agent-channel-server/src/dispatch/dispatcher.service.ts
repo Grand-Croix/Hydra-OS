@@ -223,6 +223,7 @@ export class Dispatcher {
         timeoutMessage: `operation '${operation}' on device '${deviceId}' timed out after ${effectiveTimeout}s`,
         signal: options.signal,
         stallPromise: stallDetector?.promise,
+        lastProgress: stallDetector?.lastProgress,
       });
 
       let outcome = parseResponseOrRaise(firstBlob, workIdStr, { allowInProgress: true });
@@ -246,6 +247,7 @@ export class Dispatcher {
           timeoutMessage: `operation '${operation}' on device '${deviceId}' timed out waiting for already-in-progress result`,
           signal: options.signal,
           stallPromise: stallDetector?.promise,
+          lastProgress: stallDetector?.lastProgress,
         });
         outcome = parseResponseOrRaise(secondBlob, workIdStr, { allowInProgress: false });
         if (outcome.kind !== 'response') {
@@ -333,6 +335,7 @@ export class Dispatcher {
     timeoutMessage: string;
     signal: AbortSignal | undefined;
     stallPromise: Promise<never> | undefined;
+    lastProgress?: () => ProgressSnapshot | null;
   }): Promise<Buffer> {
     if (args.signal?.aborted) {
       this.emitCancelWork(args.handle, args.deviceId, args.workIdStr, 'saga_cancelled', args.jobId);
@@ -351,7 +354,10 @@ export class Dispatcher {
       }
       if (error instanceof DispatchTimeout || isTimeoutLike(error)) {
         this.emitCancelWork(args.handle, args.deviceId, args.workIdStr, 'bridge_timeout', args.jobId);
-        throw new DispatchTimeout(args.timeoutMessage);
+        // Distinguish a budget cap hit mid-work from a dead dispatch: carry the last progress line.
+        const progressLine = args.lastProgress?.()?.message;
+        const suffix = progressLine === undefined ? '' : ` (still progressing: ${progressLine})`;
+        throw new DispatchTimeout(args.timeoutMessage + suffix);
       }
       throw error;
     }
@@ -447,7 +453,15 @@ export class Dispatcher {
             `stall detector firing: no progress for ${stallSeconds.toFixed(1)}s on work_id=${workId} device=${deviceId} last_progress=${JSON.stringify(lastProgress)}`,
             { jobId },
           );
-          rejectStall(new DispatchStalled(workId, lastProgress, stallSeconds));
+          const lastLine = lastProgress?.message ?? 'no progress reported';
+          rejectStall(
+            new DispatchStalled(
+              workId,
+              lastProgress,
+              stallSeconds,
+              `work ${workId} returned no result and no progress for ${stallSeconds.toFixed(1)}s (last: ${lastLine})`,
+            ),
+          );
         }
       } finally {
         polling = false;
@@ -463,6 +477,7 @@ export class Dispatcher {
 
     return {
       promise,
+      lastProgress: () => lastProgress,
       dispose: () => {
         active = false;
         clearInterval(interval);
@@ -551,6 +566,8 @@ interface AbortTracker {
 
 interface StallDetector {
   promise: Promise<never>;
+  /** Most recent snapshot the poller observed; null until the first progress report. */
+  lastProgress(): ProgressSnapshot | null;
   dispose(): void;
 }
 

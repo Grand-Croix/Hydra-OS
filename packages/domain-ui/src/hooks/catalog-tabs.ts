@@ -1,8 +1,8 @@
 import type { ServerTab } from './server-tabs';
 
-const OVERVIEW: ServerTab = { name: 'Overview', segment: '' };
+export const OVERVIEW: ServerTab = { name: 'Overview', segment: '' };
 export const CHANGELOG: ServerTab = { name: 'Changelog', segment: 'changelog' };
-const METADATA: ServerTab = { name: 'Metadata', segment: 'metadata' };
+export const METADATA: ServerTab = { name: 'Metadata', segment: 'metadata' };
 
 export const CIRCUIT_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
 
@@ -22,7 +22,21 @@ export const RACK_TABS: readonly ServerTab[] = [
   METADATA,
 ];
 
+export const CABLE_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
+export const INTERFACE_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
+export const PORT_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
+export const PROVIDER_NETWORK_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
+export const DEPLOYMENT_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
+export const DEVICE_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
 export const RACK_ROLE_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
+export const DEVICE_MODEL_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
 
 const MANUFACTURER_DEVICE_MODELS: ServerTab = { name: 'Device models', segment: 'device-models' };
 
@@ -45,7 +59,17 @@ export const PREFIX_LIST_TABS: readonly ServerTab[] = [OVERVIEW, { name: 'Sessio
 
 export const BGP_SESSION_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
 
-export const IP_ADDRESS_TABS: readonly ServerTab[] = [OVERVIEW, CHANGELOG, METADATA];
+// The admin panel links a peer group's sessions from the overview instead of a Sessions tab.
+export const ADMIN_BGP_PEER_GROUP_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
+export const BGP_PREFIX_LIST_RULE_TABS: readonly ServerTab[] = [OVERVIEW, METADATA];
+
+export const IP_ADDRESS_TABS: readonly ServerTab[] = [
+  OVERVIEW,
+  { name: 'BGP sessions', segment: 'bgp-sessions' },
+  CHANGELOG,
+  METADATA,
+];
 
 export const GATEWAY_TABS: readonly ServerTab[] = [OVERVIEW, CHANGELOG, METADATA];
 

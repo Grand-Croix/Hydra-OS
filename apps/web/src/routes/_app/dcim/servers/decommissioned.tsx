@@ -7,6 +7,9 @@ import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
+import { deviceCoreColumns, useDeviceFilterFields } from '~/components/devices/device-list-table';
+import { EntityPanel } from '~/components/entity-panel';
+import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
 import { useDcimDeviceListEvents } from '~/hooks/use-device-events';
 import { tsr } from '~/lib/api';
 
@@ -15,6 +18,8 @@ const FILTER_FIELDS: FilterFieldConfig[] = [
   { field: 'name', label: 'Name', type: 'string' },
   { field: 'nickname', label: 'Nickname', type: 'string' },
 ];
+
+const core = deviceCoreColumns<Server>({ sortable: false, hidden: true });
 
 const columns: ServerColumnDef<Server>[] = [
   {
@@ -53,6 +58,7 @@ const columns: ServerColumnDef<Server>[] = [
   {
     id: 'gpu',
     header: 'GPU',
+    sortField: 'gpuModel',
     breakpoint: 'tablet',
     cell: ({ row }) => {
       const { gpu } = row.original.specs;
@@ -77,6 +83,10 @@ const columns: ServerColumnDef<Server>[] = [
       return <DeviceStatusBadge status={status.label} />;
     },
   },
+  core.model,
+  core.zone,
+  core.rack,
+  core.tags,
 ];
 
 export const Route = createFileRoute('/_app/dcim/servers/decommissioned')({
@@ -85,15 +95,18 @@ export const Route = createFileRoute('/_app/dcim/servers/decommissioned')({
 
 function DecommissionedServers() {
   useDcimDeviceListEvents();
+  const filterFields = useDeviceFilterFields(FILTER_FIELDS);
   const table = useServerTable<Server>({
     name: 'dcim-servers-decommissioned',
     columns,
-    filterFields: FILTER_FIELDS,
+    filterFields,
   });
+  const tagId = useTagIdParam();
+  const query = { ...table.query, tagId: tagId.length ? tagId : undefined, decommissioned: true };
 
   const { data, isPending, isFetching } = tsr.getServers.useQuery({
-    queryKey: ['servers-decommissioned', table.query],
-    queryData: { query: { ...table.query, decommissioned: true } },
+    queryKey: ['servers-decommissioned', query],
+    queryData: { query },
     placeholderData: keepPreviousData,
   });
 
@@ -101,15 +114,25 @@ function DecommissionedServers() {
   const meta = data?.status === 200 ? data.body.meta : undefined;
 
   return (
-    <ServerDataTable
-      table={table}
-      data={devices}
-      meta={meta}
-      isPending={isPending}
-      isFetching={isFetching && !isPending}
-      searchPlaceholder="Search decommissioned servers..."
-      searchLabel="Search decommissioned servers"
-      emptyMessage="No decommissioned servers found."
-    />
+    <>
+      <ServerDataTable
+        table={table}
+        data={devices}
+        meta={meta}
+        isPending={isPending}
+        isFetching={isFetching && !isPending}
+        searchPlaceholder="Search decommissioned servers..."
+        searchLabel="Search decommissioned servers"
+        emptyMessage="No decommissioned servers found."
+        toolbar={<TableTagFilter objectType="DEVICE" updateSearch={table.updateSearch} />}
+        onRowClick={(device) => table.openPanel(device.id)}
+      />
+      <EntityPanel
+        kind="server"
+        id={table.panelId}
+        onClose={table.closePanel}
+        onStep={(delta) => table.stepPanel(devices, delta)}
+      />
+    </>
   );
 }

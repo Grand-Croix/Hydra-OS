@@ -52,10 +52,15 @@ describe('shape exceptions', () => {
     ['circuit', CircuitSummarySchema, { id: ID, cid: 'CKT-001' }],
     ['asn', AsnSummarySchema, { id: ID, asn: 64512 }],
     ['device model', DeviceModelSummarySchema, { id: ID, model: 'PowerEdge R760' }],
-    ['tag', TagSummarySchema, { id: ID, name: 'Cabling Red', color: 'ff0000' }],
+    ['tag', TagSummarySchema, { id: ID, name: 'Cabling Red', slug: 'cabling-red', color: 'ff0000' }],
   ])('%s parses its natural field and rejects extra keys', (_, schema, value) => {
     expect(schema.safeParse(value).success).toBe(true);
-    expect(schema.safeParse({ ...value, slug: 'x' }).success).toBe(false);
+    expect(schema.safeParse({ ...value, unexpected: 'x' }).success).toBe(false);
+  });
+
+  it('tag accepts a null slug for legacy tags and an absent slug from older hubs', () => {
+    expect(TagSummarySchema.safeParse({ id: ID, name: 'Legacy', slug: null, color: null }).success).toBe(true);
+    expect(TagSummarySchema.safeParse({ id: ID, name: 'Legacy', color: null }).success).toBe(true);
   });
 
   it.each([

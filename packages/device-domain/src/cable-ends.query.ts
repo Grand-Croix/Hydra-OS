@@ -139,10 +139,8 @@ export function cableListConditions(alias: string, filters: CableListFilters): P
   return conditions;
 }
 
-/**
- * One page of cables. `supplierId` null is the admin scope; `within` is a cable id subquery (tag filter, connection kind).
- * Raw SQL: ownership and the termination filters are subqueries over polymorphic port ids, past Prisma's IN-list limit.
- */
+/** One page of cables. `supplierId` null is the admin scope; `within` is a cable id subquery (tag filter, connection kind).
+ * Raw SQL: ownership and the termination filters are subqueries over polymorphic port ids, past Prisma's IN-list limit. */
 export function listCablePage<T>(
   client: Pick<PrismaClient, '$queryRaw'>,
   supplierId: string | null,
@@ -151,6 +149,7 @@ export function listCablePage<T>(
   within?: Prisma.Sql,
 ): Promise<PaginatedResult<T>> {
   const scope = [
+    Prisma.sql`c."deletedAt" IS NULL`,
     ...(supplierId === null ? [] : [Prisma.sql`c."id" IN (${ownedCableIds(supplierId)})`]),
     ...cableListConditions('c', query),
     ...(within ? [Prisma.sql`c."id" IN (${within})`] : []),
@@ -171,9 +170,11 @@ export interface CableEndRow {
   terminationId: string;
   portName: string | null;
   interfaceType: InterfaceType | null;
+  interfaceDeletedAt: Date | null;
   deviceId: string | null;
   deviceName: string | null;
   deviceRole: DeviceRole | null;
+  deviceDeletedAt: Date | null;
   circuitId: string | null;
   circuitCid: string | null;
   circuitTermSide: CircuitTerminationSide | null;
@@ -236,7 +237,8 @@ export async function findCableEndRows(
   if (cableIds.length === 0) return [];
   return client.$queryRaw<CableEndRow[]>`
     SELECT e."cableId", e."cableSide", e."terminationType", e."terminationId", e."portName", e."interfaceType",
-      d.id AS "deviceId", d.name AS "deviceName", d.role AS "deviceRole",
+      e."interfaceDeletedAt",
+      d.id AS "deviceId", d.name AS "deviceName", d.role AS "deviceRole", d."deletedAt" AS "deviceDeletedAt",
       circ.id AS "circuitId", circ.cid AS "circuitCid", ctm."termSide" AS "circuitTermSide",
       o.id AS "organizationId", o.name AS "organizationName",
       z.id AS "zoneId", z.name AS "zoneName", r.id AS "rackId", r.name AS "rackName"
@@ -284,7 +286,7 @@ export async function hasProviderNetworkCircuitSide(
   return Boolean(found);
 }
 
-/** Whether any of the given objects of one termination type has a cable end on it. */
+/** Whether any of the given objects of one termination type has a live cable end on it; a soft-deleted cable holds nothing. */
 export async function hasCableEnd(
   client: Pick<PrismaClient, 'cableTermination'>,
   terminationType: CableTerminationType,
@@ -292,7 +294,7 @@ export async function hasCableEnd(
 ): Promise<boolean> {
   if (ids.length === 0) return false;
   const found = await client.cableTermination.findFirst({
-    where: { terminationType, terminationId: { in: ids } },
+    where: { terminationType, terminationId: { in: ids }, cable: { deletedAt: null } },
     select: { id: true },
   });
   return Boolean(found);

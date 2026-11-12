@@ -1,0 +1,56 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+overrides:
+  '@hydrahost/plugin-sdk': '-'
+  '@nestjs/axios': '-'
+  '@nestjs/bullmq': '-'
+  '@nestjs/common': '-'
+  '@nestjs/config': '-'
+  '@nestjs/core': '-'
+  '@nestjs/event-emitter': '-'
+  '@nestjs/microservices': '-'
+  '@nestjs/platform-express': '-'
+  '@nestjs/schedule': '-'
+  '@nestjs/serve-static': '-'
+  '@nestjs/swagger': '-'
+  '@nestjs/throttler': '-'
+  '@tanstack/react-query': '-'
+  '@tanstack/react-router': '-'
+  '@ts-rest/core': '-'
+  '@ts-rest/nest': '-'
+  '@ts-rest/open-api': '-'
+  '@ts-rest/react-query': '-'
+  react: '-'
+  react-dom: '-'
+  reflect-metadata: '-'
+  rxjs: '-'
+  zod: '-'
+
+importers:
+
+  .:
+    dependencies:
+      '@fixture/plugin-root-cjs':
+        specifier: file:./plugin-root-cjs
+        version: file:plugin-root-cjs
+      '@fixture/plugin-root-esm':
+        specifier: file:./plugin-root-esm
+        version: file:plugin-root-esm
+
+packages:
+
+  '@fixture/plugin-root-cjs@file:plugin-root-cjs':
+    resolution: {directory: plugin-root-cjs, type: directory}
+
+  '@fixture/plugin-root-esm@file:plugin-root-esm':
+    resolution: {directory: plugin-root-esm, type: directory}
+
+snapshots:
+
+  '@fixture/plugin-root-cjs@file:plugin-root-cjs': {}
+
+  '@fixture/plugin-root-esm@file:plugin-root-esm': {}

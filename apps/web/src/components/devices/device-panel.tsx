@@ -1,11 +1,18 @@
+import type { BridgeResponse, DeviceCore, Server } from '@repo/api-client';
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
 import { DeviceRoleBadge } from '@repo/domain-ui/components/device-views';
+import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { DetailSection, SummaryRow } from '@repo/ui/components/detail-section';
 import { definePanel } from '@repo/ui/components/entity-panel';
-import { Info, MapPin, Network } from 'lucide-react';
+import { capitalizeFirstLetter, formatSize, getBridgeStatusBadgeVariant } from '@repo/utils';
+import { linkOptions } from '@tanstack/react-router';
+import { Cpu, Info, MapPin, Network, RadioTower, Tag } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { entityIcon } from '~/components/entity-chip';
 import { AddressChip } from '~/components/summary-chips';
+import { usePermissions } from '~/hooks/use-permissions';
 import { DeviceLocationPath, DeviceModelChip } from './device-chips';
 import {
   CDU_ROLE,
@@ -17,6 +24,70 @@ import {
   type DeviceRoleConfig,
   type RoleDevice,
 } from './device-roles';
+import { BRIDGE_TAB_SOURCE, SERVER_TAB_SOURCE } from './device-tab-sources';
+import { useDeviceAccess } from './use-device-access';
+
+type PanelDevice = Pick<
+  DeviceCore,
+  'deviceModel' | 'serial' | 'zone' | 'rackAssignment' | 'primaryIp4' | 'primaryIp6' | 'oobIp' | 'tags'
+>;
+
+/** Role, model, location, addressing and tag sections every device side panel starts with. */
+function DeviceCoreSections({
+  label,
+  summary,
+  device,
+  children,
+}: {
+  label: string;
+  summary: string | null;
+  device: PanelDevice;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <DetailSection icon={Info} title={label}>
+        <SummaryRow label="Role">
+          <DeviceRoleBadge label={label} summary={summary} />
+        </SummaryRow>
+        <SummaryRow label="Model">
+          <DeviceModelChip model={device.deviceModel} />
+        </SummaryRow>
+        <SummaryRow label="Serial">{device.serial}</SummaryRow>
+      </DetailSection>
+      <DetailSection icon={MapPin} title="Location">
+        <SummaryRow label="Path">
+          <DeviceLocationPath device={device} />
+        </SummaryRow>
+      </DetailSection>
+      <DetailSection icon={Network} title="Addressing">
+        <SummaryRow label="Primary IPv4">
+          <AddressChip summary={device.primaryIp4} />
+        </SummaryRow>
+        <SummaryRow label="Primary IPv6">
+          <AddressChip summary={device.primaryIp6} />
+        </SummaryRow>
+        <SummaryRow label="OOB IP">
+          <AddressChip summary={device.oobIp} />
+        </SummaryRow>
+      </DetailSection>
+      {children}
+      <DetailSection icon={Tag} title="Tags">
+        <TagChips tags={device.tags} />
+      </DetailSection>
+    </>
+  );
+}
+
+function EditDeviceLink<D extends RoleDevice>({ config, deviceId }: { config: DeviceRoleConfig<D>; deviceId: string }) {
+  const { canEdit, pending } = useDeviceAccess();
+  if (!canEdit) return null;
+  return (
+    <ButtonLink variant="outline" disabled={pending} {...config.edit(deviceId)}>
+      Edit
+    </ButtonLink>
+  );
+}
 
 function devicePanel<D extends RoleDevice>(config: DeviceRoleConfig<D>) {
   return definePanel<D>(entityIcon(config.kind), {
@@ -30,40 +101,9 @@ function devicePanel<D extends RoleDevice>(config: DeviceRoleConfig<D>) {
       { label: 'Cables', value: device.counts.cables },
     ],
     sections: (device) => (
-      <>
-        <DetailSection icon={Info} title={config.label}>
-          <SummaryRow label="Role">
-            <DeviceRoleBadge label={config.label} summary={config.roleSummary(device)} />
-          </SummaryRow>
-          <SummaryRow label="Model">
-            <DeviceModelChip model={device.deviceModel} />
-          </SummaryRow>
-          <SummaryRow label="Serial">{device.serial}</SummaryRow>
-        </DetailSection>
-        <DetailSection icon={MapPin} title="Location">
-          <SummaryRow label="Path">
-            <DeviceLocationPath device={device} />
-          </SummaryRow>
-        </DetailSection>
-        <DetailSection icon={Network} title="Addressing">
-          <SummaryRow label="Primary IPv4">
-            <AddressChip summary={device.primaryIp4} empty={null} />
-          </SummaryRow>
-          <SummaryRow label="Primary IPv6">
-            <AddressChip summary={device.primaryIp6} empty={null} />
-          </SummaryRow>
-          <SummaryRow label="OOB IP">
-            <AddressChip summary={device.oobIp} empty={null} />
-          </SummaryRow>
-        </DetailSection>
-      </>
+      <DeviceCoreSections label={config.label} summary={config.roleSummary(device)} device={device} />
     ),
-    actions: (device) =>
-      device.deletedAt ? null : (
-        <ButtonLink variant="outline" {...config.edit(device.deviceId)}>
-          Edit
-        </ButtonLink>
-      ),
+    actions: (device) => (device.deletedAt ? null : <EditDeviceLink config={config} deviceId={device.deviceId} />),
     fullPage: (device) => config.detail(device.deviceId),
   });
 }
@@ -74,3 +114,66 @@ export const pduPanel = devicePanel(PDU_ROLE);
 export const cduPanel = devicePanel(CDU_ROLE);
 export const patchPanelPanel = devicePanel(PATCH_PANEL_ROLE);
 export const rackBrushPanel = devicePanel(RACK_BRUSH_ROLE);
+
+const coreCounts = (device: Pick<DeviceCore, 'counts'>) => [
+  { label: 'Interfaces', value: device.counts.interfaces },
+  { label: 'Cables', value: device.counts.cables },
+];
+
+const gpuSummary = (server: Server) => {
+  const { count, model } = server.specs.gpu;
+  return count && model ? `${count}× ${model}` : null;
+};
+
+function ServerEditAction({ deviceId }: { deviceId: string }) {
+  const { can, isLoading } = usePermissions();
+  if (!isLoading && !can('device', 'update')) return null;
+  return (
+    <ButtonLink variant="outline" to="/dcim/servers/$deviceId/settings" params={{ deviceId }} disabled={isLoading}>
+      Edit
+    </ButtonLink>
+  );
+}
+
+export const serverPanel = definePanel<Server>(entityIcon('server'), {
+  useItem: SERVER_TAB_SOURCE.useItem,
+  title: (server) => server.dcim.nickname || server.name,
+  status: (server) => <DeviceStatusBadge status={server.status.label} />,
+  counts: coreCounts,
+  sections: (server) => (
+    <DeviceCoreSections label="Server" summary={gpuSummary(server)} device={server}>
+      <DetailSection icon={Cpu} title="Hardware">
+        <SummaryRow label="GPU">{gpuSummary(server)}</SummaryRow>
+        <SummaryRow label="CPU">{server.specs.cpu.model}</SummaryRow>
+        <SummaryRow label="Memory">{formatSize(server.specs.memory.total, 'GB', 2)}</SummaryRow>
+        <SummaryRow label="Listed">
+          <Badge variant={server.listing.isActive ? 'default' : 'outline'}>
+            {server.listing.isActive ? 'Listed' : 'Unlisted'}
+          </Badge>
+        </SummaryRow>
+      </DetailSection>
+    </DeviceCoreSections>
+  ),
+  actions: (server) => (server.deletedAt ? null : <ServerEditAction deviceId={server.id} />),
+  fullPage: (server) => linkOptions({ to: '/dcim/servers/$deviceId', params: { deviceId: server.id } }),
+});
+
+export const bridgePanel = definePanel<BridgeResponse>(entityIcon('bridge'), {
+  useItem: BRIDGE_TAB_SOURCE.useItem,
+  title: (bridge) => bridge.name,
+  status: (bridge) => (
+    <Badge variant={getBridgeStatusBadgeVariant(bridge.status)}>{capitalizeFirstLetter(bridge.status)}</Badge>
+  ),
+  counts: coreCounts,
+  sections: (bridge) => (
+    <DeviceCoreSections label="Bridge" summary={bridge.type} device={bridge}>
+      <DetailSection icon={RadioTower} title="Presence">
+        <SummaryRow label="Online">
+          <Badge variant={bridge.online ? 'success' : 'destructive'}>{bridge.online ? 'Online' : 'Offline'}</Badge>
+        </SummaryRow>
+        <SummaryRow label="Leader">{bridge.is_leader ? 'Yes' : 'No'}</SummaryRow>
+      </DetailSection>
+    </DeviceCoreSections>
+  ),
+  fullPage: (bridge) => linkOptions({ to: '/dcim/bridges/$bridgeId', params: { bridgeId: bridge.id } }),
+});

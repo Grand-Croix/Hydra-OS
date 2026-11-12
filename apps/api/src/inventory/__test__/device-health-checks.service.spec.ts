@@ -18,6 +18,7 @@ const row = {
   bmcCredsValid: false,
   poweredOn: true,
   brokkrLiveRunning: null,
+  pxeLinkClean: null,
   testedAt: new Date('2026-09-16T11:21:00.000Z'),
 };
 
@@ -30,6 +31,7 @@ const snapshot = {
   bmc_creds_valid: true,
   powered_on: true,
   brokkr_live_running: null,
+  pxe_link_clean: null,
   checked_at: Date.parse('2026-09-16T11:56:00.000Z') / 1000,
 };
 
@@ -125,6 +127,7 @@ describe('DeviceHealthChecksService', () => {
       bmcRedfishReachable: null,
       bmcCredsValid: null,
       brokkrLiveRunning: null,
+      pxeLinkClean: null,
       reachability: null,
     });
     expect(out.isHealthy).toBeNull();

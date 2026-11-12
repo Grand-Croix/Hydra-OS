@@ -118,7 +118,6 @@ message WorkProgress {
 //
 // Used for:
 //   * collection.collectAll — one PartialResult per collector
-//   * benchmark.runBenchmarks — one per benchmark
 //   * diagnostic.runAll — one per diagnostic
 message PartialResult {
   enum Status {

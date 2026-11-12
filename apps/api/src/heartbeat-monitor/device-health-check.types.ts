@@ -7,5 +7,6 @@ export const DEVICE_HEALTH_CHECK_SCHEDULE = CronExpression.EVERY_5_MINUTES;
 export const DEVICE_HEALTH_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
 export function deviceHealthCheckEnabled(configService: ConfigService): boolean {
-  return configService.get('DEVICE_HEALTH_CHECK_ENABLED') !== 'false';
+  // Opt-in: every 5 minutes this enqueues a BMC probe per eligible host.
+  return configService.get('DEVICE_HEALTH_CHECK_ENABLED') === 'true';
 }

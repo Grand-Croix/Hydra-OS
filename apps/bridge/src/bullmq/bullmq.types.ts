@@ -27,12 +27,14 @@ export const LOCKLESS_SAGAS: ReadonlySet<string> = new Set([
   'heartbeat',
   'power_status',
   'inventory_collection',
-  'benchmarks',
   'secret_reveal',
 ]);
 
 // the device slot carries the plan id (it is what the device: lock keys on), so no device exists to collect afterwards
 export const DEVICELESS_SAGAS: ReadonlySet<string> = new Set(['enrich_via_pxe']);
+
+// the hub mints a fresh random plan id per job, so no earlier run can have left work results to purge
+export const FRESH_PLAN_ID_SAGAS: ReadonlySet<string> = new Set(['secret_reveal']);
 
 export const AGENT_HANDOFF_REDELAY_SECONDS = 5.0;
 export const AGENT_WAIT_REDELAY_SLACK_SECONDS = 60;

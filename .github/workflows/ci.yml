@@ -14,11 +14,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # @hydrahost/managed-edition is filtered out of the mirror, so pin the edition
-  # rather than letting it resolve from an absent optional dependency.
-  HH_FORCE_BOSS: 'true'
-
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -34,22 +29,30 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          # matches the devenv nodejs_24 pin, within engines.node (>=22.12 <25)
+          # matches the devenv nodejs_24 pin, within engines.node (>=24.13.1 <25)
           node-version: 24
           cache: pnpm
 
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # lint needs no build, and a built tree pushes typed lint past the default heap
+      - name: Lint
+        env:
+          NODE_OPTIONS: '--max-old-space-size=4096'
+        run: pnpm lint --concurrency=2
+
       - name: Build
         run: pnpm build
-
-      - name: Lint
-        run: pnpm lint
 
       - name: Typecheck
         run: pnpm typecheck
 
       # DB-gated suites self-skip with DATABASE_URL unset
+      # two workers keep the git-subprocess specs inside their timeouts on a 4-vCPU runner
       - name: Test
-        run: pnpm test
+        run: pnpm test --concurrency=2
+
+      # the publisher rebuilds THIRD-PARTY-LICENSES.md from this lockfile
+      - name: Licenses
+        run: pnpm licenses:check

@@ -64,7 +64,7 @@ describe('PrometheusController on the real Fastify adapter (e2e)', () => {
     expect(res.body).toBe(EXPOSITION);
   });
 
-  it('returns the remote-write result as 200 application/json so Zabbix reads the result field', async () => {
+  it('returns the remote-write result as 200 application/json with a result field', async () => {
     get.mockResolvedValueOnce({ status: 200, text: async () => EXPOSITION });
     post.mockResolvedValueOnce({ status: 204, text: async () => '' });
     const res = await app.inject({

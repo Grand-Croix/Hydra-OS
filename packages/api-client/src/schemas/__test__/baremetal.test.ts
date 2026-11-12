@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { baremetalRoutes } from '../../contract/baremetal';
 import {
   CreateReservationInviteRequestSchema,
+  DiagnosticLogsStateSchema,
   EditReservationInviteRequestSchema,
   ServerFilterOptionsQuerySchema,
   ServerSchema,
@@ -75,15 +77,11 @@ describe('ServersQuerySchema decommissioned flag', () => {
   });
 });
 
-describe('ServersQuerySchema status enum', () => {
-  it('rejects a non-enum status (would otherwise reach the raw Prisma cast → 500)', () => {
-    expect(ServersQuerySchema.safeParse({ status: 'bogus' }).success).toBe(false);
-  });
-
-  it('accepts a valid status case-insensitively', () => {
-    const result = ServersQuerySchema.safeParse({ status: 'active' });
-    expect(result.success).toBe(true);
-    expect(result.success && result.data.status).toBe('ACTIVE');
+describe('ServersQuerySchema status (display label)', () => {
+  it('accepts any displayed Status label, not just Device.status enum tokens', () => {
+    expect(ServersQuerySchema.safeParse({ status: 'Queued' }).success).toBe(true);
+    expect(ServersQuerySchema.safeParse({ status: 'Off Market' }).success).toBe(true);
+    expect(ServersQuerySchema.safeParse({ status: 'active' }).success).toBe(true);
   });
 });
 
@@ -114,9 +112,27 @@ const VALID_SERVER = {
     interruptiblePrice: { perMonth: {}, perWeek: {}, perHour: {} },
   },
   networking: {},
+  serial: null,
+  assetTag: null,
+  description: null,
+  zone: null,
+  rackAssignment: null,
+  deviceModel: null,
+  supplier: null,
   primaryIp4: null,
   primaryIp6: null,
   oobIp: null,
+  tags: [],
+  counts: {
+    interfaces: 0,
+    consolePorts: 0,
+    consoleServerPorts: 0,
+    powerPorts: 0,
+    powerOutlets: 0,
+    frontPorts: 0,
+    rearPorts: 0,
+    cables: 0,
+  },
   interfaces: [],
   specs: { cpu: {}, gpu: {}, memory: {}, storage: {} },
   tenant: { name: 'Acme', slug: 'acme', id: 'org-1' },
@@ -183,5 +199,37 @@ describe('ServerSchema', () => {
   it('rejects an active deployment without an id', () => {
     const withoutId = { ...VALID_SERVER, deployment: { deployerEmail: null, reservation: null } };
     expect(ServerSchema.safeParse(withoutId).success).toBe(false);
+  });
+});
+
+describe('DiagnosticLogsStateSchema', () => {
+  it('accepts the fail and warn levels that drive the red and amber indicator', () => {
+    expect(DiagnosticLogsStateSchema.safeParse({ level: 'fail', reviewed: false }).success).toBe(true);
+    expect(DiagnosticLogsStateSchema.safeParse({ level: 'warn', reviewed: true }).success).toBe(true);
+  });
+
+  it('rejects host-tool verdicts that must never light the indicator', () => {
+    expect(DiagnosticLogsStateSchema.safeParse({ level: 'ok', reviewed: false }).success).toBe(false);
+    expect(DiagnosticLogsStateSchema.safeParse({ level: 'unknown', reviewed: false }).success).toBe(false);
+  });
+
+  it('requires the review state so the customer indicator can pick sent or reviewed', () => {
+    expect(DiagnosticLogsStateSchema.safeParse({ level: 'fail' }).success).toBe(false);
+  });
+
+  it('lets server list rows carry a state, null, or omit it on single-server responses', () => {
+    expect(
+      ServerSchema.safeParse({ ...VALID_SERVER, diagnosticLogs: { level: 'warn', reviewed: false } }).success,
+    ).toBe(true);
+    expect(ServerSchema.safeParse({ ...VALID_SERVER, diagnosticLogs: null }).success).toBe(true);
+    expect(ServerSchema.safeParse(VALID_SERVER).success).toBe(true);
+  });
+});
+
+describe('baremetal lifecycle routes', () => {
+  it('power and provision declare 409 for a request refused while a bridge saga still holds the device', () => {
+    for (const route of [baremetalRoutes.powerServer, baremetalRoutes.provisionBaremetalServer]) {
+      expect(route.responses[409].safeParse({ statusCode: 409, message: 'still being processed' }).success).toBe(true);
+    }
   });
 });

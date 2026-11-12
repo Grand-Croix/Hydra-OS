@@ -13,8 +13,8 @@ import {
   pickableColumns,
   serializeColumnsParam,
 } from './column-selection';
-import { neighbourId } from './panel-step';
 import { usePagination } from './use-pagination';
+import { useUrlPanel } from './use-url-panel';
 
 type Breakpoint = 'mobile' | 'tablet' | 'desktop';
 
@@ -89,10 +89,7 @@ export function useServerTable<TData>({ name, columns, defaultPageSize, filterFi
     pagination.updateSearch((prev) => ({ ...prev, columns: undefined }));
   };
 
-  const panelId = typeof search.panel === 'string' ? search.panel : undefined;
-  const openPanel = (id: string | undefined) => {
-    pagination.updateSearch((prev) => ({ ...prev, panel: id }));
-  };
+  const panel = useUrlPanel();
 
   const processedColumns = useMemo(() => {
     return columns.map((col) => {
@@ -145,13 +142,7 @@ export function useServerTable<TData>({ name, columns, defaultPageSize, filterFi
     setPageSize: pagination.setPageSize,
     query,
     updateSearch: pagination.updateSearch,
-    panelId,
-    openPanel,
-    closePanel: () => openPanel(undefined),
-    stepPanel: (rows: { id: string }[], delta: 1 | -1) => {
-      const next = neighbourId(rows, panelId, delta);
-      if (next) openPanel(next);
-    },
+    ...panel,
     activeFilters: filters.activeFilters,
     addFilter: filters.addFilter,
     removeFilter: filters.removeFilter,

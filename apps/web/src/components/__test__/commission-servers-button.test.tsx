@@ -42,6 +42,7 @@ function mkZone(overrides: Partial<ZoneListItem> = {}): ZoneListItem {
     id: 'zone-1',
     name: 'Zone One',
     organizationId: 'org-1',
+    region: null,
     primaryAddress: null,
     contactCount: 0,
     deviceCount: 0,

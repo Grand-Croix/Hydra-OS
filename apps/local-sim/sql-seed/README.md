@@ -20,20 +20,22 @@ Drop in whatever bootstrap data or DB instrumentation you want.
 - **Generator `NN-name.py`** — executed by the runner; each **prints SQL to
   stdout**, which the runner materializes to `_generated/NN-name.sql` (gitignored)
   and then applies. Generators do the dynamic work that plain SQL can't — read
-  `fleet.yml`, HTTP-fetch the OS manifest, glob+hash `~/.ssh/*.pub` — and emit
+  `fleet.yml`, glob+hash `~/.ssh/*.pub` — and emit
   idempotent SQL. Runtime FKs (user ids, zone context, OS ids) are resolved at
   apply-time via subqueries inside the emitted SQL, so generators need no DB
   connection. They import the same pure shapers the Python seed uses
   (`local.derived`, `local.seed.storage`, `local.seed.netplan`,
-  `local.seed.ssh_keys`, `local.seed.os_catalog`) — logic stays single-sourced.
+  `local.seed.ssh_keys`) — logic stays single-sourced.
 
-Generators are run by the **`sim:seed`** devenv task (`scripts/tasks/sql-seed-run.sh`),
-which (1) waits for the Hub admin bootstrap to create the org, (2) regenerates
-`_generated/*.sql`, (3) applies static + generated SQL merged by numeric prefix. It
-is the sim seed (it replaced the former `python -m local.seed` SimSeeder) and runs
-**after the Hub is up, before `fleet:init`** — also on demand via `devenv tasks run
-sim:seed` or the control center "Seed DB" op. The early post-migrate `sql-seed:notify`
-slot applies only the static `.sql`.
+Generators are run by the **`sim:seed`** devenv task
+(`apps/local-sim/scripts/tasks/sql-seed-run.sh`), which (1) waits for the Hub admin
+bootstrap to create the org, (2) regenerates `_generated/*.sql`, (3) applies only the
+generated `_generated/*.sql`, in numeric order, (4) imports the OS-layer catalog with the hub's
+`seed-from-manifest` and pins that build as the platform default. It is the sim seed (it replaced the
+former `python -m local.seed` SimSeeder) and runs **after the Hub is up, before
+`fleet:init`** — also on demand via `devenv tasks run sim:seed` or the control center
+"Seed DB" op. The early post-migrate `sql-seed:notify` slot applies the static `.sql`
+(the notify triggers) pre-hub.
 
 ## Current files
 
@@ -41,8 +43,6 @@ slot applies only the static `.sql`.
   the lifecycle tables so the e2e harness can record a real-time DB-change
   timeline (the Postgres analog of Redis keyspace notifications).
 - `30-ssh-keys.py` — `~/.ssh/*.pub` → `SshKeys` (userId via `User.email` subquery).
-- `40-os-catalog.py` — HTTP manifest → `LayerGroup`/`Layer`/`LayerArtifact`
-  (+ system layers: rescue, discovery, custom-iPXE). Needs network at gen time.
 - `45-zone.py` — sim `Zone` + role=Bridge `Device` (+ `Bridge`).
 - `46-prefixes.py` — per-zone `IpamPrefixVlanRole` + primary/management `Prefix`
   rows, each with a `.1` `Gateway` (optional DHCP mode + pool on primary).

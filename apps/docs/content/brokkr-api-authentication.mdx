@@ -75,10 +75,10 @@ A key whose stored scope is malformed fails closed and resolves to no permission
 
 Viewing keys requires `api-key:read`. The list and detail views show only the prefix and the first few characters of each key, alongside the owner, creation date, and expiration. The detail view also shows last use and request counts.
 
-- **Update the scope**: `PATCH /api/v1/organizations/api-keys/:apiKeyId` sets a new explicit scope or, with an empty scope, restores inheritance. Updating never rotates the key's secret. The new scope is validated against the key owner's live permissions.
+- **Update the scope**: `PATCH /api/v1/organizations/api-keys/:apiKeyId` sets a new explicit scope or, with `permissions: null`, restores inheritance. An empty array is rejected, so a restricted key can never silently widen to the owner's full permission set. Updating never rotates the key's secret. The new scope is validated against the key owner's live permissions.
 - **Delete a key**: deletion is permanent. Requests using the key fail immediately.
 
-You can always update or delete your own keys. Managing another member's key requires `api-key:update` or `api-key:delete`. Creating a key and deleting another member's key are recorded with the acting identity. Deleting your own key is not written to the event log. The key value itself is never logged. See [Audit and event log](/security/audit-and-event-log).
+You can always update or delete your own keys. Managing another member's key requires `api-key:update` or `api-key:delete`. Creating a key, changing its scope, and deleting it are recorded in the event log with the acting identity (`api-key.created`, `api-key.scope-changed`, `api-key.revoked`), whether the key is yours or another member's. The key value itself is never logged. See [Audit and event log](/security/audit-and-event-log).
 
 ### Rate limits
 

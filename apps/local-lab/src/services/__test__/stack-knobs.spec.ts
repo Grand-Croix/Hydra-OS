@@ -51,6 +51,7 @@ const entry = (over: Partial<KnobCatalogEntry> & { path: string }): KnobCatalogE
   editable: true,
   danger: false,
   secret: false,
+  portable: true,
   alias: [],
   overrideFrom: null,
   ...over,

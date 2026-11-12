@@ -1,5 +1,4 @@
 import type { TagWithCounts } from '@repo/api-client';
-import { ButtonLink } from '@repo/ui/components/button-link';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import { DetailSection, SummaryRow } from '@repo/ui/components/detail-section';
 import { formatShortDateTime } from '@repo/utils';
@@ -9,6 +8,7 @@ import { Clock, Info } from 'lucide-react';
 import { countEntries } from '@repo/domain-ui/components/tag-counts';
 import { definePanel } from '@repo/ui/components/entity-panel';
 import { entityIcon } from '~/components/entity-chip';
+import { PermissionButtonLink } from '~/components/permission-button-link';
 import { tsr } from '~/lib/api';
 
 function useTag(id: string) {
@@ -41,9 +41,15 @@ export const tagPanel = definePanel<TagWithCounts>(entityIcon('tag'), {
   // Global tags are read-only to tenants; the repository 404s any customer write on them.
   actions: (tag) =>
     tag.organizationId === null ? null : (
-      <ButtonLink variant="outline" to="/tags/$tagId/edit" params={{ tagId: tag.id }}>
+      <PermissionButtonLink
+        resource="tag"
+        action="update"
+        variant="outline"
+        to="/tags/$tagId/edit"
+        params={{ tagId: tag.id }}
+      >
         Edit
-      </ButtonLink>
+      </PermissionButtonLink>
     ),
   fullPage: (tag) => linkOptions({ to: '/tags/$tagId', params: { tagId: tag.id } }),
 });

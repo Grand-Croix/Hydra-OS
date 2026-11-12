@@ -11,6 +11,8 @@ import { isPlaceholder } from '../device-record/device-record.schema';
 import { isResolveOutcome, ResolveOutcome } from '../device-record/device-record.service';
 import { logError, logInfo, logWarning } from '../logger/logger.service';
 
+import { apiDoc } from '../docs/api-doc.js';
+import { ChainRateLimitService } from './chain-rate-limit.service';
 import { extractIdentifiers, sanitizeChainJobId } from './chain.helpers';
 import { chainUnreachableQuerySchema, ipxeChainBodySchema } from './chain.schema';
 import { ChainService } from './chain.service';
@@ -57,6 +59,23 @@ export type GiveupRecorder = (jobId: string, mac: string, attempts: number) => P
 
 const APP_CLASS_NAME = 'routes-chain';
 
+apiDoc({
+  method: 'post',
+  path: '/api/chain',
+  summary: 'Render the iPXE chain script for a booting device',
+  form: { name: 'IpxeChainForm', schema: ipxeChainBodySchema },
+  contentType: 'text/plain',
+  responses: { 200: 'iPXE script', 400: 'Validation error', 429: 'Rate limited' },
+});
+apiDoc({
+  method: 'get',
+  path: '/api/chain-unreachable',
+  summary: 'Report that a device gave up chainloading',
+  query: { name: 'ChainUnreachableQuery', schema: chainUnreachableQuerySchema },
+  contentType: 'text/plain',
+  responses: { 200: 'Recorded', 429: 'Rate limited' },
+});
+
 @Controller()
 export class IpxeController {
   constructor(
@@ -73,13 +92,26 @@ export class IpxeController {
     @Optional()
     @Inject(IPXE_GIVEUP_RECORDER)
     private readonly recordGiveup?: GiveupRecorder,
+    @Optional()
+    private readonly rateLimit?: ChainRateLimitService,
   ) {}
+
+  // The chain endpoints are unauthenticated boot surfaces that write state on every call;
+  // cap per-client-IP request rate before any write. Fail-open lives inside the limiter.
+  private async enforceChainRateLimit(clientIp: string, jobId: string, reply: FastifyReply): Promise<boolean> {
+    if (!this.rateLimit) return true;
+    if (await this.rateLimit.check(clientIp, jobId)) return true;
+    await logWarning(`iPXE chain rate limited for ${clientIp}`, { jobId, appClassName: APP_CLASS_NAME });
+    reply.status(HttpStatus.TOO_MANY_REQUESTS).header('content-type', 'text/plain').send('rate limited');
+    return false;
+  }
 
   @Post('api/chain')
   async chainEndpoint(@Body() body: unknown, @Req() req: FastifyRequest, @Res() reply: FastifyReply): Promise<void> {
     // job_id reaches the unescaped iPXE template sink; CR/LF would inject script.
     const jobId = sanitizeChainJobId(extractJobIdFromRequest(req));
-    void extractClientIpFromRequest(req.headers, req.ip ?? null);
+    const clientIp = extractClientIpFromRequest(req.headers, req.ip ?? null);
+    if (!(await this.enforceChainRateLimit(clientIp, jobId, reply))) return;
 
     try {
       const parsed = ipxeChainBodySchema.safeParse(body ?? {});
@@ -203,6 +235,8 @@ export class IpxeController {
     @Res() reply: FastifyReply,
   ): Promise<void> {
     const jobId = extractJobIdFromRequest(req);
+    const clientIp = extractClientIpFromRequest(req.headers, req.ip ?? null);
+    if (!(await this.enforceChainRateLimit(clientIp, jobId, reply))) return;
     const parsed = chainUnreachableQuerySchema.safeParse(query ?? {});
     const mac = parsed.success ? parsed.data.mac : '';
     const attempts = parsed.success ? parsed.data.attempts : 0;

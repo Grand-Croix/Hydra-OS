@@ -93,22 +93,6 @@ const columns: ServerColumnDef<DcimRack>[] = [
     cell: ({ row }) => <SummaryChip kind="organization" summary={row.original.organization} />,
   },
   {
-    id: 'serial',
-    accessorKey: 'serial',
-    header: 'Serial',
-    size: 140,
-    defaultHidden: true,
-    cell: ({ row }) => row.original.serial || <EmptyCell />,
-  },
-  {
-    id: 'assetTag',
-    accessorKey: 'assetTag',
-    header: 'Asset tag',
-    size: 120,
-    defaultHidden: true,
-    cell: ({ row }) => row.original.assetTag || <EmptyCell />,
-  },
-  {
     id: 'tags',
     header: 'Tags',
     size: 160,
@@ -160,7 +144,7 @@ function RacksPage() {
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
   const hasFilters = Boolean(table.search) || table.activeFilters.length > 0 || tagId.length > 0;
-  const isBlankSlate = !isLoading && !isFetching && rows.length === 0 && !hasFilters;
+  const isBlankSlate = !isLoading && !isFetching && meta?.totalItems === 0 && !hasFilters;
 
   const createButton = (size?: 'sm') => (
     <ButtonLink size={size} to="/dcim/racks/create">
@@ -196,9 +180,9 @@ function RacksPage() {
               meta={meta}
               isPending={isPending}
               isFetching={isFetching && !isLoading}
-              searchPlaceholder="Search by name, facility ID or serial..."
+              searchPlaceholder="Search by name, facility ID or description..."
               searchLabel="Search racks"
-              searchableFields={['Name', 'Facility ID', 'Serial', 'Asset tag', 'Description']}
+              searchableFields={['Name', 'Facility ID', 'Description']}
               emptyMessage="No racks found"
               toolbar={<TableTagFilter objectType="RACK" updateSearch={table.updateSearch} />}
               onRowClick={(row) => table.openPanel(row.id)}

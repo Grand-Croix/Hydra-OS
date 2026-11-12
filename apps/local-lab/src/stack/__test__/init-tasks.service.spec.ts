@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { deriveInitTask, failedInitTasks, type InitTaskFacts } from '../../services/init-task-facts';
 import type { ProcessComposeClient } from '../../services/process-compose.client';
-import { deriveInitTask, InitTasksService, type InitTaskFacts } from '../init-tasks.service';
+import { InitTasksService } from '../init-tasks.service';
 
 const facts = (over: Partial<InitTaskFacts> = {}): InitTaskFacts => ({
   name: 'hub:init',
@@ -74,6 +75,44 @@ describe('deriveInitTask', () => {
   it('prefers a mapped label and falls back to the raw task name', () => {
     expect(deriveInitTask(facts({ name: 'hub:init' }), 1_000).label).toBe('Hub build');
     expect(deriveInitTask(facts({ name: 'future:task' }), 1_000).label).toBe('future:task');
+  });
+});
+
+describe('failedInitTasks', () => {
+  let dir: string;
+
+  const write = (name: string, body: string, mtimeSec: number): void => {
+    const path = join(dir, name);
+    writeFileSync(path, body);
+    utimesSync(path, mtimeSec, mtimeSec);
+  };
+
+  const source = () => ({
+    taskLogDir: () => dir,
+    socketMtimeMs: () => 1_000_000,
+    tailFileLast: () => 'last line',
+  });
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'lab-failed-init-'));
+  });
+
+  it('failedInitTasks lists the fresh failed tasks in declared DAG order', () => {
+    write('fleet:init.log', 'x\n', 1_100);
+    write('fleet:init.status', '1\n', 1_100);
+    write('sim:seed.log', 'x\n', 1_200);
+    write('sim:seed.status', '1\n', 1_200);
+    write('hub:init.log', 'x\n', 1_100);
+    write('hub:init.status', '0\n', 1_100);
+
+    expect(failedInitTasks(source()).map((t) => t.name)).toEqual(['sim:seed', 'fleet:init']);
+  });
+
+  it('failedInitTasks ignores a failed sidecar older than the socket', () => {
+    write('sim:seed.log', 'x\n', 900);
+    write('sim:seed.status', '1\n', 900);
+
+    expect(failedInitTasks(source())).toEqual([]);
   });
 });
 

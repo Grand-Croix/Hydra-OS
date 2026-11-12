@@ -26,8 +26,9 @@ const meta = {
   },
   args: { orientation: 'vertical' },
   decorators: [
-    (Story) => (
-      <div className="w-96">
+    // A fluid story tracks the canvas width so its @md/field-group (28rem) breakpoint is reachable; w-96 is 24rem.
+    (Story, { parameters }) => (
+      <div className={parameters.fluid ? 'w-full max-w-2xl' : 'w-96'}>
         <Story />
       </div>
     ),
@@ -60,6 +61,8 @@ export const Horizontal: Story = {
 };
 
 export const Responsive: Story = {
+  // The global centered layout shrink-wraps the story; padded lets the fluid wrapper follow the canvas.
+  parameters: { layout: 'padded', fluid: true },
   render: () => (
     <FieldGroup>
       <Field orientation="responsive">

@@ -17,4 +17,7 @@ export const invitationsPaginationConfig = createPaginationConfig<InvitationFiel
     expiresAt: 'expiresAt',
   },
   defaultSort: [{ field: 'createdAt', direction: 'desc' }],
+  advancedFilterFields: {
+    status: { prismaField: 'status', type: 'enum' },
+  },
 });

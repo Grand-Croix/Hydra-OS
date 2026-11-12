@@ -5,6 +5,11 @@ import { useStoredUrls } from '../hooks/use-stored-urls';
 
 export type NavIcon = ComponentType<{ className?: string }>;
 
+export interface NavTab {
+  title: string;
+  url: string;
+}
+
 export interface NavLeaf {
   title: string;
   url: string;
@@ -12,47 +17,31 @@ export interface NavLeaf {
   external?: boolean;
   /** Open in a named popup window (re-focused on later clicks) instead of navigating. */
   popup?: boolean;
-  /** Reachable but kept out of the standing list; the sidebar shows it only while it is active. */
-  hidden?: boolean;
+  /** List pages shown as tabs on each other's page; the sidebar lists only the leaf, which opens the first. */
+  tabs?: NavTab[];
 }
 
-export interface NavGroup {
-  title: string;
-  items: NavLeaf[];
-}
-
-interface NavSectionBase {
+export interface NavSection {
   title: string;
   icon: NavIcon;
-  /** Rendered as a flat list pinned to the sidebar's bottom instead of an accordion. */
-  footer?: boolean;
-}
-
-export interface NavFlatSection extends NavSectionBase {
   items: NavLeaf[];
 }
-
-export interface NavGroupedSection extends NavSectionBase {
-  groups: NavGroup[];
-}
-
-export type NavSection = NavFlatSection | NavGroupedSection;
 
 export interface FlatLeaf extends NavLeaf {
   sectionTitle: string | null;
 }
 
-export function hasGroups(section: NavSection): section is NavGroupedSection {
-  return 'groups' in section;
-}
-
-export function sectionLeaves(section: NavSection): NavLeaf[] {
-  return hasGroups(section) ? section.groups.flatMap((group) => group.items) : section.items;
-}
-
-export function isLeafActive(pathname: string, url: string): boolean {
+export function isUrlActive(pathname: string, url: string): boolean {
   if (url === '/') return pathname === '/';
   return pathname === url || pathname.startsWith(url + '/');
+}
+
+function leafUrls(leaf: Pick<NavLeaf, 'url' | 'tabs'>): string[] {
+  return [leaf.url, ...(leaf.tabs ?? []).map((tab) => tab.url)];
+}
+
+export function isLeafActive(pathname: string, leaf: Pick<NavLeaf, 'url' | 'tabs'>): boolean {
+  return leafUrls(leaf).some((url) => isUrlActive(pathname, url));
 }
 
 function isProtocolRelative(to: string): boolean {
@@ -68,19 +57,21 @@ export function safeInternalPath(to: string): string | undefined {
   return to.startsWith('/') && !isProtocolRelative(to) ? to : undefined;
 }
 
-/** Every leaf, hidden ones included, labelled "Section" or "Section · Group". */
+/** Every leaf labelled with its section, each followed by its other tab pages labelled "Section · Leaf". */
 export function getAllLeaves(sections: NavSection[]): FlatLeaf[] {
   return sections.flatMap((section) =>
-    hasGroups(section)
-      ? section.groups.flatMap((group) =>
-          group.items.map((leaf) => ({ ...leaf, sectionTitle: `${section.title} · ${group.title}` })),
-        )
-      : section.items.map((leaf) => ({ ...leaf, sectionTitle: section.title })),
+    section.items.flatMap((leaf) => [
+      { ...leaf, sectionTitle: section.title },
+      ...(leaf.tabs ?? [])
+        .filter((tab) => tab.url !== leaf.url)
+        .map((tab) => ({
+          title: tab.title,
+          url: tab.url,
+          icon: leaf.icon,
+          sectionTitle: `${section.title} · ${leaf.title}`,
+        })),
+    ]),
   );
-}
-
-export function getVisibleLeaves(sections: NavSection[]): FlatLeaf[] {
-  return getAllLeaves(sections).filter((leaf) => !leaf.hidden);
 }
 
 /** Leaves for stored urls, in order, skipping urls the nav no longer has. */
@@ -97,15 +88,15 @@ function sharedSegmentCount(a: string, b: string): number {
   return n;
 }
 
-export function getSectionForPathname(sections: NavSection[], pathname: string): NavSection | null {
+export function getNavSectionForPathname(sections: NavSection[], pathname: string): NavSection | null {
   let exact: { section: NavSection; length: number } | null = null;
   let prefix: { section: NavSection; segments: number } | null = null;
   for (const section of sections) {
-    for (const leaf of getAllLeaves([section])) {
-      if (isLeafActive(pathname, leaf.url) && leaf.url.length > (exact?.length ?? -1)) {
-        exact = { section, length: leaf.url.length };
+    for (const url of section.items.flatMap(leafUrls)) {
+      if (isUrlActive(pathname, url) && url.length > (exact?.length ?? -1)) {
+        exact = { section, length: url.length };
       }
-      const segments = sharedSegmentCount(pathname, leaf.url);
+      const segments = sharedSegmentCount(pathname, url);
       if (segments > 0 && segments > (prefix?.segments ?? 0)) {
         prefix = { section, segments };
       }
@@ -122,7 +113,7 @@ export function useRecentLeaves(sections: NavSection[], pathname: string, storag
 
   useEffect(() => {
     const current = getAllLeaves(sections)
-      .filter((leaf) => isLeafActive(pathname, leaf.url))
+      .filter((leaf) => isUrlActive(pathname, leaf.url))
       .sort((a, b) => b.url.length - a.url.length)[0];
     if (!current) return;
     setRecentUrls((prev) =>

@@ -2230,7 +2230,7 @@
         "devenv/modules/hub.nix"
       ],
       "perKey": {
-        "ADMIN_OIDC_AUTHORITY": [
+        "ADMIN_OIDC_ALLOWED_EMAIL_DOMAINS": [
           "devenv/modules/hub.nix"
         ],
         "ADMIN_OIDC_CLIENT_ID": [
@@ -2239,7 +2239,16 @@
         "ADMIN_OIDC_CLIENT_SECRET": [
           "devenv/modules/hub.nix"
         ],
-        "ADMIN_OIDC_TENANT_ID": [
+        "ADMIN_OIDC_ISSUER": [
+          "devenv/modules/hub.nix"
+        ],
+        "ADMIN_OIDC_PROMPT": [
+          "devenv/modules/hub.nix"
+        ],
+        "ADMIN_OIDC_PROVIDER_NAME": [
+          "devenv/modules/hub.nix"
+        ],
+        "ADMIN_OIDC_SCOPES": [
           "devenv/modules/hub.nix"
         ],
         "BETTER_AUTH_SECRET": [
@@ -2425,16 +2434,16 @@
         "VITE_STRIPE_PUBLISHABLE_KEY": [
           "devenv/modules/hub.nix"
         ],
-        "WEBVM_TERMINAL_ENABLED": [
-          "devenv/modules/hub.nix"
-        ],
         "HH_ENV": [
           "devenv/modules/hub.nix"
         ],
         "IS_LOCAL": [
           "devenv/modules/hub.nix"
         ],
-        "HH_FORCE_BOSS": [
+        "HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED": [
+          "devenv/modules/hub.nix"
+        ],
+        "HYDRAOS_BASE_PRESET": [
           "devenv/modules/hub.nix"
         ],
         "LOG_LEVEL": [

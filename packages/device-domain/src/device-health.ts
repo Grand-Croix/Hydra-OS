@@ -6,6 +6,7 @@ export interface HealthChecks {
   bmcCredsValid: boolean | null;
   poweredOn: boolean | null;
   brokkrLiveRunning: boolean | null;
+  pxeLinkClean: boolean | null;
 }
 
 export type DeviceReachability = 'ok' | 'auth-failed' | 'unreachable' | 'unconfigured' | 'unknown';

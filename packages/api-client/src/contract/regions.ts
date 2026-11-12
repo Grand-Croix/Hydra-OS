@@ -71,7 +71,7 @@ export const regionsRoutes = c.router({
     method: 'DELETE',
     path: '/regions/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: {
       ...authedRoleGatedErrorResponses,
       204: z.void(),

@@ -67,7 +67,7 @@ vi.mock('node:os', async (importOriginal) => {
   return { ...actual, platform: () => 'linux', networkInterfaces: () => nics };
 });
 
-const makeService = () => new FleetTopologyService({} as never, {} as never, {} as never);
+const makeService = () => new FleetTopologyService({} as never, {} as never, {} as never, { liveEnv: () => Promise.resolve(null) });
 
 describe('FleetTopologyService.hostNics', () => {
   it('excludes wireguard and netbird interfaces from the uplink picker', () => {

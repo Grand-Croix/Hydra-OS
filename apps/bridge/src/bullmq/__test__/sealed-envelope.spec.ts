@@ -95,6 +95,7 @@ function setupActivated(): Fixtures {
     zonePriv: zone.priv,
     zonePub: zone.pub,
     hubPub: hub.pub,
+    bridgeLocalRoot: Buffer.alloc(32, 9),
     enrolledAt: 1_730_000_000_000,
   };
   const zoneCrypto = new ZoneCryptoService();
@@ -178,6 +179,7 @@ describe('sealBridgeToHub via SealedEnvelopeService', () => {
       zonePriv: fx.zone.priv,
       zonePub: fx.zone.pub,
       hubPub: fx.hub.pub.subarray(0, 16),
+      bridgeLocalRoot: Buffer.alloc(32, 9),
       enrolledAt: 1_730_000_000_000,
     });
     const service = new SealedEnvelopeService(zoneCrypto);

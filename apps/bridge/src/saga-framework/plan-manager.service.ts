@@ -40,6 +40,7 @@ const PLAN_TTL_OVERRIDES: Record<string, number> = {
 };
 
 const ENCRYPTED_PAYLOAD_KEY = '_enc_original_payload';
+const ENCRYPTED_RESULT_KEY = '_enc_result';
 let warnedMissingEncryptor = false;
 
 function nowSec(): number {
@@ -99,7 +100,9 @@ export function transitionPlanStep(
 
   if (!matched) return plan;
 
-  const planStatus = planStatusFromSteps(nextSteps);
+  // the hub cancels by writing the plan status alone, so recomputing it from the steps would undo the cancel
+  // when the step in flight settles and the runner would go on to the next step
+  const planStatus = plan.status === JobStatus.CANCELLED ? JobStatus.CANCELLED : planStatusFromSteps(nextSteps);
   const planTimestamps = transitionTimestamps({
     status: planStatus,
     startedAt: plan.started_at,
@@ -377,6 +380,7 @@ export class PlanManagerService {
         }
       }
       serialized.metadata = metadata;
+      serialized.steps = this.encryptStepResults(plan.job_class, serialized.steps);
       await this.redis.set(key, JSON.stringify(serialized), { ex: ttl });
     } catch (error) {
       this.logger.warn(
@@ -469,7 +473,45 @@ export class PlanManagerService {
         this.warnMissingEncryptor();
       }
     }
-    return deserializeLifecyclePlan({ ...parsed, metadata });
+    const steps = Array.isArray(parsed.steps) ? parsed.steps.map((step) => this.decryptStepResult(step)) : parsed.steps;
+    return deserializeLifecyclePlan({ ...parsed, metadata, steps });
+  }
+
+  // only flagged steps: the hub reads other steps' results (wait deadlines, reasons) from the plan in clear
+  private encryptStepResults(sagaName: string, steps: unknown): unknown {
+    const flagged = new Set(
+      (getSagaDef(sagaName)?.steps ?? []).filter((def) => def.encryptResult === true).map((def) => def.name),
+    );
+    if (flagged.size === 0 || !Array.isArray(steps)) return steps;
+    if (this.encryptor === undefined) {
+      this.warnMissingEncryptor();
+      return steps;
+    }
+    const encryptor = this.encryptor;
+    return steps.map((step: unknown) => {
+      if (
+        !isRecord(step) ||
+        !flagged.has(String(step.step_name)) ||
+        step.result === null ||
+        step.result === undefined
+      ) {
+        return step;
+      }
+      return { ...step, result: null, [ENCRYPTED_RESULT_KEY]: encryptor.encrypt(JSON.stringify(step.result)) };
+    });
+  }
+
+  private decryptStepResult(step: unknown): unknown {
+    if (!isRecord(step)) return step;
+    const encrypted = step[ENCRYPTED_RESULT_KEY];
+    if (typeof encrypted !== 'string') return step;
+    if (this.encryptor === undefined) {
+      this.warnMissingEncryptor();
+      return step;
+    }
+    const decrypted = { ...step, result: JSON.parse(this.encryptor.decrypt(encrypted)) };
+    delete decrypted[ENCRYPTED_RESULT_KEY];
+    return decrypted;
   }
 
   private warnMissingEncryptor(): void {

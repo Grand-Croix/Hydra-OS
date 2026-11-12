@@ -106,7 +106,7 @@ export function fieldErrors(
   }
 
   const s = parseIntOrNull(speed);
-  if (speed.trim() && (s === null || s < 0)) e.speed = 'Invalid number';
+  if (speed.trim() && (s === null || s <= 0)) e.speed = 'Invalid number';
   const u = parseIntOrNull(mtu);
   if (mtu.trim() && (u === null || u < 0)) e.mtu = 'Invalid number';
   return e;

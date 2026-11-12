@@ -23,6 +23,25 @@ describe('GhwNetHandler', () => {
     expect(by.enp175s0f0np0).toMatchObject({ speed: 400000, type: 'ETHERNET_400G' });
   });
 
+  it('maps 10M, 100M, 2.5G and 5G links without moving any other rate', async () => {
+    const parsed = handler.schema.parse(fixture('speeds'));
+    const mutation = await handler.handle(parsed);
+
+    const by = Object.fromEntries(mutation.upserts!.interfaces!.map((i) => [i.name, [i.speed, i.type]]));
+    expect(by).toEqual({
+      eno1: [10, 'ETHERNET_10M'],
+      eno2: [100, 'ETHERNET_100M'],
+      eno3: [2500, 'ETHERNET_2_5G'],
+      eno4: [2500, 'ETHERNET_2_5G'],
+      eno5: [5000, 'ETHERNET_5G'],
+      eno6: [1000, 'ETHERNET_1G'],
+      eno7: [3000, 'ETHERNET_1G'],
+      eno8: [10000, 'ETHERNET_10G'],
+      eno9: [50, null],
+      eno10: [null, null],
+    });
+  });
+
   it('tolerates malformed nic entries', async () => {
     const parsed = handler.schema.parse({ network: { nics: [null, { name: 'eno1', speed: '1000' }] } });
     const mutation = await handler.handle(parsed);

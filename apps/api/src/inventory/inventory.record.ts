@@ -9,7 +9,7 @@ import {
   ServerLifecycleStatus,
   TeeCapability,
 } from '@repo/database';
-import { attachLatestGpuBurnInRuns, DeviceSpecColumnsSchema, hardwareSummaryInclude } from '@repo/device-domain';
+import { attachLatestHealthRuns, DeviceSpecColumnsSchema, hardwareSummaryInclude } from '@repo/device-domain';
 import { z } from 'zod';
 
 export const inventoryAggregateInclude = {
@@ -118,16 +118,17 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
   private static async findAggregates(args: { where?: Prisma.DeviceWhereInput } = {}): Promise<InventoryAggregate[]> {
     const records: InventoryRecord[] = await this.findMany(args.where ? { where: args.where } : {});
     const aggregates = records.map((record) => record.data);
-    await attachLatestGpuBurnInRuns(aggregates);
+    await attachLatestHealthRuns(aggregates);
     return aggregates;
   }
 
-  private static async findAggregateFirst(args: {
-    where: Prisma.DeviceWhereInput;
-  }): Promise<InventoryAggregate | null> {
-    const record: InventoryRecord | null = await this.findOne({ where: args.where });
+  private static async findAggregateFirst(
+    args: { where: Prisma.DeviceWhereInput },
+    opts?: { includeDeleted?: boolean },
+  ): Promise<InventoryAggregate | null> {
+    const record: InventoryRecord | null = await this.findOne({ where: args.where }, opts);
     if (!record) return null;
-    await attachLatestGpuBurnInRuns([record.data]);
+    await attachLatestHealthRuns([record.data]);
     return record.data;
   }
 
@@ -140,11 +141,8 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
     return InventoryRecord.findAggregates({
       where: {
         ...InventoryRecord.deviceFilter(category),
-        ...(excludedSupplierIds.length > 0
-          ? {
-              OR: [{ supplierId: null }, { supplierId: { notIn: [...excludedSupplierIds] } }],
-            }
-          : {}),
+        ...InventoryRecord.hasSupplierWhere(),
+        ...(excludedSupplierIds.length > 0 && { supplierId: { notIn: [...excludedSupplierIds] } }),
         server: {
           isListed: true,
           ...(interruptibleReady && { floorHourlyPrice: { not: null } }),
@@ -177,6 +175,7 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
     return InventoryRecord.findAggregateFirst({
       where: {
         id: deviceId,
+        ...InventoryRecord.hasSupplierWhere(),
         OR: [
           {
             server: {
@@ -186,9 +185,7 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
           },
           {
             server: {
-              lifecycleStatus: {
-                notIn: [ServerLifecycleStatus.INVENTORY, ServerLifecycleStatus.PROVISIONING],
-              },
+              lifecycleStatus: { not: ServerLifecycleStatus.PROVISIONING },
               deployments: { some: { endDate: null, isInterruptible: true } },
             },
           },
@@ -197,9 +194,9 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
     });
   }
 
-  static findById(deviceId: string): Promise<InventoryAggregate | null> {
+  static findById(deviceId: string, opts?: { includeDeleted?: boolean }): Promise<InventoryAggregate | null> {
     this.requireAction('read');
-    return InventoryRecord.findAggregateFirst({ where: { id: deviceId } });
+    return InventoryRecord.findAggregateFirst({ where: { id: deviceId } }, opts);
   }
 
   static findAvailableForInviteById(deviceId: string): Promise<InventoryAggregate | null> {
@@ -245,6 +242,7 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
         WHERE
           (s."floorHourlyPrice" IS NOT NULL OR s."hourlyPrice" IS NOT NULL)
           AND s."isListed" = true
+          AND bd."supplierId" IS NOT NULL
           ${supplierExclusion}
           AND bd."role" = ${DeviceRole.Server}::"DeviceRole"
           AND bd."deletedAt" IS NULL
@@ -307,10 +305,10 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
         INNER JOIN "Server" srv ON srv."deviceId" = bd."id"
         WHERE
           srv."isListed" = true
+          AND bd."supplierId" IS NOT NULL
           ${supplierExclusion}
           AND bd."role" = ${DeviceRole.Server}::"DeviceRole"
           AND bd."deletedAt" IS NULL
-          AND (SELECT count(*) FROM "Gpu" g WHERE g."deviceId" = bd."id") > 0
       ) device_statuses
       GROUP BY category, stock_status
       ORDER BY category ASC
@@ -352,8 +350,14 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
   /** Plugin-hidden suppliers must be excluded here so category prices/availability cannot leak stock. */
   private static supplierCatalogExclusionSql(excludedSupplierIds: readonly string[]): Prisma.Sql {
     if (excludedSupplierIds.length === 0) return Prisma.empty;
-    // Keep null-supplier devices: NOT IN would drop them (SQL NULL fails the predicate).
+    // Null suppliers are already excluded by the IS NOT NULL pin above; this only hides plugin-hidden non-null suppliers.
     return Prisma.sql`AND (bd."supplierId" IS NULL OR bd."supplierId" NOT IN (${Prisma.join(excludedSupplierIds)}))`;
+  }
+
+  // A supplier-less server can't be rented: the bridge refuses to provision it
+  // (DeviceContextService) and it has no marketplace seller.
+  private static hasSupplierWhere(): Prisma.DeviceWhereInput {
+    return { supplierId: { not: null } };
   }
 
   /** DCIM invite-create predicate. Does not require `isListed`; marketplace `findListings` is the listed catalog. */

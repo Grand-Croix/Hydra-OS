@@ -27,11 +27,27 @@
       "types": "./server-config.ts",
       "require": "./dist/cjs/server-config.js",
       "import": "./server-config.ts"
-    }
+    },
+    "./config": {
+      "types": "./config.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "hydraos": {
+    "id": "webvm-terminal",
+    "backend": ".",
+    "frontend": {
+      "kind": "bundled",
+      "entry": "./frontend-manifest"
+    },
+    "enable": true,
+    "rank": 30
   },
   "files": [
     "dist",
+    "manifest.ts",
     "plugin.ts",
+    "config.d.ts",
     "plugin-frontend.ts",
     "server-config.ts",
     "frontend"

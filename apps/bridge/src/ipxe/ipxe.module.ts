@@ -7,6 +7,7 @@ import {
 } from '../bridge-network/bridge-network.module';
 import { fetchLiveNetplanForInitrd } from '../bridge-network/initrd-netplan';
 import { NetplanAtomService } from '../bridge-network/netplan-atom.service';
+import { makeJobId } from '../bullmq/job-id';
 import { BULLMQ_QUEUE_FACTORY, BullmqQueueService, type BullmqQueueFactory } from '../bullmq/queue.service';
 import {
   BOOT_MARKER_TTL_S,
@@ -44,6 +45,7 @@ import { canFetchDeviceTokenAtom, deviceTokenAtomValueSchema } from '../zone-cry
 import { ZoneCryptoModule } from '../zone-crypto/zone-crypto.module';
 import { ZoneCryptoService } from '../zone-crypto/zone-crypto.service';
 
+import { ChainRateLimitService } from './chain-rate-limit.service';
 import {
   ChainService,
   IPXE_INVENTORY_TRIGGER,
@@ -193,6 +195,7 @@ const inventoryTriggerProvider: Provider = {
         payload: { device_id: deviceId },
         deviceId,
         bridgeLocal: true,
+        jobId: makeJobId(deviceId, 'inventory_collection-ipxe'),
       });
       if (enqueued) {
         await logInfo(`Triggered inventory_collection saga for device ${deviceId} (plan=${planId})`, { jobId });
@@ -349,6 +352,7 @@ export class IpxeModule {
       pendingDeviceRegistrarProvider,
       chainHitRecorderProvider,
       giveupRecorderProvider,
+      ChainRateLimitService,
       ChainService,
     ];
 

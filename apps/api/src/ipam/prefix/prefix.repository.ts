@@ -27,7 +27,9 @@ import {
   changelogCreateData,
   DHCP_CONFIG_COLUMNS,
   type DhcpConfigRow,
+  dhcpConfigSetSql,
   findBootPrefixForDevice,
+  postgresError,
   readDhcpConfig,
   readProxyAllowlist,
   resolveBootIdentity,
@@ -61,7 +63,6 @@ const READ_SELECT = Prisma.sql`
     p."vrrpVipId",
     p."associatedPrefixId",
     p."prefixRoleId",
-    p."enableVlanTag",
     p."bondParameters",
     p."createdAt",
     p."updatedAt",
@@ -456,6 +457,14 @@ export class PrefixRepository extends BaseIpamRepository {
     bindings: Array<{ bridgeId: string; iface: string }>,
     executor: IpamQueryExecutor,
   ): Promise<void> {
+    const byBridge = (a: { bridgeId: string }, b: { bridgeId: string }) => a.bridgeId.localeCompare(b.bridgeId);
+    const before = (
+      await executor.queryRaw<Array<{ bridgeId: string; iface: string }>>`
+        SELECT "bridgeId", iface FROM "PrefixVrrpBinding" WHERE "prefixId" = ${prefixId}
+      `
+    )
+      .map(({ bridgeId, iface }) => ({ bridgeId, iface }))
+      .sort(byBridge);
     await executor.executeRaw`DELETE FROM "PrefixVrrpBinding" WHERE "prefixId" = ${prefixId}`;
     for (const binding of bindings) {
       await executor.executeRaw`
@@ -463,6 +472,10 @@ export class PrefixRepository extends BaseIpamRepository {
         VALUES (gen_random_uuid(), ${prefixId}, ${binding.bridgeId}, ${binding.iface}, now(), now())
       `;
     }
+    const after = bindings.map(({ bridgeId, iface }) => ({ bridgeId, iface })).sort(byBridge);
+    // binding row ids change on every replace, so the changelog keys the whole set by its prefix
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    await this.writeAudit('PrefixVrrpBinding', prefixId, { bindings: before }, { bindings: after }, executor);
   }
 
   async listVrrpVipBearingPrefixIdsInZone(zoneId: string): Promise<string[]> {
@@ -571,7 +584,6 @@ export class PrefixRepository extends BaseIpamRepository {
     input: UpdatePrefixDhcpConfig,
     executor: IpamQueryExecutor,
   ): Promise<PrefixDhcpConfig> {
-    const optionsJson = input.dhcpOptions.length > 0 ? JSON.stringify(input.dhcpOptions) : null;
     // Snapshot + UPDATE in one statement via CTE so they see the same row version (atomic).
     let rows: Array<
       DhcpConfigRow & {
@@ -597,15 +609,7 @@ export class PrefixRepository extends BaseIpamRepository {
         ),
         updated AS (
           UPDATE "Prefix" p
-          SET
-            "dhcpMode" = ${input.dhcpMode}::"DhcpMode",
-            "dhcpLeaseTtlSeconds" = ${input.dhcpLeaseTtlSeconds},
-            "ipxeBuildTarget" = ${input.ipxeBuildTarget}::"IpxeBuildTarget",
-            "dhcpOptions" = ${optionsJson}::jsonb,
-            "dhcpProxyAllowedMacs" = ${input.dhcpProxyAllowedMacs}::text[],
-            "dhcpProxyPeerAuthoritative" = ${input.dhcpProxyPeerAuthoritative},
-            "dhcpRelayAgentIp" = ${input.dhcpRelayAgentIp}::inet,
-            "updatedAt" = now()
+          SET ${dhcpConfigSetSql(input)}, "updatedAt" = now()
           FROM before
           WHERE p.id = ${prefixId}
             AND p."organizationId" = ${this.contextService.organizationId}
@@ -625,13 +629,21 @@ export class PrefixRepository extends BaseIpamRepository {
     } catch (error) {
       // Concurrent writes can trip a CHECK (23514) or the relay unique index (23505) → 4xx, not 500.
       // Only the raw message carries the constraint name, so dispatch on it.
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2010') {
-        const sqlState = error.meta?.['code'];
-        const message = typeof error.meta?.['message'] === 'string' ? error.meta['message'] : '';
+      const pg =
+        error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2010'
+          ? postgresError(error.meta)
+          : null;
+      if (pg !== null) {
+        const { code: sqlState, message } = pg;
         if (sqlState === '23514') {
           if (message.includes('Prefix_active_relay_requires_agent_ip_check')) {
             throw new BadRequestException(
               'This prefix became a relayed prefix (an associated prefix was set) while DHCP was being enabled. An active relayed prefix requires a DHCP relay agent IP — set one or disable DHCP, then retry.',
+            );
+          }
+          if (message.includes('Prefix_relay_requires_zone_check')) {
+            throw new BadRequestException(
+              'A DHCP relay agent IP can only be set on a prefix that belongs to a zone. Assign the prefix to a zone first.',
             );
           }
           if (message.includes('Prefix_dhcpRelayAgentIp')) {
@@ -739,11 +751,11 @@ export class PrefixRepository extends BaseIpamRepository {
         return 'enabled';
       });
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2010' &&
-        (error.meta?.['code'] === '23514' || error.meta?.['code'] === '23505')
-      ) {
+      const sqlState =
+        error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2010'
+          ? postgresError(error.meta)?.code
+          : undefined;
+      if (sqlState === '23514' || sqlState === '23505') {
         return 'ineligible';
       }
       throw error;
@@ -846,16 +858,7 @@ export class PrefixRepository extends BaseIpamRepository {
   }
 
   async ensureNoCreateConflict(entity: PrefixEntity, executor: IpamQueryExecutor = this): Promise<void> {
-    const overlap = await this.detectPrefixOverlapForNormalizedPrefix(
-      entity.state.prefix,
-      entity.state.vrfId,
-      null,
-      executor,
-    );
-    if (overlap.hasOverlap) {
-      throw new ConflictException(`Prefix overlaps existing prefix ${overlap.conflictingPrefix}`);
-    }
-
+    // Duplicate first: an identical prefix also trips the overlap check, which would hide the duplicate message.
     const duplicate = await executor.queryRaw<PrefixOverlapRow[]>`
       SELECT p.id, p.prefix::text AS prefix
       FROM "Prefix" p
@@ -867,6 +870,41 @@ export class PrefixRepository extends BaseIpamRepository {
     `;
     if (duplicate.length > 0) {
       throw new ConflictException('Prefix already exists in this VRF');
+    }
+
+    const overlap = await this.detectPrefixOverlapForNormalizedPrefix(
+      entity.state.prefix,
+      entity.state.vrfId,
+      null,
+      executor,
+      entity.state.parentId,
+    );
+    if (overlap.hasOverlap) {
+      throw new ConflictException(`Prefix overlaps existing prefix ${overlap.conflictingPrefix}`);
+    }
+  }
+
+  // The new parent chain legitimately contains the moved prefix, the way an allocated child sits in its parent.
+  async ensureNoVrfMoveConflict(entity: PrefixEntity, executor: IpamQueryExecutor = this): Promise<void> {
+    const rows = await executor.queryRaw<PrefixOverlapRow[]>`
+      WITH RECURSIVE ancestors AS (
+        SELECT p.id, p."parentId" FROM "Prefix" p WHERE p.id = ${entity.state.parentId}
+        UNION
+        SELECT p.id, p."parentId" FROM "Prefix" p JOIN ancestors a ON p.id = a."parentId"
+      )
+      SELECT p.id, p.prefix::text AS prefix
+      FROM "Prefix" p
+      WHERE p."organizationId" = ${entity.state.organizationId}
+        AND p."deletedAt" IS NULL
+        AND (p."vrfId" IS NOT DISTINCT FROM ${entity.state.vrfId})
+        AND p.prefix && ${entity.state.prefix}::cidr
+        AND p.id <> ${entity.state.id}
+        AND p.id NOT IN (SELECT id FROM ancestors)
+      ORDER BY masklen(p.prefix) DESC
+      LIMIT 1
+    `;
+    if (rows.length > 0) {
+      throw new ConflictException(`Prefix overlaps existing prefix ${rows[0].prefix}`);
     }
   }
 
@@ -897,6 +935,7 @@ export class PrefixRepository extends BaseIpamRepository {
         // A VRF change moves the prefix between scope keys, so lockIpamScope alone can't serialize with a concurrent VIP-assign — take the prefix-id lock explicitly (scope→prefix→ip order).
         if (vrfChanged) {
           await this.lockIpamPrefix(tx, entity.state.organizationId, entity.state.id);
+          await this.ensureNoVrfMoveConflict(entity, tx);
         }
         await this.ensureParent(entity, entity.state.id, tx);
         await this.ensureVlanCompatibility(entity, tx);
@@ -912,6 +951,20 @@ export class PrefixRepository extends BaseIpamRepository {
     } catch (error) {
       this.throwConflictOnConstraintError(error, 'Prefix update conflicts with another active prefix');
     }
+  }
+
+  /** VRF cascade: archives every live prefix the VRF holds through the single-archive path, so each gets its changelog row. */
+  async archiveInVrf(vrfId: string, executor: IpamQueryExecutor): Promise<IpamPrefix[]> {
+    const archived: IpamPrefix[] = [];
+    for (const before of await this.prefixesInVrf(vrfId, executor)) {
+      await this.lockIpamPrefix(executor, before.organizationId, before.id);
+      const entity = PrefixEntity.restore(before);
+      entity.archive();
+      const row = await this.save(entity, before, executor);
+      if (row.vrrpVipId) await this.replacePrefixVrrpBindings(row.id, [], executor);
+      archived.push(row);
+    }
+    return archived;
   }
 
   async persistUnderLock(
@@ -944,7 +997,6 @@ export class PrefixRepository extends BaseIpamRepository {
           "vlanId",
           "gatewayIpId",
           "prefixRoleId",
-          "enableVlanTag",
           "bondParameters",
           description,
           "createdAt",
@@ -962,7 +1014,6 @@ export class PrefixRepository extends BaseIpamRepository {
           ${entity.state.vlanId},
           ${entity.state.gatewayIpId},
           ${entity.state.prefixRoleId},
-          ${entity.state.enableVlanTag},
           ${entity.state.bondParameters === null ? null : JSON.stringify(entity.state.bondParameters)}::jsonb,
           ${entity.state.description},
           now(),
@@ -981,7 +1032,6 @@ export class PrefixRepository extends BaseIpamRepository {
           "gatewayIpId",
           "vrrpVipId",
           "prefixRoleId",
-          "enableVlanTag",
           "bondParameters",
           "description",
           "associatedPrefixId",
@@ -1015,7 +1065,6 @@ export class PrefixRepository extends BaseIpamRepository {
           p."gatewayIpId",
           p."vrrpVipId",
           p."prefixRoleId",
-          p."enableVlanTag",
           p."bondParameters",
           p."description",
           p."associatedPrefixId",
@@ -1085,11 +1134,6 @@ export class PrefixRepository extends BaseIpamRepository {
           THEN ${entity.state.prefixRoleId}
           ELSE p."prefixRoleId"
         END,
-        "enableVlanTag" = CASE
-          WHEN ${entity.changes.enableVlanTag}
-          THEN ${entity.state.enableVlanTag}
-          ELSE p."enableVlanTag"
-        END,
         "bondParameters" = CASE
           WHEN ${entity.changes.bondParameters}
           THEN ${entity.state.bondParameters === null ? null : JSON.stringify(entity.state.bondParameters)}::jsonb
@@ -1117,7 +1161,6 @@ export class PrefixRepository extends BaseIpamRepository {
         p."gatewayIpId",
         p."vrrpVipId",
         p."prefixRoleId",
-        p."enableVlanTag",
         p."bondParameters",
         p."description",
         p."associatedPrefixId",
@@ -1155,7 +1198,6 @@ export class PrefixRepository extends BaseIpamRepository {
         p."gatewayIpId",
         p."vrrpVipId",
         p."prefixRoleId",
-        p."enableVlanTag",
         p."bondParameters",
         p."description",
         p."associatedPrefixId",
@@ -1186,6 +1228,7 @@ export class PrefixRepository extends BaseIpamRepository {
         ip."assignedObjectType",
         ip."assignedObjectId",
         ip."interfaceId",
+        ip."natInsideId",
         ip."createdAt",
         ip."updatedAt",
         ip."deletedAt"
@@ -1345,7 +1388,6 @@ export class PrefixRepository extends BaseIpamRepository {
           "gatewayIpId",
           "vrrpVipId",
           "prefixRoleId",
-          "enableVlanTag",
           "bondParameters",
           "description",
           "associatedPrefixId",
@@ -1380,6 +1422,7 @@ export class PrefixRepository extends BaseIpamRepository {
       input.vrfId ?? null,
       input.excludePrefixId ?? null,
       this,
+      null,
     );
   }
 
@@ -1388,6 +1431,7 @@ export class PrefixRepository extends BaseIpamRepository {
     vrfId: string | null,
     excludePrefixId: string | null,
     executor: IpamQueryExecutor,
+    parentId: string | null,
   ): Promise<{
     hasOverlap: boolean;
     conflictingPrefixId: string | null;
@@ -1401,6 +1445,15 @@ export class PrefixRepository extends BaseIpamRepository {
     ];
     if (excludePrefixId !== null) {
       clauses.push(Prisma.sql`p.id <> ${excludePrefixId}`);
+    }
+    // The parent and its supernets contain the candidate by design, so only prefixes inside the parent can conflict.
+    if (parentId !== null) {
+      clauses.push(Prisma.sql`NOT EXISTS (
+        SELECT 1
+        FROM "Prefix" parent
+        WHERE parent.id = ${parentId}
+          AND p.prefix >>= parent.prefix
+      )`);
     }
 
     const rows = await executor.queryRaw<PrefixOverlapRow[]>`

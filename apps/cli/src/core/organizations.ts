@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { authedFetch, authedFetchWithBody } from './fetch.js';
+import { authedSessionFetch, authedSessionFetchWithBody } from './fetch.js';
 
 export interface OrgListItem {
   id: string;
   name: string;
   tenantType: string;
   role: string;
+  permissions: string[];
 }
 
 const OrgListResponseSchema = z.object({
@@ -15,6 +16,7 @@ const OrgListResponseSchema = z.object({
       name: z.string(),
       tenantType: z.string().optional(),
       role: z.string().optional(),
+      permissions: z.array(z.string()).optional(),
     }),
   ),
   meta: z
@@ -31,7 +33,7 @@ export async function listOrganizations(): Promise<OrgListItem[]> {
   const all: OrgListItem[] = [];
 
   for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const response = await authedFetch(`/api/v1/organizations?page=${page}&pageSize=100`);
+    const response = await authedSessionFetch(`/api/v1/organizations?page=${page}&pageSize=100`);
     if (!response.ok) {
       throw new Error(`Failed to list organizations (${response.status})`);
     }
@@ -44,6 +46,7 @@ export async function listOrganizations(): Promise<OrgListItem[]> {
         name: org.name,
         tenantType: org.tenantType ?? 'Unknown',
         role: org.role ?? 'Member',
+        permissions: org.permissions ?? [],
       });
     }
 
@@ -54,7 +57,7 @@ export async function listOrganizations(): Promise<OrgListItem[]> {
 }
 
 export async function setActiveOrganization(orgId: string): Promise<void> {
-  const response = await authedFetchWithBody(`/api/v1/organizations/${orgId}/set-active`, 'POST', {});
+  const response = await authedSessionFetchWithBody(`/api/v1/organizations/${orgId}/set-active`, 'POST', {});
 
   if (!response.ok) {
     const text = await response.text();

@@ -15,23 +15,25 @@ describe('prefixBelongsToZone (zone-ownership URL guard)', () => {
   });
 });
 
+// Errors are shaped as ts-rest's react-query v5 hooks throw them: the whole non-2xx response.
+const errorResponse = (status: number) => ({ status, body: { message: 'x' }, headers: new Headers() });
+
 describe('isPrefixLoadError (distinguish load failure from not-found)', () => {
-  it('is true on a query error (network/transport failure)', () => {
-    expect(isPrefixLoadError(undefined, true)).toBe(true);
+  it('is false for a thrown 404 response (genuine not-found renders "Prefix not found.")', () => {
+    expect(isPrefixLoadError(errorResponse(404), true)).toBe(false);
   });
 
-  it('is false while loading (no data, no error yet)', () => {
+  it('is true for any other thrown error response (e.g. 400, 401, 500)', () => {
+    expect(isPrefixLoadError(errorResponse(400), true)).toBe(true);
+    expect(isPrefixLoadError(errorResponse(401), true)).toBe(true);
+    expect(isPrefixLoadError(errorResponse(500), true)).toBe(true);
+  });
+
+  it('is true on a network/transport failure (an Error with no status)', () => {
+    expect(isPrefixLoadError(new TypeError('Failed to fetch'), true)).toBe(true);
+  });
+
+  it('is false while loading or after a 200 (no error)', () => {
     expect(isPrefixLoadError(undefined, false)).toBe(false);
-  });
-
-  it('is false for a 200 (loaded) or 404 (genuine not-found)', () => {
-    expect(isPrefixLoadError(200, false)).toBe(false);
-    expect(isPrefixLoadError(404, false)).toBe(false);
-  });
-
-  it('is true for any other non-200/404 status (e.g. 400, 401, 500)', () => {
-    expect(isPrefixLoadError(400, false)).toBe(true);
-    expect(isPrefixLoadError(401, false)).toBe(true);
-    expect(isPrefixLoadError(500, false)).toBe(true);
   });
 });

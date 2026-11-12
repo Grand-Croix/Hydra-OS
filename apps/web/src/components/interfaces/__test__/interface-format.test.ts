@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { INTERFACE_TYPE_OPTIONS, interfaceTypeLabel, isConnected } from '../interface-format';
+import { interfaceTypeLabel, isConnected } from '../interface-format';
 
 describe('interfaceTypeLabel', () => {
   it('names the speed class the way the DC team reads it', () => {
@@ -9,11 +9,6 @@ describe('interfaceTypeLabel', () => {
     expect(interfaceTypeLabel('IPMI_BMC')).toBe('BMC');
     expect(interfaceTypeLabel('BOND')).toBe('Bond');
     expect(interfaceTypeLabel(null)).toBeNull();
-  });
-
-  it('offers every interface type to the filter', () => {
-    expect(INTERFACE_TYPE_OPTIONS).toContainEqual({ value: 'ETHERNET_100G', label: '100G' });
-    expect(INTERFACE_TYPE_OPTIONS).toHaveLength(17);
   });
 });
 

@@ -10,6 +10,8 @@ export const Route = createFileRoute('/_app/bgp/peer-groups/$peerGroupId/metadat
 
 function BgpPeerGroupMetadata() {
   const group = parentRoute.useLoaderData();
+  if (!group) return null;
+
   return (
     <MetadataFacts
       id={group.id}

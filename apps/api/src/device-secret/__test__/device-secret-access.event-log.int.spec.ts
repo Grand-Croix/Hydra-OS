@@ -1,5 +1,10 @@
 import { Reflector } from '@nestjs/core';
-import { DeviceSecretAuditEventType, DeviceSecretKind, DeviceSecretPurpose, createPrismaClientOptions } from '@repo/database';
+import {
+  DeviceSecretAuditEventType,
+  DeviceSecretKind,
+  DeviceSecretPurpose,
+  createPrismaClientOptions,
+} from '@repo/database';
 import { randomUUID } from 'crypto';
 import { Buffer } from 'node:buffer';
 import { from } from 'rxjs';
@@ -11,9 +16,10 @@ import { EventLogRepository } from 'src/event-log/event-log.repository';
 import { EventLogService } from 'src/event-log/event-log.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { DeviceSecretAccessService, revealStashAad, revealStashKey } from '../device-secret-access.service';
+import { DeviceSecretAccessService } from '../device-secret-access.service';
 import { DeviceSecretAuditService } from '../device-secret-audit.service';
-import { deriveStashKey, encryptStash } from '../reveal-stash.crypto';
+import { deriveStashKey, encryptStash, revealStashAad, revealStashKey } from '../reveal-stash.crypto';
+import { revealRedisFake } from './reveal-redis.fake';
 
 const connectionString = process.env.DATABASE_URL;
 const SECRET_PASSWORD = 'int-n0t-in-the-event-log-8b2d';
@@ -57,13 +63,7 @@ describe.skipIf(!connectionString)('device secret event capture (integration, li
         invalidatedAt: null,
       }),
     };
-    const redis = {
-      getdel: vi.fn(async (key: string) => {
-        const value = redisStore.get(key) ?? null;
-        redisStore.delete(key);
-        return value;
-      }),
-    };
+    const redis = revealRedisFake(redisStore);
     return new DeviceSecretAccessService(
       deviceSecretService as never,
       contextService,
@@ -74,6 +74,8 @@ describe.skipIf(!connectionString)('device secret event capture (integration, li
       new DeviceSecretAuditService(prisma, logger as never),
       { publishCurrent: vi.fn().mockResolvedValue({ written: true }) } as never,
       eventLog,
+      {} as never,
+      { hubTabEnabled: () => true } as never,
       logger as never,
     );
   }
@@ -140,6 +142,21 @@ describe.skipIf(!connectionString)('device secret event capture (integration, li
         revealStashAad(deviceId, requestId),
       ),
     );
+  }
+
+  async function seedRevealRequest(revealRequestId: string): Promise<void> {
+    await prisma.deviceSecretAuditEvent.create({
+      data: {
+        deviceId,
+        event: DeviceSecretAuditEventType.REVEAL_REQUESTED,
+        purpose: DeviceSecretPurpose.BMC,
+        kind: DeviceSecretKind.USER,
+        version: 7,
+        actorType: 'USER',
+        actor: userId,
+        requestId: revealRequestId,
+      },
+    });
   }
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -245,6 +262,7 @@ describe.skipIf(!connectionString)('device secret event capture (integration, li
     const redisStore = new Map<string, string>();
     const revealRequestId = randomUUID();
     stash(redisStore, revealRequestId);
+    await seedRevealRequest(revealRequestId);
 
     const requestId = await throughInterceptor({
       serviceEventLog: realEventLog(),
@@ -262,9 +280,12 @@ describe.skipIf(!connectionString)('device secret event capture (integration, li
       outcome: 'SUCCEEDED',
       targetId: deviceId,
       path: statusRequest(revealRequestId).path,
-      metadata: { purpose: null, version: null, revealRequestId },
+      metadata: { purpose: 'BMC', version: 7, revealRequestId },
     });
-    expect((await auditRows()).map((row) => row.event)).toEqual([DeviceSecretAuditEventType.REVEAL_DELIVERED]);
+    expect((await auditRows()).map((row) => row.event).sort()).toEqual([
+      DeviceSecretAuditEventType.REVEAL_DELIVERED,
+      DeviceSecretAuditEventType.REVEAL_REQUESTED,
+    ]);
   });
 
   it('persists the reveal id that the reveal-status path already spells out, and joins it to the audit row', async () => {
@@ -305,6 +326,7 @@ describe.skipIf(!connectionString)('device secret event capture (integration, li
     const redisStore = new Map<string, string>();
     const revealRequestId = randomUUID();
     stash(redisStore, revealRequestId);
+    await seedRevealRequest(revealRequestId);
 
     const requestId = await throughInterceptor({
       serviceEventLog: realEventLog(),
@@ -321,6 +343,7 @@ describe.skipIf(!connectionString)('device secret event capture (integration, li
     const redisStore = new Map<string, string>();
     const revealRequestId = randomUUID();
     stash(redisStore, revealRequestId);
+    await seedRevealRequest(revealRequestId);
     let status: unknown;
 
     const requestId = await throughInterceptor({
@@ -344,16 +367,26 @@ describe.skipIf(!connectionString)('device secret event capture (integration, li
       actionKey: 'device-secret.access',
       outcome: 'SUCCEEDED',
     });
-    expect((await auditRows()).map((row) => row.event)).toEqual([DeviceSecretAuditEventType.REVEAL_DELIVERED]);
+    expect((await auditRows()).map((row) => row.event).sort()).toEqual([
+      DeviceSecretAuditEventType.REVEAL_DELIVERED,
+      DeviceSecretAuditEventType.REVEAL_REQUESTED,
+    ]);
   });
 
   it('projects no mirror row while the reveal is still pending, leaving the poll to tier 2', async () => {
     const pendingRevealId = randomUUID();
+    await seedRevealRequest(pendingRevealId);
+    let status: unknown;
     const requestId = await throughInterceptor({
       serviceEventLog: realEventLog(),
       request: statusRequest(pendingRevealId),
-      invoke: (service) => service.getRevealStatus(deviceId, pendingRevealId),
+      invoke: async (service) => {
+        status = await service.getRevealStatus(deviceId, pendingRevealId);
+        return status;
+      },
     });
+
+    expect(status).toEqual({ status: 'pending', secret: null });
 
     const persisted = await settledRows(requestId);
     expect(persisted).toHaveLength(1);

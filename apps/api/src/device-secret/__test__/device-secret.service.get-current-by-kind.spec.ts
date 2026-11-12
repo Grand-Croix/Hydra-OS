@@ -195,4 +195,31 @@ describe('DeviceSecretService.getCurrentSealedByKind', () => {
       payload: { cause: 'STALE_ZONE_KEY', sealedKeyGen: 5, currentKeyGen: null },
     });
   });
+
+  it('treats only the newest SNMP version of either kind as current, so a v3 to v2c downgrade lands', async () => {
+    findFirst.mockResolvedValue(
+      rowFixture({ purpose: DeviceSecretPurpose.SNMP, kind: DeviceSecretKind.SNMP_V2C, version: 4 }),
+    );
+    findEnrollmentByZoneId.mockResolvedValue({ id: KEY_UUID, generation: 5, zonePub: new Uint8Array() });
+
+    const v3 = await service.getCurrentSealedByKind(
+      DEVICE_UUID,
+      DeviceSecretPurpose.SNMP,
+      DeviceSecretKind.SNMP_V3,
+      BRIDGE_ACTOR,
+    );
+    const v2c = await service.getCurrentSealedByKind(
+      DEVICE_UUID,
+      DeviceSecretPurpose.SNMP,
+      DeviceSecretKind.SNMP_V2C,
+      BRIDGE_ACTOR,
+    );
+
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { deviceId: DEVICE_UUID, purpose: DeviceSecretPurpose.SNMP, invalidatedAt: null },
+      orderBy: { version: 'desc' },
+    });
+    expect(v3).toBeNull();
+    expect(v2c).toMatchObject({ kind: DeviceSecretKind.SNMP_V2C });
+  });
 });

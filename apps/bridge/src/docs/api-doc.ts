@@ -57,6 +57,10 @@ const TAG_MAP: ReadonlyArray<readonly [string, string]> = [
   ['/api/monitoring/', 'Infrastructure Monitoring'],
   ['/api/network/', 'Network'],
   ['/api/health', 'Health'],
+  ['/api/boot-readiness', 'Health'],
+  ['/api/status', 'Bridge Management'],
+  ['/api/os-image', 'Downloads'],
+  ['/admin/', 'Administration'],
 ];
 
 const registry: ApiDocEntry[] = [];

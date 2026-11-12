@@ -3,6 +3,10 @@ import type { Client } from '@connectrpc/connect';
 import { Code, ConnectError } from '@connectrpc/connect';
 
 import {
+  LOG_MARKER_CANCEL_WORK,
+  LOG_MARKER_DISPATCH_THROTTLED,
+  LOG_MARKER_SESSION_ACCEPTED,
+  LOG_MARKER_WORK_RECEIVED,
   makeLogger,
   protoToZodWorkRequest,
   zodCollectionResultToPartialResult,
@@ -27,6 +31,7 @@ import { PROTOCOL_VERSION } from '@repo/bridge-agent-protocol';
 import { getErrorMessage } from '@repo/utils';
 import { dispatch } from '../dispatch/dispatcher';
 import type { RegistrationLookup } from '../dispatch/registry';
+import type { ResultOutbox } from './result-outbox';
 import type { ResultReporter } from './result-reporter';
 const logger = makeLogger('session');
 
@@ -52,9 +57,32 @@ export interface SessionResult {
   permanent: boolean;
 }
 
+/** Host facts the agent states at registration; every field is optional (unset = not tracked). */
+export interface RegistrationFacts {
+  nomadCertsPresent?: boolean;
+}
+
 export interface SessionRuntime {
   agentVersion: string;
   registry: RegistrationLookup;
+  /** When set, a terminal result that exhausts every bridge is parked here and replayed on the next session. */
+  outbox?: ResultOutbox;
+  /** Evaluated per session attempt so a reconnect reports the host's current state. */
+  collectRegistrationFacts?: () => Promise<RegistrationFacts>;
+}
+
+// A failing fact probe must never block the session: the fact is simply left unset.
+async function registrationFacts(runtime: SessionRuntime, bridgeAddr: string): Promise<RegistrationFacts> {
+  if (runtime.collectRegistrationFacts === undefined) return {};
+  try {
+    return await runtime.collectRegistrationFacts();
+  } catch (err) {
+    logger.warn('registration fact probe failed; registering without facts', {
+      address: bridgeAddr,
+      err: getErrorMessage(err),
+    });
+    return {};
+  }
 }
 
 function toTopology(endpoints: readonly BridgeEndpoint[]): ReadonlyArray<{ address: string; bridge_id: string }> {
@@ -81,12 +109,14 @@ export async function runSession(
   signal: AbortSignal,
   runtime: SessionRuntime,
 ): Promise<SessionResult> {
+  const facts = await registrationFacts(runtime, bridgeAddr);
   const registration = create(AgentRegistrationSchema, {
     protocolVersion: PROTOCOL_VERSION,
     deviceId: config.device_id,
     agentVersion: runtime.agentVersion,
     arch: detectArch(),
     readiness: Readiness.READY,
+    ...(facts.nomadCertsPresent === undefined ? {} : { nomadCertsPresent: facts.nomadCertsPresent }),
   });
 
   const sessionAbort = new AbortController();
@@ -113,7 +143,7 @@ export async function runSession(
       switch (msg.kind.case) {
         case 'sessionAccepted': {
           const accepted = msg.kind.value;
-          logger.info('gRPC session accepted', {
+          logger.info(LOG_MARKER_SESSION_ACCEPTED, {
             address: bridgeAddr,
             bridge_id: accepted.bridgeId,
           });
@@ -163,7 +193,7 @@ export async function runSession(
           if (!zodReq.timeout_ms || zodReq.timeout_ms <= 0) {
             zodReq.timeout_ms = config.agent.work_timeout_default_ms;
           }
-          logger.info('work received', {
+          logger.info(LOG_MARKER_WORK_RECEIVED, {
             address: bridgeAddr,
             operation: zodReq.operation,
             work_id: zodReq.work_id,
@@ -185,9 +215,11 @@ export async function runSession(
             const opts = { preferredBridge: bridgeAddr };
             switch (outMsg.type) {
               case 'work.response':
-                return reporter.reportResult(zodWorkResponseToProto(outMsg), opts).catch((err: unknown) => {
+                return reporter.reportResult(zodWorkResponseToProto(outMsg), opts).catch(async (err: unknown) => {
                   reportErr('reportResult')(err);
-                  throw err;
+                  if (runtime.outbox === undefined) throw err;
+                  // Parked = durably queued; the dispatcher may treat the result as settled.
+                  await runtime.outbox.enqueue(outMsg);
                 });
               case 'work.progress':
                 reporter.reportProgress(zodWorkProgressToProto(outMsg), opts).catch(reportErr('reportProgress'));
@@ -233,7 +265,7 @@ export async function runSession(
           }
 
           if (activeDispatches >= config.agent.max_concurrent_dispatches) {
-            logger.warn('dispatch concurrency cap reached; throttling work', {
+            logger.warn(LOG_MARKER_DISPATCH_THROTTLED, {
               address: bridgeAddr,
               work_id: zodReq.work_id,
               operation: zodReq.operation,
@@ -307,7 +339,7 @@ export async function runSession(
           const cancel = msg.kind.value;
           const ctrl = inflightAborts.get(cancel.workId);
           if (ctrl) {
-            logger.info('cancel_work: aborting in-flight dispatch', {
+            logger.info(LOG_MARKER_CANCEL_WORK, {
               address: bridgeAddr,
               work_id: cancel.workId,
               reason: cancel.reason,

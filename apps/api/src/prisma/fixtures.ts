@@ -175,7 +175,7 @@ export const mockDevice: Device & {
   role: null,
   networkType: null,
   netplanOverride: null,
-  netplanPopulation: null,
+  hubPathInterface: null,
   systemUuid: null,
   productSku: null,
   assetTag: null,
@@ -198,6 +198,7 @@ export const mockDevice: Device & {
   lastJobId: null,
   ipmiBootDeviceOverride: null,
   bootFilename: null,
+  monitoringPaused: false,
   deletedAt: null,
   deployments: [mockDeployment],
   createdAt: new Date(),
@@ -223,7 +224,6 @@ export const mockDeviceMetadata = {
   cpuThreadCount: 32,
   cpuCoreCount: 16,
   cpuPhysicalCount: 2,
-  ipamConfig: {},
   macAddress: '00:00:00:00:00:00',
   memory: 16,
   nvmeSize: 500,
@@ -248,6 +248,7 @@ export const mockDeviceMetadata = {
   arch: null,
   ipxeBuildTarget: null,
   bootFilename: null,
+  monitoringPaused: false,
   ipxeBuildVersion: null,
 };
 

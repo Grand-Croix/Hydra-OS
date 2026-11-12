@@ -1,15 +1,46 @@
 import { apiKey } from '@better-auth/api-key';
-import { API_KEY_MAX_EXPIRES_IN_DAYS, API_KEY_MIN_EXPIRES_IN_DAYS, API_PREFIX } from '@repo/api-client';
+import { sso } from '@better-auth/sso';
+import {
+  API_KEY_MAX_EXPIRES_IN_DAYS,
+  API_KEY_MIN_EXPIRES_IN_DAYS,
+  API_PREFIX,
+  SSO_CALLBACK_PATH,
+} from '@repo/api-client';
 import { PrismaClient } from '@repo/database';
+import {
+  assertSsoAccountCreationAllowed,
+  createSsoProvisionUserAdapter,
+  pinSsoSignInProvider,
+  rejectSsoOrganizationSlugRequest,
+  rejectSsoRequiredPasswordAuth,
+  rejectSsoRequiredPasswordReset,
+  rejectSsoSignUpRequest,
+  rejectUnavailableSharedSsoCallback,
+  rejectUnavailableSsoCallback,
+  rejectUnavailableSsoSignIn,
+  withSsoClientSecretDecryption,
+  type MemberRoleRow,
+  type SsoProvisionUser,
+} from '@repo/sso';
 import { betterAuth } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
-import { APIError } from 'better-auth/api';
+import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api';
 import { emailOTP, organization, twoFactor } from 'better-auth/plugins';
 
-import { prismaActiveOrganizationSource, resolveActiveOrganizationId } from './active-organization.ts';
-import { deriveUserName } from './name.ts';
+import {
+  prismaActiveOrganizationSource,
+  readActiveOrganizationId,
+  resolveActiveOrganizationId,
+} from './active-organization.ts';
+import { assertSignUpNamesPresent, deriveUserName } from './name.ts';
+import { revokeOtherSessionsOnPasswordChange } from './password-change-session-revocation.ts';
 import { breachedPasswordCheck, MIN_PASSWORD_LENGTH } from './password-policy.ts';
 import { comparePassword, hashPassword } from './password.ts';
+import { MAIN_APP_PERMISSIONS } from './rbac/main-app-permissions.ts';
+import { isOwnerCapable, rolePermissionKeys } from './rbac/types.ts';
+import { signInEventLogging, type SignInEvent } from './sign-in-events.ts';
+import { MAX_PASSWORD_LENGTH } from './sign-up-schemas.ts';
+import { signUpVerification } from './sign-up-verification.ts';
 
 export {
   isGrantableApiKeyPermission,
@@ -21,7 +52,11 @@ export {
 export type { ApiKeyPermissionScope } from './api-key-permissions.ts';
 export { MIN_PASSWORD_LENGTH } from './password-policy.ts';
 export { BCRYPT_MAX_PASSWORD_BYTES, comparePassword, hashPassword } from './password.ts';
+export type { SignInEvent, SignInMechanism } from './sign-in-events.ts';
 export { deriveUserName };
+
+export const isMainAppOwnerCapableRole = (role: MemberRoleRow): boolean =>
+  isOwnerCapable(MAIN_APP_PERMISSIONS, rolePermissionKeys(role));
 
 export interface SecondaryStorage {
   get: (key: string) => Promise<unknown>;
@@ -45,6 +80,8 @@ export interface CreateAuthClientOptions {
     type: EmailVerificationOtpType;
     expiresIn: number;
   }) => Promise<void>;
+  /** Sent instead of the verification code when someone signs up with an address that already has an account; better-auth only calls it while email verification is required. */
+  sendExistingAccountNotice?: (data: { user: { email: string; name: string } }) => Promise<void>;
   /** Local-dev/automation only: trust every origin and disable CSRF. Passed explicitly by the host — this package never reads `process.env`, so the decision can't bypass the host's safety checks (apps/api/src/common/local-simulation.ts). */
   relaxOrigins?: boolean;
   /** Overrides {@link MIN_PASSWORD_LENGTH}; the host only lowers it under its auth-bypass policy. */
@@ -53,8 +90,16 @@ export interface CreateAuthClientOptions {
   relaxBreachCheck?: boolean;
   /** Local-dev/automation only: drop the email-verification gate (and its sign-up OTP mail) so seeding and e2e can sign in immediately. Gated by the host's auth-bypass policy — never relaxed in production. */
   relaxEmailVerification?: boolean;
+  allowUnverifiedSignUp?: boolean;
+  responseFloorMs?: number;
+  isEmailDeliveryAvailable?: () => boolean;
+  sendSignUpCode?: (data: { email: string; code: string; expiresIn: number }) => Promise<void>;
   /** Local-dev/automation only: disable the rate limiter (parallel e2e workers trip the 5-per-minute sign-up cap). Gated by the host's auth-bypass policy — never relaxed in production. */
   relaxRateLimit?: boolean;
+  ssoProvisionUser?: SsoProvisionUser;
+  ssoSecretPepper?: string;
+  /** Called once per genuine sign-in (never a failed attempt, never sign-up) so the host can write it to its durable audit trail. */
+  onSignIn?: (event: SignInEvent) => Promise<void>;
 }
 
 // Server-stamped header carrying Express's resolved `req.ip`. Better Auth would otherwise trust the client-spoofable leftmost `x-forwarded-for`/`cf-connecting-ip`; keying the limiter solely on this header makes the host-resolved IP the source of truth (see apps/api/src/auth/auth.controller.ts).
@@ -62,19 +107,36 @@ export const INTERNAL_CLIENT_IP_HEADER = 'x-brokkr-client-ip';
 
 export const IP_ADDRESS_HEADERS: string[] = [INTERNAL_CLIENT_IP_HEADER];
 
+// Correlates the shared callback's before hook (resolves the provider from OAuth `state`) with the
+// after hook's `missing_user_info` warning; keyed on `ctx.context`, the one AuthContext instance per request.
+const sharedCallbackProviderIds = new WeakMap<object, string>();
+
 export const createAuthClient = ({
   prismaClient,
   trustedOrigins = ['http://localhost:5173', 'http://localhost:3000'],
   secondaryStorage,
   sendResetPassword,
   sendVerificationOtp,
+  sendExistingAccountNotice,
   relaxOrigins = false,
   minPasswordLength,
   relaxBreachCheck = false,
   relaxEmailVerification = false,
+  allowUnverifiedSignUp = false,
+  responseFloorMs,
+  isEmailDeliveryAvailable,
+  sendSignUpCode,
   relaxRateLimit = false,
+  ssoProvisionUser,
+  ssoSecretPepper,
+  onSignIn,
 }: CreateAuthClientOptions) => {
+  const database = prismaAdapter(
+    ssoSecretPepper ? withSsoClientSecretDecryption(prismaClient, ssoSecretPepper) : prismaClient,
+    { provider: 'postgresql' },
+  );
   const activeOrganizationSource = prismaActiveOrganizationSource(prismaClient);
+  const verificationOptional = relaxEmailVerification || allowUnverifiedSignUp;
   return betterAuth({
     basePath: `${API_PREFIX}/auth`,
     advanced: {
@@ -83,9 +145,7 @@ export const createAuthClient = ({
       },
       ...(relaxOrigins ? { disableCSRFCheck: true } : {}),
     },
-    database: prismaAdapter(prismaClient, {
-      provider: 'postgresql',
-    }),
+    database,
     trustedOrigins: relaxOrigins ? ['*'] : trustedOrigins,
     secondaryStorage,
     // Encrypt OAuth access/refresh tokens at rest; a backstop for the upcoming customer SSO providers.
@@ -101,20 +161,28 @@ export const createAuthClient = ({
       ...(secondaryStorage ? { storage: 'secondary-storage' as const } : {}),
       customRules: {
         '/sign-in/email': { window: 60, max: 5 },
+        '/sign-in/sso': { window: 60, max: 5 },
         '/sign-up/email': { window: 60, max: 5 },
+        '/sign-up/request-code': { window: 60, max: 3 },
+        '/sign-up/complete': { window: 60, max: 5 },
+        '/sign-up/mode': { window: 60, max: 30 },
         '/forget-password': { window: 60, max: 3 },
         '/request-password-reset': { window: 60, max: 3 },
       },
     },
     user: {
       additionalFields: {
+        // The default lets an SSO sign-up (the profile carries only `name`) past better-auth's required check;
+        // user.create.before derives the names. Password sign-up still requires both (hooks.before).
         firstName: {
           type: 'string',
           required: true,
+          defaultValue: '',
         },
         lastName: {
           type: 'string',
           required: true,
+          defaultValue: '',
         },
       },
     },
@@ -129,8 +197,8 @@ export const createAuthClient = ({
     },
     emailAndPassword: {
       enabled: true,
-      maxPasswordLength: 72,
-      requireEmailVerification: !relaxEmailVerification,
+      maxPasswordLength: MAX_PASSWORD_LENGTH,
+      requireEmailVerification: !verificationOptional,
       revokeSessionsOnPasswordReset: true,
       minPasswordLength: minPasswordLength ?? MIN_PASSWORD_LENGTH,
       password: {
@@ -146,12 +214,36 @@ export const createAuthClient = ({
             });
           }
         : undefined,
+      onExistingUserSignUp: sendExistingAccountNotice
+        ? async ({ user }) => {
+            await sendExistingAccountNotice({ user: { email: user.email, name: user.name } });
+          }
+        : undefined,
     },
     databaseHooks: {
       // encryptOAuthTokens never covers idToken (a signed identity JWT) in 1.6.23, and nothing reads it back, so
-      // drop it on every account write; access/refresh tokens stay, encrypted, for future customer SSO (REN-981).
+      // drop it on every account write; access/refresh tokens stay, encrypted, for future customer SSO.
       account: {
-        create: { before: async (account) => ({ data: { ...account, idToken: null } }) },
+        create: {
+          before: async (account, context) => {
+            if (account.providerId === 'credential' && !verificationOptional) {
+              const owner = context
+                ? await context.context.internalAdapter.findUserById(account.userId)
+                : await prismaClient.user.findUnique({
+                    where: { id: account.userId },
+                    select: { emailVerified: true },
+                  });
+              if (!owner?.emailVerified) {
+                throw new APIError('FORBIDDEN', {
+                  message: 'A password cannot be set until the email address is verified',
+                  code: 'PASSWORD_REQUIRES_VERIFIED_EMAIL',
+                });
+              }
+            }
+            await assertSsoAccountCreationAllowed(prismaClient, account);
+            return { data: { ...account, idToken: null } };
+          },
+        },
         update: { before: async (account) => ({ data: { ...account, idToken: null } }) },
       },
       session: {
@@ -168,10 +260,7 @@ export const createAuthClient = ({
             }
             // start the session in an organization, so the first requests after sign-in pass the guard
             // instead of failing until the client picks one
-            const provided =
-              'activeOrganizationId' in session && typeof session.activeOrganizationId === 'string'
-                ? session.activeOrganizationId
-                : null;
+            const provided = readActiveOrganizationId(session);
             const activeOrganizationId =
               provided ?? (await resolveActiveOrganizationId(activeOrganizationSource, session.userId));
             return { data: { ...session, activeOrganizationId } };
@@ -192,6 +281,74 @@ export const createAuthClient = ({
           },
         },
       },
+    },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === '/sign-up/email') {
+          if (!verificationOptional) {
+            throw new APIError('FORBIDDEN', {
+              message: 'Sign up with a verification code instead',
+              code: 'SIGN_UP_REQUIRES_EMAIL_VERIFICATION',
+            });
+          }
+          assertSignUpNamesPresent(ctx.body);
+        }
+        if (ctx.path === '/sign-in/email') {
+          await rejectSsoRequiredPasswordAuth(prismaClient, ctx.body, isMainAppOwnerCapableRole);
+        }
+        if (ctx.path === '/reset-password') {
+          // internalAdapter.findVerificationValue mirrors the real route's hashed/secondaryStorage-aware lookup.
+          await rejectSsoRequiredPasswordReset(
+            prismaClient,
+            ctx.body,
+            ctx.query,
+            isMainAppOwnerCapableRole,
+            (identifier) => ctx.context.internalAdapter.findVerificationValue(identifier),
+          );
+        }
+        if (ctx.path === '/sign-in/sso') {
+          rejectSsoSignUpRequest(ctx.body);
+          rejectSsoOrganizationSlugRequest(ctx.body);
+          const pinnedProviderId = await rejectUnavailableSsoSignIn(prismaClient, ctx.body);
+          if (pinnedProviderId) return { context: { body: pinSsoSignInProvider(ctx.body, pinnedProviderId) } };
+        }
+        if (
+          ctx.path === '/sso/callback/:providerId' ||
+          ctx.path === '/sso/saml2/callback/:providerId' ||
+          ctx.path === '/sso/saml2/sp/acs/:providerId'
+        ) {
+          await rejectUnavailableSsoCallback(prismaClient, ctx.params);
+        }
+        if (ctx.path === SSO_CALLBACK_PATH) {
+          // Non-destructive lookup (the endpoint's own parseState call consumes the record afterward);
+          // stash the resolved provider for the after hook's warning, which can no longer resolve it.
+          const ssoCallbackProviderId = await rejectUnavailableSharedSsoCallback(
+            prismaClient,
+            ctx.query,
+            (identifier) => ctx.context.internalAdapter.findVerificationValue(identifier),
+          );
+          if (ssoCallbackProviderId) sharedCallbackProviderIds.set(ctx.context, ssoCallbackProviderId);
+        }
+      }),
+      // The SSO plugin's `missing_user_info` redirect has no hook of its own, so this inspects the
+      // dispatched response after the fact instead of patching the vendored endpoint.
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/sso/callback/:providerId' && ctx.path !== SSO_CALLBACK_PATH) return;
+        const returned = ctx.context.returned;
+        if (!isAPIError(returned) || !(returned.headers instanceof Headers)) return;
+        const location = returned.headers.get('location');
+        if (!location) return;
+        const errorDescription = new URL(location, ctx.context.baseURL).searchParams.get('error_description');
+        if (errorDescription !== 'missing_user_info') return;
+        // The shared `/sso/callback` route (below) is what real IdP redirects hit, so params.providerId
+        // is normally undefined; fall back to what the before hook resolved from OAuth `state`.
+        const providerId = ctx.params?.providerId ?? sharedCallbackProviderIds.get(ctx.context) ?? 'unknown';
+        ctx.context.logger.warn(
+          `SSO callback for provider ${providerId} is missing required user info from the IdP ` +
+            '(no usable email or id claim). For Microsoft Entra ID, this usually means the tenant has not added ' +
+            '"email" as an Optional Claim on the app registration.',
+        );
+      }),
     },
     plugins: [
       organization({
@@ -220,11 +377,23 @@ export const createAuthClient = ({
         issuer: 'Brokkr',
       }),
       ...(relaxBreachCheck ? [] : [breachedPasswordCheck()]),
+      ...(isEmailDeliveryAvailable && sendSignUpCode
+        ? [
+            signUpVerification({
+              isEmailDeliveryAvailable,
+              sendSignUpCode,
+              sendExistingAccountNotice,
+              relaxEmailVerification,
+              allowUnverifiedSignUp,
+              responseFloorMs,
+            }),
+          ]
+        : []),
       emailOTP({
         expiresIn: EMAIL_OTP_EXPIRES_IN_SECONDS,
         // Hash the OTP value at rest; verification compares hashes, so a leaked row can't be replayed.
         storeOTP: 'hashed',
-        sendVerificationOnSignUp: !relaxEmailVerification,
+        sendVerificationOnSignUp: !verificationOptional,
         overrideDefaultEmailVerification: true,
         // Otherwise POST /sign-in/email-otp mints a passwordless user on no match, skipping
         // minPasswordLength and the breach check. Nothing here calls type:"sign-in".
@@ -236,6 +405,21 @@ export const createAuthClient = ({
           await sendVerificationOtp?.({ email, otp, type, expiresIn: EMAIL_OTP_EXPIRES_IN_SECONDS });
         },
       }),
+      sso({
+        organizationProvisioning: {
+          disabled: true,
+        },
+        disableImplicitSignUp: false,
+        trustEmailVerified: true,
+        provisionUserOnEveryLogin: true,
+        provisionUser: createSsoProvisionUserAdapter(ssoProvisionUser),
+        providersLimit: Number.MAX_SAFE_INTEGER,
+        // Shared callback for every org — the provider resolves from OAuth state (see
+        // rejectUnavailableSharedSsoCallback), not the URL; relative, so it resolves like basePath above.
+        redirectURI: SSO_CALLBACK_PATH,
+      }),
+      revokeOtherSessionsOnPasswordChange(),
+      ...(onSignIn ? [signInEventLogging(onSignIn)] : []),
     ],
   });
 };

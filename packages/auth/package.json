@@ -38,10 +38,13 @@
   },
   "dependencies": {
     "@better-auth/api-key": ">=1.6.13 <1.7.0",
+    "@better-auth/core": ">=1.6.13 <1.7.0",
+    "@better-auth/sso": ">=1.6.13 <1.7.0",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@repo/api-client": "workspace:*",
     "@repo/database": "workspace:*",
+    "@repo/sso": "workspace:*",
     "bcrypt": "^6.0.0",
     "better-auth": "^1.2.0",
     "zod": "^3.24.0"

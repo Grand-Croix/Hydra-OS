@@ -47,6 +47,13 @@ export function procIsUp(p: PcProcess | undefined): boolean {
   return s === 'running' && r !== 'not ready';
 }
 
+const ACTIVE_STATUSES = new Set(['running', 'pending', 'launching', 'launched', 'restarting']);
+
+/** Up, or on its way: a start would be refused, and a readiness wait can still change its verdict. */
+export function procIsActive(p: PcProcess | undefined): boolean {
+  return ACTIVE_STATUSES.has((p?.status ?? '').toLowerCase());
+}
+
 /** Stricter than `procIsUp`, and for one reason: a dependent (re)created while its dependency still
  *  reports "-" is left Skipped for good. `dep_ready()` in stack-reconcile.sh is the bash half. */
 export function procIsDepReady(p: PcProcess | undefined): boolean {

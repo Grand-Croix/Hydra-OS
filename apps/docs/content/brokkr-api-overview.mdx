@@ -21,7 +21,7 @@ Every endpoint carries a visibility tag of `public` or `internal`:
 
 The curation fails closed. An endpoint missing its visibility tag is treated as internal, so a forgotten tag cannot add an endpoint to the public reference.
 
-Enabled [plugins](/extend/plugins-overview) merge their routes into the same contract. A disabled plugin's routes do not register. The plugin registry decides what is enabled: integrations turn on when their environment variables are set, and the Operator Hub is enabled by default. The same visibility rules apply. A plugin's public endpoints appear in the reference tagged `Plugin: <name>`.
+Enabled [plugins](/extend/plugins-overview) merge their routes into the same contract. A disabled plugin's routes do not register. The plugin registry decides what is enabled: integrations turn on when their environment variables are set, and `webvm-terminal` is on by default. The same visibility rules apply. A plugin's public endpoints appear in the reference tagged `Plugin: <name>`.
 
 ## Authentication and rate limits
 
@@ -99,7 +99,7 @@ filters=role:eq:Baremetal|createdAt:gte:2026-01-01
 Grammar rules:
 
 - Everything after the second colon is the value, so values may contain colons. ISO timestamps are safe.
-- Repeat the same field with `eq` to OR the values together: `role:eq:Baremetal|role:eq:DiscoveredHost` matches either role. Inventory listings are the exception. They keep only the last value for a repeated field, so send one `eq` per field there.
+- Repeat the same field with `eq` to OR the values together: `role:eq:Baremetal|role:eq:DiscoveredHost` matches either role.
 - Different fields AND together.
 - The filterable field set is resource-specific.
 

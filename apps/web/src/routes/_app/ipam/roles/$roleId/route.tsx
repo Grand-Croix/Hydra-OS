@@ -3,13 +3,13 @@ import { IPAM_ROLE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { withTabCounts } from '@repo/domain-ui/hooks/server-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { isRecord } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { PermittedAction } from '~/components/permitted-action';
 import { tsr } from '~/lib/api';
 import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
@@ -52,21 +52,40 @@ function IpamRoleLayout() {
         description={role.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={role.id} />
             <Badge variant="outline">{role.slug}</Badge>
             <span>Weight: {role.weight}</span>
           </>
         }
         actions={
           <>
-            <ButtonLink variant="outline" size="sm" to="/ipam/roles/$roleId/edit" params={{ roleId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink variant="destructive" size="sm" to="/ipam/roles/$roleId/delete" params={{ roleId }}>
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </ButtonLink>
+            <PermittedAction resource="ipam" action="update">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="outline"
+                  size="sm"
+                  to="/ipam/roles/$roleId/edit"
+                  params={{ roleId }}
+                >
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit
+                </ButtonLink>
+              )}
+            </PermittedAction>
+            <PermittedAction resource="ipam" action="delete">
+              {(pending) => (
+                <ButtonLink
+                  disabled={pending}
+                  variant="destructive"
+                  size="sm"
+                  to="/ipam/roles/$roleId/delete"
+                  params={{ roleId }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </ButtonLink>
+              )}
+            </PermittedAction>
           </>
         }
       >

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { makeCollectorContext } from '../../__test__/collector-test-helpers';
 import { IpAHandler } from '../ip_a.handler';
 
 const fixture = (name: string) =>
@@ -50,6 +51,25 @@ describe('IpAHandler', () => {
     const parsed = handler.schema.parse([{ ifname: 'ens2', operstate: 'UP', altnames: ['enp5s0'] }]);
     const mutation = await handler.handle(parsed);
     expect(mutation.upserts?.interfaces?.[0]).toMatchObject({ name: 'ens2', linkOperUp: true });
+  });
+
+  it('skips the NICs ghw_net flags virtual', async () => {
+    const run = (name: string) =>
+      JSON.parse(
+        readFileSync(
+          resolve(__dirname, '../../../__test__/fixtures/21f0bdeb-ebc5-4dbd-88b1-b680463aa509/run2', `${name}.json`),
+          'utf8',
+        ),
+      );
+    const ipA = run('ip_a');
+    const ctx = makeCollectorContext({ ip_a: ipA, ghw_net: run('ghw_net') });
+    const mutation = await handler.handle(handler.schema.parse(ipA), ctx);
+    expect(mutation.upserts?.interfaces?.map((i) => i.name)).toEqual([
+      'eno12399np0',
+      'eno8303',
+      'eno8403',
+      'eno12409np1',
+    ]);
   });
 
   // an older bridge renamed the boot NIC to the eth0 placeholder, so udev's name is already gone

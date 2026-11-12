@@ -15,7 +15,7 @@ import { RedisModule } from '../common/redis';
 import { SealedEnvelopeService } from '../crypto/sealed-envelope.service';
 import { ZoneCryptoModule } from '../zone-crypto/zone-crypto.module';
 import { BenchmarksRepository } from './benchmarks/benchmarks.repository';
-import { BenchmarkService } from './benchmarks/benchmarks.service';
+import { GpuValidationService } from './benchmarks/gpu-validation.service';
 import { BootTrailController } from './boot-trail/boot-trail.controller';
 import { BootTrailService } from './boot-trail/boot-trail.service';
 import { DeviceBootReadinessService } from './boot-trail/device-boot-readiness.service';
@@ -83,7 +83,7 @@ import { ServerTokenModule } from './server-token/server-token.module';
   controllers: [DiscoveryRunsController, BootTrailController],
   providers: [
     BenchmarksRepository,
-    BenchmarkService,
+    GpuValidationService,
     BridgeDeprovisionService,
     BridgeEnrichmentService,
     BridgeInventoryCollectionService,
@@ -130,7 +130,7 @@ import { ServerTokenModule } from './server-token/server-token.module';
     },
   ],
   exports: [
-    BenchmarkService,
+    GpuValidationService,
     BridgeDeprovisionService,
     BridgeEnrichmentService,
     BridgeInventoryCollectionService,

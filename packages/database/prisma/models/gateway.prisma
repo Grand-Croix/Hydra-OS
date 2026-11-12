@@ -14,6 +14,8 @@ model Gateway {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Unique per (prefixId, gatewayIpId, vrfId) with no VRF as one VRF, via the COALESCE index
+  // "Gateway_prefixId_gatewayIpId_vrfId_key" in migration SQL; a @@unique here would treat NULL VRFs as distinct.
   @@index([vrfId])
   @@index([gatewayIpId])
   @@index([prefixId])

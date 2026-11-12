@@ -7,6 +7,7 @@ import { formatShortDateTime, ipRangeLabel, ipRangeUtilization } from '@repo/uti
 import { linkOptions } from '@tanstack/react-router';
 import { Clock, Info, Network } from 'lucide-react';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
 import { IpamStatusBadge } from '~/components/vlans/vlan-cells';
 import { tsr } from '~/lib/api';
@@ -23,6 +24,7 @@ export const ipRangePanel = definePanel<IpRange>(entityIcon('ipRange'), {
   useItem: useIpRange,
   title: ipRangeLabel,
   status: (range) => <IpamStatusBadge status={range.status} />,
+  counts: (range) => [{ label: 'IP addresses', value: range.usedCount }],
   sections: (range) => (
     <>
       <DetailSection icon={Info} title="Range">
@@ -38,13 +40,13 @@ export const ipRangePanel = definePanel<IpRange>(entityIcon('ipRange'), {
           <EntityChip kind="prefix" id={range.prefix.id} label={range.prefix.prefix} />
         </SummaryRow>
         <SummaryRow label="VRF">
-          <SummaryChip kind="vrf" summary={range.vrf} empty={null} />
+          <SummaryChip kind="vrf" summary={range.vrf} />
         </SummaryRow>
         <SummaryRow label="Zone">
-          <SummaryChip kind="zone" summary={range.zone} empty={null} />
+          <SummaryChip kind="zone" summary={range.zone} />
         </SummaryRow>
         <SummaryRow label="Role">
-          <SummaryChip kind="ipamRole" summary={range.role} empty={null} />
+          <SummaryChip kind="ipamRole" summary={range.role} />
         </SummaryRow>
       </DetailSection>
       <DetailSection icon={Clock} title="Timestamps">
@@ -54,9 +56,18 @@ export const ipRangePanel = definePanel<IpRange>(entityIcon('ipRange'), {
     </>
   ),
   actions: (range) => (
-    <ButtonLink variant="outline" to="/ipam/ip-ranges/$ipRangeId/edit" params={{ ipRangeId: range.id }}>
-      Edit
-    </ButtonLink>
+    <PermittedAction resource="ipam" action="update">
+      {(pending) => (
+        <ButtonLink
+          disabled={pending}
+          variant="outline"
+          to="/ipam/ip-ranges/$ipRangeId/edit"
+          params={{ ipRangeId: range.id }}
+        >
+          Edit
+        </ButtonLink>
+      )}
+    </PermittedAction>
   ),
   fullPage: (range) => linkOptions({ to: '/ipam/ip-ranges/$ipRangeId', params: { ipRangeId: range.id } }),
 });

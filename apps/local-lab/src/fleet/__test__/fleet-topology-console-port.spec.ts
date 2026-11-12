@@ -10,12 +10,21 @@ import {
 } from '@repo/local-lab-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const execFileMock = vi.hoisted(() => vi.fn());
+vi.mock('node:child_process', async (orig) => ({
+  ...(await orig<typeof import('node:child_process')>()),
+  execFile: (...a: unknown[]) => execFileMock(...a),
+}));
+
 import { FleetTopologyService } from '../fleet-topology.service';
+import { desiredFleetSource, engineAnswers } from './engine-harness';
 
 let stateDir: string;
 beforeEach(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'lab-console-port-'));
   vi.stubEnv('DEVENV_STATE', stateDir);
+  execFileMock.mockReset();
+  execFileMock.mockImplementation(engineAnswers());
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -33,12 +42,13 @@ const svcFor = (nodes: Record<string, Record<string, unknown>>) => {
     setFleetConfig,
     baremetalConfig: () => null,
     fleetZones: () => ['sim-zone'],
+    zonesMeta: () => [{ name: 'sim-zone', index: 0, bridges: 1 }],
     fleetTombstones: () => [],
     fleetCustomized: () => true,
     planes: () => ({ vm: true, baremetal: false }),
   };
-  const rendered = { renderDesiredFleetYaml: () => Promise.resolve(null) };
-  const svc = new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never);
+  const rendered = { renderDesiredFleetYaml: () => Promise.resolve(desiredFleetSource()) };
+  const svc = new FleetTopologyService({ repoRoot: '/repo' } as never, overlay as never, rendered as never, { liveEnv: () => Promise.resolve(null) });
   return { svc, setFleetConfig };
 };
 
@@ -58,7 +68,7 @@ const savedSpec = (setFleetConfig: ReturnType<typeof vi.fn>, name: string): Reco
 const roundTrip = async (nodes: Record<string, Record<string, unknown>>) => {
   const { svc, setFleetConfig } = svcFor(nodes);
   const cfg = await svc.getConfig();
-  svc.putConfig({
+  await svc.putConfig({
     nodes: cfg.nodes.map(toWireNode),
     bmcDefaults: cfg.bmcDefaults,
     baremetal: {

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DeliveryStatus, Prisma, WebhookEventType } from '@repo/database';
+import { DeliveryStatus, Prisma, WebhookDelivery, WebhookEventType } from '@repo/database';
 import { truncateString } from '@repo/utils';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
@@ -97,16 +97,16 @@ export class WebhookDeliveryRepository {
     });
   }
 
-  public async resetForImmediateRetry(deliveryId: string) {
-    return this.prisma.webhookDelivery.update({
-      where: { id: deliveryId },
+  // The idempotencyKey is not copied: (webhookId, idempotencyKey) is unique, and the retry is a delivery of its own.
+  public async createImmediateRetry(original: Pick<WebhookDelivery, 'webhookId' | 'eventType' | 'payload'>) {
+    return this.prisma.webhookDelivery.create({
       data: {
-        nextRetryAt: new Date(),
+        webhookId: original.webhookId,
+        eventType: original.eventType,
+        payload: original.payload ?? Prisma.JsonNull,
+        // Due now, so the retry cron still sends it if the immediate attempt never starts.
         status: DeliveryStatus.RETRYING,
-        attempts: 0,
-        httpStatus: null,
-        responseBody: null,
-        errorMessage: null,
+        nextRetryAt: new Date(),
       },
     });
   }

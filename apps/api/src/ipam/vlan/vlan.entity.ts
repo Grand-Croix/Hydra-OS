@@ -10,6 +10,8 @@ interface VlanChangeSet {
   zoneId: boolean;
   vlanGroupId: boolean;
   role: boolean;
+  tagServers: boolean;
+  tagBridges: boolean;
 }
 
 interface VlanUniquenessProbe {
@@ -36,6 +38,8 @@ export class VlanEntity {
       zoneId: false,
       vlanGroupId: false,
       role: false,
+      tagServers: false,
+      tagBridges: false,
     };
   }
 
@@ -48,6 +52,8 @@ export class VlanEntity {
         description: input.description ?? null,
         status: input.status ?? 'ACTIVE',
         role: input.role ?? null,
+        tagServers: input.tagServers ?? true,
+        tagBridges: input.tagBridges ?? true,
         organizationId,
         vrfId: input.vrfId ?? null,
         zoneId: input.zoneId ?? null,
@@ -61,7 +67,8 @@ export class VlanEntity {
   }
 
   static restore(vlan: VlanState): VlanEntity {
-    return new VlanEntity(vlan, false);
+    // Clone: applyUpdate mutates in place; aliasing would corrupt the caller's changelog "before" snapshot.
+    return new VlanEntity({ ...vlan }, false);
   }
 
   get state(): VlanState {
@@ -130,6 +137,14 @@ export class VlanEntity {
     if (input.role !== undefined) {
       this._vlan.role = input.role;
       this._changes.role = true;
+    }
+    if (input.tagServers !== undefined) {
+      this._vlan.tagServers = input.tagServers;
+      this._changes.tagServers = true;
+    }
+    if (input.tagBridges !== undefined) {
+      this._vlan.tagBridges = input.tagBridges;
+      this._changes.tagBridges = true;
     }
   }
 

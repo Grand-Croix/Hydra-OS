@@ -1,11 +1,13 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord } from '@repo/active-record';
-import { FeedLegPhase, PowerOutletType } from '@repo/database';
+import { CableTerminationType, FeedLegPhase, PowerOutletType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
+import { feedSidePillConditions, POWER_OUTLET_TABLE } from '@repo/device-domain';
 import type { FeedSide } from '@repo/utils';
 import { DeviceRoleSummaryRowSchema } from 'src/common/summary-select';
 import { z } from 'zod';
-import { listPortRecords, POWER_OUTLET_TABLE, type PortListQuery } from '../connected-endpoint/port-page.query';
+import { deleteUncabledPorts } from '../cable/port-delete';
+import { listPortRecords, type PortListQuery } from '../connected-endpoint/port-page.query';
 import { assertParentDeviceReachable } from '../parent-device.utils';
 import { outletFeedSideIs, outletInclude, OutletInletRowSchema } from '../power-feed';
 import { PowerPortRecord } from '../power-port/power-port.record';
@@ -55,7 +57,10 @@ export class PowerOutletRecord extends createActiveRecord(PowerOutletPersistence
       query,
       powerOutletPaginationConfig,
       (ids) => this.findMany({ where: { id: { in: ids } } }),
-      query.feedSide ? [outletFeedSideIs(query.feedSide)] : [],
+      (pills) => [
+        ...(query.feedSide ? [outletFeedSideIs(query.feedSide)] : []),
+        ...feedSidePillConditions(pills, outletFeedSideIs),
+      ],
     );
   }
 
@@ -110,7 +115,7 @@ export class PowerOutletRecord extends createActiveRecord(PowerOutletPersistence
   static async deleteById(id: string): Promise<void> {
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
-    await record.delete();
+    await deleteUncabledPorts(CableTerminationType.POWER_OUTLET, [id], (tx) => record.delete({ tx }));
   }
 
   /** NetBox `PowerOutlet.clean()`: the feeding power port must sit on the outlet's own device. */

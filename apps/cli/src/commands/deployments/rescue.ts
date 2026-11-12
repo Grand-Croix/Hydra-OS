@@ -31,7 +31,7 @@ Examples:
   brokkr deployments:rescue <id> --action deactivate --json    Exit rescue mode`,
     )
     .action(async (idArg: string | undefined, flags: { action?: string; json: boolean }) => {
-      requireManagePermission();
+      requireManagePermission('deployment:update');
       const client = getAuthenticatedClient();
       const id = await resolveDeploymentId(client, idArg);
 

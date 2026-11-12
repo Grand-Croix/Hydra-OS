@@ -87,7 +87,7 @@ describe('useRunTracker', () => {
     expect(result.current.active).toBe(true);
   });
 
-  it('clears and notifies once when the run reaches a terminal status', () => {
+  it('clears and notifies once with the end status when the run reaches a terminal status', () => {
     const onTerminal = vi.fn();
     setRun(run('r1', 'running'));
     const { result, rerender } = renderHook(() => useRunTracker({ onTerminal }));
@@ -101,6 +101,7 @@ describe('useRunTracker', () => {
 
     expect(result.current.active).toBe(false);
     expect(onTerminal).toHaveBeenCalledTimes(1);
+    expect(onTerminal).toHaveBeenCalledWith('passed');
 
     rerender();
     expect(onTerminal).toHaveBeenCalledTimes(1);

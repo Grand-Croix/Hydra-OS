@@ -1,6 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { CircuitStatus, TagObjectType } from '@repo/database';
+import { CircuitStatus, Prisma, TagObjectType } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CircuitRecord } from '../circuit.record';
 
@@ -33,6 +33,7 @@ describe('CircuitRecord', () => {
     circuitType: { id: 'ct-1', name: 'Transit', color: 'aa1409' },
     organization: { id: orgId, name: 'Acme' },
     terminations: [],
+    _count: { bgpSessions: 0 },
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -48,6 +49,7 @@ describe('CircuitRecord', () => {
       },
       orderBy: { termSide: 'asc' },
     },
+    _count: { select: { bgpSessions: { where: { organizationId: orgId } } } },
   };
 
   beforeEach(() => {
@@ -238,6 +240,16 @@ describe('CircuitRecord', () => {
         include: summaryInclude,
       });
     });
+
+    it('maps a duplicate circuit id to 409', async () => {
+      mockDelegate.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' }),
+      );
+
+      await expect(CircuitRecord.create({ cid: 'CKT-001', providerId: 'p-1', circuitTypeId: 'ct-1' })).rejects.toThrow(
+        new ConflictException('Circuit ID must be unique'),
+      );
+    });
   });
 
   describe('updateById', () => {
@@ -257,6 +269,17 @@ describe('CircuitRecord', () => {
         include: summaryInclude,
       });
       expect(result.data.cid).toBe('CKT-002');
+    });
+
+    it('maps a rename onto an existing circuit id to 409', async () => {
+      mockDelegate.findFirst.mockResolvedValue(fullCircuit);
+      mockDelegate.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' }),
+      );
+
+      await expect(CircuitRecord.updateById('c-1', { cid: 'CKT-002' })).rejects.toThrow(
+        new ConflictException('Circuit ID must be unique'),
+      );
     });
 
     it('drops any client-supplied organizationId from the update body', async () => {
@@ -319,7 +342,7 @@ describe('CircuitRecord', () => {
 
       await expect(CircuitRecord.deleteById('c-1')).rejects.toThrow(ConflictException);
       expect(cableTermination.findFirst).toHaveBeenCalledWith({
-        where: { terminationType: 'CIRCUIT_TERMINATION', terminationId: { in: ['ct-a'] } },
+        where: { terminationType: 'CIRCUIT_TERMINATION', terminationId: { in: ['ct-a'] }, cable: { deletedAt: null } },
         select: { id: true },
       });
       expect(mockDelegate.delete).not.toHaveBeenCalled();

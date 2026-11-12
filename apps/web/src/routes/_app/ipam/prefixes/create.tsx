@@ -2,7 +2,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { IpamRoleSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
@@ -38,7 +37,6 @@ const createPrefixSchema = z.object({
   zoneId: z.string(),
   vrfId: z.string(),
   prefixRoleId: z.string(),
-  enableVlanTag: z.boolean(),
   description: z.string(),
 });
 
@@ -66,7 +64,6 @@ function CreatePrefixPage() {
       zoneId: '',
       vrfId: '',
       prefixRoleId: '',
-      enableVlanTag: false,
       description: '',
     },
   });
@@ -80,7 +77,6 @@ function CreatePrefixPage() {
         zoneId: data.zoneId === '' ? null : data.zoneId,
         vrfId: data.vrfId === '' ? null : data.vrfId,
         prefixRoleId: data.prefixRoleId === '' ? null : data.prefixRoleId,
-        enableVlanTag: data.enableVlanTag,
         description: data.description || null,
       },
     });
@@ -119,12 +115,6 @@ function CreatePrefixPage() {
             />
             <VrfCombobox control={control} name="vrfId" />
             <PrefixRoleCombobox control={control} name="prefixRoleId" />
-            <FormCheckbox
-              control={control}
-              name="enableVlanTag"
-              label="Always VLAN-tag"
-              description="VLAN-tag IPs in this prefix in rendered netplan regardless of device role"
-            />
             <FormTextarea control={control} name="description" label="Description" />
           </CardContent>
         </Card>

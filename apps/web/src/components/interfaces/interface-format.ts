@@ -1,10 +1,4 @@
-import {
-  DcimInterfaceLinkTypeSchema,
-  DcimInterfaceTypeSchema,
-  type DcimInterface,
-  type DcimInterfaceType,
-} from '@repo/api-client';
-import { enumOptions } from '~/lib/enum-options';
+import type { DcimInterface, DcimInterfaceType } from '@repo/api-client';
 
 const SPECIAL_TYPES: Record<string, string> = { IPMI_BMC: 'BMC', BOND: 'Bond', VIRTUAL: 'Virtual' };
 
@@ -18,13 +12,6 @@ function typeLabel(type: DcimInterfaceType): string {
 export function interfaceTypeLabel(type: DcimInterfaceType | null): string | null {
   return type ? typeLabel(type) : null;
 }
-
-export const INTERFACE_TYPE_OPTIONS = DcimInterfaceTypeSchema.options.map((value) => ({
-  value,
-  label: typeLabel(value),
-}));
-
-export const LINK_TYPE_OPTIONS = enumOptions(DcimInterfaceLinkTypeSchema, { INFINIBAND: 'InfiniBand' });
 
 export function isConnected(iface: Pick<DcimInterface, 'markConnected' | 'connectedEndpoint'>): boolean {
   return iface.markConnected || iface.connectedEndpoint !== null;

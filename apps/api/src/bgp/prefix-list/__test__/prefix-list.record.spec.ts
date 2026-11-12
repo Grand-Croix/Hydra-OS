@@ -111,6 +111,18 @@ describe('PrefixListRecord', () => {
       );
     });
 
+    it('reads the family pill', async () => {
+      mockDelegate.findMany.mockResolvedValue([]);
+
+      await PrefixListRecord.listPaginated({ filters: 'family:eq:IPv4' });
+
+      expect(mockDelegate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: orgId, AND: [{ family: { equals: 'IPv4', mode: 'insensitive' } }] },
+        }),
+      );
+    });
+
     it('translates `search` into OR across name and description with case-insensitive contains', async () => {
       mockDelegate.findMany.mockResolvedValue([]);
 

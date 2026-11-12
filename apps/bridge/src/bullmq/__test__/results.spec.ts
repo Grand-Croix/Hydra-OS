@@ -334,6 +334,148 @@ describe('enqueueResult', () => {
   });
 });
 
+describe('enqueueResult offload', () => {
+  afterEach(() => {
+    delete process.env.RESULT_OFFLOAD_MIN_BYTES;
+    resetBullmqConfigForTests();
+  });
+
+  function enableOffload(minBytes: number): void {
+    process.env.RESULT_OFFLOAD_MIN_BYTES = String(minBytes);
+    resetBullmqConfigForTests();
+  }
+
+  it('sends inline with a null result_ref when offload is disabled', async () => {
+    const queue = new FakeResultsQueue();
+    const redis = new FakeRedis();
+    const service = makeService({ queue, redis });
+
+    await service.enqueueResult({
+      planId: 'plan-1',
+      stepName: 'gpu_burn_result',
+      status: 'completed',
+      deviceId: 42,
+      actionType: 'benchmarks',
+      result: { raw_output: 'x'.repeat(4096) },
+    });
+
+    const data = plain(queue.added[0].data);
+    expect(data.result).toEqual({ raw_output: 'x'.repeat(4096) });
+    expect(data.result_ref).toBeNull();
+    expect(redis.sets).toHaveLength(0);
+  });
+
+  it('offloads a large result to results:work:data and sends the ref', async () => {
+    enableOffload(1024);
+    const queue = new FakeResultsQueue();
+    const redis = new FakeRedis();
+    const service = makeService({ queue, redis });
+
+    const sent = await service.enqueueResult({
+      planId: 'plan-1',
+      stepName: 'gpu_burn_result',
+      status: 'completed',
+      deviceId: 42,
+      actionType: 'benchmarks',
+      result: { raw_output: 'x'.repeat(4096) },
+    });
+
+    expect(sent).toBe(true);
+    const data = plain(queue.added[0].data);
+    expect(data.result).toBeNull();
+    const ref = data.result_ref;
+    expect(typeof ref).toBe('string');
+
+    expect(redis.sets).toHaveLength(1);
+    const [key, value, ttl] = redis.sets[0];
+    expect(key).toBe(`results:work:data:${String(ref)}`);
+    expect(JSON.parse(value)).toEqual({ result: { raw_output: 'x'.repeat(4096) } });
+    expect(ttl).toBe(24 * 60 * 60);
+  });
+
+  it('seals the offloaded blob bound to the result_ref when zone crypto is active', async () => {
+    enableOffload(1024);
+    const hub = genKeypair();
+    const zone = genKeypair();
+    const queue = new FakeResultsQueue();
+    const redis = new FakeRedis();
+    const service = makeService({ queue, redis, zoneCrypto: activatedCrypto(zone.priv, zone.pub, hub.pub) });
+    const result = { raw_output: 'x'.repeat(4096) };
+
+    const sent = await service.enqueueResult({
+      planId: 'plan-sealed-offload',
+      stepName: 'gpu_burn_result',
+      status: 'completed',
+      deviceId: 42,
+      actionType: 'benchmarks',
+      result,
+    });
+
+    expect(sent).toBe(true);
+    const outer = queue.added[0].data;
+    expect(isSealed(outer)).toBe(true);
+    if (!isSealed(outer)) return;
+    const body = openSealedEnvelope(outer, hub.priv, zone.pub);
+    expect(body.result).toBeNull();
+    const ref = body.result_ref;
+    expect(typeof ref).toBe('string');
+    expect(ref).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+    expect(redis.sets).toHaveLength(1);
+    const [key, value] = redis.sets[0];
+    expect(key).toBe(`results:work:data:${String(ref)}`);
+    const blob: OutboundPayload = JSON.parse(value);
+    expect(isSealed(blob)).toBe(true);
+    if (!isSealed(blob)) return;
+    expect(blob.aad.job_id).toBe(ref);
+    expect(blob.aad.job_id).not.toBe('plan-sealed-offload');
+    expect(blob.aad.direction).toBe('bridge_to_hub');
+    expect(openSealedEnvelope(blob, hub.priv, zone.pub)).toEqual({ result });
+  });
+
+  it('keeps a below-threshold result inline', async () => {
+    enableOffload(1024 * 1024);
+    const queue = new FakeResultsQueue();
+    const redis = new FakeRedis();
+    const service = makeService({ queue, redis });
+
+    await service.enqueueResult({
+      planId: 'plan-1',
+      stepName: 'gpu_burn_result',
+      status: 'completed',
+      deviceId: 42,
+      actionType: 'benchmarks',
+      result: { ok: true },
+    });
+
+    const data = plain(queue.added[0].data);
+    expect(data.result).toEqual({ ok: true });
+    expect(data.result_ref).toBeNull();
+    expect(redis.sets).toHaveLength(0);
+  });
+
+  it('falls back to inline when the offload write fails', async () => {
+    enableOffload(1024);
+    const queue = new FakeResultsQueue();
+    const redis = new FakeRedis({ setThrows: true });
+    const service = makeService({ queue, redis });
+
+    const sent = await service.enqueueResult({
+      planId: 'plan-1',
+      stepName: 'gpu_burn_result',
+      status: 'completed',
+      deviceId: 42,
+      actionType: 'benchmarks',
+      result: { raw_output: 'x'.repeat(4096) },
+    });
+
+    expect(sent).toBe(true);
+    const data = plain(queue.added[0].data);
+    expect(data.result).toEqual({ raw_output: 'x'.repeat(4096) });
+    expect(data.result_ref).toBeNull();
+  });
+});
+
 describe('enqueueJobCompleted', () => {
   it('calls queue.add with the job.completed name + fields', async () => {
     const queue = new FakeResultsQueue();
@@ -665,6 +807,7 @@ function activatedCrypto(zonePriv: Buffer, zonePub: Buffer, hubPub: Buffer): Zon
     zonePriv,
     zonePub,
     hubPub,
+    bridgeLocalRoot: Buffer.alloc(32, 9),
     enrolledAt: 1_730_000_000_000,
   };
   return { get: () => snapshot };

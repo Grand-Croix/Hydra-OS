@@ -1,5 +1,6 @@
 import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
+import { PluginContractBindingSchema, PluginStatusSchema } from '../schemas/plugins';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
 
@@ -11,12 +12,49 @@ export const pluginsRoutes = c.router({
     path: '/plugins/enabled',
     responses: {
       200: z.object({
-        pluginIds: z.array(z.string()),
+        pluginIds: z.array(z.string()).describe('IDs of the plugins enabled on the server.'),
+        frontendKinds: z
+          .record(z.enum(['bundled']))
+          .describe(
+            'How the frontend loads each enabled plugin UI, keyed by plugin ID. "bundled" means the web build includes it. A plugin without a UI has no key.',
+          ),
+        plugins: z
+          .array(
+            z.object({
+              id: z.string().describe('Plugin ID.'),
+              version: z
+                .string()
+                .describe(
+                  'Plugin version on the server. The frontend skips a bundled plugin UI whose version differs.',
+                ),
+              operatorOnly: z.boolean().describe('Whether only instance operators see the plugin UI.'),
+            }),
+          )
+          .optional()
+          .describe(
+            'Each enabled plugin that has a UI, with its version. A plugin without a UI is not listed. A server older than this field omits it.',
+          ),
+        bindings: z
+          .array(
+            PluginContractBindingSchema.pick({
+              contract: true,
+              key: true,
+              provider: true,
+              candidates: true,
+              slots: true,
+            }).extend({
+              slots: PluginContractBindingSchema.shape.slots.describe(
+                'Slots whose contributions from a candidate count only while that candidate holds the binding.',
+              ),
+            }),
+          )
+          .optional()
+          .describe('Bindings of the contracts that group slots. Absent on a hub without contracts.'),
       }),
     },
     summary: 'List enabled plugin IDs',
     description:
-      'Returns the IDs of plugins enabled on the server, the single source of truth the frontend uses to mount only the matching plugin UIs.',
+      'Returns the IDs of plugins enabled on the server, how the frontend loads each plugin UI, the version of each plugin UI, and the bindings of the contracts that group slots. The frontend uses it as the single source of truth to mount only the matching plugin UIs.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -32,6 +70,20 @@ export const pluginsRoutes = c.router({
     summary: 'Plugin host context for the current caller',
     description:
       'Per-caller context the frontend plugin host needs to decide which plugins to mount — e.g. operator-only plugins mount only when isInstanceOperator is true. Authenticated.',
+    metadata: { visibility: 'internal' } satisfies RouteMetadata,
+  },
+
+  getPluginStatus: {
+    method: 'GET',
+    path: '/plugins/status',
+    responses: {
+      200: PluginStatusSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+    summary: 'Plugin status for the instance operator',
+    description:
+      'Returns the hub SDK version, the config layers in merge order and one row per discovered plugin package with why it is on or off and the source of each setting. It never returns a setting value. Only the instance operator can read it.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

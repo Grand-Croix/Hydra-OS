@@ -1,4 +1,10 @@
-import { VLAN_VID_MAX, VLAN_VID_MIN, VLAN_VID_RANGE_MESSAGE, type VlanGroup } from '@repo/api-client';
+import {
+  VLAN_VID_MAX,
+  VLAN_VID_MIN,
+  VLAN_VID_RANGE_MESSAGE,
+  VlanGroupNameSchema,
+  type VlanGroup,
+} from '@repo/api-client';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import type { Control } from 'react-hook-form';
@@ -9,7 +15,7 @@ const vid = z.coerce.number().int().min(VLAN_VID_MIN, VLAN_VID_RANGE_MESSAGE).ma
 
 export const vlanGroupFormSchema = z
   .object({
-    name: z.string().min(1, 'Name is required'),
+    name: VlanGroupNameSchema,
     description: z.string(),
     zoneId: z.string().uuid('Select a zone'),
     minVid: vid,
@@ -40,7 +46,17 @@ export function vlanGroupFormValues(group: VlanGroup): VlanGroupFormData {
   };
 }
 
-export function VlanGroupFormFields({ control, group }: { control: Control<VlanGroupFormData>; group?: VlanGroup }) {
+export function VlanGroupFormFields({
+  control,
+  group,
+  zoneDisabled,
+  zoneDescription,
+}: {
+  control: Control<VlanGroupFormData>;
+  group?: VlanGroup;
+  zoneDisabled?: boolean;
+  zoneDescription?: string;
+}) {
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <FormInput control={control} name="name" label="Name" />
@@ -48,6 +64,8 @@ export function VlanGroupFormFields({ control, group }: { control: Control<VlanG
         control={control}
         name="zoneId"
         seedOption={group?.zone ? { value: group.zone.id, label: group.zone.name } : undefined}
+        disabled={zoneDisabled}
+        description={zoneDescription}
       />
       <FormInput control={control} name="minVid" label="Min VID" type="number" />
       <FormInput control={control} name="maxVid" label="Max VID" type="number" />

@@ -26,6 +26,7 @@ erDiagram
         bool iommuEnabled
         bool sriovEnabled
         string bootFilename "exact per-device DHCP option 67 filename (nullable; overrides Server.ipxeBuildTarget)"
+        bool monitoringPaused "zone telegraf collects nothing for the device"
         uuid primaryIp4Id FK "nullable, unique among live devices"
         uuid primaryIp6Id FK "nullable, unique among live devices"
         uuid oobIpId FK "nullable, unique among live devices"
@@ -33,7 +34,7 @@ erDiagram
 
     DeviceModel {
         uuid id PK
-        string manufacturer
+        uuid manufacturerId FK "unique with model"
         string model
         string slug UK
         string formFactor "1U, 2U, 4U, etc."
@@ -41,6 +42,9 @@ erDiagram
         bool isFullDepth
         int heightU "Rack units"
         int maxPowerW "Max power draw watts"
+        string frontImageUrl "object key or URL"
+        string rearImageUrl "object key or URL"
+        Airflow airflow "nullable = unknown"
     }
 
     DeviceDocument {
@@ -53,7 +57,7 @@ erDiagram
 
     DeviceTestRun {
         uuid id PK
-        enum type "GpuBurnIn, NcclPerformance"
+        enum type "GpuBurnIn, NcclPerformance, Inference, GpuValidation"
         enum status "Completed, Running"
         datetime startTime
         datetime endTime
@@ -88,15 +92,16 @@ erDiagram
     Server {
         uuid id PK
         string deviceId FK "unique (1:1 with Device)"
+        string serverRole "compute-server, storage-server, marketplace-hosts, ufm, ... (free text, nullable)"
         enum lifecycleStatus "INVENTORY, PROVISIONING, PROVISIONED, OFFLINE, FAILED, DEPROVISIONING (server-only operational state)"
         enum powerStatus "On, Off, PoweringOn, PoweringOff, Rebooting (nullable = unknown)"
         enum ipxeBuildTarget "IPXE, SNP, SNPONLY (nullable; per-device PXE override)"
         string ipxeBuildVersion
         bool purgeTtys "wipe leftover tty entries on install"
+        json ramParams "allowlisted kernel args for the installed grub cmdline (nullable)"
         string liveLayerId FK "Layer (kind=LIVE) — live OS; null = zone default"
         json storageLayouts "available disk-layout options"
         string netplanOverride "DC operator-supplied netplan YAML"
-        enum netplanPopulation "Pins the netplan render family; null = derive from role + zone"
         bool vpcCapable
         bool teeEnabled "host has TEE silicon enabled"
         bool ecoMode "reduced-power policy"
@@ -321,13 +326,12 @@ erDiagram
     Interface {
         uuid id PK
         string name
-        enum type "ETHERNET_1G..800G, INFINIBAND_FDR..XDR, IPMI_BMC, BOND, VIRTUAL"
+        enum type "ETHERNET_10M, 100M, 1G, 2_5G, 5G, 10G..800G, INFINIBAND_FDR..XDR, IPMI_BMC, BOND, VIRTUAL"
         bool enabled
         int mtu
         string macAddress
         int speed
         bool mgmtOnly
-        bool untagged "netplan skips VLAN tagging"
         enum mode "ACCESS, TAGGED"
         string description
         enum linkType "INFINIBAND, ETHERNET"
@@ -358,6 +362,8 @@ erDiagram
         int vid "1-4094"
         string description
         enum status "ACTIVE, RESERVED, DEPRECATED"
+        bool tagServers "netplan tags this VLAN on servers"
+        bool tagBridges "netplan tags this VLAN on bridges"
     }
 
     Device ||--o{ Interface : "deviceId"
@@ -412,6 +418,7 @@ erDiagram
         enum status "ACTIVE, RESERVED, DEPRECATED, DHCP"
         string dnsName
         uuid natInsideId FK "NAT mapping: outside/public IP → inside/private IP"
+        uuid routingPrefixId FK "nullable, l3-route destination prefix"
     }
 
     IpRange {
@@ -463,6 +470,7 @@ erDiagram
     Prefix ||--o{ Gateway : "gateways"
     Interface ||--o{ IpAddress : "interfaceId"
     IpAddress |o--o{ IpAddress : "natInsideId (outside → inside)"
+    Prefix |o--o{ IpAddress : "routingPrefixId (l3-route destination)"
 ```
 
 ## DNS — Domains & Records
@@ -544,6 +552,7 @@ erDiagram
         string colocationId FK "nullable — optional site above the zone (SetNull)"
         enum eastWestNetworkType "ROCE | ETHERNET | INFINIBAND (nullable)"
         enum infinibandPartitionManager "NETRIS | BROKKR (nullable); the single P_Key writer for an INFINIBAND zone"
+        bool ufmEnabled "Brokkr-run InfiniBand UFM in this zone (default false)"
     }
 
     Facility {
@@ -737,6 +746,54 @@ erDiagram
     Permission ||--o{ RolePermission : "permissionId"
 ```
 
+## Organization SSO
+
+Per-organization SSO providers (better-auth `@better-auth/sso` table shape plus the
+boss-owned `enabled`/`required` and domain-verification columns, which better-auth never writes).
+`domain` is unique among verified rows only; unverified claims may coexist and cannot sign anyone in.
+
+SSO role-claim sync maps an IdP role/group claim value to one of the organization's own internal
+roles, applied by `SsoProvisioningService` on every login; an external value can never resolve to
+an owner-capable role (rejected at write time and re-checked at apply time). `lastRoleSync*` on
+`SsoProvider` is a single most-recent-success snapshot (not a history) of that resolution, written
+best-effort so it never blocks or fails a sign-in.
+
+```mermaid
+erDiagram
+    SsoProvider {
+        uuid id PK
+        string issuer
+        string domain "Claimed email domain; unique only among verified rows (partial index)"
+        string oidcConfig "nullable JSON string (incl. clientSecret)"
+        string samlConfig "nullable JSON string"
+        string providerId UK "better-auth provider slug"
+        string userId FK "Registering user (nullable, SET NULL on delete)"
+        string organizationId FK "Owning org (nullable, CASCADE on delete)"
+        boolean enabled "default true"
+        boolean required "default false"
+        string domainVerificationToken "nullable; published at _hydraos-sso.<domain> (not a secret)"
+        datetime domainVerifiedAt "nullable; set once the DNS TXT proof resolves"
+        datetime domainSupersededAt "nullable; set when another org verified the same domain"
+        string rolesClaimName "nullable; ID-token claim carrying IdP role values, null disables role-claim sync"
+        datetime lastRoleSyncVerifiedAt "nullable; last time a claim value resolved to a mapped role"
+        string lastRoleSyncClaimValue "nullable; the claim value from that last successful resolution"
+        string lastRoleSyncResolvedRoleId FK "nullable; the role it resolved to (SET NULL on delete)"
+    }
+
+    SsoRoleMapping {
+        uuid id PK
+        string providerId FK "SsoProvider.providerId (CASCADE on delete)"
+        string externalValue "Exact IdP role-claim value, e.g. an Entra App Role"
+        string internalRoleId FK "OrganizationMemberRole.id (CASCADE on delete); never owner-capable"
+    }
+
+    Organization ||--o{ SsoProvider : "organizationId"
+    User ||--o{ SsoProvider : "userId"
+    SsoProvider ||--o{ SsoRoleMapping : "providerId"
+    OrganizationMemberRole ||--o{ SsoRoleMapping : "internalRoleId"
+    OrganizationMemberRole |o--o{ SsoProvider : "lastRoleSyncResolvedRoleId"
+```
+
 ## Organization Event Log
 
 Tenant-facing record of actions taken within an organization. Deliberately has **no
@@ -869,12 +926,13 @@ erDiagram
         string color
     }
 
+    Manufacturer ||--o{ DeviceModel : "manufacturerId (Restrict)"
     Region ||--o{ Zone : "regionId"
 ```
 
 **Relationships:**
 
-- `Manufacturer` is referenced by name on `DeviceModel.manufacturer` (string field, not yet a FK).
+- `DeviceModel.manufacturerId` is a required FK to `Manufacturer`; a manufacturer with device models cannot be deleted.
 - `Region.boundary`, centroid, and priority drive automatic geographic assignment.
 - `Zone.regionId` is the FK from a zone to its region (optional).
 
@@ -999,7 +1057,7 @@ erDiagram
     Deployment {
         uuid id PK
         string nickname
-        enum type "SELF_SERVICE, OFF_BROKKR"
+        enum type "SELF_SERVICE, OFF_BROKKR, STACK"
         datetime startDate
         datetime endDate
         bool isLocked
@@ -1016,7 +1074,8 @@ erDiagram
         enum context "BROKKR_LIVE, DEPLOYMENT_OS"
         string tokenHash UK "HMAC-SHA256 of plaintext token"
         string displayId "non-sensitive token identifier"
-        enum status "ACTIVE, REVOKED"
+        enum status "ACTIVE, REVOKED, PENDING; one ACTIVE per device+context+deployment, one PENDING per device+context"
+        string jobId "nullable; provision plan id that minted the token, no FK"
         datetime expiresAt
         datetime lastUsedAt
         string lastUsedIp
@@ -1027,7 +1086,7 @@ erDiagram
     DeviceTokenAuditEvent {
         uuid id PK
         uuid tokenId FK
-        enum event "ISSUED, REVOKED, ROTATED, USED_AFTER_*"
+        enum event "ISSUED, REVOKED, ROTATED, PROMOTED, USED_AFTER_*"
         string actor
         string ip
         string userAgent
@@ -1049,6 +1108,7 @@ erDiagram
         datetime scheduledAt "interruptible grace"
         datetime phoneHomeDeadline "watchdog"
         string linkedJobId "interruptible: outgoing deprovision -> incoming provision"
+        string deferredBy "plugin id that parked the job; null for a hub hold"
     }
 
     LifecycleJobEvent {
@@ -1108,6 +1168,7 @@ erDiagram
         bool bmcCredsValid
         bool poweredOn
         bool brokkrLiveRunning
+        bool pxeLinkClean
         datetime testedAt
     }
 
@@ -1134,6 +1195,13 @@ erDiagram
         string disabledBy "admin user ID"
     }
 
+    ZoneMonitoring {
+        uuid id PK
+        string zoneId FK
+        string key "setting key, e.g. telegraf.interval_seconds.sensors (unique per zone)"
+        json value "missing row = default"
+    }
+
     SanitizationReport {
         uuid id PK
         string serverId FK
@@ -1150,6 +1218,7 @@ erDiagram
 
     Zone ||--o{ BridgeHeartbeat : "zoneId"
     Zone ||--o| ZoneStatus : "zoneId"
+    Zone ||--o{ ZoneMonitoring : "zoneId"
     DeviceHealthCheck }o--|| Device : "deviceId"
     DeviceMaintenance }o--|| Device : "deviceId"
     SanitizationReport }o--|| Server : "serverId"
@@ -1196,8 +1265,8 @@ erDiagram
     DeviceSecret {
         uuid id PK
         string deviceId FK
-        enum purpose "BMC, CONSOLE (scales: SWITCH, PDU…)"
-        enum kind "USER, KEY, TOKEN, CERT"
+        enum purpose "BMC, CONSOLE, BMC_DEFAULT, BMC_FACTORY, MGMT_ADMIN, MGMT_DEFAULT, SNMP"
+        enum kind "USER, KEY, TOKEN, CERT, SNMP_V3, SNMP_V2C"
         int version "Monotonic per (deviceId, purpose)"
         bytes ephPub "Auth-DH ephemeral pub (nonce source)"
         bytes ciphertext "Sealed to zone_pub; hub cannot open"
@@ -1214,8 +1283,9 @@ erDiagram
         uuid id PK
         string deviceId FK
         enum event "WRITE, UPDATE, REVEAL_REQUESTED, REVEAL_DELIVERED, DISPATCH, INVALIDATED"
-        enum purpose "BMC, CONSOLE (nullable)"
-        enum kind "USER, KEY, TOKEN, CERT (nullable)"
+        enum purpose "Any DeviceSecretPurpose (nullable)"
+        enum zoneSecretPurpose "SNMP_DEFAULT, NETRIS_CREDENTIALS, THANOS_CREDENTIALS, SNMP_PDU, SNMP_SWITCH (nullable; CHECK: at most one purpose set)"
+        enum kind "Any DeviceSecretKind (nullable)"
         int version "Affected version (nullable)"
         enum actorType "USER, BRIDGE, SYSTEM"
         string actor "User id / device-bridge id / null (not an FK)"
@@ -1230,6 +1300,25 @@ erDiagram
     Zone ||--o{ DeviceSecret : "zoneId"
     User ||--o{ DeviceSecret : "createdById"
     Device ||--o{ DeviceSecretAuditEvent : "deviceId"
+
+    ZoneSecret {
+        uuid id PK
+        string zoneId FK
+        enum purpose "SNMP_DEFAULT, NETRIS_CREDENTIALS, THANOS_CREDENTIALS, SNMP_PDU, SNMP_SWITCH"
+        enum kind "DeviceSecretKind"
+        int version "Monotonic per (zoneId, purpose)"
+        bytes ephPub
+        bytes ciphertext "Sealed to zone_pub under AAD device id zone-<zoneId>"
+        bytes tag
+        string zoneKeyId "ZoneEnrollment.id that sealed it"
+        int keyGen "ZoneEnrollment.generation at seal"
+        datetime invalidatedAt "Set when keyGen superseded"
+        datetime createdAt
+        string createdById FK
+    }
+
+    Zone ||--o{ ZoneSecret : "zoneId"
+    User ||--o{ ZoneSecret : "createdById"
 ```
 
 ## Layers & Artifacts (OS Customization)
@@ -1370,6 +1459,7 @@ erDiagram
         uuid peerGroupId FK
         uuid prefixListInId FK
         uuid prefixListOutId FK
+        uuid circuitId FK "transit circuit carrying the session"
     }
 
     Organization ||--o{ BgpPeerGroup : "organizationId"
@@ -1381,6 +1471,7 @@ erDiagram
     Asn ||--o{ BgpSession : "localAsnId / remoteAsnId"
     IpAddress ||--o{ BgpSession : "localAddressId / remoteAddressId"
     PrefixList ||--o{ BgpSession : "prefixListInId / prefixListOutId"
+    Circuit |o--o{ BgpSession : "circuitId (SetNull)"
 ```
 
 ## In-App Notifications
@@ -1405,4 +1496,45 @@ erDiagram
 
     User ||--o{ Notification : "userId"
     Organization ||--o{ Notification : "organizationId"
+```
+
+## Stacks
+
+A `Stack` is the reconciled desired state of a multi-host deployment, owned by an
+organization. `StackProvisioning` audits the provision requests the reconciler issues
+per host; its `serverId` is a plain reference with no foreign key.
+
+```mermaid
+erDiagram
+    Stack {
+        uuid id PK
+        string name
+        json doc
+        enum phase "Pending, Reconciling, Fulfilled, Degraded, Paused, Terminating"
+        boolean paused
+        int reconcileIntervalSeconds "nullable"
+        string image "nullable"
+        uuid organizationId FK
+        uuid zoneId FK "nullable"
+        datetime createdAt
+        datetime updatedAt "nullable"
+        datetime deletedAt "nullable"
+    }
+
+    StackProvisioning {
+        uuid id PK
+        uuid stackId FK
+        string hostId "unique with stackId"
+        string serverId "nullable, no FK"
+        string requestId
+        boolean reprovision
+        enum status "requested, ok, failed"
+        string error "nullable"
+        datetime requestedAt
+        datetime updatedAt "nullable"
+    }
+
+    Organization ||--o{ Stack : "organizationId"
+    Zone ||--o{ Stack : "zoneId"
+    Stack ||--o{ StackProvisioning : "stackId"
 ```

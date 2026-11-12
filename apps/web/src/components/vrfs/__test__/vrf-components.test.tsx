@@ -16,6 +16,9 @@ vi.mock('~/components/tag-filter', () => ({
   useTagIdParam: () => [],
 }));
 vi.mock('~/components/tags-editor', () => ({ TagsEditor: () => <div>tags editor</div> }));
+vi.mock('~/hooks/use-permissions', () => ({
+  usePermissions: () => ({ can: () => true, isLoading: false, permissions: new Set<string>() }),
+}));
 vi.mock('~/components/entity-panel', () => ({ EntityPanel: () => null }));
 vi.mock('../use-vrf', () => ({ useVrf, invalidateVrf: vi.fn() }));
 
@@ -45,7 +48,7 @@ const vrf: Vrf = {
   vlanCount: 2,
   ipAddressCount: 41,
   ipRangeCount: 1,
-  tags: [{ id: '44444444-4444-4444-8444-444444444444', name: 'tenant', color: '9e9e9e' }],
+  tags: [{ id: '44444444-4444-4444-8444-444444444444', name: 'tenant', slug: 'tenant', color: '9e9e9e' }],
   createdAt: new Date('2026-10-01T00:00:00Z'),
   updatedAt: new Date('2026-10-02T00:00:00Z'),
   deletedAt: null,
@@ -63,9 +66,9 @@ function listResult(rows: Vrf[]) {
   };
 }
 
-function renderInApp(node: ReactNode) {
+function renderInApp(node: ReactNode, path = '/') {
   const rootRoute = createRootRoute({ component: () => node });
-  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: ['/'] }) });
+  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: [path] }) });
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <RouterProvider router={router} />
@@ -105,6 +108,7 @@ describe('VrfDetailLayout', () => {
       <VrfDetailLayout vrfId={vrf.id}>
         <p>tab content</p>
       </VrfDetailLayout>,
+      `/ipam/vrfs/${vrf.id}`,
     );
 
     expect(await screen.findByText('RD 65000:9')).toBeInTheDocument();
@@ -121,9 +125,26 @@ describe('VrfDetailLayout', () => {
       <VrfDetailLayout vrfId={vrf.id}>
         <p>tab content</p>
       </VrfDetailLayout>,
+      `/ipam/vrfs/${vrf.id}`,
     );
 
     expect(await screen.findByText('VRF not found.')).toBeInTheDocument();
+    expect(screen.getByText('tab content')).toBeInTheDocument();
+  });
+
+  it('keeps the child route mounted under the skeleton while the read is pending', async () => {
+    useVrf.mockReturnValue({ item: null, isPending: true });
+
+    const { container } = renderInApp(
+      <VrfDetailLayout vrfId={vrf.id}>
+        <p>tab content</p>
+      </VrfDetailLayout>,
+      `/ipam/vrfs/${vrf.id}`,
+    );
+
+    expect(await screen.findByText('tab content')).toBeInTheDocument();
+    expect(container.querySelectorAll('.animate-pulse')).toHaveLength(2);
+    expect(screen.queryByText('VRF not found.')).not.toBeInTheDocument();
   });
 });
 

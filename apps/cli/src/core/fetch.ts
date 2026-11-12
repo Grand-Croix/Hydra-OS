@@ -1,35 +1,49 @@
-import { getApiUrl, getConnectionMode, getEnvApiKey } from '../config/env.js';
+import { getApiUrl, getConnectionMode, getEnvApiKey, getProcessApiKey } from '../config/env.js';
 import { getSession } from '../config/store.js';
 
-function resolveAuthHeaders(url: string, cookie?: string): Record<string, string> {
-  const headers: Record<string, string> = { Origin: url };
+export type Credential = { apiKey: string } | { cookie: string };
 
-  if (cookie) {
-    headers.cookie = cookie;
-    return headers;
-  }
+// Same priority as getAuthenticatedMcpClient so raw-fetch callers act as the
+// same identity: BROKKR_API_KEY > session apiKey > session cookie > config env key.
+export function findCredential(): Credential | null {
+  const processApiKey = getProcessApiKey();
+  if (processApiKey) return { apiKey: processApiKey };
 
   const session = getSession();
 
-  if (session?.apiKey) {
-    headers['x-api-key'] = session.apiKey;
-    return headers;
-  }
-
-  if (session?.cookie) {
-    headers.cookie = session.cookie;
-    return headers;
-  }
+  if (session?.apiKey) return { apiKey: session.apiKey };
+  if (session?.cookie) return { cookie: session.cookie };
 
   const configApiKey = getEnvApiKey();
-  if (configApiKey) {
-    headers['x-api-key'] = configApiKey;
-    return headers;
-  }
+  if (configApiKey) return { apiKey: configApiKey };
 
-  throw new Error('Not logged in. Run: brokkr login');
+  return null;
 }
 
+export function resolveCredential(): Credential {
+  const credential = findCredential();
+  if (!credential) throw new Error('Not logged in. Run: brokkr login');
+  return credential;
+}
+
+// An explicit cookie wins: login passes one before the session is saved.
+function resolveAuthHeaders(url: string, cookie?: string): Record<string, string> {
+  const credential = cookie ? { cookie } : resolveCredential();
+  if ('apiKey' in credential) return { Origin: url, 'x-api-key': credential.apiKey };
+  return { Origin: url, cookie: credential.cookie };
+}
+
+// @SessionOnly endpoints reject x-api-key: prefer the stored cookie, fall back to resolveCredential without one.
+export function authedSessionFetch(path: string): Promise<Response> {
+  return authedFetch(path, undefined, getSession()?.cookie);
+}
+
+export function authedSessionFetchWithBody(path: string, method: string, body: unknown): Promise<Response> {
+  return authedFetchWithBody(path, method, body, getSession()?.cookie);
+}
+
+// baseUrl/cookie override the stored session for auth functions that run
+// before a session is saved (e.g. getSession after login).
 export function authedFetch(path: string, baseUrl?: string, cookie?: string): Promise<Response> {
   if (getConnectionMode() === 'bridge') {
     return fetch(path, { credentials: 'include' });
@@ -39,7 +53,7 @@ export function authedFetch(path: string, baseUrl?: string, cookie?: string): Pr
   return fetch(`${url}${path}`, { headers: resolveAuthHeaders(url, cookie) });
 }
 
-export function authedFetchWithBody(path: string, method: string, body: unknown): Promise<Response> {
+export function authedFetchWithBody(path: string, method: string, body: unknown, cookie?: string): Promise<Response> {
   if (getConnectionMode() === 'bridge') {
     return fetch(path, {
       method,
@@ -50,7 +64,7 @@ export function authedFetchWithBody(path: string, method: string, body: unknown)
   }
 
   const baseUrl = getApiUrl();
-  const headers = resolveAuthHeaders(baseUrl);
+  const headers = resolveAuthHeaders(baseUrl, cookie);
   headers['Content-Type'] = 'application/json';
 
   return fetch(`${baseUrl}${path}`, {

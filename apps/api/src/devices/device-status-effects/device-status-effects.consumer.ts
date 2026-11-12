@@ -1,5 +1,6 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { getBullMqTelemetry } from '@repo/telemetry';
 import { Job } from 'bullmq';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -17,6 +18,7 @@ import {
 export class DeviceStatusEffectsConsumer extends WorkerHost {
   constructor(
     private readonly notifications: DeviceNotificationsService,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
     @Logger(DeviceStatusEffectsConsumer.name) private readonly logger: LoggerService,
   ) {
     super();
@@ -29,10 +31,14 @@ export class DeviceStatusEffectsConsumer extends WorkerHost {
     }
 
     const data = StatusTransitionJobSchema.parse(job.data);
+    // the telemetry atom drops a vpc server's public address while it sits in inventory
+    this.deviceTelemetrySync.markDirty([data.deviceId]);
 
     try {
       await this.notifications.handleStatusTransitionNotification(data.transition, data.deviceId, {
-        cause: data.cause?.jobId ? { jobId: data.cause.jobId } : null,
+        cause: data.cause?.jobId
+          ? { jobId: data.cause.jobId, ...(data.cause.revert ? { revert: true as const } : {}) }
+          : null,
         occurredAt: data.occurredAt ? new Date(data.occurredAt) : null,
       });
     } catch (error) {

@@ -1,6 +1,7 @@
 import { PrefixStatusSchema, type PrefixDetail, type PrefixListQuery } from '@repo/api-client';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import { enumFilter, textFilter } from '@repo/domain-ui/filter-fields';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
 import { Card, CardContent } from '@repo/ui/components/card';
@@ -11,6 +12,7 @@ import { useMemo, type ReactNode } from 'react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
+import { useIpamRoleFilter, useVrfFilter, useZoneFilter } from '~/components/filter-fields';
 import { SummaryChip } from '~/components/summary-chips';
 import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
 import { IpamRoleBadge, IpamStatusBadge } from '~/components/vlans/vlan-cells';
@@ -90,21 +92,13 @@ const PREFIX_COLUMNS: ServerColumnDef<PrefixDetail>[] = [
   },
 ];
 
-const OPTION_QUERY = { query: { pageSize: 100 } };
-
 export function usePrefixFilterFields(): FilterFieldConfig[] {
-  const vrfs = tsr.listVrfs.useQuery({ queryKey: ['vrfs', 'filter-options'], queryData: OPTION_QUERY });
-  const zones = tsr.getZones.useQuery({ queryKey: ['zones', 'filter-options'], queryData: OPTION_QUERY });
-  const roles = tsr.listIpamRoles.useQuery({ queryKey: ['ipam-roles', 'filter-options'], queryData: OPTION_QUERY });
+  const vrf = useVrfFilter();
+  const zone = useZoneFilter();
+  const role = useIpamRoleFilter('IPAM role');
   return useMemo(
-    () => [
-      { field: 'vrf', label: 'VRF', type: 'enum', options: vrfs.data?.body.data.map((row) => row.name) },
-      { field: 'zone', label: 'Zone', type: 'enum', options: zones.data?.body.data.map((row) => row.name) },
-      { field: 'status', label: 'Status', type: 'enum', options: [...PrefixStatusSchema.options] },
-      { field: 'role', label: 'IPAM role', type: 'enum', options: roles.data?.body.data.map((row) => row.name) },
-      { field: 'vlan', label: 'VLAN', type: 'string' },
-    ],
-    [vrfs.data, zones.data, roles.data],
+    () => [vrf, zone, enumFilter('status', 'Status', PrefixStatusSchema.options), role, textFilter('vlan', 'VLAN')],
+    [vrf, zone, role],
   );
 }
 
@@ -141,7 +135,7 @@ export function PrefixTable({
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
   const hasFilters = Boolean(table.search) || table.activeFilters.length > 0 || tagId.length > 0;
-  const isBlankSlate = blankSlate && !isLoading && !isFetching && rows.length === 0 && !hasFilters;
+  const isBlankSlate = blankSlate && !isLoading && !isFetching && meta?.totalItems === 0 && !hasFilters;
 
   return (
     <>

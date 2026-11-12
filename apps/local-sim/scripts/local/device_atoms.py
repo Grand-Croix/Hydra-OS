@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 
 import redis
+import yaml
 
 # never import local.fleet here: fleet imports this module and reset_device imports fleet
 from local.derived import sim_device_uuid
@@ -22,6 +24,7 @@ MANAGED_SUFFIXES: tuple[str, ...] = (
     "config:netplan:deploy",
     *(f"secrets:{purpose}:{kind}" for purpose in ("bmc", "console") for kind in ("user", "key", "token", "cert")),
 )
+NETPLAN_SUFFIXES: tuple[str, ...] = tuple(s for s in MANAGED_SUFFIXES if s.startswith("config:netplan:"))
 
 # sim ids are all-digit tails (derived.sim_device_uuid / zones.bridge_device_uuid); uuid5 ids never match
 SIM_DEVICE_GLOB = "*:device:00000000-0000-0000-0000-????????????:*"
@@ -64,17 +67,52 @@ def scan_retired_sim_devices(r: redis.Redis, live: set[tuple[str, str]]) -> list
     return sorted(retired)
 
 
-def withdraw_device_atoms(r: redis.Redis, zone_id: str, device_id: str) -> dict[str, int]:
-    """Tear down one device's hub-published atoms: pointers first by compare-and-delete, then the rest.
+def withdraw_device_atoms(
+    r: redis.Redis, zone_id: str, device_id: str, suffixes: tuple[str, ...] = MANAGED_SUFFIXES
+) -> dict[str, int]:
+    """Tear down one device's hub-published atoms, or only ``suffixes`` of them: pointers first by
+    compare-and-delete (when ``pointers`` is among them), then the rest.
 
     Pointers go first so a crash between the two steps leaves the tracking array for the next pass.
     """
     prefix = f"{zone_id}:device:{device_id}:"
     pointers_deleted = 0
-    for key in _pointer_keys(r, zone_id, f"{prefix}pointers", device_id):
-        pointers_deleted += int(r.eval(CAS_DELETE_LUA, 1, key, device_id))
-    atoms_deleted = int(r.delete(*(f"{prefix}{suffix}" for suffix in MANAGED_SUFFIXES)))
+    if "pointers" in suffixes:
+        for key in _pointer_keys(r, zone_id, f"{prefix}pointers", device_id):
+            pointers_deleted += int(r.eval(CAS_DELETE_LUA, 1, key, device_id))
+    atoms_deleted = int(r.delete(*(f"{prefix}{suffix}" for suffix in suffixes)))
     return {"pointers_deleted": pointers_deleted, "atoms_deleted": atoms_deleted}
+
+
+def stale_netplan_suffixes(r: redis.Redis, zone_id: str, device_id: str, cidr: str) -> tuple[str, ...]:
+    """The device's ``config:netplan:*`` suffixes whose atom carries an interface address outside ``cidr``
+    or cannot be read as an ``ok`` netplan envelope; absent atoms are not named."""
+    net = ipaddress.ip_network(cidr, strict=False)
+    prefix = f"{zone_id}:device:{device_id}:"
+    return tuple(
+        suffix
+        for suffix in NETPLAN_SUFFIXES
+        if (raw := r.get(f"{prefix}{suffix}")) is not None and not _netplan_within(_text(raw), net)
+    )
+
+
+def _netplan_within(raw: str, net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
+    """Whether every interface address in a netplan atom's YAML lies inside ``net`` (nameservers excluded)."""
+    try:
+        envelope = json.loads(raw)
+        if envelope.get("status") != "ok":
+            return False
+        sections = yaml.safe_load(envelope["value"]["yaml"])["network"].values()
+        for interface in (i for s in sections if isinstance(s, dict) for i in s.values() if isinstance(i, dict)):
+            addresses = interface.get("addresses", [])
+            if not isinstance(addresses, list):
+                return False
+            for address in addresses:
+                if not isinstance(address, str) or ipaddress.ip_interface(address).ip not in net:
+                    return False
+    except (ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
+        return False
+    return True
 
 
 def _pointer_keys(r: redis.Redis, zone_id: str, tracking_key: str, device_id: str) -> list[str]:

@@ -20,12 +20,23 @@
       "types": "./contract.ts",
       "require": "./dist/contract.js",
       "import": "./dist/contract.js"
-    }
+    },
+    "./config": {
+      "types": "./config.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "hydraos": {
+    "id": "rediscloud-zone-acl",
+    "backend": ".",
+    "enable": "when-configured"
   },
   "files": [
     "dist",
     "database",
+    "manifest.ts",
     "plugin.ts",
+    "config.d.ts",
     "contract.ts",
     "schemas.ts",
     "backend"

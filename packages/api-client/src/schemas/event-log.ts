@@ -71,9 +71,8 @@ export const EventLogFilterQuerySchema = z.object({
 
 export type EventLogFilterQuery = z.infer<typeof EventLogFilterQuerySchema>;
 
-// `filters` is omitted, not merely unused: this endpoint configures no advancedFilterFields, so
-// inheriting it would document and accept an expression the query planner never applies.
-export const EventLogQuerySchema = PaginationQuerySchema.omit({ filters: true }).merge(EventLogFilterQuerySchema);
+// `filters` pills are browse-only: the export's keyset SQL compiles just the named params above.
+export const EventLogQuerySchema = PaginationQuerySchema.merge(EventLogFilterQuerySchema);
 
 export type EventLogQuery = z.infer<typeof EventLogQuerySchema>;
 

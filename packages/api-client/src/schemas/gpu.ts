@@ -3,6 +3,17 @@ import { z } from 'zod';
 export const GpuQuantitySchema = z.enum(['1-10', '11-100', '100+']).describe('Quantity range of GPUs requested');
 export type GpuQuantity = z.infer<typeof GpuQuantitySchema>;
 
+// Same values as the agent protocol's GPUVAL_PROFILES and GPUVAL_TIERS, copied so browser bundles skip the protocol.
+export const GPU_VALIDATION_PROFILES = ['quick', 'standard', 'full'] as const;
+export const GpuValidationProfileSchema = z
+  .enum(GPU_VALIDATION_PROFILES)
+  .describe('gpuval profile: quick runs health and primitives, standard adds burn-in, full adds inference');
+export type GpuValidationProfile = z.infer<typeof GpuValidationProfileSchema>;
+
+export const GPU_VALIDATION_TIERS = ['health', 'primitives', 'burnin', 'inference'] as const;
+export const GpuValidationTierSchema = z.enum(GPU_VALIDATION_TIERS).describe('gpuval test tier');
+export type GpuValidationTier = z.infer<typeof GpuValidationTierSchema>;
+
 export const GPU_TYPE_VALUES = [
   '3070',
   '3080',
@@ -35,6 +46,7 @@ export const GPU_TYPE_VALUES = [
   'rtx6000',
   't4',
   'v100',
+  'vera-rubin',
   'virtual machine',
 ] as const;
 

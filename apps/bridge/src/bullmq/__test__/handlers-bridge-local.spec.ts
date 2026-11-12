@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentNotConnected } from '@repo/agent-channel-server';
 import { SealedEnvelopeService } from '../../zone-crypto/sealed-envelope.service.js';
 import { ZoneCryptoService } from '../../zone-crypto/zone-crypto.service.js';
-import { sealBridgeLocalJob, signBridgeLocalJob } from '../bridge-local-sig.js';
+import { sealBridgeLocalJob } from '../bridge-local-sig.js';
 import { BullmqProcessorService, CrossBridgeHandoff, type ProcessableJob } from '../handlers.service.js';
 import { InboundEnvelopeOpenerService } from '../inbound-envelope.service.js';
 
@@ -33,9 +33,10 @@ function zoneCrypto(active: boolean): ZoneCryptoService {
 
 function activate(service: ZoneCryptoService): void {
   service.set({
-    zonePriv: KEY,
+    zonePriv: Buffer.alloc(32, 8),
     zonePub: Buffer.alloc(32, 2),
     hubPub: Buffer.alloc(32, 3),
+    bridgeLocalRoot: KEY,
     enrolledAt: Date.now(),
   });
 }
@@ -63,12 +64,10 @@ function opener(zone: ZoneCryptoService): InboundEnvelopeOpenerService {
   );
 }
 
-function signedPlaintextData(): Record<string, unknown> {
-  const signed = signBridgeLocalJob(KEY, DATA, ROUTING);
+function timestampedPlaintextData(): Record<string, unknown> {
   return {
     ...DATA,
-    __bridge_local_ts: signed.ts,
-    __bridge_local_sig: signed.sig,
+    __bridge_local_ts: String(Math.floor(Date.now() / 1000)),
   };
 }
 
@@ -92,19 +91,21 @@ describe('bridge-local inbound jobs', () => {
     });
   });
 
-  it('rejects an invalid signature', async () => {
+  it('rejects a tampered auth tag', async () => {
     const data = sealBridgeLocalJob(KEY, PLAIN_DATA, ROUTING);
-    data.__bridge_local_sig = '0'.repeat(64);
+    const tag = Buffer.from(String(data.__bridge_local_tag), 'base64');
+    tag[0] ^= 0xff;
+    data.__bridge_local_tag = tag.toString('base64');
     await expect(opener(zoneCrypto(true)).open(job(data))).rejects.toThrow();
   });
 
-  it('rejects a stale signature', async () => {
+  it('rejects a stale envelope', async () => {
     const data = sealBridgeLocalJob(KEY, PLAIN_DATA, ROUTING);
     vi.advanceTimersByTime(301_000);
     await expect(opener(zoneCrypto(true)).open(job(data))).rejects.toThrow();
   });
 
-  it('accepts an unsigned job before zone activation', async () => {
+  it('accepts a plaintext job before zone activation', async () => {
     await expect(opener(zoneCrypto(false)).open(job(DATA))).resolves.toEqual({
       payload: DATA,
       createdAtMs: Date.now(),
@@ -112,7 +113,7 @@ describe('bridge-local inbound jobs', () => {
     });
   });
 
-  it('rejects an unsigned job after zone activation', async () => {
+  it('rejects a plaintext bridge-local job after zone activation', async () => {
     const zone = zoneCrypto(false);
     const service = opener(zone);
     await expect(service.open(job(DATA))).resolves.toEqual({
@@ -121,7 +122,7 @@ describe('bridge-local inbound jobs', () => {
       isBridgeLocal: true,
     });
     activate(zone);
-    await expect(service.open(job(DATA))).rejects.toThrow('Bridge-local signature fields are missing');
+    await expect(service.open(job(DATA))).rejects.toThrow('Bridge-local timestamp is missing');
   });
 
   it('stores a fresh encrypted payload when it delays a bridge-local job', async () => {
@@ -152,7 +153,6 @@ describe('bridge-local inbound jobs', () => {
       __bridge_local: true,
       __bridge_local_ts: String(Math.floor(Date.now() / 1000)),
     });
-    expect(stored.__bridge_local_sig).toMatch(/^[a-f0-9]{64}$/);
     expect(JSON.stringify(stored)).not.toContain('"plan_id":"plan-1"');
     await expect(opener(zone).open(job(stored))).resolves.toEqual({
       payload: PLAIN_DATA,
@@ -161,7 +161,7 @@ describe('bridge-local inbound jobs', () => {
     });
   });
 
-  it('rejects a stale signed job delayed while the zone is inactive', async () => {
+  it('rejects a stale timestamped job delayed while the zone is inactive', async () => {
     const moveToDelayed = vi.fn<ProcessableJob<unknown>['scripts']['moveToDelayed']>(async () => {});
     const zone = zoneCrypto(false);
     const processor = new BullmqProcessorService(
@@ -180,13 +180,11 @@ describe('bridge-local inbound jobs', () => {
       undefined,
       zone,
     );
-    const data = signedPlaintextData();
+    const data = timestampedPlaintextData();
     await expect(processor.process(job(data, moveToDelayed), 'token')).rejects.toBeInstanceOf(CrossBridgeHandoff);
     expect(moveToDelayed.mock.calls[0][4].fieldsToUpdate).toEqual({});
     vi.advanceTimersByTime(301_000);
     activate(zone);
-    await expect(opener(zone).open(job(data))).rejects.toThrow(
-      'Bridge-local signature timestamp is outside the allowed window',
-    );
+    await expect(opener(zone).open(job(data))).rejects.toThrow('Bridge-local timestamp is outside the allowed window');
   });
 });

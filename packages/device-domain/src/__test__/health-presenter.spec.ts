@@ -11,6 +11,7 @@ const snapshot: DeviceHealthSnapshot = {
   bmc_creds_valid: true,
   powered_on: true,
   brokkr_live_running: null,
+  pxe_link_clean: false,
   checked_at: Date.parse('2026-09-16T11:56:00.000Z') / 1000,
 };
 
@@ -24,6 +25,7 @@ const row: HealthCheckRow = {
   bmcCredsValid: false,
   poweredOn: true,
   brokkrLiveRunning: null,
+  pxeLinkClean: false,
 };
 
 describe('snapshotChecks', () => {
@@ -36,6 +38,7 @@ describe('snapshotChecks', () => {
       bmcCredsValid: true,
       poweredOn: true,
       brokkrLiveRunning: null,
+      pxeLinkClean: false,
     });
   });
 });
@@ -55,6 +58,15 @@ describe('presentHealthSummary', () => {
       icmpFiltered: true,
     });
     expect(out.checks?.reachability).toBe('ok');
+  });
+
+  it('shows a lossy pxe link to the owner without failing the verdict', () => {
+    const out = presentHealthSummary(
+      { source: 'snapshot', checkedAt: '2026-09-16T11:56:00.000Z', checks: snapshotChecks(snapshot), ecoMode: false },
+      'owner',
+    );
+    expect(out.checks?.pxeLinkClean).toBe(false);
+    expect(out).toMatchObject({ isHealthy: true, reason: null });
   });
 
   it('names the failing probe for the owner', () => {
@@ -96,6 +108,7 @@ describe('presentHealthSummary', () => {
         bmcRedfishReachable: null,
         bmcCredsValid: null,
         brokkrLiveRunning: null,
+        pxeLinkClean: null,
         reachability: null,
       },
       isHealthy: null,
@@ -129,6 +142,7 @@ describe('toHealthCheckRow', () => {
       bmcCredsValid: false,
       poweredOn: true,
       brokkrLiveRunning: null,
+      pxeLinkClean: false,
       reachability: 'auth-failed',
     });
   });

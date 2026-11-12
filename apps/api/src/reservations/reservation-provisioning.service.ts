@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { BillingFrequency } from '@repo/database';
 import { HOURS_IN_WEEK } from '@repo/utils';
+import { Logger } from 'src/common/decorators/logger.decorator';
+import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { ReservationInviteRecord } from './invites/reservation-invite.record';
 import { ReservationsService } from './reservations.service';
@@ -28,6 +30,7 @@ export class ReservationProvisioningService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly reservationsService: ReservationsService,
+    @Logger(ReservationProvisioningService.name) private readonly logger: LoggerService,
   ) {}
 
   async createForProvision(input: CreateProvisionReservationInput): Promise<string> {
@@ -172,7 +175,8 @@ export class ReservationProvisioningService {
 
     const rate = isInterruptible && server?.floorHourlyPrice ? server.floorHourlyPrice : server?.hourlyPrice;
     if (!rate) {
-      throw new Error(`Device ${deviceId} has no hourly price; cannot price a non-invite reservation`);
+      this.logger.warn(`Device ${deviceId} has no hourlyPrice; cannot price a non-invite reservation`);
+      throw new NotFoundException(`Device with id ${deviceId} has no pricing configured`);
     }
 
     const weeklyPrice = Math.round(rate.toNumber() * HOURS_IN_WEEK);

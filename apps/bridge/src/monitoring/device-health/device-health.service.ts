@@ -4,7 +4,7 @@ import { getBullmqConfig } from '../../bullmq/bullmq.config';
 import { sealOutboundPayload, type SealedEnvelope, type ZoneCryptoState } from '../../bullmq/seal-outbound-payload';
 import { getErrorMessage } from '../../common/error-utils';
 import type { RedisClient } from '../../common/redis/redis-client';
-import { NIL_DEVICE_ID, deviceHealth } from '../../common/redis/redis-keys';
+import { NIL_DEVICE_ID, deviceHealth, pxeTransfer } from '../../common/redis/redis-keys';
 import { logDebug, logError, logInfo, logWarning } from '../../logger/logger.service';
 import { getCipherForDevice } from '../../oob/ipmi/cipher';
 import { createIpmiDevice, withCipher, type IPMIDevice } from '../../oob/ipmi/device';
@@ -17,6 +17,7 @@ import {
   redfishTlsVerificationFailureHint,
   warnRedfishTlsVerificationDisabledOnce,
 } from '../../redfish/redfish.config.js';
+import { pxeTransferMarkerSchema } from '../../tftp/tftp-link-health';
 import { getActiveZoneCryptoSnapshot } from '../../zone-crypto/zone-crypto.service';
 
 export const RESULT_TTL_SECONDS = 600;
@@ -36,6 +37,7 @@ export const HEALTH_FIELDS = [
   'bmc_creds_valid',
   'powered_on',
   'brokkr_live_running',
+  'pxe_link_clean',
 ] as const;
 
 export type HealthField = (typeof HEALTH_FIELDS)[number];
@@ -49,6 +51,7 @@ export interface HealthCheckResult {
   bmc_creds_valid: boolean | null;
   powered_on: boolean | null;
   brokkr_live_running: boolean | null;
+  pxe_link_clean: boolean | null;
   checked_at: number;
 }
 
@@ -144,6 +147,7 @@ export class DeviceHealthService {
     }
 
     checks.push(['brokkr_live', this.checkBrokkrLive(deviceId)]);
+    checks.push(['pxe_link_clean', this.readPxeLinkClean(deviceId)]);
 
     const result: HealthCheckResult = {
       device_id: deviceId,
@@ -154,6 +158,7 @@ export class DeviceHealthService {
       bmc_creds_valid: null,
       powered_on: null,
       brokkr_live_running: null,
+      pxe_link_clean: null,
       checked_at: now(),
     };
 
@@ -191,6 +196,8 @@ export class DeviceHealthService {
           result.powered_on = outcome.power_on ?? null;
         } else if (name === 'brokkr_live') {
           result.brokkr_live_running = value as boolean;
+        } else if (name === 'pxe_link_clean') {
+          result.pxe_link_clean = typeof value === 'boolean' ? value : null;
         }
       }
     }
@@ -199,7 +206,7 @@ export class DeviceHealthService {
       `Device ${deviceId} health: primary=${result.primary_reachable} ` +
         `bmc_icmp=${result.bmc_icmp_reachable} bmc_ipmi=${result.bmc_ipmi_reachable} ` +
         `bmc_redfish=${result.bmc_redfish_reachable} creds=${result.bmc_creds_valid} ` +
-        `power=${result.powered_on} live=${result.brokkr_live_running}`,
+        `power=${result.powered_on} live=${result.brokkr_live_running} pxe_link_clean=${result.pxe_link_clean}`,
       { jobId: this.jobId },
     );
 
@@ -397,6 +404,21 @@ export class DeviceHealthService {
     }
 
     return outcome;
+  }
+
+  // null when no TFTP transfer has been judged within the marker TTL
+  private async readPxeLinkClean(deviceId: string): Promise<boolean | null> {
+    const redis = await this.deps.resultsRedis.get();
+    const raw = await redis.get(pxeTransfer(deviceId));
+    if (raw === null) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+    const marker = pxeTransferMarkerSchema.safeParse(parsed);
+    return marker.success ? !marker.data.degraded : null;
   }
 
   private async checkBrokkrLive(deviceId: string): Promise<boolean> {

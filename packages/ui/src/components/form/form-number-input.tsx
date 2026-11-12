@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { Controller, type Control, type FieldValues, type Path } from 'react-hook-form';
+import { Controller, useWatch, type Control, type FieldValues, type Path } from 'react-hook-form';
 import { Field, FieldDescription, FieldError, FieldLabel } from '../field';
 import { Input } from '../input';
 
@@ -9,6 +9,8 @@ interface FormNumberInputProps<T extends FieldValues>
   name: Path<T>;
   label: string;
   description?: string;
+  /** Render the label `sr-only`, for table rows with one shared column header. */
+  hideLabel?: boolean;
 }
 
 function FormNumberInput<T extends FieldValues>({
@@ -16,17 +18,22 @@ function FormNumberInput<T extends FieldValues>({
   name,
   label,
   description,
+  hideLabel,
   className,
   ...inputProps
 }: FormNumberInputProps<T>) {
   const id = useId();
+  // field.value falls back to the mount-time default once cleared to undefined; useWatch with no default does not
+  const value = useWatch({ control, name });
   return (
     <Controller
       name={name}
       control={control}
       render={({ field, fieldState }) => (
         <Field data-invalid={fieldState.invalid} className={className}>
-          <FieldLabel htmlFor={id}>{label}</FieldLabel>
+          <FieldLabel htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>
+            {label}
+          </FieldLabel>
           <Input
             {...inputProps}
             id={id}
@@ -34,7 +41,7 @@ function FormNumberInput<T extends FieldValues>({
             name={field.name}
             ref={field.ref}
             onBlur={field.onBlur}
-            value={field.value ?? ''}
+            value={value ?? ''}
             onChange={(e) => field.onChange(e.target.value === '' ? undefined : e.target.valueAsNumber)}
             aria-invalid={fieldState.invalid}
           />

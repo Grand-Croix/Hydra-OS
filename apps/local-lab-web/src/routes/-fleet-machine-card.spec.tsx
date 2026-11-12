@@ -185,6 +185,24 @@ describe('MachineCard bare-metal strip', () => {
   });
 });
 
+describe('MachineCard seed pill', () => {
+  it('labels a commissioning node as commissioning on its card', () => {
+    renderCard({ name: 's2-onb-1', kind: 'vm', seed: 'commissioning' });
+    expect(screen.getByText('seed')).toBeTruthy();
+    expect(screen.getByText('commissioning')).toBeTruthy();
+  });
+
+  it('labels a seed none node as discoverable on its card', () => {
+    renderCard({ name: 's2-disc-1', kind: 'vm', seed: 'none' });
+    expect(screen.getByText('discoverable')).toBeTruthy();
+  });
+
+  it('shows no seed pill for a server node', () => {
+    renderCard({ name: 's2-cpu-1', kind: 'vm', seed: 'server' });
+    expect(screen.queryByText('seed')).toBeNull();
+  });
+});
+
 describe('VerifyFindingsCard remedies', () => {
   function renderFinding(finding: VerifyFinding) {
     render(
@@ -208,6 +226,29 @@ describe('VerifyFindingsCard remedies', () => {
   it('keeps needs apply for an undefined domain', () => {
     renderFinding({ node: 'cpu-1', kind: 'domain-undefined', healable: false, detail: 'domain cpu-1 is not defined' });
     expect(screen.getByText('(needs apply)')).toBeDefined();
+  });
+
+  it('names the sweep once for unowned stale host state', () => {
+    renderFinding({
+      node: null,
+      kind: 'stale-host-state',
+      healable: false,
+      detail:
+        "loopback aliases 10.20.0.10 lie outside every registered stack's bindings — left by an earlier network generation",
+    });
+    const line = screen.getByText('(task sim:host:sweep)').closest('li');
+    expect(line?.textContent?.match(/task sim:host:sweep/g)).toHaveLength(1);
+    expect(line?.textContent).toMatch(/generation \(task sim:host:sweep\)$/);
+  });
+
+  it('adds no suffix to stale host state that heal removes', () => {
+    renderFinding({
+      node: null,
+      kind: 'stale-host-state',
+      healable: true,
+      detail: "loopback aliases 192.168.145.10 lie outside every registered stack's bindings — this slot added them",
+    });
+    expect(screen.queryByText(/task sim:host:sweep/)).toBeNull();
   });
 
   it('adds no suffix to a healable daemon finding', () => {

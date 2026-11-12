@@ -1,4 +1,5 @@
 import { ServerLifecycleStatus } from '@repo/database';
+import { describe, expect, it } from 'vitest';
 import type { DeviceContext } from '../../../device-context/device-context.types';
 import type { NetplanPhase } from '../../netplan.service';
 import { deriveVpcLifecycle } from '../vpc-lifecycle';
@@ -10,6 +11,9 @@ function ctxWith(lifecycleStatus: ServerLifecycleStatus | null): DeviceContext {
 
 const PHASES: NetplanPhase[] = ['live', 'deploy'];
 
+// Every (lifecycleStatus x phase) cell, per the spec. `live` is the discovery
+// render, and isDeprovisioning includes isDiscovery, so the
+// whole `live` column is deprovisioning regardless of status.
 const CELLS: Array<{
   status: ServerLifecycleStatus | null;
   phase: NetplanPhase;

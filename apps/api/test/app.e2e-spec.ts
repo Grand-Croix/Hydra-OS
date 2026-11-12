@@ -2,7 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { Server } from 'http';
 import request from 'supertest';
-import { AppModule } from './../src/app.module';
+import { composeHubModule } from '../src/hub-module';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication;
@@ -10,7 +10,7 @@ describe('AppController (e2e)', () => {
 
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
+      imports: [await composeHubModule({ applyPluginMigrations: false })],
     }).compile();
 
     app = moduleFixture.createNestApplication();

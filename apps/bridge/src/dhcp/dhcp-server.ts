@@ -880,8 +880,11 @@ export class DhcpEngine {
     if (isIpxeUserClass(request.options.get(OPT_USER_CLASS))) {
       return '';
     }
-    // Per-device reservation override (Device.ipxeBuildTarget) beats the subnet-level bootfile.
-    const override = subnet.bootByMac.get(request.chaddr);
+    // per-device override (Device.ipxeBuildTarget) beats the subnet bootfile, even when the device is
+    // reserved on another subnet (pxe on an untagged net, reserved ip on a tagged vlan)
+    const override =
+      subnet.bootByMac.get(request.chaddr) ??
+      this.allSubnets.find((s) => s.bootByMac.has(request.chaddr))?.bootByMac.get(request.chaddr);
     const byArchMap = override?.bootfileByArch ?? subnet.config.bootfileByArch;
     const defaultBootfile = override?.bootfile ?? subnet.config.bootfile;
     const archOpt = request.options.get(OPT_CLIENT_ARCH);

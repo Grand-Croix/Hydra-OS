@@ -76,6 +76,7 @@ model Circuit {
   organizationId String?
 
   terminations CircuitTermination[]
+  bgpSessions  BgpSession[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -2,12 +2,13 @@ import { isIPv4 } from 'node:net';
 
 import { Injectable } from '@nestjs/common';
 import { DhcpRelayAgentIpSchema, DhcpReservationSchema, type DhcpReservation } from '@repo/api-client';
-import { Prisma } from '@repo/database';
-import { mergeProxyAllowlist } from '@repo/utils';
+import { JobType, Prisma } from '@repo/database';
+import { groupBy, mergeProxyAllowlist } from '@repo/utils';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { OPEN_COMMISSION_JOB_STATUSES } from 'src/utils/settle-commission-job';
 import {
   BOOT_FILENAME_RE,
   DhcpAtomSchema,
@@ -363,7 +364,7 @@ export class DhcpDerivationService {
       ORDER BY r.start
     `;
 
-    return this.groupByPrefixId(rows);
+    return groupBy(rows, (row) => row.prefixId);
   }
 
   private async loadReservations(prefixIds: string[], organizationId?: string): Promise<Map<string, ReservationRow[]>> {
@@ -378,7 +379,7 @@ export class DhcpDerivationService {
         p.id AS "prefixId",
         lower(iface."macAddress") AS mac,
         host(ip.address) AS ip,
-        srv."ipxeBuildTarget" AS "ipxeBuildTarget",
+        COALESCE(srv."ipxeBuildTarget"::text, cj.job->>'ipxeBuildTarget') AS "ipxeBuildTarget",
         dev."bootFilename" AS "bootFilename",
         dev.name AS hostname,
         iface."deviceId" AS "deviceId",
@@ -404,6 +405,11 @@ export class DhcpDerivationService {
         ON dev.id = iface."deviceId"
         AND dev."deletedAt" IS NULL
       LEFT JOIN "Server" srv ON srv."deviceId" = dev.id
+      -- a commissioning device has no Server row until the qualify claim; its open commission job (Job.id == Device.id) carries the target
+      LEFT JOIN "Job" cj
+        ON cj.id = dev.id
+        AND cj."jobType" = ${JobType.Commission}::"JobType"
+        AND cj.status IN (${Prisma.join(OPEN_COMMISSION_JOB_STATUSES.map((status) => Prisma.sql`${status}::"JobStatus"`))})
       WHERE p.id = ANY(${prefixIds}::text[])
         AND p."deletedAt" IS NULL
         ${orgScope}
@@ -411,7 +417,7 @@ export class DhcpDerivationService {
       ORDER BY ip.address
     `);
 
-    return this.groupByPrefixId(rows);
+    return groupBy(rows, (row) => row.prefixId);
   }
 
   private async loadRelayBridgeIps(rows: DhcpPrefixRow[]): Promise<Map<string, string[]>> {
@@ -467,7 +473,7 @@ export class DhcpDerivationService {
     `;
 
     const result = new Map<string, string[]>();
-    for (const [prefixId, list] of this.groupByPrefixId(ipRows)) {
+    for (const [prefixId, list] of groupBy(ipRows, (row) => row.prefixId)) {
       result.set(prefixId, [...new Set(list.map((r) => r.ip))]);
     }
     return result;
@@ -495,19 +501,6 @@ export class DhcpDerivationService {
       reservations.push(parsed.data);
     }
     return reservations;
-  }
-
-  private groupByPrefixId<T extends { prefixId: string }>(rows: T[]): Map<string, T[]> {
-    const grouped = new Map<string, T[]>();
-    for (const row of rows) {
-      const existing = grouped.get(row.prefixId);
-      if (existing) {
-        existing.push(row);
-      } else {
-        grouped.set(row.prefixId, [row]);
-      }
-    }
-    return grouped;
   }
 
   // Values pass through as raw DHCP_OPTIONS grammar strings; the bridge encodes to bytes via

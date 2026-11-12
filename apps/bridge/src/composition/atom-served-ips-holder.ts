@@ -15,7 +15,7 @@ export function setAtomServedIps(ips: AtomServedIp[], relayedCidrs: string[] = [
   servedCidrs = [...new Set([...ips.map((entry) => entry.cidr), ...relayedCidrs])];
 }
 
-/** Consumed by the bridge DNS server (atom-served-ips slice, !234). */
+/** Consumed by the bridge DNS server (atom-served-ips slice). */
 export function getAtomServedIps(): AtomServedIp[] {
   return snapshot;
 }

@@ -71,12 +71,12 @@ export function CloudInitPicker({
       confirmDisabled={selected.length === 0 || usersNeedKey}
     >
       <div className="space-y-1">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Node</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Node</span>
         <NodeChips nodes={nodes} isSelected={(i) => node === i} onToggle={setNode} />
       </div>
 
       <div className="space-y-1.5">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Modules</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Modules</span>
         <div className="flex flex-wrap gap-2">
           {modules.map((m) => (
             <label key={m.key} className="text-text-muted flex cursor-pointer items-center gap-1.5 text-xs">
@@ -92,7 +92,7 @@ export function CloudInitPicker({
       </div>
 
       <div className="space-y-1.5">
-        <label className="text-text-muted text-[11px] tracking-wide uppercase">Generated user-data (live)</label>
+        <span className="text-text-muted text-[11px] tracking-wide uppercase">Generated user-data (live)</span>
         <pre className="border-border-dim bg-bg-secondary text-text-primary max-h-56 overflow-auto rounded-lg border p-3 font-mono text-xs whitespace-pre">
           {yaml}
         </pre>

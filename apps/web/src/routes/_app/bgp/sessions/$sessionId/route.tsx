@@ -3,7 +3,6 @@ import { BgpSessionStatusBadge } from '@repo/domain-ui/components/bgp-badges';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { BGP_SESSION_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
@@ -59,7 +58,6 @@ function BgpSessionLayout() {
         description={session.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={session.id} />
             <BgpSessionStatusBadge status={session.status} />
             <DeviceChip summary={session.device} empty={null} />
           </>

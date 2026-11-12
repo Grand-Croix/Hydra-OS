@@ -7,21 +7,11 @@ import { getErrorMessage } from '../common/error-utils';
 import { URL } from 'node:url';
 
 import { Injectable } from '@nestjs/common';
-import {
-  intToIpv4,
-  ipInCidr,
-  ipv4ToInt,
-  isNetworkAddress,
-  isRecord,
-  isRoutableUnicastIpv4,
-  networkBase,
-  parseCidr,
-} from '@repo/utils';
+import { intToIpv4, ipInCidr, ipv4ToInt, isRoutableUnicastIpv4, networkBase } from '@repo/utils';
 
 import { getLogger } from '../logger/logger.service';
 
 const DEFAULT_BRIDGE_URL = 'https://brokkr.lan';
-const INTERFACES_CACHE_KEY = 'bridge:interfaces';
 
 export class BridgeIpResolutionError extends Error {
   constructor(message: string) {
@@ -40,11 +30,6 @@ export interface NetworkInterface {
   interfaceType: string;
 }
 
-export interface ResolutionCache {
-  get(key: string, jobId?: string): Promise<string | null>;
-  set(key: string, value: string, ttl?: number, jobId?: string): Promise<unknown>;
-}
-
 export interface AppConfigProvider {
   readonly bridgeUrl: string | null;
 }
@@ -60,14 +45,12 @@ export interface DeviceBridgeIp {
 
 export interface BridgeIpResolutionDeps {
   jobId?: string;
-  cache?: ResolutionCache | null;
   appConfig?: AppConfigProvider;
   netplanAddressExtractor: NetplanAddressExtractor;
   interfaceDiscovery?: () => NetworkInterface[];
   egressSourceIpFn?: (targetIp: string) => Promise<string | null>;
   requestClientIpProvider?: (() => string | null) | null;
   hostnameResolver?: ((hostname: string) => Promise<string> | string) | null;
-  interfaceCacheTtlSeconds?: number | null;
 }
 
 export function classifyInterfaceType(name: string): string {
@@ -214,74 +197,21 @@ export function egressSourceIp(targetIp: string): Promise<string | null> {
 @Injectable()
 export class BridgeIpResolutionService {
   readonly jobId: string;
-  private cache: ResolutionCache | null;
   private readonly appConfig: AppConfigProvider;
   private readonly netplanAddressExtractor: NetplanAddressExtractor;
   private readonly interfaceDiscovery: () => NetworkInterface[];
   private readonly egressSourceIpFn: (targetIp: string) => Promise<string | null>;
   private readonly requestClientIpProvider: (() => string | null) | null;
   private readonly hostnameResolver: ((hostname: string) => Promise<string> | string) | null;
-  private readonly interfaceCacheTtlSeconds: number | null;
 
   constructor(deps: BridgeIpResolutionDeps) {
     this.jobId = deps.jobId ?? '';
-    this.cache = deps.cache ?? null;
     this.appConfig = deps.appConfig ?? { bridgeUrl: null };
     this.netplanAddressExtractor = deps.netplanAddressExtractor;
     this.interfaceDiscovery = deps.interfaceDiscovery ?? discoverIpv4Interfaces;
     this.egressSourceIpFn = deps.egressSourceIpFn ?? egressSourceIp;
     this.requestClientIpProvider = deps.requestClientIpProvider ?? null;
     this.hostnameResolver = deps.hostnameResolver ?? null;
-    this.interfaceCacheTtlSeconds = deps.interfaceCacheTtlSeconds ?? null;
-  }
-
-  async getBridgeUrlForRequest(): Promise<string> {
-    let clientIp: string | null = null;
-    try {
-      const configured = this.appConfig.bridgeUrl;
-      if (configured && configured !== DEFAULT_BRIDGE_URL) {
-        void getLogger().debug(`BRIDGE_URL override: ${configured} (bypassing interface logic) job=${this.jobId}`);
-        return configured;
-      }
-
-      clientIp = this.getRequestContextClientIp();
-      if (!clientIp) {
-        void getLogger().warning(`No HTTP request context available, using primary bridge URL job=${this.jobId}`);
-        return await this.getPrimaryBridgeUrl();
-      }
-
-      void getLogger().debug(
-        `Auto-detected client IP from request context: ${clientIp}, resolving interface job=${this.jobId}`,
-      );
-
-      const interfaceIp = await this.checkDirectNetworkMembership(clientIp);
-      if (interfaceIp) {
-        const bridgeUrl = `https://${interfaceIp}`;
-        void getLogger().debug(`Same-network client: ${clientIp} → ${bridgeUrl} job=${this.jobId}`);
-        return bridgeUrl;
-      }
-
-      const routeIp = await this.getRouteInterfaceForClient(clientIp);
-      if (routeIp) {
-        const bridgeUrl = `https://${routeIp}`;
-        void getLogger().info(`Layer 3 routed client: ${clientIp} → ${bridgeUrl} job=${this.jobId}`);
-        return bridgeUrl;
-      }
-
-      const primaryIp = await this.getPrimaryInterfaceIp();
-      if (primaryIp) {
-        const bridgeUrl = `https://${primaryIp}`;
-        void getLogger().warning(`Fallback for unknown client: ${clientIp} → ${bridgeUrl} job=${this.jobId}`);
-        return bridgeUrl;
-      }
-
-      throw new BridgeIpResolutionError(`Could not determine bridge interface for client IP: ${clientIp}`);
-    } catch (error) {
-      if (error instanceof BridgeIpResolutionError) throw error;
-      const msg = getErrorMessage(error);
-      void getLogger().error(`Unexpected error resolving bridge URL for client ${clientIp}: ${msg} job=${this.jobId}`);
-      throw new BridgeIpResolutionError(`Bridge URL resolution failed: ${msg}`);
-    }
   }
 
   async getBridgeIpForDevice(netplanYaml: string): Promise<string> {
@@ -292,7 +222,6 @@ export class BridgeIpResolutionService {
     return (await this.resolveBridgeIpForDevice(null)).ip;
   }
 
-  // Reads live interfaces, never the Redis cache: `bridge:interfaces` is shared by every bridge in the zone.
   // Authoritative only when the IP was derived from this device (netplan overlap, direct membership, route probe).
   async resolveBridgeIpForDevice(netplanYaml: string | null): Promise<DeviceBridgeIp> {
     try {
@@ -365,149 +294,6 @@ export class BridgeIpResolutionService {
       return await this.egressSourceIpFn(clientIp);
     } catch (error) {
       void getLogger().warning(`Route analysis failed for ${clientIp}: ${getErrorMessage(error)} job=${this.jobId}`);
-      return null;
-    }
-  }
-
-  async getPrimaryBridgeUrl(): Promise<string> {
-    try {
-      const configured = this.appConfig.bridgeUrl;
-      if (configured && configured !== DEFAULT_BRIDGE_URL) return configured;
-
-      const primaryIp = await this.getPrimaryInterfaceIp();
-      if (!primaryIp) {
-        throw new BridgeIpResolutionError('Could not determine primary bridge interface');
-      }
-      return `https://${primaryIp}`;
-    } catch (error) {
-      if (error instanceof BridgeIpResolutionError) throw error;
-      const msg = getErrorMessage(error);
-      void getLogger().error(`Failed to get primary bridge URL: ${msg} job=${this.jobId}`);
-      throw new BridgeIpResolutionError(`Primary bridge URL resolution failed: ${msg}`);
-    }
-  }
-
-  async checkDirectNetworkMembership(clientIp: string): Promise<string | null> {
-    try {
-      if (isIP(clientIp) === 0) {
-        throw new Error(`'${clientIp}' does not appear to be an IPv4 or IPv6 address`);
-      }
-      const interfaces = await this.getBridgeInterfaces();
-      void getLogger().debug(
-        `Checking direct network membership for ${clientIp} against ${interfaces.length} interfaces job=${this.jobId}`,
-      );
-      for (const iface of interfaces) {
-        if (ipInCidr(clientIp, iface.network)) {
-          void getLogger().debug(
-            `Direct match: ${clientIp} ∈ ${iface.network} → interface ${iface.name} (${iface.ip}) job=${this.jobId}`,
-          );
-          return iface.ip;
-        }
-      }
-      void getLogger().debug(`No direct network membership found for ${clientIp} job=${this.jobId}`);
-      return null;
-    } catch (error) {
-      void getLogger().warning(
-        `Direct network membership check failed for ${clientIp}: ${getErrorMessage(error)} job=${this.jobId}`,
-      );
-      return null;
-    }
-  }
-
-  async getRouteInterfaceForClient(clientIp: string): Promise<string | null> {
-    try {
-      void getLogger().debug(`Performing route analysis for client ${clientIp} job=${this.jobId}`);
-      const srcIp = await this.egressSourceIpFn(clientIp);
-      if (!srcIp) {
-        void getLogger().debug(`Egress source IP probe returned no result for ${clientIp} job=${this.jobId}`);
-        return null;
-      }
-      const interfaces = await this.getBridgeInterfaces();
-      const matching = interfaces.find((iface) => iface.ip === srcIp);
-      if (matching) {
-        void getLogger().debug(
-          `Route analysis success: ${clientIp} → dev ${matching.name} src ${srcIp} job=${this.jobId}`,
-        );
-        return srcIp;
-      }
-      void getLogger().warning(`Route analysis found unknown interface IP ${srcIp} for ${clientIp} job=${this.jobId}`);
-      return null;
-    } catch (error) {
-      void getLogger().warning(`Route analysis failed for ${clientIp}: ${getErrorMessage(error)} job=${this.jobId}`);
-      return null;
-    }
-  }
-
-  private async getBridgeInterfaces(): Promise<NetworkInterface[]> {
-    try {
-      void getLogger().debug(`Discovering bridge network interfaces job=${this.jobId}`);
-
-      const cache = this.cache;
-      if (cache) {
-        try {
-          const cached = await cache.get(INTERFACES_CACHE_KEY, this.jobId);
-          if (cached) {
-            const interfaces = deserializeInterfaces(cached);
-            void getLogger().debug(`Using cached interface data (${interfaces.length} interfaces) job=${this.jobId}`);
-            return interfaces;
-          }
-        } catch (error) {
-          void getLogger().debug(
-            `Cache read failed for bridge interfaces: ${getErrorMessage(error)} job=${this.jobId}`,
-          );
-        }
-      }
-
-      const interfaces = this.interfaceDiscovery();
-      for (const iface of interfaces) {
-        void getLogger().debug(
-          `Found interface: ${iface.name} (${iface.interfaceType}) - ${iface.ip}/${networkPrefix(iface.network)} job=${this.jobId}`,
-        );
-      }
-
-      if (interfaces.length === 0) {
-        throw new BridgeIpResolutionError('No valid network interfaces found');
-      }
-
-      if (cache) {
-        try {
-          await cache.set(
-            INTERFACES_CACHE_KEY,
-            serializeInterfaces(interfaces),
-            this.interfaceCacheTtlSeconds ?? undefined,
-            this.jobId,
-          );
-        } catch (error) {
-          void getLogger().debug(`Failed to cache bridge interfaces: ${getErrorMessage(error)} job=${this.jobId}`);
-        }
-      }
-
-      void getLogger().info(`Discovered ${interfaces.length} bridge interfaces job=${this.jobId}`);
-      return interfaces;
-    } catch (error) {
-      if (error instanceof BridgeIpResolutionError) throw error;
-      const msg = getErrorMessage(error);
-      void getLogger().error(`Failed to discover bridge interfaces: ${msg} job=${this.jobId}`);
-      throw new BridgeIpResolutionError(`Interface discovery failed: ${msg}`);
-    }
-  }
-
-  private async getPrimaryInterfaceIp(): Promise<string | null> {
-    try {
-      const interfaces = await this.getBridgeInterfaces();
-      const primary = interfaces.find((iface) => iface.isPrimary);
-      if (primary) {
-        void getLogger().debug(`Using primary interface: ${primary.name} (${primary.ip}) job=${this.jobId}`);
-        return primary.ip;
-      }
-      const first = interfaces[0];
-      if (first) {
-        void getLogger().debug(`Using first available interface: ${first.name} (${first.ip}) job=${this.jobId}`);
-        return first.ip;
-      }
-      return null;
-    } catch (error) {
-      void getLogger().error(`Failed to get primary interface IP: ${getErrorMessage(error)} job=${this.jobId}`);
       return null;
     }
   }
@@ -588,43 +374,4 @@ function prefixFromNetmask(netmask: string): number | null {
     probe >>>= 1;
   }
   return prefix;
-}
-
-export function serializeInterfaces(interfaces: NetworkInterface[]): string {
-  const items = interfaces.map(
-    (i) =>
-      `{"name": ${JSON.stringify(i.name)}, "ip": ${JSON.stringify(i.ip)}, "network": ${JSON.stringify(i.network)}, "is_primary": ${i.isPrimary}, "interface_type": ${JSON.stringify(i.interfaceType)}}`,
-  );
-  return `[${items.join(', ')}]`;
-}
-
-export function deserializeInterfaces(data: string): NetworkInterface[] {
-  const parsed: unknown = JSON.parse(data);
-  if (!Array.isArray(parsed)) throw new Error('interface cache payload is not a list');
-  return parsed.map((entry) => {
-    if (!isRecord(entry)) {
-      throw new Error('interface cache entry is not an object');
-    }
-    const name = entry.name;
-    const ip = entry.ip;
-    const network = entry.network;
-    const isPrimary = entry.is_primary;
-    const interfaceType = entry.interface_type;
-    if (
-      typeof name !== 'string' ||
-      typeof ip !== 'string' ||
-      typeof network !== 'string' ||
-      typeof isPrimary !== 'boolean' ||
-      typeof interfaceType !== 'string'
-    ) {
-      throw new Error('interface cache entry has invalid fields');
-    }
-    const cidr = parseCidr(network);
-    if (cidr === null || !isNetworkAddress(network)) {
-      throw new Error('interface cache entry has invalid fields');
-    }
-    const prefix = cidr.prefix;
-    const netmask = intToIpv4(prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0);
-    return { name, ip, netmask, prefix, network, isPrimary, interfaceType };
-  });
 }

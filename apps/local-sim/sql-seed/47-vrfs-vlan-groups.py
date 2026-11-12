@@ -8,12 +8,11 @@ are attached to the VRF so relation counts are non-zero. Numbering: 47 > 46."""
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 import yaml
 from local.config import get_settings
-from local.derived import LOCAL_NS
+from local.seed.overlay import on_conflict, prefix_uuid, removed_seed_keys, seed_key, vlan_group_uuid, vrf_uuid
 from local.sqlemit import header, logs_to_stderr, q
 from local.zones import zone_uuid
 
@@ -23,37 +22,40 @@ _VRF_RD = "65000:1"
 _PREFIX_SLUGS = ("primary", "management")
 
 
-def _vrf_uuid(org_id: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"vrf:{org_id}:default"))
+# an active row that holds the seeded name or rd keeps the seeded row archived; reviving it would abort the seed
+_VRF_UPDATE = """    name = EXCLUDED.name,
+    rd = EXCLUDED.rd,
+    description = EXCLUDED.description,
+    "organizationId" = EXCLUDED."organizationId",
+    "deletedAt" = CASE WHEN EXISTS (
+        SELECT 1 FROM "Vrf" taken
+        WHERE taken."organizationId" = EXCLUDED."organizationId"
+          AND taken."deletedAt" IS NULL AND taken.id <> cur.id
+          AND (lower(taken.name) = lower(EXCLUDED.name) OR taken.rd = EXCLUDED.rd)
+    ) THEN cur."deletedAt" ELSE NULL END,
+    "updatedAt" = NOW()"""
+
+_VLAN_GROUP_UPDATE = """    name = EXCLUDED.name,
+    description = EXCLUDED.description,
+    "minVid" = EXCLUDED."minVid",
+    "maxVid" = EXCLUDED."maxVid",
+    "zoneId" = EXCLUDED."zoneId",
+    "updatedAt" = NOW()"""
 
 
-def _vlan_group_uuid(zone_id: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"vlan-group:{zone_id}"))
-
-
-def _prefix_uuid(zone_id: str, slug: str) -> str:
-    return str(uuid.uuid5(LOCAL_NS, f"prefix:{zone_id}:{slug}"))
-
-
-def _vrf_sql(vrf_id: str, org_id: str) -> str:
+def _vrf_sql(vrf_id: str, org_id: str, *, removed: bool = False) -> str:
     return f"""-- org-scoped VRF for admin IPAM / prefix association
-INSERT INTO "Vrf" (id, name, rd, description, "organizationId", "createdAt", "updatedAt")
+INSERT INTO "Vrf" AS cur (id, name, rd, description, "organizationId", "createdAt", "updatedAt")
 VALUES (
     {q(vrf_id)}, {q(_VRF_NAME)}, {q(_VRF_RD)},
     'Sim default VRF (seeded for admin IPAM)',
     {q(org_id)}, NOW(), NOW()
 )
-ON CONFLICT (id) DO UPDATE SET
-    name = EXCLUDED.name,
-    rd = EXCLUDED.rd,
-    description = EXCLUDED.description,
-    "organizationId" = EXCLUDED."organizationId",
-    "deletedAt" = NULL,
-    "updatedAt" = NOW();
+{on_conflict(_VRF_UPDATE, removed=removed)}
 """
 
 
-def _vlan_group_sql(group_id: str, zone_id: str, zone_name: str) -> str:
+def _vlan_group_sql(group_id: str, zone_id: str, zone_name: str, *, removed: bool = False) -> str:
     name = f"{zone_name}-vlans"
     return f"""-- VLAN group for zone {zone_id} ({zone_name})
 INSERT INTO "VlanGroup" (id, name, description, "minVid", "maxVid", "zoneId", "createdAt", "updatedAt")
@@ -62,13 +64,7 @@ VALUES (
     {q(f"Sim VLAN group for {zone_name}")},
     2, 4094, {q(zone_id)}, NOW(), NOW()
 )
-ON CONFLICT (id) DO UPDATE SET
-    name = EXCLUDED.name,
-    description = EXCLUDED.description,
-    "minVid" = EXCLUDED."minVid",
-    "maxVid" = EXCLUDED."maxVid",
-    "zoneId" = EXCLUDED."zoneId",
-    "updatedAt" = NOW();
+{on_conflict(_VLAN_GROUP_UPDATE, removed=removed)}
 """
 
 
@@ -125,17 +121,22 @@ def generate() -> str:
     zones_meta = fleet.get("zones") or [{"index": 0, "name": s.sim.zone_name}]
 
     ordered = sorted(zones_meta, key=lambda zz: zz["index"])
-    vrf_id = _vrf_uuid(org_id)
+    vrf_id = vrf_uuid(org_id)
+    removed = removed_seed_keys()
     out: list[str] = [header("47-vrfs-vlan-groups.py"), "BEGIN;\n\n"]
-    out.append(_vrf_sql(vrf_id, org_id))
+    out.append(_vrf_sql(vrf_id, org_id, removed=seed_key("vrf", None, "default") in removed))
     out.append("\n")
     for z in ordered:
         zid = zone_uuid(z["index"])
-        out.append(_vlan_group_sql(_vlan_group_uuid(zid), zid, z["name"]))
+        out.append(
+            _vlan_group_sql(
+                vlan_group_uuid(zid), zid, z["name"], removed=seed_key("vlan-group", z["index"], "default") in removed
+            )
+        )
     out.append("\n")
     # Every zone's candidate ids, not just the IPAM owner's: an id with no row matches nothing, and
     # the list stays right wherever ``46-prefixes`` emits a pair per zone.
-    prefix_ids = [_prefix_uuid(zone_uuid(z["index"]), slug) for z in ordered for slug in _PREFIX_SLUGS]
+    prefix_ids = [prefix_uuid(zone_uuid(z["index"]), slug) for z in ordered for slug in _PREFIX_SLUGS]
     out.append(_attach_prefixes_sql(vrf_id, org_id, prefix_ids))
     out.append(_attach_gateways_sql(org_id))
     out.append("COMMIT;\n")

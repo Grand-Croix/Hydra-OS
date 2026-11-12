@@ -23,6 +23,8 @@ let
   inherit ((import ./lib.nix)) cdRepo envKnobMeta;
   telegrafPkg = import ../pkgs/telegraf.nix { inherit pkgs inputs; };
   P = (import ./ports.nix).fromConfig config; # effective port/route map (overridable via config.ports)
+  # the sim bridge and its telegraf-manager share this in place of the zone nomad variable
+  simBridgeCredentialsToken = "sim-bridge-credentials";
   Z = (import ./zones.nix) {
     inherit lib;
   }; # zoneUuid + port-block ordinal (mirrors zones.py)
@@ -79,9 +81,6 @@ let
 
     # --- sim behavior ---
     LOCAL_SIMULATION_ENABLED = "true";
-    # only BMCs in the sim BMC network are sushy emulators (http on SIM_REDFISH_PORT); any other BMC
-    # keeps the bridge's real https:443, so a bare-metal machine on the same spoke stays reachable.
-    SIM_BMC_CIDR = config.fleet.network.bmc_cidr;
     # Local dev runs no nginx TLS terminator, so agents dial plaintext gRPC. This is the dedicated
     # knob for that (independent of LOCAL_SIMULATION_ENABLED, which also flips auth-bypass/seeding).
     GRPC_INSECURE = "true";
@@ -127,25 +126,20 @@ let
     # Thanos receive (devenv.nix processes.thanos). Flip TELEGRAF_ENABLED=false (here or via a stack
     # override) to drop the telegraf and telegraf-manager processes.
     TELEGRAF_ENABLED = "true";
-    # 45s so a multi-GPU host's `sensors` scrape (an 8-GPU Lenovo XCC issues ~40 sequential Redfish
-    # probes: ~15s warm, ~38s on a cold vendor-hints discovery) completes before telegraf's per-input
-    # HTTP deadline. Still under the fastest scrape interval (60s ICMP); fast tiers never approach it.
-    TELEGRAF_HTTP_TIMEOUT = "45s";
     # Per-tier scrape cadence (integer seconds). Liveness fast, Redfish telemetry mid,
-    # drive/NIC health slow, near-static identity hourly — mirrors the old Zabbix tiers.
+    # drive/NIC health slow, near-static identity hourly.
     TELEGRAF_INTERVAL_ICMP = "60";
     TELEGRAF_INTERVAL_CHASSIS_STATUS = "120";
     TELEGRAF_INTERVAL_SENSORS = "300";
     TELEGRAF_INTERVAL_HEALTH = "600";
     TELEGRAF_INTERVAL_INVENTORY = "3600";
     TELEGRAF_INTERVAL_PDU_SNMP = "300";
-    # Per-BMC scrape concurrency, split by transport. Redfish tolerates a few parallel
-    # sessions; IPMI is near-serial, so keep it at 1 to avoid wedging a weak BMC.
-    MONITORING_HOST_REDFISH_CONCURRENCY = "3";
-    MONITORING_HOST_IPMI_CONCURRENCY = "1";
   }
   // lib.optionalAttrs config.fleet.planes.vm {
     SIM_REDFISH_PORT = toString P.ports.redfish;
+  }
+  // lib.optionalAttrs pkgs.stdenv.isLinux {
+    BRIDGE_NODE_BIN = "${config.env.DEVENV_STATE}/baremetal/node";
   }
   // lib.optionalAttrs bm {
     DHCP_PROXY_PEER_AUTHORITATIVE = "true";
@@ -155,8 +149,10 @@ let
     DISCOVERY_ARCHITECTURES = bmDiscoveryArchitectures;
     # light first so the VMs keep booting while the multi-GB full tree downloads.
     DISCOVERY_FLAVORS = if config.fleet.planes.vm then "light,full" else "full";
-    BRIDGE_NODE_BIN = "${config.env.DEVENV_STATE}/baremetal/node";
     BRIDGE_GRPC_DIALBACK_HOST = ifaceIp;
+    # Read by the spoke exec, not baked into it: the exec lands in the tasks.json every process
+    # command names, so a plane-dependent exec would make a plane flip recreate every process.
+    BRIDGE_NODE_BIN_REQUIRED = "true";
   };
 
   # Control-center knobs, described from the code that consumes each one. No default is restated:
@@ -392,10 +388,10 @@ let
   pduSnmpCommunity = "hailhydra123";
 
   # Per-bridge telegraf base config: [[inputs.internal]] keeps telegraf up before any owned.conf
-  # exists; outputs.http remote_writes everything to the sim's Thanos receive. global_tags mirror
-  # the prod task (bridge_id + zone).
+  # exists; outputs.http remote_writes everything to the sim's Thanos receive. No global_tags: series
+  # are keyed by hostname alone, as in the prod task.
   mkTelegrafConf =
-    bridgeProc: zoneId:
+    bridgeProc:
     pkgs.writeText "telegraf-${bridgeProc}.conf" ''
       [agent]
         interval = "30s"
@@ -408,10 +404,6 @@ let
         flush_interval = "30s"
         flush_jitter = "5s"
         omit_hostname = false
-
-      [global_tags]
-        bridge_id = "${bridgeProc}"
-        zone = "${zoneId}"
 
       [[inputs.internal]]
 
@@ -444,7 +436,8 @@ let
           GRPC_INTERNAL_PORT = toString grpc;
           GRPC_EXTERNAL_PORT = toString grpc;
           BRIDGE_HOSTNAME = proc; # leader-election identity + the host agents dial back; globally unique
-          BRIDGE_URL = "http://${if bm then ifaceIp else P.hosts.dataPlaneGateway}:${toString port}";
+          # the exec below derives SIM_BMC_CIDR, and BRIDGE_URL unless the bm env sets it, from this file at each start
+          inherit (config.env) LOCAL_FLEET_PATH;
           BROKKR_ZONE_ID = zoneId;
           REDIS_PREFIX = zoneId;
           PERSISTENT_STORAGE_PATH = bridgeStorage;
@@ -453,6 +446,10 @@ let
           # the co-located telegraf-manager can render the conf.
           BRIDGE_API_URL = "http://${P.hosts.loopback}:${toString port}";
           TELEGRAF_MANAGER_URL = "http://${P.hosts.loopback}:${toString r.telegrafManagerPort}";
+          # shared with the co-located telegraf-manager; the bridge refuses its credential routes without it
+          BRIDGE_CREDENTIALS_TOKEN = simBridgeCredentialsToken;
+          # the bridge's PDU probe checks v2c reachability with the same community telegraf polls with
+          PDU_SNMP_COMMUNITY = pduSnmpCommunity;
         }
         // lib.optionalAttrs aclEnabled {
           # Zone-scoped Redis credential (see redis-acl.nix). The redis-acl:seed task provisions
@@ -481,6 +478,10 @@ let
           BROKKR_REGISTRATION_TOKEN = config.zoneCrypto.tokens.${zone} or "";
           BRIDGE_REGISTRATION_TOKEN_FILE = tokenFileFor zone;
           BRIDGE_ZONE_CRYPTO_MARKER_PATH = "${bridgeStorage}/zone-crypto.lock";
+        }
+        # in the env beside BRIDGE_GRPC_DIALBACK_HOST, so a planes flip's project update moves both together
+        // lib.optionalAttrs bm {
+          BRIDGE_URL = "http://${ifaceIp}:${toString port}";
         };
     in
     {
@@ -492,7 +493,13 @@ let
           "spoke:init"
           "devenv:processes:redis"
         ]
-        ++ lib.optionals pkgs.stdenv.isLinux [ "data-bridge:up" ]
+        # The bring-up DAG's seed→spoke edge, stated directly. Without it the edge rides on
+        # zone-crypto:mint-tokens / redis-acl:seed and disappears when either knob is turned off.
+        ++ lib.optionals (!config.remoteInfra.enable) [ "sim:seed" ]
+        ++ lib.optionals pkgs.stdenv.isLinux [
+          "data-bridge:up"
+          "spoke:cap"
+        ]
         ++ lib.optionals hubKeyed [ "zone-crypto:mint-tokens" ]
         # The spoke's REDIS_URL carries the zone-scoped ACL credential, so the user must exist
         # before the bridge's first Redis command (or it would sit in auth-retry until seeded).
@@ -512,6 +519,17 @@ let
           if [ -z "''${BROKKR_REGISTRATION_TOKEN:-}" ] && [ -s "''${BRIDGE_REGISTRATION_TOKEN_FILE:-}" ]; then
             export BROKKR_REGISTRATION_TOKEN="$(cat "$BRIDGE_REGISTRATION_TOKEN_FILE")"
           fi
+          # read at start, not baked at eval, so a network apply needs only a restart; a BMC outside
+          # SIM_BMC_CIDR keeps https:443, and the gateway is the cidr's first host, as the iPXE embed derives it
+          fleet_net=$(python -c '
+          import ipaddress, sys, yaml
+          net = yaml.safe_load(open(sys.argv[1]))["network"]
+          print(ipaddress.ip_network(net["bmc_cidr"], strict=False), ipaddress.ip_network(net["cidr"], strict=False).network_address + 1)
+          ' "$LOCAL_FLEET_PATH" 2>/dev/null) || fleet_net=
+          [ -n "$fleet_net" ] || echo "WARN: no fleet network readable at $LOCAL_FLEET_PATH — starting on the eval-time BMC cidr and gateway" >&2
+          read -r fleet_bmc_cidr fleet_gateway <<<"$fleet_net"
+          export SIM_BMC_CIDR="''${fleet_bmc_cidr:-${config.fleet.network.bmc_cidr}}"
+          export BRIDGE_URL="''${BRIDGE_URL:-http://''${fleet_gateway:-${P.hosts.dataPlaneGateway}}:${toString port}}"
           # VRRP sim e2e (modules/vrrp-sim.nix, opt-in): put the fake `ip`/`arping` first on PATH
           # so the reconciler binds VIPs against a state file, not a real interface. No-op when unset.
           if [ -n "''${VRRP_SIM_SHIM_DIR:-}" ]; then
@@ -519,8 +537,12 @@ let
           fi
           BRIDGE_NODE_BIN="''${BRIDGE_NODE_BIN:-node}"
           if [ "$BRIDGE_NODE_BIN" != node ] && [ ! -x "$BRIDGE_NODE_BIN" ]; then
-            echo "capped node binary missing at $BRIDGE_NODE_BIN — run the fleet planes Apply from the control center (provisions the ambient-cap wrapper)" >&2
-            exit 1
+            if [ "''${BRIDGE_NODE_BIN_REQUIRED:-}" = true ]; then
+              echo "capped node binary missing at $BRIDGE_NODE_BIN — run the fleet planes Apply from the control center (provisions the ambient-cap wrapper)" >&2
+              exit 1
+            fi
+            echo "WARN: capped node binary missing at $BRIDGE_NODE_BIN (see the spoke:cap task log) — DHCP cannot bind :67; starting plain node" >&2
+            BRIDGE_NODE_BIN=node
           fi
           # an orphaned bridge on these ports would answer the health probe while this start died
           export REAP_LSOF=${pkgs.lsof}/bin/lsof
@@ -563,7 +585,7 @@ let
     let
       bridgeProc = r.proc;
       confDir = telegrafManagerConfDirFor bridgeProc;
-      baseConf = mkTelegrafConf bridgeProc r.zoneId;
+      baseConf = mkTelegrafConf bridgeProc;
     in
     {
       name = "${bridgeProc}-telegraf";
@@ -604,22 +626,15 @@ let
     let
       inherit (r) proc port telegrafManagerPort;
       confDir = telegrafManagerConfDirFor proc;
-      # Inherit the telegraf render knobs (per-tier intervals + timeout) so the manager's owned.conf
-      # matches what the bridge writer produced — the basis for the cutover parity check.
-      telegrafRenderEnv =
-        lib.filterAttrs (n: _: lib.hasPrefix "TELEGRAF_INTERVAL_" n) spokeEnv
-        // lib.optionalAttrs (spokeEnv ? TELEGRAF_HTTP_TIMEOUT) {
-          inherit (spokeEnv) TELEGRAF_HTTP_TIMEOUT;
-        }
-        // lib.optionalAttrs (spokeEnv ? TELEGRAF_POLL_INTERVAL) {
-          inherit (spokeEnv) TELEGRAF_POLL_INTERVAL;
-        };
+      # inherit the per-tier interval knobs; sensor scrapes use the manager's own 90s scrape timeout.
+      telegrafRenderEnv = lib.filterAttrs (n: _: lib.hasPrefix "TELEGRAF_INTERVAL_" n) spokeEnv;
       env = telegrafRenderEnv // {
         HOST = P.hosts.loopback;
         PORT = toString telegrafManagerPort;
         BRIDGE_API_URL = "http://${P.hosts.loopback}:${toString port}";
         TELEGRAF_OWNED_CONF_PATH = "${confDir}/owned.conf";
         TELEGRAF_MANAGER_VERSION = spokeEnv.BRIDGE_API_VERSION or "sim";
+        BRIDGE_CREDENTIALS_TOKEN = simBridgeCredentialsToken;
       };
     in
     {
@@ -755,6 +770,26 @@ in
       '';
     };
   }
+  # Linux binds :67/:69 only with cap_net_bind_service, and AF_PACKET needs cap_net_raw. A failure
+  # leaves the wrapper absent, so the spoke runs plain node without DHCP instead of not starting.
+  // lib.optionalAttrs pkgs.stdenv.isLinux {
+    "spoke:cap" = {
+      description = "Linux: write the ambient-cap node wrapper the spoke runs under (setpriv + setcap via brokkr-sim-priv), so DHCP can bind :67.";
+      exec = ''
+        . "${config.devenv.root}/devenv/lib/with-task-log.sh"
+        begin_task_log "spoke:cap"
+        ${cdRepo "HUB_REPO_PATH"}
+        export DEVENV_STATE=${lib.escapeShellArg config.env.DEVENV_STATE}
+        export LOCAL_SIM_PRIV_BIN=${lib.escapeShellArg config.env.LOCAL_SIM_PRIV_BIN}
+        wrapper=${lib.escapeShellArg spokeEnv.BRIDGE_NODE_BIN}
+        if bash apps/local-sim/scripts/tasks/bm-cap-ensure.sh && "$wrapper" -e ""; then
+          exit 0
+        fi
+        rm -f "$wrapper"
+        echo "WARN: the spoke will run without cap_net_bind_service, so DHCP cannot bind :67. Run 'task sudo:setup', and check that \$HOME is not mounted nosuid." >&2
+      '';
+    };
+  }
   # Per-zone Redis ACL provisioning for the SQL-seeded sim zones (modules/redis-acl.nix). Sim
   # zones bypass createZone (sql-seed/45-zone.py inserts rows directly), so nothing provisions
   # their ACL users — this task applies each zone's user with the committed deterministic sim
@@ -776,12 +811,14 @@ in
         ${cdRepo "HUB_REPO_PATH"}
         ${exportSimTaskEnv}
         export REDIS_URL=${lib.escapeShellArg P.urls.redis}
-        ${lib.concatStringsSep "\n" (
-          map (z: ''
-            echo "→ provisioning Redis ACL user for zone ${z.name}"
-            pnpm --silent --filter api seed:sim-redis-acl -- --zone-name ${lib.escapeShellArg z.name} --password ${lib.escapeShellArg (simAclPasswordFor z.name)}
-          '') annotatedZones
-        )}
+        # the zone list sim:seed's 45-zone.py wrote the Zone rows from, so the seeder never looks up a
+        # zone the hub has no row for; an eval-time list goes stale once the lab restages fleet.yml
+        [ -f "$LOCAL_FLEET_PATH" ] || { echo "no rendered fleet at $LOCAL_FLEET_PATH; sim:seed stages it" >&2; exit 1; }
+        zones=$(PYTHONPATH=${lib.escapeShellArg "${config.devenv.root}/apps/local-sim/scripts"} python -c 'from local.schema import require_fleet; print("\n".join(z.name for z in require_fleet().zones))')
+        for zone in $zones; do
+          echo "→ provisioning Redis ACL user for zone $zone"
+          pnpm --silent --filter api seed:sim-redis-acl -- --zone-name "$zone" --password "${simAclPasswordFor "$zone"}"
+        done
       '';
     };
   }

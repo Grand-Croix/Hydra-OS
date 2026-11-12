@@ -9,6 +9,7 @@ import {
   DeviceCoreRowSchema,
   deviceListWhere,
   DeviceSpecColumnsSchema,
+  softDeleteDeviceCables,
   switchListPaginationConfig,
 } from '@repo/device-domain';
 import { taggedWhereClause } from '@repo/tags';
@@ -93,9 +94,12 @@ export class SwitchRecord extends createActiveRecord(SwitchPersistenceSchema, 'd
 
   static async decommissionByDeviceId(deviceId: string): Promise<void> {
     this.requireAction('delete');
-    const record = await this.findByDeviceIdOrThrow(deviceId);
-    record.set({ deletedAt: new Date(), status: DeviceStatus.MAINTENANCE });
-    await record.save();
+    await ActiveRecordRegistry.transaction(async (tx) => {
+      const record = await this.findByDeviceIdOrThrow(deviceId, { tx });
+      record.set({ deletedAt: new Date(), status: DeviceStatus.MAINTENANCE });
+      await record.save({ tx });
+      await softDeleteDeviceCables(tx, [deviceId]);
+    });
   }
 
   private applyPatch(input: UpdateSwitchRequest): void {

@@ -689,7 +689,7 @@ describe('BullmqProcessorService.process', () => {
     );
     const job = makeJob({
       name: 'saga.run',
-      data: { plan_id: 'plan-aw', saga_name: 'benchmarks', payload: { device_id: 'dev-aw' } },
+      data: { plan_id: 'plan-aw', saga_name: 'inventory_collection', payload: { device_id: 'dev-aw' } },
       id: 'bull-agent-wait',
     });
 
@@ -1126,13 +1126,13 @@ describe('BullmqProcessorService.process', () => {
     });
   });
 
-  it('fails the lifecycle plan and raises DeviceLockWaitExceeded beyond the hard cap', async () => {
+  it('fails the lifecycle plan naming the lock holder and raises DeviceLockWaitExceeded beyond the hard cap', async () => {
     const now = Date.now() / 1_000;
     const moveToDelayed = vi.fn<MoveToDelayedFn>(async () => {});
     const failPlan = vi.fn<LifecyclePlanFailure['failPlan']>(async () => undefined);
     const notifyStepTransition = vi.fn<LifecycleNotifications['notifyStepTransition']>(async () => undefined);
     const failingHandler: JobHandler = async () => {
-      throw new DeviceLockUnavailable('device:locked');
+      throw new DeviceLockUnavailable('device:locked', { plan_id: 'plan-holder', saga_name: 'provision' });
     };
     const service = makeProcessor(
       { 'saga.run': failingHandler },
@@ -1163,18 +1163,21 @@ describe('BullmqProcessorService.process', () => {
     });
 
     await expect(service.process(job, 'token')).rejects.toBeInstanceOf(DeviceLockWaitExceeded);
-    expect(failPlan).toHaveBeenCalledWith('plan-capped', 'Lock wait exceeded hard cap (10s) on device:locked');
+    const hardCapError = 'Lock wait exceeded hard cap (10s) on device:locked held by provision';
+    expect(failPlan).toHaveBeenCalledWith('plan-capped', hardCapError);
     expect(notifyStepTransition).toHaveBeenCalledTimes(2);
     expect(notifyStepTransition.mock.calls[0][0]).toMatchObject({
       planId: 'plan-capped',
       stepName: LOCK_WAIT_STEP_NAME,
       status: JobStatus.FAILED,
       deviceId: 'device-1',
+      error: hardCapError,
     });
     expect(notifyStepTransition.mock.calls[1][0]).toMatchObject({
       planId: 'plan-capped',
       stepName: '__plan__',
       status: JobStatus.FAILED,
+      error: hardCapError,
     });
     expect(moveToDelayed).not.toHaveBeenCalled();
   });
@@ -2328,6 +2331,7 @@ function setupActivated(): InboundFx {
     zonePriv: zone.priv,
     zonePub: zone.pub,
     hubPub: hub.pub,
+    bridgeLocalRoot: Buffer.alloc(32, 9),
     enrolledAt: 1_730_000_000_000,
   };
   const zoneCrypto = new ZoneCryptoService();
@@ -2475,6 +2479,39 @@ describe('SagaJobHandler cached work results', () => {
 
     await handler.handle(job, 'token');
     expect(calls).toEqual(['purge:plan-reused', 'create']);
+  });
+
+  it('skips the purge for a secret reveal, whose plan id is a fresh hub request id, but still purges a power saga that reuses its plan id', async () => {
+    const purgeWorkForPlan = vi.fn(async () => 0);
+    const createPlanFromSaga = vi.fn(async () => ({}));
+    const handler = makeSagaHandler({
+      planManager: {
+        start: async () => {},
+        getPlan: async () => null,
+        failPlan: async () => {},
+        createPlanFromSaga,
+        backfillOriginalPayload: async () => {},
+      },
+      workResults: { purgeWorkForPlan },
+    });
+    const reveal = makeJob({
+      name: 'saga.run',
+      data: {
+        plan_id: 'reveal-request-id',
+        saga_name: 'secret_reveal',
+        payload: { request_id: 'reveal-request-id', device_id: 'dev-reveal' },
+      },
+    }) as ProcessableJob<Record<string, unknown>>;
+    const power = makeJob({
+      name: 'saga.run',
+      data: { plan_id: 'plan-power', saga_name: 'power_on', payload: { device_id: 'dev-power' } },
+    }) as ProcessableJob<Record<string, unknown>>;
+
+    await handler.handle(reveal, 'token');
+    await handler.handle(power, 'token');
+
+    expect(purgeWorkForPlan.mock.calls).toEqual([['plan-power']]);
+    expect(createPlanFromSaga).toHaveBeenCalledTimes(2);
   });
 
   it('leaves the cached work results alone when the plan already exists', async () => {

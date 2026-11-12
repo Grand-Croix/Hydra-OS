@@ -12,8 +12,16 @@ export const CloudInitTemplateSchema = z.object({
 
 export type CloudInitTemplate = z.infer<typeof CloudInitTemplateSchema>;
 
+export const CloudInitTemplateNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Template name is required')
+  .max(100, 'Template name must be at most 100 characters');
+
 export const UpdateCloudInitTemplateSchema = z.object({
-  name: z.string().min(1).optional().describe('New name for the template'),
+  name: CloudInitTemplateNameSchema.optional().describe(
+    'New name for the template, 1–100 characters once surrounding whitespace is trimmed',
+  ),
   content: z.string().min(1).optional().describe('Updated cloud-init YAML content'),
 });
 

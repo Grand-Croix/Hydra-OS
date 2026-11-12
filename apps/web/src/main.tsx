@@ -1,5 +1,7 @@
+import { authClient } from '@repo/auth/client';
 import { setDocumentTitleSuffix } from '@repo/ui/hooks/use-document-title';
 import { configureUiBrand } from '@repo/ui/lib/brand';
+import { handleSkippedViewTransitions } from '@repo/ui/view-transition';
 import { isRecord, unwrapErrorMessage } from '@repo/utils';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRouter, RouterProvider } from '@tanstack/react-router';
@@ -58,6 +60,8 @@ const queryClient = new QueryClient({
   }),
 });
 
+handleSkippedViewTransitions(document);
+
 const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
@@ -104,4 +108,7 @@ if (rootElement && !rootElement.innerHTML) {
   );
 }
 
-reportWebVitals(router);
+reportWebVitals(router, () => {
+  const session: unknown = authClient.$store.atoms.session?.get();
+  return isRecord(session) && isRecord(session.data);
+});

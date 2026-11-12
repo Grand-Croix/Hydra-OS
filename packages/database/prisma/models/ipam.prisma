@@ -85,7 +85,6 @@ model Prefix {
   bondParameters Json?
 
   // When true, prefixes carry a VLAN tag in netplan regardless of device role.
-  enableVlanTag Boolean @default(false)
 
   // ── Per-prefix DHCP policy (stored; pools/routers/reservations DERIVE from IPAM) ──
 
@@ -125,8 +124,9 @@ model Prefix {
   prefixRoleId String?
   prefixRole   IpamPrefixVlanRole? @relation(fields: [prefixRoleId], references: [id], onDelete: SetNull)
 
-  ipRanges IpRange[]
-  gateways Gateway[] @relation("GatewayPrefix")
+  ipRanges    IpRange[]
+  gateways    Gateway[]   @relation("GatewayPrefix")
+  routedByIps IpAddress[] @relation("IpRoutingPrefix")
   // NB: dhcpMode is indexed by a PARTIAL index (WHERE "dhcpMode" IS NOT NULL) in
   // migration 20260714000000. Prisma can't express a partial index, so it is
   // intentionally NOT declared as @@index here — declaring it would make Prisma manage a
@@ -176,10 +176,9 @@ model IpAddress {
   natInside   IpAddress?  @relation("IpNat", fields: [natInsideId], references: [id], onDelete: SetNull)
   natOutside  IpAddress[] @relation("IpNat")
 
-  // CIDR this IP routes traffic toward. Combined with the
-  // `l3-route-not-needed` tag on sibling IPs in the same prefix to add
-  // static routes during netplan rendering.
-  routingPrefix Unsupported("cidr")?
+  // destination this IP routes toward; with the `l3-route` tag netplan adds a static route via this IP
+  routingPrefixId String?
+  routingPrefix   Prefix? @relation("IpRoutingPrefix", fields: [routingPrefixId], references: [id], onDelete: SetNull)
 
   gatewayForPrefixes     Prefix[]     @relation("PrefixGatewayIp")
   vrrpForPrefixes        Prefix[]     @relation("PrefixVrrpVip")
@@ -201,6 +200,7 @@ model IpAddress {
   @@index([assignedObjectType, assignedObjectId])
   @@index([interfaceId])
   @@index([natInsideId])
+  @@index([routingPrefixId])
 }
 
 model Vlan {
@@ -213,6 +213,9 @@ model Vlan {
   description String?
   status      VlanStatus @default(ACTIVE)
   role        IpamRole?
+  // whether netplan tags this VLAN on servers and on bridges; a false side renders the address untagged
+  tagServers  Boolean    @default(true)
+  tagBridges  Boolean    @default(true)
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt

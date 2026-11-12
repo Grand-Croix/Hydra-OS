@@ -102,7 +102,17 @@ export class VlanGroupRepository {
 
     // After tenancy checks (denied write stays 404/403, not 400); validate the merged pair — a one-sided update must still satisfy the DB range check against the unchanged bound.
     if (input.minVid !== undefined || input.maxVid !== undefined) {
-      this.validateVidRange(input.minVid ?? existing.minVid, input.maxVid ?? existing.maxVid);
+      const minVid = input.minVid ?? existing.minVid;
+      const maxVid = input.maxVid ?? existing.maxVid;
+      this.validateVidRange(minVid, maxVid);
+      const outside = await this.prisma.vlan.count({
+        where: { vlanGroupId: id, deletedAt: null, OR: [{ vid: { lt: minVid } }, { vid: { gt: maxVid } }] },
+      });
+      if (outside > 0) {
+        throw new BadRequestException(
+          `${outside} VLAN${outside === 1 ? '' : 's'} in this group fall${outside === 1 ? 's' : ''} outside ${minVid}-${maxVid}`,
+        );
+      }
     }
 
     const updated = await this.prisma.vlanGroup.update({

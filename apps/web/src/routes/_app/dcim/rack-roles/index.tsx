@@ -61,7 +61,7 @@ function RackRolesPage() {
 
   const rows = data?.status === 200 ? data.body.data : [];
   const meta = data?.status === 200 ? data.body.meta : undefined;
-  const isBlankSlate = !isLoading && !isFetching && rows.length === 0 && !table.search;
+  const isBlankSlate = !isLoading && !isFetching && meta?.totalItems === 0 && !table.search;
 
   const createButton = isInstanceOperator && (
     <ButtonLink to="/dcim/rack-roles/create">

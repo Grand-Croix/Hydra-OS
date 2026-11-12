@@ -1,9 +1,10 @@
 import { Test } from '@nestjs/testing';
 import { CableStatus, CableTerminationType } from '@repo/database';
+import { NOT_CABLED } from '@repo/device-domain';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConnectedEndpointService, NOT_CABLED } from '../connected-endpoint.service';
+import { ConnectedEndpointService } from '../connected-endpoint.service';
 
 const prisma = {
   cableTermination: { findMany: vi.fn() },
@@ -53,6 +54,7 @@ describe('ConnectedEndpointService', () => {
   it('resolves the far end of a two-ended cable', async () => {
     prisma.cableTermination.findMany.mockResolvedValue([
       {
+        terminationType: CableTerminationType.INTERFACE,
         terminationId: 'if-1',
         cable: cable('c1', [
           [CableTerminationType.INTERFACE, 'if-1'],
@@ -84,7 +86,11 @@ describe('ConnectedEndpointService', () => {
 
   it('reports a one-ended cable as far end missing without querying ports', async () => {
     prisma.cableTermination.findMany.mockResolvedValue([
-      { terminationId: 'if-1', cable: cable('c1', [[CableTerminationType.INTERFACE, 'if-1']], CableStatus.PLANNED) },
+      {
+        terminationType: CableTerminationType.INTERFACE,
+        terminationId: 'if-1',
+        cable: cable('c1', [[CableTerminationType.INTERFACE, 'if-1']], CableStatus.PLANNED),
+      },
     ]);
 
     const connection = await service.forPort(CableTerminationType.INTERFACE, 'if-1');
@@ -107,6 +113,7 @@ describe('ConnectedEndpointService', () => {
   it('batches far-end lookups with one query per far port kind', async () => {
     prisma.cableTermination.findMany.mockResolvedValue([
       {
+        terminationType: CableTerminationType.CONSOLE_PORT,
         terminationId: 'cp-1',
         cable: cable('c1', [
           [CableTerminationType.CONSOLE_PORT, 'cp-1'],
@@ -114,6 +121,7 @@ describe('ConnectedEndpointService', () => {
         ]),
       },
       {
+        terminationType: CableTerminationType.CONSOLE_PORT,
         terminationId: 'cp-2',
         cable: cable('c2', [
           [CableTerminationType.CONSOLE_PORT, 'cp-2'],
@@ -121,6 +129,7 @@ describe('ConnectedEndpointService', () => {
         ]),
       },
       {
+        terminationType: CableTerminationType.CONSOLE_PORT,
         terminationId: 'cp-3',
         cable: cable('c3', [
           [CableTerminationType.FRONT_PORT, 'fp-1'],
@@ -161,6 +170,7 @@ describe('ConnectedEndpointService', () => {
   it.each(farDelegates)('resolves a %s far end through its own port table', async (farType, delegate) => {
     prisma.cableTermination.findMany.mockResolvedValue([
       {
+        terminationType: CableTerminationType.INTERFACE,
         terminationId: 'if-1',
         cable: cable('c1', [
           [CableTerminationType.INTERFACE, 'if-1'],
@@ -176,7 +186,7 @@ describe('ConnectedEndpointService', () => {
 
     expect(delegate.findMany).toHaveBeenCalledWith({
       where: { id: { in: ['far-1'] }, device: { supplierId: 'org-1' } },
-      select: { id: true, name: true, device: { select: { id: true, name: true, role: true } } },
+      select: { id: true, name: true, device: { select: { id: true, name: true, role: true, zoneId: true } } },
     });
     expect(connection.pathStatus).toBe('complete');
     expect(connection.connectedEndpoint).toEqual({

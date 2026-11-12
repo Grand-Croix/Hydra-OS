@@ -78,6 +78,7 @@ const deploymentServerInclude = () =>
               include: { natOutside: { where: { deletedAt: null }, select: { address: true } } },
             },
           },
+          orderBy: { name: 'asc' as const },
         },
         ...hardwareSummaryInclude,
         ...devicePrimaryIpsInclude,

@@ -6,6 +6,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.test.ts'],
+    exclude: ['**/*.unit.test.ts', '**/node_modules/**'],
     testTimeout: 1_800_000,
     hookTimeout: 300_000,
   },

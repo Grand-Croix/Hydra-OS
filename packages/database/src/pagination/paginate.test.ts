@@ -6,6 +6,8 @@ import {
   defaultSortTerms,
   paginateQuery,
   parseFiltersString,
+  parseListFilters,
+  queryPillValues,
   resolveSortTerms,
   type PaginationConfig,
   type PaginationQuery,
@@ -73,6 +75,69 @@ describe('parseFiltersString', () => {
 
   it('drops malformed tuples, unknown operators, and empty parts', () => {
     expect(parseFiltersString('justfield|name:eq|name:like:x|:eq:x|name:eq:')).toEqual([]);
+  });
+});
+
+describe('queryPillValues', () => {
+  it('reads the enum values the pills keep for one field', () => {
+    expect(queryPillValues('status:eq:past|zone:eq:x', 'status', ['active', 'past'])).toEqual(['past']);
+    expect(queryPillValues('status:neq:past', 'status', ['active', 'past'])).toEqual(['active']);
+    expect(queryPillValues(undefined, 'status', ['active', 'past'])).toBeUndefined();
+  });
+});
+
+describe('parseListFilters', () => {
+  const fields = {
+    role: { type: 'string' as const, allowNone: true },
+    stage: { type: 'enum' as const, allowedValues: ['Healthy', 'Unhealthy'] },
+    count: { type: 'number' as const, integer: true },
+    enabled: { type: 'boolean' as const },
+  };
+
+  it('keeps tuples that name a declared field with an operator its type takes', () => {
+    expect(parseListFilters('role:eq:a|role:contains:b|stage:neq:Healthy|count:gte:2', fields)).toEqual({
+      filters: [
+        { field: 'role', operator: 'eq', value: 'a' },
+        { field: 'role', operator: 'contains', value: 'b' },
+        { field: 'stage', operator: 'neq', value: 'Healthy' },
+        { field: 'count', operator: 'gte', value: '2' },
+      ],
+      issues: [],
+    });
+  });
+
+  it.each([
+    ['an unknown field', 'zoneId:eq:x', 'Unknown filter field "zoneId"'],
+    ['a field in the wrong case', 'Role:eq:x', 'Unknown filter field "Role"'],
+    ['an unknown operator', 'role:in:x', 'Unknown filter operator "in" on "role"'],
+    ['an operator the string type does not take', 'role:gt:x', 'Operator "gt" is not supported on "role"'],
+    ['an empty value', 'role:eq:', 'Malformed filter "role:eq:"'],
+    ['a value outside a bounded set', 'stage:eq:Unknown', 'Invalid value "Unknown" for "stage"'],
+    ['a fractional value on an integer field', 'count:gt:1.5', 'Invalid value "1.5" for "count"'],
+    ['a non-numeric value on a number field', 'count:eq:abc', 'Invalid value "abc" for "count"'],
+    ['__none__ with a non-equality operator', 'role:contains:__none__', 'not supported with __none__ on "role"'],
+    ['an ordering operator on a boolean field', 'enabled:gt:Yes', 'Operator "gt" is not supported on "enabled"'],
+    ['a non yes/no value on a boolean field', 'enabled:eq:maybe', 'Invalid value "maybe" for "enabled"'],
+  ])('names the field in the issue for %s and keeps nothing', (_label, filters, issue) => {
+    const result = parseListFilters(filters, fields);
+
+    expect(result.filters).toEqual([]);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]).toContain(issue);
+  });
+
+  it('accepts __none__ with eq or neq on a field that allows it', () => {
+    expect(parseListFilters('role:eq:__none__|role:neq:__none__', fields)).toEqual({
+      filters: [
+        { field: 'role', operator: 'eq', value: '__none__' },
+        { field: 'role', operator: 'neq', value: '__none__' },
+      ],
+      issues: [],
+    });
+  });
+
+  it('reports every bad tuple, not just the first', () => {
+    expect(parseListFilters('role:eq:a|nope:eq:x|stage:gt:x', fields).issues).toHaveLength(2);
   });
 });
 
@@ -212,6 +277,20 @@ describe('paginateQuery: search and simple filters', () => {
     });
   });
 
+  it('escapes % _ and \\ in the search text so every searchable field matches it literally', async () => {
+    const a = await args({ search: '5%_\\' });
+    expect(a.where).toEqual({
+      AND: [
+        {
+          OR: [
+            { name: { contains: '5\\%\\_\\\\', mode: 'insensitive' } },
+            { user: { email: { contains: '5\\%\\_\\\\', mode: 'insensitive' } } },
+          ],
+        },
+      ],
+    });
+  });
+
   it('adds numeric equality conditions when the search term parses as a number', async () => {
     const a = await args({ search: '64' });
     const and = (a.where as { AND: Array<{ OR: unknown[] }> }).AND;
@@ -238,6 +317,21 @@ describe('paginateQuery: advanced filters', () => {
     expect(a.where).toEqual({
       AND: [{ OR: [{ role: 'Baremetal' }, { role: 'Bridge' }] }],
     });
+  });
+
+  it('enforces allowedValues on neq too, so an out-of-enum value never reaches prisma', async () => {
+    const a = await args({ filters: 'role:neq:Superuser|role:neq:Bridge' });
+    expect(a.where).toEqual({ AND: [{ role: { not: 'Bridge' } }] });
+  });
+
+  it('drops operators the field type cannot compile, such as contains or gt on an enum', async () => {
+    const a = await args({ filters: 'role:contains:Bare|role:gt:Baremetal|role:eq:Bridge' });
+    expect(a.where).toEqual({ AND: [{ role: 'Bridge' }] });
+  });
+
+  it('drops contains on a number field rather than handing prisma an unsupported operator', async () => {
+    const a = await args({ filters: 'memory:contains:32' });
+    expect(a.where).toEqual({});
   });
 
   it('coerces number and date fields, dropping values that fail coercion', async () => {
@@ -304,6 +398,16 @@ describe('paginateQuery: advanced filters', () => {
     expect((await args({ filters: 'unracked:neq:Yes' }, cfg)).where).toEqual({
       AND: [{ rackAssignment: { isNot: null } }],
     });
+  });
+
+  it('compiles a yes/no pill on a boolean column to the wanted value', async () => {
+    const cfg: PaginationConfig = {
+      ...config,
+      advancedFilterFields: { enabled: { prismaField: 'enabled', type: 'boolean' } },
+    };
+    expect((await args({ filters: 'enabled:eq:Yes' }, cfg)).where).toEqual({ AND: [{ enabled: true }] });
+    expect((await args({ filters: 'enabled:eq:No' }, cfg)).where).toEqual({ AND: [{ enabled: false }] });
+    expect((await args({ filters: 'enabled:neq:Yes' }, cfg)).where).toEqual({ AND: [{ enabled: false }] });
   });
 
   it('keeps optionalRelation eq as a nested filter that requires the relation', async () => {
@@ -408,5 +512,113 @@ describe('createPaginationConfig', () => {
     });
     expect(cfg.defaultPageSize).toBe(5);
     expect(cfg.searchableFields).toEqual(['name']);
+  });
+});
+
+describe('paginateQuery: literal string filters and __none__', () => {
+  const roleConfig: PaginationConfig = {
+    searchableFields: [],
+    sortableFields: {},
+    defaultSort: [],
+    advancedFilterFields: { role: { prismaField: 'server.role', type: 'string', allowNone: true } },
+  };
+  const literalConfig: PaginationConfig = { ...roleConfig, literalStringFilters: true };
+
+  it('escapes the ILIKE wildcards in string eq and neq when the route opts in', async () => {
+    const a = await args({ filters: 'role:eq:storage_server|role:neq:100%\\x' }, literalConfig);
+
+    expect(a.where).toEqual({
+      AND: [
+        { server: { role: { equals: 'storage\\_server', mode: 'insensitive' } } },
+        { server: { role: { not: '100\\%\\\\x', mode: 'insensitive' } } },
+      ],
+    });
+  });
+
+  it('leaves string eq values unescaped on routes that do not opt in', async () => {
+    const a = await args({ filters: 'role:eq:storage_server' }, roleConfig);
+
+    expect(a.where).toEqual({ AND: [{ server: { role: { equals: 'storage_server', mode: 'insensitive' } } }] });
+  });
+
+  it('keeps contains a literal substring match by escaping the ILIKE wildcards on every route', async () => {
+    const a = await args({ filters: 'role:contains:a_b' }, roleConfig);
+
+    expect(a.where).toEqual({ AND: [{ server: { role: { contains: 'a\\_b', mode: 'insensitive' } } }] });
+  });
+
+  it('selects null or empty values inside the relation for eq:__none__', async () => {
+    const a = await args({ filters: 'role:eq:__none__' }, literalConfig);
+
+    expect(a.where).toEqual({ AND: [{ server: { OR: [{ role: null }, { role: '' }] } }] });
+  });
+
+  it('negates the unset match inside the relation for neq:__none__', async () => {
+    const a = await args({ filters: 'role:neq:__none__' }, literalConfig);
+
+    expect(a.where).toEqual({ AND: [{ server: { NOT: { OR: [{ role: null }, { role: '' }] } } }] });
+  });
+
+  it('ORs __none__ with a named value on the same field', async () => {
+    const a = await args({ filters: 'role:eq:__none__|role:eq:ufm' }, literalConfig);
+
+    expect(a.where).toEqual({
+      AND: [
+        {
+          OR: [
+            { server: { OR: [{ role: null }, { role: '' }] } },
+            { server: { role: { equals: 'ufm', mode: 'insensitive' } } },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('keeps eq:__none__ on a bounded field instead of dropping it as an unlisted value', async () => {
+    const boundedConfig: PaginationConfig = {
+      ...roleConfig,
+      advancedFilterFields: {
+        role: { prismaField: 'server.role', type: 'string', allowedValues: ['ufm'], allowNone: true },
+      },
+    };
+    const a = await args({ filters: 'role:eq:__none__' }, boundedConfig);
+
+    expect(a.where).toEqual({ AND: [{ server: { OR: [{ role: null }, { role: '' }] } }] });
+  });
+
+  it('matches __none__ on an enum field as null alone, since Prisma rejects an empty enum value', async () => {
+    const enumConfig: PaginationConfig = {
+      ...roleConfig,
+      advancedFilterFields: {
+        role: { prismaField: 'server.role', type: 'enum', allowedValues: ['ufm'], allowNone: true },
+      },
+    };
+    const eq = await args({ filters: 'role:eq:__none__' }, enumConfig);
+    const neq = await args({ filters: 'role:neq:__none__' }, enumConfig);
+
+    expect(eq.where).toEqual({ AND: [{ server: { role: null } }] });
+    expect(neq.where).toEqual({ AND: [{ server: { NOT: { role: null } } }] });
+  });
+
+  it('keeps null rows on neq of a nullable field but not on neq:__none__', async () => {
+    const nullableConfig: PaginationConfig = {
+      ...literalConfig,
+      advancedFilterFields: {
+        role: { prismaField: 'server.role', type: 'string', allowNone: true, nullable: true },
+      },
+    };
+    const named = await args({ filters: 'role:neq:ufm' }, nullableConfig);
+    const none = await args({ filters: 'role:neq:__none__' }, nullableConfig);
+
+    expect(named.where).toEqual({
+      AND: [{ OR: [{ server: { role: { not: 'ufm', mode: 'insensitive' } } }, { server: { role: null } }] }],
+    });
+    expect(none.where).toEqual({ AND: [{ server: { NOT: { OR: [{ role: null }, { role: '' }] } } }] });
+  });
+
+  it('matches __none__ as a literal value on a field that does not allow it', async () => {
+    const a = await args({ filters: 'name:eq:__none__' });
+
+    expect(a.where).toEqual({ AND: [{ name: { equals: '__none__', mode: 'insensitive' } }] });
   });
 });

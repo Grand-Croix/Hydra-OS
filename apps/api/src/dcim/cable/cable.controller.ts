@@ -4,11 +4,15 @@ import { CableSide } from '@repo/database';
 import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
 import { SupplyOrganizationGuard } from 'src/auth/guards/supply-organization.guard';
 import { CableService } from './cable.service';
+import { PortCascadeService } from './port-cascade.service';
 
 @UseGuards(SupplyOrganizationGuard)
 @Controller()
 export class CableController {
-  constructor(private readonly service: CableService) {}
+  constructor(
+    private readonly service: CableService,
+    private readonly portCascade: PortCascadeService,
+  ) {}
 
   @TsRestHandler(contract.listDcimCables)
   async list() {
@@ -23,6 +27,14 @@ export class CableController {
     return tsRestHandler(contract.getDcimCable, async ({ params }) => ({
       status: 200,
       body: await this.service.findById(params.id),
+    }));
+  }
+
+  @TsRestHandler(contract.getDcimPortDeleteImpact)
+  async portDeleteImpact() {
+    return tsRestHandler(contract.getDcimPortDeleteImpact, async ({ params }) => ({
+      status: 200,
+      body: await this.portCascade.impact(params.portType, params.portId),
     }));
   }
 

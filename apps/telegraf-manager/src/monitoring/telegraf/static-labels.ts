@@ -1,4 +1,4 @@
-// Static per-metric-name labels from the Zabbix exporter target catalog (generated; do not hand-edit).
+// Static per-metric-name labels from the exporter target catalog (generated; do not hand-edit).
 // Not `[inputs.*.tags]` (per-point): a table point spans fields with differing labels, split per field.
 export const STATIC_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   available_memory: { component: 'memory', metric_type: 'available', unit: 'bytes' },
@@ -23,7 +23,6 @@ export const STATIC_LABELS: Readonly<Record<string, Readonly<Record<string, stri
   bmc_system_temperature_celsius: { component: 'bmc', metric_type: 'temperature', zone: 'system' },
   bmc_temperature_celsius: { component: 'bmc', metric_type: 'temperature', source: 'redfish-hpe' },
   bmc_temperature_status_info: { component: 'bmc', metric_type: 'temperature_status', source: 'redfish-hpe' },
-  bmc_user_count: { component: 'bmc', metric_type: 'security' },
   bmc_utilization_percent: { component: 'bmc', metric_type: 'utilization' },
   bmc_voltage_volts: { component: 'bmc', metric_type: 'voltage' },
   builtin_fru_device_id_0_board_mfg_info: { component: 'fru', device_type: 'builtin' },

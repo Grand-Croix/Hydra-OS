@@ -1,21 +1,22 @@
 import type { PrismaClient } from '@repo/database';
+import { slugify } from '@repo/utils';
 
-/** Device models per manufacturer, joined case-insensitively by name (`DeviceModel.manufacturer` is a plain string) so the count matches the `listDeviceModels?manufacturer=` filter. */
+/** Device models per manufacturer id; manufacturers with none read as 0. */
 export async function deviceModelCountsByManufacturer(
   prisma: Pick<PrismaClient, 'deviceModel'>,
-  names: string[],
-): Promise<(name: string) => number> {
-  const counts = new Map<string, number>();
-  if (names.length > 0) {
-    const groups = await prisma.deviceModel.groupBy({
-      by: ['manufacturer'],
-      where: { manufacturer: { in: names, mode: 'insensitive' } },
-      _count: { _all: true },
-    });
-    for (const group of groups) {
-      const key = group.manufacturer.toLowerCase();
-      counts.set(key, (counts.get(key) ?? 0) + group._count._all);
-    }
-  }
-  return (name) => counts.get(name.toLowerCase()) ?? 0;
+  manufacturerIds: string[],
+): Promise<(manufacturerId: string) => number> {
+  if (manufacturerIds.length === 0) return () => 0;
+  const groups = await prisma.deviceModel.groupBy({
+    by: ['manufacturerId'],
+    where: { manufacturerId: { in: manufacturerIds } },
+    _count: { _all: true },
+  });
+  const counts = new Map(groups.map((group) => [group.manufacturerId, group._count._all]));
+  return (manufacturerId) => counts.get(manufacturerId) ?? 0;
+}
+
+/** Bridge `device_type` key of a device model; '' when the names hold no slug characters. */
+export function deviceModelSlug(manufacturerName: string, model: string): string {
+  return slugify(`${manufacturerName} ${model}`);
 }

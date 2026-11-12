@@ -10,6 +10,11 @@
       "types": "./src/index.ts",
       "require": "./dist/index.js",
       "import": "./src/index.ts"
+    },
+    "./testing": {
+      "types": "./src/device-telemetry-sync.testing.ts",
+      "require": "./dist/device-telemetry-sync.testing.js",
+      "import": "./src/device-telemetry-sync.testing.ts"
     }
   },
   "scripts": {
@@ -26,7 +31,8 @@
     "@repo/api-client": "workspace:*",
     "@repo/database": "workspace:*",
     "@repo/utils": "workspace:*",
-    "zod": "^3.25.0"
+    "zod": "^3.25.0",
+    "@repo/monitoring-common": "workspace:*"
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",

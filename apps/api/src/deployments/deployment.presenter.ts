@@ -28,7 +28,20 @@ function isCustomerVisibleLayer(layer: AppliedLayerRow): layer is AppliedLayerRo
 }
 
 export class DeploymentPresenter {
+  // A deployment's project is nullable in the schema but `project` is required in the response; callers 404 or skip the rest.
+  // Accepts either shape a caller holds: the loaded aggregate, or the bare FK from a record read before the aggregate exists.
+  static isPresentable(
+    deployment: Pick<DeploymentAggregate, 'deploymentProject'> | { deploymentProjectId: string | null },
+  ): boolean {
+    return ('deploymentProject' in deployment ? deployment.deploymentProject : deployment.deploymentProjectId) != null;
+  }
+
+  /** Requires `isPresentable(aggregate)`. */
   static toResponse(aggregate: DeploymentAggregate, catalog?: CustomizationCatalog): DeploymentResponse {
+    if (!aggregate.deploymentProject) {
+      const msg = `Deployment ${aggregate.id} has no project`;
+      throw new HttpException(msg, HttpStatus.INTERNAL_SERVER_ERROR, { cause: new Error(msg) });
+    }
     const device = {
       ...aggregate.server.device,
       server: aggregate.server,
@@ -66,6 +79,7 @@ export class DeploymentPresenter {
       },
       networking: {
         ipv4: ServerSpecHelper.ipv4(device),
+        privateIpv4: ServerSpecHelper.privateIpv4(device),
         ipv6: ServerSpecHelper.ipv6(device),
         mac: ServerSpecHelper.mac(device),
       },
@@ -82,7 +96,7 @@ export class DeploymentPresenter {
       availableBaseLayers: catalog?.bases ?? [],
       availableComponentLayersByBase: catalog?.componentsByBase ?? {},
       appliedLayers: this.appliedLayersToJSON(aggregate),
-      storageLayouts: ServerSpecHelper.storageLayouts(device) as DeploymentResponse['storageLayouts'],
+      storageLayouts: ServerSpecHelper.storageLayouts(device),
       defaultDiskLayouts: ServerSpecHelper.defaultDiskLayouts(device),
       isLocked: aggregate.isLocked,
       isTeeCapable: ServerSpecHelper.isTeeCapable(device),
@@ -107,8 +121,12 @@ export class DeploymentPresenter {
         id: d.id,
         type: d.type,
         data: d.data as Record<string, unknown> | null,
+        acknowledgedAt: d.acknowledgedAt?.toISOString() ?? null,
+        completedAt: d.completedAt?.toISOString() ?? null,
         createdAt: d.createdAt.toISOString(),
       })),
+      createdAt: aggregate.createdAt.toISOString(),
+      updatedAt: aggregate.updatedAt?.toISOString() ?? null,
     };
   }
 

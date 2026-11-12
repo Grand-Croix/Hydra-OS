@@ -50,7 +50,7 @@ export const rackBrushRoutes = c.router({
     method: 'DELETE',
     path: '/rack-brushes/:deviceId',
     pathParams: DeviceIdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Decommission rack brush',
     description: 'Decommissions (soft-deletes) a rack-brush-role device by its Device UUID.',

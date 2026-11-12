@@ -5,7 +5,6 @@ import { CIRCUIT_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Button } from '@repo/ui/components/button';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
@@ -17,6 +16,7 @@ import { TagsEditor } from '~/components/tags-editor';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { useCircuit, useRefreshCircuits } from '../-use-circuit';
+import { terminationOn } from '../../-circuit-cells';
 
 export const Route = createFileRoute('/_app/circuits/circuits/$circuitId')({
   staticData: { breadcrumb: (data) => (data as Circuit)?.cid ?? 'Circuit' },
@@ -41,7 +41,7 @@ function SwapButton({ circuit }: { circuit: Circuit }) {
     <Button
       variant="outline"
       size="sm"
-      disabled={circuit.terminations.length === 0 || swap.isPending}
+      disabled={!terminationOn(circuit, 'A') || !terminationOn(circuit, 'Z') || swap.isPending}
       onClick={() => swap.mutate({ params: { circuitId: circuit.id }, body: {} })}
     >
       <ArrowDownUp className="mr-2 h-4 w-4" />
@@ -84,7 +84,6 @@ function CircuitLayout() {
         title={<TypewriterText text={circuit.cid} />}
         meta={
           <>
-            <ClickToCopyString value={circuit.id} />
             <CircuitStatusBadge status={circuit.status} />
             <CircuitTypeBadge name={circuit.circuitType.name} color={circuit.circuitType.color} />
             <EntityChip kind="provider" id={circuit.provider.id} label={circuit.provider.name} />
@@ -94,19 +93,23 @@ function CircuitLayout() {
         actions={
           <>
             {can('network', 'update') ? <SwapButton circuit={circuit} /> : null}
-            <ButtonLink variant="outline" size="sm" to="/circuits/circuits/$circuitId/edit" params={{ circuitId }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </ButtonLink>
-            <ButtonLink
-              variant="destructive"
-              size="sm"
-              to="/circuits/circuits/$circuitId/delete"
-              params={{ circuitId }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </ButtonLink>
+            {can('network', 'update') ? (
+              <ButtonLink variant="outline" size="sm" to="/circuits/circuits/$circuitId/edit" params={{ circuitId }}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </ButtonLink>
+            ) : null}
+            {can('network', 'delete') ? (
+              <ButtonLink
+                variant="destructive"
+                size="sm"
+                to="/circuits/circuits/$circuitId/delete"
+                params={{ circuitId }}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </ButtonLink>
+            ) : null}
           </>
         }
       >

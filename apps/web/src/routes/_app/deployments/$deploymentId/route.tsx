@@ -1,13 +1,15 @@
-import { createFileRoute, Outlet } from '@tanstack/react-router';
+import { createFileRoute, notFound, Outlet } from '@tanstack/react-router';
 import { Ambulance, MapPin, Power, RefreshCw, Settings } from 'lucide-react';
 
 import type { Deployment } from '@repo/api-client';
+import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
+import { DEPLOYMENT_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Alert, AlertDescription, AlertTitle } from '@repo/ui/components/alert';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { CountdownTimer } from '@repo/ui/components/countdown-timer';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 
 import { useActiveOrganizationId } from '~/hooks/use-active-organization-id';
@@ -32,6 +34,8 @@ export const Route = createFileRoute('/_app/deployments/$deploymentId')({
         }),
     });
 
+    // A loader throw skips the component, so a 404 must take the notFound path to show the not-found copy.
+    if (response.status === 404) throw notFound();
     if (response.status !== 200) {
       throw new Error('Failed to load deployment');
     }
@@ -39,14 +43,19 @@ export const Route = createFileRoute('/_app/deployments/$deploymentId')({
     return response.body;
   },
   component: DeploymentLayout,
+  notFoundComponent: DeploymentNotFound,
 });
+
+function DeploymentNotFound() {
+  return <p className="text-text-muted py-8 text-center">Deployment not found.</p>;
+}
 
 function DeploymentLayout() {
   const deployment = Route.useLoaderData();
   useDeploymentEvents(String(deployment.id));
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <DeploymentHeader deployment={deployment} />
       <Outlet />
     </div>
@@ -64,39 +73,36 @@ function DeploymentHeader({ deployment }: { deployment: Deployment }) {
   const showsPowerControl = permissionsLoading || canPowerControl;
   const isQueued = deployment.status?.label?.toLowerCase() === 'queued';
   const inRescueMode = !!deployment.specs?.current_rescue_operating_system_name;
-  // Entering rescue needs a settled status; Exit must not be status-gated, or a device in rescue strands. The permission gate covers both.
+  // Entering rescue needs a settled status; Exit must not wait for one, or a device in rescue strands. Neither may run mid-lifecycle; the permission gate covers both.
   const canEnterRescueMode = ['provisioned', 'failed', 'offline'].includes(deployment.status?.value ?? '');
+  const isLifecycleInProgress = ['provisioning', 'deprovisioning'].includes(deployment.status?.value ?? '');
 
   return (
     <>
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between space-y-0 space-x-8">
-          <div className="space-y-2">
-            <CardTitle className="text-2xl">
-              <TypewriterText text={deployment.customer?.deviceName || 'Deployment'} />
-            </CardTitle>
-            <div className="flex items-center gap-2">
-              <DeviceStatusBadge status={deployment.status?.label ?? ''} />
-              <DeviceStatusBadge status={deployment.powerStatus?.label || ''} icon={Power} />
-              <Badge variant="secondary">
-                <MapPin className="mr-1.5 h-3 w-3" />
-                {deployment.location}
-              </Badge>
-            </div>
+      <PageHeader
+        title={<TypewriterText text={deployment.customer?.deviceName || 'Deployment'} />}
+        meta={
+          <>
+            <DeviceStatusBadge status={deployment.status?.label ?? ''} />
+            <DeviceStatusBadge status={deployment.powerStatus?.label || ''} icon={Power} />
+            <Badge variant="secondary">
+              <MapPin className="mr-1.5 h-3 w-3" />
+              {deployment.location}
+            </Badge>
             {deployment.customer?.provisionedDate && (
-              <CardDescription>
-                Provisioned on{' '}
+              <span>
+                Provisioned:{' '}
                 {new Date(deployment.customer.provisionedDate).toLocaleDateString(undefined, {
                   year: 'numeric',
                   month: 'long',
                   day: 'numeric',
                 })}
-              </CardDescription>
+              </span>
             )}
-            <p className="text-muted-foreground text-sm">ID: {deployment.id}</p>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
+          </>
+        }
+        actions={
+          <>
             {showsUpdateActions && (
               <ButtonLink
                 variant="outline"
@@ -140,7 +146,7 @@ function DeploymentHeader({ deployment }: { deployment: Deployment }) {
                     size="sm"
                     to="/deployments/$deploymentId/exit-rescue-mode"
                     params={{ deploymentId: String(deployment.id) }}
-                    disabled={permissionsLoading}
+                    disabled={permissionsLoading || isLifecycleInProgress}
                   >
                     <Ambulance className="mr-2 h-4 w-4" />
                     Exit Rescue Mode
@@ -153,7 +159,7 @@ function DeploymentHeader({ deployment }: { deployment: Deployment }) {
                     size="sm"
                     to="/deployments/$deploymentId/enter-rescue-mode"
                     params={{ deploymentId: String(deployment.id) }}
-                    disabled={permissionsLoading}
+                    disabled={permissionsLoading || isLifecycleInProgress}
                   >
                     <Ambulance className="mr-2 h-4 w-4" />
                     Rescue Mode
@@ -168,28 +174,26 @@ function DeploymentHeader({ deployment }: { deployment: Deployment }) {
                 status={deployment.status?.value ?? null}
               />
             )}
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {deployment.scheduledInterruptionTime && (
-              <CountdownTimer
-                endTime={new Date(deployment.scheduledInterruptionTime)}
-                title="This deployment is being interrupted"
-                subtext="This deployment will be deprovisioned and reassigned. Please back up any data before the deadline."
-              />
-            )}
-          </div>
-          {deployment.isLocked && (
-            <Alert variant="destructive">
-              <AlertTitle>Deployment Locked</AlertTitle>
-              <AlertDescription>
-                This deployment is locked. To perform actions on the deployment, unlock it in the settings page.
-              </AlertDescription>
-            </Alert>
-          )}
-        </CardContent>
-      </Card>
+          </>
+        }
+      >
+        <DetailTabs basePath={`/deployments/${deployment.id}`} tabs={DEPLOYMENT_TABS} />
+      </PageHeader>
+      {deployment.scheduledInterruptionTime && (
+        <CountdownTimer
+          endTime={new Date(deployment.scheduledInterruptionTime)}
+          title="This deployment is being interrupted"
+          subtext="This deployment will be deprovisioned and reassigned. Please back up any data before the deadline."
+        />
+      )}
+      {deployment.isLocked && (
+        <Alert variant="destructive">
+          <AlertTitle>Deployment Locked</AlertTitle>
+          <AlertDescription>
+            This deployment is locked. To perform actions on the deployment, unlock it in the settings page.
+          </AlertDescription>
+        </Alert>
+      )}
     </>
   );
 }

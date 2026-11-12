@@ -1,19 +1,6 @@
 import type { TableColumn } from '../../tui/components/table-renderer.js';
-import { formatDate, formatSizeGB } from '../../ui/format.js';
+import { formatDate, formatSizeGB, formatStorageLine } from '../../ui/format.js';
 import type { DeploymentDetail, DeploymentListItem, DeploymentProject } from './deployments.js';
-
-// base 2 at both steps, matching every other size conversion in the product.
-function formatSizeBytes(bytes: number): string {
-  if (!bytes || bytes === 0) return '—';
-  const gb = bytes / 1024 ** 3;
-  if (gb >= 1024) return `${(gb / 1024).toFixed(1).replace(/\.0$/, '')} TB`;
-  return `${Math.round(gb)} GB`;
-}
-
-function formatStorageLine(count: number, sizeBytes: number, type: string): string | null {
-  if (!count || !sizeBytes) return null;
-  return `${count}x ${formatSizeBytes(sizeBytes)} ${type}`;
-}
 
 export const deploymentListColumns: TableColumn<DeploymentListItem>[] = [
   { header: 'Project', accessor: (r) => r.project },
@@ -44,18 +31,16 @@ export function deploymentDetailFields(d: DeploymentDetail): { label: string; va
 }
 
 export function deploymentComputeFields(d: DeploymentDetail): { label: string; value: string }[] {
-  const fields: { label: string; value: string }[] = [];
-  if (d.specs.os) fields.push({ label: 'OS', value: d.specs.os });
-  if (d.specs.gpu.model) {
-    fields.push({ label: 'GPU Model', value: d.specs.gpu.model });
-    fields.push({ label: 'GPU Count', value: String(d.specs.gpu.count) });
-  }
-  if (d.specs.cpu.model) fields.push({ label: 'CPU Model', value: d.specs.cpu.model });
-  if (d.specs.cpu.count) fields.push({ label: 'Physical CPUs', value: String(d.specs.cpu.count) });
-  if (d.specs.cpu.totalCores) fields.push({ label: 'Total Cores', value: String(d.specs.cpu.totalCores) });
-  if (d.specs.cpu.totalThreads) fields.push({ label: 'Total Threads', value: String(d.specs.cpu.totalThreads) });
-  if (d.specs.memory.total) fields.push({ label: 'Memory', value: formatSizeGB(d.specs.memory.total) });
-  return fields;
+  return [
+    { label: 'OS', value: d.specs.os ?? '—' },
+    { label: 'GPU Model', value: d.specs.gpu.model ?? '—' },
+    { label: 'GPU Count', value: d.specs.gpu.count != null ? String(d.specs.gpu.count) : '—' },
+    { label: 'CPU Model', value: d.specs.cpu.model ?? '—' },
+    { label: 'Physical CPUs', value: d.specs.cpu.count != null ? String(d.specs.cpu.count) : '—' },
+    { label: 'Total Cores', value: d.specs.cpu.totalCores != null ? String(d.specs.cpu.totalCores) : '—' },
+    { label: 'Total Threads', value: d.specs.cpu.totalThreads != null ? String(d.specs.cpu.totalThreads) : '—' },
+    { label: 'Memory', value: formatSizeGB(d.specs.memory.total) },
+  ];
 }
 
 export function deploymentAppliedLayerFields(d: DeploymentDetail): { label: string; value: string }[] {
@@ -63,15 +48,12 @@ export function deploymentAppliedLayerFields(d: DeploymentDetail): { label: stri
 }
 
 export function deploymentStorageFields(d: DeploymentDetail): { label: string; value: string }[] {
-  const fields: { label: string; value: string }[] = [];
-  const nvme = formatStorageLine(d.specs.storage.nvmeCount, d.specs.storage.nvmeSize, 'NVMe');
-  const ssd = formatStorageLine(d.specs.storage.ssdCount, d.specs.storage.ssdSize, 'SSD');
-  const hdd = formatStorageLine(d.specs.storage.hddCount, d.specs.storage.hddSize, 'HDD');
-  if (nvme) fields.push({ label: 'NVMe', value: nvme });
-  if (ssd) fields.push({ label: 'SSD', value: ssd });
-  if (hdd) fields.push({ label: 'HDD', value: hdd });
-  if (d.specs.storage.total) fields.push({ label: 'Total', value: formatSizeBytes(d.specs.storage.total) });
-  return fields;
+  return [
+    { label: 'NVMe', value: formatStorageLine(d.specs.storage.nvmeCount, d.specs.storage.nvmeSize, 'NVMe') ?? '—' },
+    { label: 'SSD', value: formatStorageLine(d.specs.storage.ssdCount, d.specs.storage.ssdSize, 'SSD') ?? '—' },
+    { label: 'HDD', value: formatStorageLine(d.specs.storage.hddCount, d.specs.storage.hddSize, 'HDD') ?? '—' },
+    { label: 'Total', value: formatSizeGB(d.specs.storage.total) },
+  ];
 }
 
 export function deploymentNetworkingFields(d: DeploymentDetail): { label: string; value: string }[] {

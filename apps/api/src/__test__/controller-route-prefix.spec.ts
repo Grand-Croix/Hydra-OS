@@ -38,7 +38,7 @@ describe(`AppModule controllers register routes under the ${API_PREFIX} prefix`,
     const unprefixedSeen = new Set<string>();
     for (const controller of controllers) {
       for (const path of controllerRoutePaths(controller)) {
-        if (path.startsWith(`${API_PREFIX}/`)) continue;
+        if (path === API_PREFIX || path.startsWith(`${API_PREFIX}/`)) continue;
         if (UNPREFIXED_ROUTES.has(path)) unprefixedSeen.add(path);
         else offenders.push(`${controller.name} ${path}`);
       }

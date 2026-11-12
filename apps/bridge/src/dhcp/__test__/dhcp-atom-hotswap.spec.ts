@@ -522,4 +522,121 @@ describe('DHCP atom hot-swap', () => {
     service.stop('job-1');
     await expect(start).resolves.toBeUndefined();
   });
+
+  it('rebuilds the engine when the served interface returns after a no-interface teardown (unchanged atoms)', async () => {
+    vi.useFakeTimers();
+    const atoms = new Map([['prefix-1', makeAtom()]]);
+    let interfaces = [iface('eth0', '10.0.1.5')];
+    const fromSubnetsSpy = vi.spyOn(DhcpEngine, 'fromSubnets');
+    const service = new DhcpServerService({
+      config: makeRuntimeConfig(),
+      resolvePrimary: resolverFrom(interfaces),
+      resolveInterfaces: () => selfInterfaces({ clientFacingOnly: false }, () => interfaces),
+      isLeader: () => true,
+      createSocket: () => makeFakeSocket() as unknown as dgram.Socket,
+      createReplySocket: () => makeFakeSocket() as unknown as dgram.Socket,
+      createPacketSocket: () => ({ kind: 'addon-unavailable' as const, reason: 'test' }),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      leaseStore: new InMemoryLeaseStore(),
+      readAtoms: vi.fn().mockResolvedValue(atoms),
+    });
+
+    const start = service.start('job-1');
+    await flush();
+    expect(fromSubnetsSpy).toHaveBeenCalledTimes(1);
+    expect(service.getStandbyHealth().answering).toBe(true);
+
+    interfaces = [];
+    await vi.advanceTimersByTimeAsync(POLL_MS + 10);
+    await flush();
+    expect(service.getStandbyHealth().answering).toBe(false);
+
+    interfaces = [iface('eth0', '10.0.1.5')];
+    await vi.advanceTimersByTimeAsync(POLL_MS + 10);
+    await flush();
+
+    expect(fromSubnetsSpy).toHaveBeenCalledTimes(2);
+    expect(service.getStandbyHealth().answering).toBe(true);
+
+    service.stop('job-1');
+    await expect(start).resolves.toBeUndefined();
+  });
+
+  it('restores the dropped subnet when its interface returns after a partial mapping', async () => {
+    vi.useFakeTimers();
+    const twoAtoms = new Map([
+      ['prefix-1', makeAtom()],
+      [
+        'prefix-2',
+        makeAtom({ subnet: '10.0.2.0/24', pools: [{ start: '10.0.2.100', end: '10.0.2.200' }], routers: ['10.0.2.1'] }),
+      ],
+    ]);
+    let interfaces = [iface('eth0', '10.0.1.5'), iface('eth1', '10.0.2.5')];
+    const fromSubnetsSpy = vi.spyOn(DhcpEngine, 'fromSubnets');
+    const service = new DhcpServerService({
+      config: makeRuntimeConfig(),
+      resolvePrimary: resolverFrom(interfaces),
+      resolveInterfaces: () => selfInterfaces({ clientFacingOnly: false }, () => interfaces),
+      isLeader: () => true,
+      createSocket: () => makeFakeSocket() as unknown as dgram.Socket,
+      createReplySocket: () => makeFakeSocket() as unknown as dgram.Socket,
+      createPacketSocket: () => ({ kind: 'addon-unavailable' as const, reason: 'test' }),
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      readAtoms: vi.fn().mockResolvedValue(twoAtoms),
+    });
+    const subnetCidrsOfLastBuild = (): string[] =>
+      (fromSubnetsSpy.mock.calls.at(-1)?.[0].networks ?? [])
+        .flatMap((net) => net.subnets.map((s) => s.cidr ?? ''))
+        .sort();
+
+    const start = service.start('job-1');
+    await flush();
+    expect(subnetCidrsOfLastBuild()).toEqual(['10.0.1.0/24', '10.0.2.0/24']);
+
+    interfaces = [iface('eth0', '10.0.1.5')];
+    await vi.advanceTimersByTimeAsync(POLL_MS + 10);
+    await flush();
+    expect(subnetCidrsOfLastBuild()).toEqual(['10.0.1.0/24']);
+
+    interfaces = [iface('eth0', '10.0.1.5'), iface('eth1', '10.0.2.5')];
+    await vi.advanceTimersByTimeAsync(POLL_MS + 10);
+    await flush();
+
+    expect(subnetCidrsOfLastBuild()).toEqual(['10.0.1.0/24', '10.0.2.0/24']);
+
+    service.stop('job-1');
+    await expect(start).resolves.toBeUndefined();
+  });
+
+  it('warns about a missing interface once per fingerprint', async () => {
+    vi.useFakeTimers();
+    const atoms = new Map([['prefix-1', makeAtom()]]);
+    const interfaces: NetworkInterface[] = [];
+    const warn = vi.fn();
+    const service = new DhcpServerService({
+      config: makeRuntimeConfig(),
+      resolvePrimary: resolverFrom(interfaces),
+      resolveInterfaces: () => selfInterfaces({ clientFacingOnly: false }, () => interfaces),
+      isLeader: () => true,
+      createSocket: () => makeFakeSocket() as unknown as dgram.Socket,
+      createReplySocket: () => makeFakeSocket() as unknown as dgram.Socket,
+      createPacketSocket: () => ({ kind: 'addon-unavailable' as const, reason: 'test' }),
+      logger: { info: vi.fn(), warn, error: vi.fn() },
+      readAtoms: vi.fn().mockResolvedValue(atoms),
+    });
+    const noInterfaceWarnings = (): number =>
+      warn.mock.calls.filter(([message]) => String(message).includes('no local interface in CIDR')).length;
+
+    const start = service.start('job-1');
+    await flush();
+    await vi.advanceTimersByTimeAsync(POLL_MS + 10);
+    await flush();
+    await vi.advanceTimersByTimeAsync(POLL_MS + 10);
+    await flush();
+
+    expect(noInterfaceWarnings()).toBe(1);
+
+    service.stop('job-1');
+    await expect(start).resolves.toBeUndefined();
+  });
 });

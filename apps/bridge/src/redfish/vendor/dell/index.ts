@@ -191,6 +191,10 @@ export class DellVendorProfile extends BaseVendorProfile {
   override async setTee(handler: RedfishTeeHandler, newSetting: boolean): Promise<boolean> {
     let settings: Record<string, number | string> = {};
 
+    if (!(await new RedfishDellHandler(handler.device, handler.jobId, handler.requester).applyCommittedBiosJob())) {
+      return false;
+    }
+
     if (newSetting) {
       settings = {
         ProcVirtualization: 'Enabled',

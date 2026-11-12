@@ -13,8 +13,8 @@ import { ThemeSelector } from '@/components/ui/theme';
 import { ToastProvider } from '@/lib/toast';
 import { OPEN_SIDEBAR_EVENT, suspendActiveTourForNav } from '@/lib/tour';
 import { ApplyConfirmProvider } from '@/lib/use-apply-confirm';
-import { ApiDownProvider, apiIsDown } from '@/lib/use-poll';
-import { useApiHealth } from '@/lib/use-restart-state';
+import { ApiDownProvider } from '@/lib/use-poll';
+import { useApiHealth, useRefetchErroredOnReconnect } from '@/lib/use-restart-state';
 
 function WikiButton() {
   return (
@@ -62,13 +62,14 @@ function AppBreadcrumb() {
 function BrokkrShell() {
   const [open, setOpen] = useState(true);
   const health = useApiHealth();
+  useRefetchErroredOnReconnect(health.link);
   useEffect(() => {
     const onOpenSidebar = () => setOpen(true);
     window.addEventListener(OPEN_SIDEBAR_EVENT, onOpenSidebar);
     return () => window.removeEventListener(OPEN_SIDEBAR_EVENT, onOpenSidebar);
   }, []);
   return (
-    <ApiDownProvider value={apiIsDown(health.banner)}>
+    <ApiDownProvider value={health.apiDown}>
       <div className="bg-bg-primary text-text-primary flex h-dvh overflow-hidden font-mono">
         <AppSidebar open={open} setOpen={setOpen} />
         <div className="flex min-w-0 flex-1 flex-col">

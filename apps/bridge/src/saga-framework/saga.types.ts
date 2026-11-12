@@ -43,6 +43,8 @@ export interface SagaStepDef {
   execute: (ctx: SagaContext) => Promise<unknown>;
   recovery?: RecoveryAction[];
   maxAttempts?: number;
+  // the result echoes dispatched payload values (SSH keys, tokens), so the persisted plan holds it encrypted
+  encryptResult?: boolean;
 }
 
 export interface SagaDef {

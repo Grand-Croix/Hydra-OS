@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ActiveRecordRegistry } from '../active-record.registry';
-import { PermissionContextRequiredError, TenantContextRequiredError } from '../active-record.types';
+import { PermissionContextRequiredError, RecordParseError, TenantContextRequiredError } from '../active-record.types';
 import { createActiveRecord } from '../create-active-record';
 
 const TestSchema = z.object({
@@ -11,6 +11,14 @@ const TestSchema = z.object({
   email: z.string(),
   active: z.boolean(),
 });
+
+const SoftDeleteSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  deletedAt: z.date().nullable(),
+});
+
+class SoftDeleteRecord extends createActiveRecord(SoftDeleteSchema, 'testModel', { softDeleteField: 'deletedAt' }) {}
 
 const mockDelegate = {
   findUnique: vi.fn(),
@@ -129,7 +137,7 @@ describe('createActiveRecord', () => {
 
     it('throws when the row does not match the schema', () => {
       const notARow = { id: '1', name: 'Alice' };
-      expect(() => TestRecord.fromRow(notARow)).toThrow();
+      expect(() => TestRecord.fromRow(notARow)).toThrow(RecordParseError);
     });
   });
 
@@ -318,6 +326,86 @@ describe('createActiveRecord', () => {
       expect(record.isDeleted).toBe(true);
       expect(mockDelegate.delete).toHaveBeenCalledWith({ where: { id: '1' } });
       expect(mockDelegate.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('RecordParseError', () => {
+    async function parseErrorOf(run: () => Promise<unknown>): Promise<RecordParseError> {
+      try {
+        await run();
+      } catch (error) {
+        expect(error).toBeInstanceOf(RecordParseError);
+        return error as RecordParseError;
+      }
+      throw new Error('expected the run to throw RecordParseError');
+    }
+
+    it('findById names the model, the row id and the failing path on a corrupt row', async () => {
+      mockDelegate.findFirst.mockResolvedValue({ id: 'row-9', name: 'Alice' });
+
+      const parseError = await parseErrorOf(() => TestRecord.findById('row-9'));
+
+      expect(parseError.model).toBe('testModel');
+      expect(parseError.recordId).toBe('row-9');
+      expect(parseError.issues.length).toBeGreaterThan(0);
+      expect(parseError.message).toContain('testModel row failed schema parse (id: row-9):');
+      expect(parseError.message).toContain('email:');
+      expect(parseError.name).toBe('RecordParseError');
+    });
+
+    it('save() create path throws RecordParseError when the created row is corrupt', async () => {
+      mockDelegate.create.mockResolvedValue({ id: 'gen-id', name: 'Alice' });
+
+      const parseError = await parseErrorOf(() =>
+        TestRecord.build({ name: 'Alice', email: 'a@test.com', active: true }).save(),
+      );
+
+      expect(parseError.model).toBe('testModel');
+      expect(parseError.recordId).toBe('gen-id');
+      expect(parseError.issues.length).toBeGreaterThan(0);
+    });
+
+    it('save() update path throws RecordParseError when the updated row is corrupt', async () => {
+      const row = { id: '1', name: 'Alice', email: 'a@test.com', active: true };
+      mockDelegate.findFirst.mockResolvedValue(row);
+      mockDelegate.update.mockResolvedValue({ id: '1', name: 'Bob', email: 42, active: true });
+
+      const parseError = await parseErrorOf(async () => {
+        const record = await TestRecord.findById('1');
+        record.set({ name: 'Bob' });
+        await record.save();
+      });
+
+      expect(parseError.model).toBe('testModel');
+      expect(parseError.recordId).toBe('1');
+      expect(parseError.message).toContain('email:');
+    });
+
+    it('delete() soft-delete path throws RecordParseError naming the failing field', async () => {
+      mockDelegate.findFirst.mockResolvedValue({ id: '1', name: 'Alice', deletedAt: null });
+      mockDelegate.update.mockResolvedValue({ id: '1', name: 'Alice', deletedAt: 'not-a-date' });
+
+      const parseError = await parseErrorOf(async () => {
+        const record = await SoftDeleteRecord.findById('1');
+        await record.delete();
+      });
+
+      expect(parseError.model).toBe('testModel');
+      expect(parseError.recordId).toBe('1');
+      expect(parseError.message).toContain('deletedAt:');
+      expect(parseError.message).not.toContain('name:');
+    });
+
+    it('_paginationDelegate().findMany throws RecordParseError when one row in the array is bad', async () => {
+      mockDelegate.findMany.mockResolvedValue([
+        { id: '1', name: 'Alice', email: 'a@test.com', active: true },
+        { id: '2', name: 'Bob' },
+      ]);
+
+      const parseError = await parseErrorOf(() => TestRecord._paginationDelegate().findMany({}));
+
+      expect(parseError.model).toBe('testModel');
+      expect(parseError.recordId).toBe('2');
     });
   });
 

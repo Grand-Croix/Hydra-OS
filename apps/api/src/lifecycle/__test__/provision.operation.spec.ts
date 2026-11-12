@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { BillingFrequency, LayerKind, RequestSource, StorageDriveType } from '@repo/database';
+import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { ContextService } from 'src/common/context/context.service';
 import { DEPLOYMENTS_SERVICE } from 'src/deployments/deployments.tokens';
 import { ProvisionValidatorService } from 'src/provision/processors';
@@ -77,11 +78,19 @@ describe('ProvisionOperation', () => {
       supplierOrganizationId: 'supplier-org-1',
     }),
   };
+  const deviceContext = { resolve: vi.fn() };
+  const ipmiError = new BadRequestException('Device device-1 has no IPv4 IPMI address on its management interface');
+  const provisionableDevice = {
+    device: { server: {}, storageDrives: [] },
+    sshKeys: [{ id: 'key-1', key: 'ssh-ed25519 AAA' }],
+    baseLayer: { id: 'layer-1', slug: 'ubuntu-22', kind: LayerKind.BASE },
+  };
 
   let operation: ProvisionOperation;
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    deviceContext.resolve.mockReset().mockResolvedValue({});
     const moduleRef = await Test.createTestingModule({
       providers: [
         ProvisionOperation,
@@ -91,6 +100,7 @@ describe('ProvisionOperation', () => {
         { provide: ProvisionDispatcher, useValue: provisionDispatcher },
         ProvisionValidatorService,
         { provide: ReservationProvisioningService, useValue: reservationProvisioning },
+        { provide: DeviceContextService, useValue: deviceContext },
         {
           provide: 'LoggerServiceProvisionOperation',
           useValue: { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -181,6 +191,24 @@ describe('ProvisionOperation', () => {
         supplierOrganizationId: null,
       });
     });
+
+    it('rejects a device whose bridge dispatch context does not resolve, before any write', async () => {
+      repo.fetchProvisionableDevice.mockResolvedValue(provisionableDevice);
+      deviceContext.resolve.mockRejectedValueOnce(ipmiError);
+
+      await expect(operation.assembleContext(input)).rejects.toBe(ipmiError);
+      expect(deviceContext.resolve).toHaveBeenCalledWith('device-1');
+      expect(reservationProvisioning.createForProvision).not.toHaveBeenCalled();
+      expect(deploymentsService.createDeployment).not.toHaveBeenCalled();
+    });
+
+    it('keeps the not-provisionable 404 ahead of the dispatch-context check', async () => {
+      repo.fetchProvisionableDevice.mockResolvedValue({ device: null, sshKeys: [], baseLayer: null });
+      deviceContext.resolve.mockRejectedValue(ipmiError);
+
+      await expect(operation.assembleContext(input)).rejects.toBeInstanceOf(NotFoundException);
+      expect(deviceContext.resolve).not.toHaveBeenCalled();
+    });
   });
 
   describe('assembleContextForReplay', () => {
@@ -214,6 +242,16 @@ describe('ProvisionOperation', () => {
         pubkeys: ['ssh-ed25519 AAA'],
         supplierOrganizationId: 'supplier-org-1',
       });
+    });
+
+    it('rejects an operator or linked provision whose bridge dispatch context does not resolve', async () => {
+      repo.fetchProvisionableDevice.mockResolvedValue(provisionableDevice);
+      deviceContext.resolve.mockRejectedValueOnce(ipmiError);
+
+      await expect(
+        operation.assembleContextForReplay({ ...input, userId: 'someone-else', organizationId: 'other-org' }),
+      ).rejects.toBe(ipmiError);
+      expect(deviceContext.resolve).toHaveBeenCalledWith('device-1');
     });
   });
 

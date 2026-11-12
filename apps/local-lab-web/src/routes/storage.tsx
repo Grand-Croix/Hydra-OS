@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { ConsoleControls, SectionHeading, SvcBtn, wrapClass } from '@/components/console';
 import { healthUi } from '@/components/status/health-ui';
+import { IconButton } from '@/components/ui/icon-button';
 import {
   streamPaths,
   type DiscoverySync,
@@ -146,9 +147,14 @@ function StreamConsole({ runId, title, onClose }: { runId: string; title: string
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
         <SectionHeading>{title}</SectionHeading>
-        <button onClick={onClose} className="text-text-dim hover:text-text-primary text-xs" title="dismiss">
+        <IconButton
+          label={`Dismiss ${title}`}
+          title="dismiss"
+          onClick={onClose}
+          className="text-text-dim hover:text-text-primary text-xs"
+        >
           ✕
-        </button>
+        </IconButton>
       </div>
       <div className="relative">
         <ConsoleControls

@@ -1,24 +1,78 @@
-import { DeviceStatusSchema } from '@repo/api-client';
+import { DeviceStatusSchema, type DeviceCore } from '@repo/api-client';
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
 import { deviceModelHeight, deviceModelLabel, rackPlacementLabel } from '@repo/domain-ui/components/device-views';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import { enumFilter, textFilter, yesNoFilter } from '@repo/domain-ui/filter-fields';
 import { useServerTable, type ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { Card, CardContent } from '@repo/ui/components/card';
 import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
-import { formatShortDateTime, uniqueNames } from '@repo/utils';
+import { formatShortDateTime } from '@repo/utils';
 import { useMemo } from 'react';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
+import { useRackFilter, useZoneFilter } from '~/components/filter-fields';
 import { AddressChip, SummaryChip } from '~/components/summary-chips';
 import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
-import { tsr } from '~/lib/api';
 import type { DeviceRoleConfig, RoleDevice } from './device-roles';
 
-const OPTION_QUERY = { query: { pageSize: 100 } };
+type CoreRow = Pick<DeviceCore, 'deviceModel' | 'zone' | 'rackAssignment' | 'tags'>;
+
+/** Model, zone, rack and tags cells for any list whose rows carry the device core; `sortable` when the endpoint sorts by model and zone. */
+export function deviceCoreColumns<D extends CoreRow>({ sortable = true, hidden = false } = {}) {
+  const column = (def: ServerColumnDef<D>): ServerColumnDef<D> => ({
+    ...def,
+    sortField: sortable ? def.sortField : undefined,
+    defaultHidden: hidden,
+  });
+  return {
+    model: column({
+      id: 'model',
+      header: 'Model',
+      sortField: 'model',
+      size: 200,
+      breakpoint: 'tablet',
+      cell: ({ row }) => {
+        const model = row.original.deviceModel;
+        return model ? <EntityChip kind="deviceModel" id={model.id} label={deviceModelLabel(model)} /> : <EmptyCell />;
+      },
+    }),
+    zone: column({
+      id: 'zone',
+      header: 'Zone',
+      sortField: 'zone',
+      size: 150,
+      cell: ({ row }) => <SummaryChip kind="zone" summary={row.original.zone} />,
+    }),
+    rack: column({
+      id: 'rack',
+      header: 'Rack',
+      size: 220,
+      breakpoint: 'tablet',
+      cell: ({ row }) => {
+        const placement = row.original.rackAssignment;
+        if (!placement) return <EmptyCell />;
+        return (
+          <span className="inline-flex items-center gap-1.5">
+            <EntityChip kind="rack" id={placement.rack.id} label={placement.rack.name} />
+            <span className="text-text-muted font-mono text-xs">{rackPlacementLabel(placement)}</span>
+          </span>
+        );
+      },
+    }),
+    tags: column({
+      id: 'tags',
+      header: 'Tags',
+      size: 160,
+      breakpoint: 'desktop',
+      cell: ({ row }) => <TagChips tags={row.original.tags} />,
+    }),
+  };
+}
 
 function deviceColumns<D extends RoleDevice>(config: DeviceRoleConfig<D>): ServerColumnDef<D>[] {
+  const core = deviceCoreColumns<D>();
   return [
     {
       id: 'name',
@@ -38,40 +92,9 @@ function deviceColumns<D extends RoleDevice>(config: DeviceRoleConfig<D>): Serve
       cell: ({ row }) => <DeviceStatusBadge status={row.original.status} />,
     },
     config.roleColumn,
-    {
-      id: 'model',
-      header: 'Model',
-      sortField: 'model',
-      size: 200,
-      breakpoint: 'tablet',
-      cell: ({ row }) => {
-        const model = row.original.deviceModel;
-        return model ? <EntityChip kind="deviceModel" id={model.id} label={deviceModelLabel(model)} /> : <EmptyCell />;
-      },
-    },
-    {
-      id: 'zone',
-      header: 'Zone',
-      sortField: 'zone',
-      size: 150,
-      cell: ({ row }) => <SummaryChip kind="zone" summary={row.original.zone} />,
-    },
-    {
-      id: 'rack',
-      header: 'Rack',
-      size: 220,
-      breakpoint: 'tablet',
-      cell: ({ row }) => {
-        const placement = row.original.rackAssignment;
-        if (!placement) return <EmptyCell />;
-        return (
-          <span className="inline-flex items-center gap-1.5">
-            <EntityChip kind="rack" id={placement.rack.id} label={placement.rack.name} />
-            <span className="text-text-muted font-mono text-xs">{rackPlacementLabel(placement)}</span>
-          </span>
-        );
-      },
-    },
+    core.model,
+    core.zone,
+    core.rack,
     {
       id: 'primaryIp4',
       header: 'Primary IPv4',
@@ -79,13 +102,7 @@ function deviceColumns<D extends RoleDevice>(config: DeviceRoleConfig<D>): Serve
       breakpoint: 'desktop',
       cell: ({ row }) => <AddressChip summary={row.original.primaryIp4} />,
     },
-    {
-      id: 'tags',
-      header: 'Tags',
-      size: 160,
-      breakpoint: 'desktop',
-      cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    },
+    core.tags,
     {
       id: 'updatedAt',
       header: 'Updated',
@@ -146,25 +163,23 @@ function deviceColumns<D extends RoleDevice>(config: DeviceRoleConfig<D>): Serve
   ];
 }
 
-function useDeviceFilterFields(extra: FilterFieldConfig[]): FilterFieldConfig[] {
-  const zones = tsr.getZones.useQuery({ queryKey: ['zones', 'filter-options'], queryData: OPTION_QUERY });
-  const racks = tsr.listDcimRacks.useQuery({ queryKey: ['dcim-racks', 'filter-options'], queryData: OPTION_QUERY });
+const STATUS_FILTER = enumFilter('status', 'Status', DeviceStatusSchema.options);
+
+/** Zone, Rack, Model, Manufacturer, Status and Unracked pills; pages with their own status pill pass `status: false`. */
+export function useDeviceFilterFields(extra: FilterFieldConfig[], { status = true } = {}): FilterFieldConfig[] {
+  const zone = useZoneFilter();
+  const rack = useRackFilter();
   return useMemo(
     () => [
-      { field: 'zone', label: 'Zone', type: 'enum', options: uniqueNames(zones.data?.body.data) },
-      {
-        field: 'rack',
-        label: 'Rack',
-        type: 'enum',
-        options: uniqueNames(racks.data?.status === 200 ? racks.data.body.data : undefined),
-      },
-      { field: 'model', label: 'Model', type: 'string' },
-      { field: 'manufacturer', label: 'Manufacturer', type: 'string' },
-      { field: 'status', label: 'Status', type: 'enum', options: [...DeviceStatusSchema.options] },
-      { field: 'unracked', label: 'Unracked', type: 'enum', options: ['Yes', 'No'] },
+      zone,
+      rack,
+      textFilter('model', 'Model'),
+      textFilter('manufacturer', 'Manufacturer'),
+      ...(status ? [STATUS_FILTER] : []),
+      yesNoFilter('unracked', 'Unracked'),
       ...extra,
     ],
-    [zones.data, racks.data, extra],
+    [zone, rack, extra, status],
   );
 }
 

@@ -26,7 +26,7 @@ export const ALLOWLIST = new Set([
   'OFL-1.1',
 ]);
 
-export const SPDX_ALIASES = { 'Apache 2.0': 'Apache-2.0' };
+export const SPDX_ALIASES = { 'Apache 2.0': 'Apache-2.0', 'MIT License': 'MIT' };
 
 export function licenseAllowed(expr) {
   const tokens = (SPDX_ALIASES[expr] || expr).match(/\(|\)|[^\s()]+/g) || [];
@@ -246,6 +246,7 @@ function main() {
         resolution = `Elected ${license} from ${ELECT[e.name].from}: ${ELECT[e.name].note}`;
       }
       if (resolution) resolutions.push({ name: e.name, line: `- \`${e.name}\` — ${resolution}` });
+      license = SPDX_ALIASES[license] || license;
       byLicense[license] = (byLicense[license] || 0) + 1;
       pkgs.push({
         name: e.name,

@@ -65,6 +65,19 @@ describe('paginateArray', () => {
     expect(paginateArray(rows, { filters: 'unracked:eq:No' }, cfg).data.map((row) => row.id)).toEqual([2]);
   });
 
+  it('matches a yes/no pill against a boolean field', () => {
+    const rows = [
+      { id: 1, name: 'a', enabled: true },
+      { id: 2, name: 'b', enabled: false },
+    ];
+    const cfg: PaginationConfig = {
+      ...config,
+      advancedFilterFields: { enabled: { prismaField: 'enabled', type: 'boolean' } },
+    };
+    expect(paginateArray(rows, { filters: 'enabled:eq:Yes' }, cfg).data.map((row) => row.id)).toEqual([1]);
+    expect(paginateArray(rows, { filters: 'enabled:neq:Yes' }, cfg).data.map((row) => row.id)).toEqual([2]);
+  });
+
   it('excludes null field values from comparison filters', () => {
     const result = paginateArray(items, { filters: 'memory:lte:9999', pageSize: 10 }, config);
     expect(result.data.map((i) => i.id).sort()).toEqual([1, 2, 4]);

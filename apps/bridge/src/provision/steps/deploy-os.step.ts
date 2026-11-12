@@ -13,6 +13,7 @@ interface DeployOrchestrationServiceLike {
     deviceNetplan?: string | null;
     deviceGpuModel?: string | null;
     devicePurgeTtys?: boolean;
+    deviceRamParams?: Record<string, string> | null;
     deviceSerialPort?: string | null;
     deviceSerialBaud?: number | null;
     deviceType?: string | null;
@@ -88,6 +89,7 @@ export class DeployOsStep {
       deviceNetplan: deviceData.netplan,
       deviceGpuModel: deviceData.gpu_model ?? null,
       devicePurgeTtys: deviceData.purge_ttys,
+      deviceRamParams: deviceData.ram_params ?? null,
       deviceSerialPort: deviceData.serial_port ?? null,
       deviceSerialBaud: deviceData.serial_baud ?? null,
       deviceType: deviceData.device_type ?? null,

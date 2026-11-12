@@ -46,9 +46,10 @@ describe.skipIf(!connectionString)('feed side SQL fallbacks', () => {
     return device;
   };
 
-  const cable = async (powerPortId: string, powerOutletId: string) => {
+  const cable = async (powerPortId: string, powerOutletId: string, deletedAt: Date | null = null) => {
     const created = await prisma.cable.create({
       data: {
+        deletedAt,
         terminations: {
           create: [
             { cableSide: 'A', terminationType: 'POWER_PORT', terminationId: powerPortId },
@@ -139,6 +140,34 @@ describe.skipIf(!connectionString)('feed side SQL fallbacks', () => {
       data: { deviceId: server.id, name: 'PSU-1', description: 'Feed B' },
     });
     await cable(port.id, outlet.id);
+
+    expect(await portSide(port.id)).toBe('B');
+  });
+
+  it('ignores the outlet across a soft-deleted cable', async () => {
+    const pdu = await newDevice('feed-side-pdu-dead-cable');
+    const outlet = await prisma.powerOutlet.create({
+      data: { deviceId: pdu.id, name: 'outlet-1', description: 'Feed A' },
+    });
+    const server = await newDevice('feed-side-server-dead-cable');
+    const port = await prisma.powerPort.create({ data: { deviceId: server.id, name: 'PSU-1' } });
+    await cable(port.id, outlet.id, new Date());
+
+    expect(await portSide(port.id)).toBeNull();
+  });
+
+  it('reads the outlet across the oldest live cable when a power port carries two', async () => {
+    const pdu = await newDevice('feed-side-pdu-two-cables');
+    const first = await prisma.powerOutlet.create({
+      data: { deviceId: pdu.id, name: 'outlet-1', description: 'Feed B' },
+    });
+    const second = await prisma.powerOutlet.create({
+      data: { deviceId: pdu.id, name: 'outlet-2', description: 'Feed A' },
+    });
+    const server = await newDevice('feed-side-server-two-cables');
+    const port = await prisma.powerPort.create({ data: { deviceId: server.id, name: 'PSU-1' } });
+    await cable(port.id, first.id);
+    await cable(port.id, second.id);
 
     expect(await portSide(port.id)).toBe('B');
   });

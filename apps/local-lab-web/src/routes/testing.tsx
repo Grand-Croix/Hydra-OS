@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import type { ClientInferRequest, ClientInferResponses } from '@ts-rest/core';
+import type { ClientInferRequest } from '@ts-rest/core';
 import { useState, type ReactNode } from 'react';
 
 import { BaseOsPicker, type BaseOsAssignment } from '@/components/base-os-picker';
@@ -11,9 +11,10 @@ import { LayerPicker } from '@/components/layer-picker';
 import { PlanPicker } from '@/components/plan-picker';
 import { RescuePicker } from '@/components/rescue-picker';
 import { TimelinePanel } from '@/components/timeline-panel';
+import { Modal, ModalCancel } from '@/components/ui/modal';
 import type { contract, Run, TestScenario } from '@/contract';
 import { tsr } from '@/lib/api';
-import { bodyError } from '@/lib/errors';
+import { errorMessage } from '@/lib/errors';
 import { useTestRuns } from '@/lib/use-test-runs';
 
 type StartBody = ClientInferRequest<typeof contract.startTest>['body'];
@@ -99,7 +100,7 @@ export function baseOsStartBodies(sc: TestScenario, assignments: BaseOsAssignmen
   return assignments.map((a) => ({ scenarioId: sc.id, nodeIndex: a.nodeIndex, baseOses: a.baseOses }));
 }
 
-function TestingPage() {
+export function TestingPage() {
   const runs = useTestRuns();
   const runList = runs.data?.status === 200 ? runs.data.body : [];
 
@@ -146,20 +147,21 @@ function RunTab({ runList, runs }: { runList: Run[]; runs: ReturnType<typeof tsr
   const toggleAll = () => setSelected(isAll ? [] : [...freeNodes]);
   const targetLabel = selected.length === 0 ? 'auto' : isAll ? 'all' : `${selected.length} nodes`;
 
-  const handleStartResult = (res: ClientInferResponses<typeof contract.startTest>, setActive?: boolean) => {
-    if (res.status === 200) {
-      if (setActive) setActiveRun(res.body.runId);
-      void runs.refetch();
-      return;
-    }
-    const msg = bodyError(res.body) ?? `start failed (${res.status})`;
-    setStartError((prev) => (prev ? `${prev}\n${msg}` : msg));
-  };
+  const noteError = (msg: string) => setStartError((prev) => (prev ? `${prev}\n${msg}` : msg));
 
   const startRuns = (bodies: StartBody[]) => {
     setStartError(null);
     bodies.forEach((body, k) => {
-      start.mutate({ body }, { onSuccess: (res) => handleStartResult(res, k === 0) });
+      start.mutate(
+        { body },
+        {
+          onSuccess: (res) => {
+            if (k === 0) setActiveRun(res.body.runId);
+            void runs.refetch();
+          },
+          onError: (err) => noteError(errorMessage(err) ?? 'start failed'),
+        },
+      );
     });
   };
 
@@ -214,7 +216,15 @@ function RunTab({ runList, runs }: { runList: Run[]; runs: ReturnType<typeof tsr
         <RecentRuns
           runs={runList}
           onSelect={setActiveRun}
-          onCancel={(runId) => cancel.mutate({ params: { runId }, body: {} }, { onSuccess: () => void runs.refetch() })}
+          onCancel={(runId) =>
+            cancel.mutate(
+              { params: { runId }, body: {} },
+              {
+                onSuccess: () => void runs.refetch(),
+                onError: (err) => noteError(`cancel failed — ${errorMessage(err) ?? 'request failed'}`),
+              },
+            )
+          }
           activeId={activeRun}
         />
       </div>
@@ -226,8 +236,8 @@ function RunTab({ runList, runs }: { runList: Run[]; runs: ReturnType<typeof tsr
         />
 
         {confirm && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/60">
-            <div className="border-border-dim bg-bg-secondary w-[440px] space-y-3 rounded-lg border p-5">
+          <Modal open onClose={closeModal} label={`Confirm: ${confirm.label}`} destructive>
+            <div className="w-[440px] max-w-full space-y-3 p-5">
               <div className="text-text-primary text-sm font-semibold">Confirm: {confirm.label}</div>
               {confirm.pinNode && (
                 <div className="space-y-1.5">
@@ -274,7 +284,7 @@ function RunTab({ runList, runs }: { runList: Run[]; runs: ReturnType<typeof tsr
               )}
               {confirm.steps && confirm.steps.length > 0 && (
                 <div className="space-y-1.5">
-                  <label className="text-text-muted text-[11px] tracking-wide uppercase">Steps</label>
+                  <span className="text-text-muted text-[11px] tracking-wide uppercase">Steps</span>
                   <div className="flex flex-wrap gap-1.5">
                     {confirm.steps.map((s) => {
                       const on = selectedSteps.includes(s.value);
@@ -313,12 +323,7 @@ function RunTab({ runList, runs }: { runList: Run[]; runs: ReturnType<typeof tsr
                 minutes.
               </p>
               <div className="flex justify-end gap-2 pt-1">
-                <button
-                  onClick={closeModal}
-                  className="text-text-muted hover:bg-hover-bg rounded-md px-3 py-1.5 text-sm"
-                >
-                  Cancel
-                </button>
+                <ModalCancel onClick={closeModal} />
                 <button
                   onClick={() => {
                     launch(confirm);
@@ -331,7 +336,7 @@ function RunTab({ runList, runs }: { runList: Run[]; runs: ReturnType<typeof tsr
                 </button>
               </div>
             </div>
-          </div>
+          </Modal>
         )}
 
         {activeModal &&

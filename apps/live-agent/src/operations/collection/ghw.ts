@@ -259,12 +259,16 @@ async function findGhwc(): Promise<string | null> {
 
 export function registerGhwCollector(): void {
   registerOperation('collection.ghw', async () => {
+    const results: Record<string, unknown> = {};
+
+    // The protocol contract promises null ghw_* fields without ghwc, so a host lacking it
+    // degrades like the other collectors instead of failing the whole collector.
     const ghwc = await findGhwc();
     if (!ghwc) {
-      throw new Error('ghwc binary not found in /usr/bin or /usr/local/bin');
+      logger.warn('ghwc binary not found in /usr/bin or /usr/local/bin; ghw facts reported as null');
+      for (const fact of GHW_FACTS) results[`ghw_${fact}`] = null;
+      return results;
     }
-
-    const results: Record<string, unknown> = {};
 
     for (const fact of GHW_FACTS) {
       const key = `ghw_${fact}`;

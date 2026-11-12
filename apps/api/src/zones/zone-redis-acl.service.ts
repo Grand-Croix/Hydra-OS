@@ -6,6 +6,7 @@ import {
   type OnApplicationBootstrap,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { REDIS_ACL_MANAGEMENT_DISABLED_ERROR } from '@repo/api-client';
 import type Redis from 'ioredis';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -80,7 +81,10 @@ export class ZoneRedisAclService implements OnApplicationBootstrap {
     this.contextService.requirePermission('zone', 'update');
 
     if (!this.enabled) {
-      throw new ServiceUnavailableException('Redis ACL management is not enabled on this hub');
+      throw new ServiceUnavailableException(
+        'Redis ACL management is not enabled on this hub',
+        REDIS_ACL_MANAGEMENT_DISABLED_ERROR,
+      );
     }
 
     const zone = await ZoneRecord.findActiveById(zoneId);

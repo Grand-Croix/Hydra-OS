@@ -1,4 +1,5 @@
 import { JobType, LifecycleJobPhase } from '@repo/database';
+import { SAGA_PLAN_STEP_NAME } from '@repo/utils';
 
 export const ALLOWED_TRANSITIONS: Record<LifecycleJobPhase, readonly LifecycleJobPhase[]> = {
   [LifecycleJobPhase.REQUESTED]: [
@@ -60,7 +61,7 @@ export function assertTransition(from: LifecycleJobPhase | undefined, to: Lifecy
   }
 }
 
-export type BridgeEventType = 'stage_changed' | 'job_failed' | 'job_completed';
+export type BridgeEventType = 'stage_changed' | 'job_failed' | 'job_completed' | 'job_blocked';
 
 const AWAITS_PHONE_HOME: ReadonlySet<JobType> = new Set([JobType.Provision, JobType.Reprovision]);
 
@@ -68,17 +69,24 @@ export type SystemJobType =
   | typeof JobType.InventoryCollection
   | typeof JobType.Benchmarks
   | typeof JobType.InferenceBenchmarks
-  | typeof JobType.Enrichment;
+  | typeof JobType.Enrichment
+  | typeof JobType.GpuValidation;
 
-export type SystemSagaName = 'inventory_collection' | 'benchmarks' | 'inference_benchmarks' | 'enrich_via_pxe';
+export type SystemSagaName =
+  | 'inventory_collection'
+  | 'benchmarks'
+  | 'inference_benchmarks'
+  | 'enrich_via_pxe'
+  | 'gpu_validation';
 
 /** Bridge sagas the hub starts without an actor, deployment or gate; their outcome never writes the device's lifecycle or power status. Each wire saga name is declared here once for the dispatching services and the results consumer. */
-export const SYSTEM_JOB_SAGAS: Readonly<Record<SystemJobType, SystemSagaName>> = {
+export const SYSTEM_JOB_SAGAS = {
   [JobType.InventoryCollection]: 'inventory_collection',
   [JobType.Benchmarks]: 'benchmarks',
   [JobType.InferenceBenchmarks]: 'inference_benchmarks',
   [JobType.Enrichment]: 'enrich_via_pxe',
-};
+  [JobType.GpuValidation]: 'gpu_validation',
+} as const satisfies Readonly<Record<SystemJobType, SystemSagaName>>;
 
 export const SYSTEM_JOB_TYPES: ReadonlySet<JobType> = new Set(
   Object.values(JobType).filter((jobType) => jobType in SYSTEM_JOB_SAGAS),
@@ -95,8 +103,9 @@ export function nextPhaseForBridge(
   current: LifecycleJobPhase,
   eventType: BridgeEventType,
   status: string,
+  stepName: string,
 ): LifecycleJobPhase | null {
-  if (eventType === 'job_failed') return LifecycleJobPhase.FAILED;
+  if (eventType === 'job_failed' && stepName === SAGA_PLAN_STEP_NAME) return LifecycleJobPhase.FAILED;
 
   if (eventType === 'job_completed') {
     if (status === 'complete') {

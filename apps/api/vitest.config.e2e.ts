@@ -8,6 +8,7 @@ export default defineConfig({
     root: './',
     include: ['test/**/*.e2e-spec.ts'],
     setupFiles: ['test/setup/mock-redis-bullmq.ts', 'test/e2e-env.ts'],
+    globalSetup: ['test/global-setup.ts'],
   },
   plugins: [
     swc.vite({

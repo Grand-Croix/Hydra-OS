@@ -4,6 +4,19 @@ All notable changes to `@hydrahost/plugin-nomad` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `POST /plugins/nomad/submit` now registers the job with a Nomad `Submission`
+  (`Source` = the HCL that was parsed, `Format: hcl2`, `Variables` = the JSON
+  variables string sent to parse) so Nomad persists the spec: the UI "Job
+  Spec" tab shows it and a later UI edit keeps the operator's variable values.
+  New optional `source` field on the validate/plan/submit body supplies the HCL
+  when `job` is already parsed; without a source no `Submission` is sent.
+  Needs Nomad >= 1.6; plan is unchanged (Nomad's plan API has no `Submission`).
+  **Limitation:** when the admin-api telemetry gate drops the telegraf group
+  (`telemetry_mode=none`), the deploy registers without a Submission, because
+  the stored HCL would not reproduce the registered job.
+
 ### Changed
 
 - Replaced the plugin-local `InstanceOperatorGuard` with the shared

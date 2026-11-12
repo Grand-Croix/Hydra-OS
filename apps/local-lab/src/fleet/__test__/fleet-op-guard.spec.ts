@@ -3,7 +3,10 @@ import { Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunSection, type RunStatus } from '../../contract';
-import { type RunState } from '../../runner/runner.service';
+import { NULL_OP_LEASE_GATE } from '../../runner/op-lease-gate';
+import { NULL_RUN_SINK } from '../../runner/run-sink';
+import { RunnerService, type RunState } from '../../runner/runner.service';
+import { ScenarioLeaseService } from '../../scenario/run/scenario-lease.service';
 import { STACK_OPS } from '../../stack/stack.service';
 import { FLEET_MUTATING_STACK_OP_IDS, FleetOpRegistry } from '../fleet-op-registry';
 import { FleetPowerService } from '../fleet-power.service';
@@ -57,7 +60,7 @@ function makeRunner(stackRuns: StackRunEntry[] = []) {
 function makePower(registry: FleetOpRegistry, runner: ReturnType<typeof makeRunner>, nodes = ['cpu-1', 'cpu-2']) {
   const topology = {
     nodeNames: () => nodes,
-    nodeSeeds: () => nodes.map((name) => ({ name, seed: 'server' })),
+    nodeSeeds: () => nodes.map((name, i) => ({ name, seed: 'server', data_mac: `52:54:00:da:00:0${i + 1}` })),
     baremetalView: () => ({ nodes: [] }),
   };
   const overlay = { planes: () => ({ vm: true, baremetal: false }) };
@@ -68,11 +71,20 @@ function makeReset(registry: FleetOpRegistry, runner: ReturnType<typeof makeRunn
   const power = {
     roster: () =>
       resolveRoster({
-        vmNodes: () => nodes.map((name): RosterVmNode => ({ name, seed: 'server' })),
+        vmNodes: () =>
+          nodes.map((name, i): RosterVmNode => ({ name, seed: 'server', data_mac: `52:54:00:da:00:0${i + 1}` })),
         baremetalNodes: () => [],
       }),
   };
-  const svc = new FleetResetService(runner as never, {} as never, power as never, registry, {} as never);
+  const svc = new FleetResetService(
+    runner as never,
+    {} as never,
+    power as never,
+    registry,
+    {} as never,
+    { list: vi.fn() },
+    {} as never,
+  );
   Object.assign(svc, { discoverDeadlineMs: 0 });
   return svc;
 }
@@ -91,13 +103,13 @@ function runningStackOp(opId: string): StackRunEntry {
 
 function expectAllOpsAllowed(stackRuns: StackRunEntry[]) {
   const rPower = makeRunner(stackRuns);
-  expect(typeof makePower(new FleetOpRegistry(rPower as never), rPower).power('cpu-1', 'on')).toBe('string');
+  expect(typeof makePower(new FleetOpRegistry(rPower as never, NULL_OP_LEASE_GATE), rPower).power('cpu-1', 'on')).toBe('string');
 
   const rDiscover = makeRunner(stackRuns);
-  expect(typeof makeReset(new FleetOpRegistry(rDiscover as never), rDiscover).discover('cpu-1')).toBe('string');
+  expect(typeof makeReset(new FleetOpRegistry(rDiscover as never, NULL_OP_LEASE_GATE), rDiscover).discover('cpu-1')).toBe('string');
 
   const rReset = makeRunner(stackRuns);
-  const reset = makeReset(new FleetOpRegistry(rReset as never), rReset);
+  const reset = makeReset(new FleetOpRegistry(rReset as never, NULL_OP_LEASE_GATE), rReset);
   vi.spyOn(reset, 'resetDeviceNative').mockReturnValue(new Promise<never>(() => {}));
   expect(typeof reset.reset('cpu-1')).toBe('string');
 }
@@ -107,7 +119,7 @@ afterEach(() => vi.clearAllMocks());
 describe('FleetOpRegistry — per-node exclusion', () => {
   it('blocks a second power on the same node in flight but allows a different node', () => {
     const runner = makeRunner();
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     const power = makePower(registry, runner);
 
     expect(typeof power.power('cpu-1', 'on')).toBe('string');
@@ -119,7 +131,7 @@ describe('FleetOpRegistry — per-node exclusion', () => {
 describe('FleetOpRegistry — fleet-wide exclusion', () => {
   it('blocks reset while any node lease is held', () => {
     const runner = makeRunner();
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     registry.acquire({ kind: 'node', name: 'cpu-1' }, 'power cpu-1 on');
     const reset = makeReset(registry, runner);
 
@@ -128,7 +140,7 @@ describe('FleetOpRegistry — fleet-wide exclusion', () => {
 
   it('blocks both power and discover while the fleet lease is held', () => {
     const runner = makeRunner();
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     registry.acquire({ kind: 'fleet' }, 'reset cpu-1');
     const power = makePower(registry, runner);
     const reset = makeReset(registry, runner);
@@ -141,7 +153,7 @@ describe('FleetOpRegistry — fleet-wide exclusion', () => {
 describe('FleetOpRegistry — 409 precedes run creation', () => {
   it('never creates a run when the acquire conflicts', () => {
     const runner = makeRunner();
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     registry.acquire({ kind: 'fleet' }, 'reset cpu-1');
     const power = makePower(registry, runner);
     const reset = makeReset(registry, runner);
@@ -156,7 +168,7 @@ describe('FleetOpRegistry — lease release on op failure', () => {
   it('releases the node lease after the op chain rejects so a fresh acquire succeeds', async () => {
     const runner = makeRunner();
     runner.spawn = vi.fn(() => Promise.reject(new Error('boom')));
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     const power = makePower(registry, runner);
 
     power.power('cpu-1', 'on');
@@ -167,7 +179,7 @@ describe('FleetOpRegistry — lease release on op failure', () => {
 
   it('releases the node lease after discover finishes so a fresh discover succeeds', async () => {
     const runner = makeRunner();
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     const reset = makeReset(registry, runner);
 
     reset.discover('cpu-1');
@@ -178,7 +190,7 @@ describe('FleetOpRegistry — lease release on op failure', () => {
 
   it('releases the fleet lease after reset finishes so a fresh reset succeeds', async () => {
     const runner = makeRunner();
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     const reset = makeReset(registry, runner);
     vi.spyOn(reset, 'resetDeviceNative').mockResolvedValue(undefined as never);
 
@@ -192,7 +204,7 @@ describe('FleetOpRegistry — lease release on op failure', () => {
 describe('FleetOpRegistry — cross-domain stack op check', () => {
   it('blocks all three ops while a fleet-mutating stack op is running', () => {
     const runner = makeRunner([runningStackOp('fleet-up')]);
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
     const power = makePower(registry, runner);
     const reset = makeReset(registry, runner);
 
@@ -210,10 +222,49 @@ describe('FleetOpRegistry — cross-domain stack op check', () => {
   });
 });
 
+describe('FleetOpRegistry — scenario stack lease', () => {
+  const registryWith = (scenarios: ScenarioLeaseService) =>
+    new FleetOpRegistry(new RunnerService(NULL_RUN_SINK), scenarios);
+
+  function leasedRegistry() {
+    const scenarios = new ScenarioLeaseService();
+    scenarios.acquire({ kind: 'stack', scenarioRunId: 'sr1', label: 'netris-agent-upgrade', nodeIndex: null });
+    return { runner: makeRunner(), scenarios, registry: registryWith(scenarios) };
+  }
+
+  it('refuses power, discover and reset for any caller but the scenario that holds the stack lease', () => {
+    const { runner, registry } = leasedRegistry();
+    const power = makePower(registry, runner);
+    const reset = makeReset(registry, runner);
+
+    expect(() => power.power('cpu-1', 'on')).toThrow("scenario run 'netris-agent-upgrade' (sr1)");
+    expect(() => reset.discover('cpu-1')).toThrow(ConflictException);
+    expect(() => reset.reset('cpu-1')).toThrow(ConflictException);
+    expect(() => registry.acquire({ kind: 'fleet' }, 'reset cpu-1', 'other-run')).toThrow(ConflictException);
+    expect(runner.create).not.toHaveBeenCalled();
+    expect(() => registry.acquire({ kind: 'fleet' }, 'reset cpu-1', 'sr1')).not.toThrow();
+  });
+
+  it('admits fleet ops again once the scenario releases the stack lease', () => {
+    const { runner, scenarios, registry } = leasedRegistry();
+    scenarios.release('sr1');
+
+    expect(typeof makePower(registry, runner).power('cpu-1', 'on')).toBe('string');
+  });
+
+  it('leaves fleet ops free while a scenario holds only a node lease', () => {
+    const runner = makeRunner();
+    const scenarios = new ScenarioLeaseService();
+    scenarios.acquire({ kind: 'node', scenarioRunId: 'sr2', label: 'lifecycle-quick', nodeIndex: 0 });
+
+    expect(typeof makePower(registryWith(scenarios), runner).power('cpu-2', 'on')).toBe('string');
+  });
+});
+
 describe('FleetOpRegistry — stack op identity comes from opId, not the label', () => {
   it('blocks on a fleet-mutating opId even when the label is unrelated prose', () => {
     const runner = makeRunner([{ ...runningStackOp('fleet-up'), label: 'bring the fleet up' }]);
-    const registry = new FleetOpRegistry(runner as never);
+    const registry = new FleetOpRegistry(runner as never, NULL_OP_LEASE_GATE);
 
     expect(() => makePower(registry, runner).power('cpu-1', 'on')).toThrow(ConflictException);
   });

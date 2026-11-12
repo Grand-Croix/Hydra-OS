@@ -1,7 +1,12 @@
-export type AdvancedFilterFieldType = 'string' | 'number' | 'enum' | 'date' | 'absent';
+import { pillValues } from '@repo/utils';
 
-/** `absent` reads a `Yes`/`No` pill as "the to-one relation at `prismaField` is missing". */
-export function absentRelationWanted(operator: string, rawValue: string): boolean | null {
+export type AdvancedFilterFieldType = 'string' | 'number' | 'enum' | 'date' | 'absent' | 'boolean';
+
+/**
+ * Reads a `Yes`/`No` pill: `boolean` matches the column against it, `absent` asks whether the
+ * to-one relation at `prismaField` is missing.
+ */
+export function yesNoWanted(operator: string, rawValue: string): boolean | null {
   if (operator !== 'eq' && operator !== 'neq') return null;
   const yes = rawValue.toLowerCase() === 'yes';
   return operator === 'eq' ? yes : !yes;
@@ -15,6 +20,10 @@ export interface AdvancedFilterFieldConfig {
   // To-one relation whose absence counts as null for `neq`: compiles `neq` as
   // NOT EXISTS so missing rows are kept. Ignored for to-many (`.some`/`.every`/`.none`).
   optionalRelation?: boolean;
+  /** `__none__` with eq or neq selects rows where the field is null or empty. */
+  allowNone?: boolean;
+  /** Nullable column: `neq` also keeps rows where it is null, which SQL `<>`/`NOT ILIKE` would drop. */
+  nullable?: boolean;
 }
 
 export interface PaginationConfig {
@@ -26,6 +35,8 @@ export interface PaginationConfig {
   defaultSort?: Array<{ field: string; direction: 'asc' | 'desc' }>;
   defaultPageSize?: number;
   advancedFilterFields?: Record<string, AdvancedFilterFieldConfig>;
+  /** String eq/neq match the value literally: `%`, `_` and `\` are not ILIKE wildcards. */
+  literalStringFilters?: boolean;
 }
 
 export type ModelFieldPaths<TModel, TRelations extends Record<string, unknown> = Record<never, never>> =
@@ -45,6 +56,7 @@ export function createPaginationConfig<TField extends string>(config: {
   defaultSort: Array<{ field: string; direction: 'asc' | 'desc' }>;
   defaultPageSize?: number;
   advancedFilterFields?: Record<string, AdvancedFilterFieldConfig>;
+  literalStringFilters?: boolean;
 }): PaginationConfig {
   return config;
 }
@@ -104,8 +116,10 @@ export function resolveSortTerms(
   const terms: SortTerm[] = [];
   for (const pair of sort.split(',')) {
     const [field, dir] = pair.trim().split(':');
-    if (!field || !sortableFields[field]) continue;
-    const { prismaField, nullsLast } = resolveSortableField(sortableFields[field]);
+    const entry =
+      field && Object.prototype.hasOwnProperty.call(sortableFields, field) ? sortableFields[field] : undefined;
+    if (!entry) continue;
+    const { prismaField, nullsLast } = resolveSortableField(entry);
     terms.push({ field: prismaField, direction: dir === 'desc' ? 'desc' : 'asc', nullsLast });
   }
   return terms;
@@ -162,16 +176,118 @@ export function parseFiltersString(
     .filter((t) => t !== null);
 }
 
+/** The enum `options` the `filters` pills keep for one field; undefined when no pill names it. */
+export function queryPillValues<T extends string>(
+  filters: string | undefined,
+  field: string,
+  options: readonly T[],
+): T[] | undefined {
+  return pillValues(parseFiltersString(filters ?? ''), field, options);
+}
+
+const NONE_FILTER_VALUE = '__none__';
+
+export interface ListFilterFieldSpec {
+  type: AdvancedFilterFieldConfig['type'];
+  allowedValues?: readonly string[];
+  allowNone?: boolean;
+  integer?: boolean;
+}
+
+export const OPERATORS_BY_FILTER_TYPE: Record<ListFilterFieldSpec['type'], readonly FilterOperator[]> = {
+  string: ['eq', 'neq', 'contains'],
+  number: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte'],
+  enum: ['eq', 'neq'],
+  date: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte'],
+  absent: ['eq', 'neq'],
+  boolean: ['eq', 'neq'],
+};
+
+function invalidFilterValue(value: string, spec: ListFilterFieldSpec): string | undefined {
+  if (spec.type === 'number') {
+    const n = Number(value);
+    if (value.trim() === '' || !Number.isFinite(n)) return 'expected a number';
+    return spec.integer && !Number.isInteger(n) ? 'expected an integer' : undefined;
+  }
+  if (spec.type === 'date') return Number.isNaN(new Date(value).getTime()) ? 'expected a date' : undefined;
+  if (spec.type === 'absent' || spec.type === 'boolean')
+    return /^(yes|no)$/i.test(value) ? undefined : 'expected Yes or No';
+  return spec.allowedValues && !spec.allowedValues.includes(value)
+    ? `allowed: ${spec.allowedValues.join(', ')}`
+    : undefined;
+}
+
+/** Checks a `filters` string against `fields`; each bad tuple yields one issue naming its field, operator or value. */
+export function parseListFilters(
+  filters: string,
+  fields: Readonly<Record<string, ListFilterFieldSpec>>,
+): { filters: Array<{ field: string; operator: FilterOperator; value: string }>; issues: string[] } {
+  const parsed: Array<{ field: string; operator: FilterOperator; value: string }> = [];
+  const issues: string[] = [];
+  if (filters === '') return { filters: parsed, issues };
+  const listed = Object.keys(fields).join(', ') || 'none';
+  for (const tuple of filters.split('|')) {
+    const [field, operator, ...rest] = tuple.split(':');
+    const value = rest.join(':');
+    const spec = field && Object.prototype.hasOwnProperty.call(fields, field) ? fields[field] : undefined;
+    const operators = spec ? OPERATORS_BY_FILTER_TYPE[spec.type] : [];
+    if (!field || !operator || !value) {
+      issues.push(`Malformed filter "${tuple}"; expected field:op:value`);
+    } else if (!spec) {
+      issues.push(`Unknown filter field "${field}"; filterable fields: ${listed}`);
+    } else if (!isFilterOperator(operator)) {
+      issues.push(`Unknown filter operator "${operator}" on "${field}"`);
+    } else if (!operators.includes(operator)) {
+      issues.push(`Operator "${operator}" is not supported on "${field}"; use ${operators.join(', ')}`);
+    } else if (spec.allowNone && value === NONE_FILTER_VALUE) {
+      if (operator === 'eq' || operator === 'neq') parsed.push({ field, operator, value });
+      else
+        issues.push(`Operator "${operator}" is not supported with ${NONE_FILTER_VALUE} on "${field}"; use eq or neq`);
+    } else {
+      const problem = invalidFilterValue(value, spec);
+      if (problem) issues.push(`Invalid value "${value}" for "${field}"; ${problem}`);
+      else parsed.push({ field, operator, value });
+    }
+  }
+  return { filters: parsed, issues };
+}
+
+// Prisma passes contains/equals values to ILIKE unescaped, so % _ \ are escaped to match literally.
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+// Both operators sit inside the field's relation, so a row without the related record is in neither.
+// Only a text column can be unset-as-empty-string; Prisma rejects `''` against an enum or number.
+function noneCondition(
+  operator: string,
+  fieldPath: string,
+  fieldType: AdvancedFilterFieldType,
+): Record<string, unknown> {
+  const dot = fieldPath.lastIndexOf('.');
+  const leaf = fieldPath.slice(dot + 1);
+  const unset = fieldType === 'string' ? { OR: [{ [leaf]: null }, { [leaf]: '' }] } : { [leaf]: null };
+  const condition = operator === 'eq' ? unset : { NOT: unset };
+  return dot === -1 ? condition : buildNestedWhere(fieldPath.slice(0, dot), condition);
+}
+
+export function isNoneSelector(fieldConfig: AdvancedFilterFieldConfig, operator: string, value: string): boolean {
+  return fieldConfig.allowNone === true && value === NONE_FILTER_VALUE && (operator === 'eq' || operator === 'neq');
+}
+
 function buildOperatorCondition(
   operator: string,
   rawValue: string,
   fieldType: AdvancedFilterFieldType,
   fieldPath: string,
   valueMultiplier?: number,
+  literal = false,
 ): Record<string, unknown> | null {
-  if (fieldType === 'absent') {
-    const absent = absentRelationWanted(operator, rawValue);
-    return absent === null ? null : buildNestedWhere(fieldPath, absent ? { is: null } : { isNot: null });
+  if (fieldType === 'absent' || fieldType === 'boolean') {
+    const wanted = yesNoWanted(operator, rawValue);
+    if (wanted === null) return null;
+    if (fieldType === 'boolean') return buildNestedWhere(fieldPath, wanted);
+    return buildNestedWhere(fieldPath, wanted ? { is: null } : { isNot: null });
   }
   let value: unknown = rawValue;
   let numericValue: number | undefined;
@@ -187,6 +303,7 @@ function buildOperatorCondition(
   }
 
   const caseInsensitive = fieldType === 'string';
+  const equalsValue = caseInsensitive && literal ? escapeLikePattern(rawValue) : value;
 
   if (numericValue !== undefined && valueMultiplier !== undefined && (operator === 'eq' || operator === 'neq')) {
     const halfBucket = valueMultiplier / 2;
@@ -198,9 +315,9 @@ function buildOperatorCondition(
 
   switch (operator) {
     case 'eq':
-      return buildNestedWhere(fieldPath, caseInsensitive ? { equals: value, mode: 'insensitive' } : value);
+      return buildNestedWhere(fieldPath, caseInsensitive ? { equals: equalsValue, mode: 'insensitive' } : value);
     case 'neq':
-      return buildNestedWhere(fieldPath, caseInsensitive ? { not: value, mode: 'insensitive' } : { not: value });
+      return buildNestedWhere(fieldPath, caseInsensitive ? { not: equalsValue, mode: 'insensitive' } : { not: value });
     case 'gt':
       return buildNestedWhere(fieldPath, { gt: value });
     case 'gte':
@@ -210,7 +327,7 @@ function buildOperatorCondition(
     case 'lte':
       return buildNestedWhere(fieldPath, { lte: value });
     case 'contains':
-      return buildNestedWhere(fieldPath, { contains: rawValue, mode: 'insensitive' });
+      return buildNestedWhere(fieldPath, { contains: escapeLikePattern(rawValue), mode: 'insensitive' });
     default:
       return null;
   }
@@ -255,8 +372,9 @@ function buildPaginationArgs(
     const searchConditions: Record<string, unknown>[] = [];
 
     if (config.searchableFields.length > 0) {
+      const searchPattern = escapeLikePattern(query.search);
       for (const field of config.searchableFields) {
-        searchConditions.push(buildNestedWhere(field, { contains: query.search, mode: 'insensitive' }));
+        searchConditions.push(buildNestedWhere(field, { contains: searchPattern, mode: 'insensitive' }));
       }
     }
 
@@ -293,7 +411,16 @@ function buildPaginationArgs(
       const fieldConfig = config.advancedFilterFields[filter.field];
       if (!fieldConfig) continue;
 
-      if (fieldConfig.allowedValues && filter.operator === 'eq' && !fieldConfig.allowedValues.includes(filter.value)) {
+      // `filters` silently drops what it cannot honour, so a tuple Prisma would reject at query
+      // validation time (`contains` on a native enum, an out-of-enum `neq`) is dropped here
+      // instead of surfacing as a 500 from findMany.
+      if (!OPERATORS_BY_FILTER_TYPE[fieldConfig.type].includes(filter.operator)) continue;
+
+      if (
+        fieldConfig.allowedValues &&
+        !isNoneSelector(fieldConfig, filter.operator, filter.value) &&
+        !fieldConfig.allowedValues.includes(filter.value)
+      ) {
         continue;
       }
 
@@ -306,23 +433,28 @@ function buildPaginationArgs(
       }
     }
 
+    const literal = config.literalStringFilters === true;
+    const conditionFor = (fieldConfig: AdvancedFilterFieldConfig, operator: string, value: string) =>
+      isNoneSelector(fieldConfig, operator, value)
+        ? noneCondition(operator, fieldConfig.prismaField, fieldConfig.type)
+        : buildOperatorCondition(
+            operator,
+            value,
+            fieldConfig.type,
+            fieldConfig.prismaField,
+            fieldConfig.valueMultiplier,
+            literal,
+          );
+
     for (const [field, values] of eqByField) {
       const fieldConfig = config.advancedFilterFields[field]!;
       const first = values[0];
       if (values.length === 1 && first !== undefined) {
-        const condition = buildOperatorCondition(
-          'eq',
-          first,
-          fieldConfig.type,
-          fieldConfig.prismaField,
-          fieldConfig.valueMultiplier,
-        );
+        const condition = conditionFor(fieldConfig, 'eq', first);
         if (condition !== null) whereConditions.push(condition);
       } else {
         const orConditions = values
-          .map((v) =>
-            buildOperatorCondition('eq', v, fieldConfig.type, fieldConfig.prismaField, fieldConfig.valueMultiplier),
-          )
+          .map((v) => conditionFor(fieldConfig, 'eq', v))
           .filter((c): c is Record<string, unknown> => c !== null);
         if (orConditions.length > 0) whereConditions.push({ OR: orConditions });
       }
@@ -335,28 +467,21 @@ function buildPaginationArgs(
       if (
         operator === 'neq' &&
         fieldConfig.optionalRelation &&
+        !isNoneSelector(fieldConfig, operator, value) &&
         !/\.(some|every|none)(\.|$)/.test(fieldConfig.prismaField)
       ) {
-        const positive = buildOperatorCondition(
-          'eq',
-          value,
-          fieldConfig.type,
-          fieldConfig.prismaField,
-          fieldConfig.valueMultiplier,
-        );
+        const positive = conditionFor(fieldConfig, 'eq', value);
         if (positive === null) continue;
         whereConditions.push({ NOT: positive });
         continue;
       }
-      const condition = buildOperatorCondition(
-        operator,
-        value,
-        fieldConfig.type,
-        fieldConfig.prismaField,
-        fieldConfig.valueMultiplier,
-      );
+      const condition = conditionFor(fieldConfig, operator, value);
       if (condition === null) continue;
-      whereConditions.push(condition);
+      whereConditions.push(
+        operator === 'neq' && fieldConfig.nullable && !isNoneSelector(fieldConfig, operator, value)
+          ? { OR: [condition, buildNestedWhere(fieldConfig.prismaField, null)] }
+          : condition,
+      );
     }
   }
 

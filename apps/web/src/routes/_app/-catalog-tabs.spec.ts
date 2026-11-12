@@ -1,10 +1,17 @@
 import {
   BGP_PEER_GROUP_TABS,
   BGP_SESSION_TABS,
+  CABLE_TABS,
   CIRCUIT_TYPE_TABS,
+  DEPLOYMENT_TABS,
+  DEVICE_MODEL_TABS,
+  INTERFACE_TABS,
+  IP_ADDRESS_TABS,
   MANUFACTURER_TABS,
+  PORT_TABS,
   PREFIX_LIST_TABS,
   PREFIX_TABS,
+  PROVIDER_NETWORK_TABS,
   PROVIDER_TABS,
   RACK_ROLE_TABS,
 } from '@repo/domain-ui/hooks/catalog-tabs';
@@ -19,8 +26,20 @@ const CATALOGS = [
   { dir: 'circuits/circuit-types/$typeId', tabs: CIRCUIT_TYPE_TABS },
   { dir: 'circuits/providers/$providerId', tabs: PROVIDER_TABS },
   { dir: 'dcim/rack-roles/$roleId', tabs: RACK_ROLE_TABS },
+  { dir: 'device-models/$modelId', tabs: DEVICE_MODEL_TABS },
   { dir: 'ipam/prefixes/$prefixId', tabs: PREFIX_TABS },
   { dir: 'manufacturers/$manufacturerId', tabs: MANUFACTURER_TABS },
+  { dir: 'circuits/provider-networks/$networkId', tabs: PROVIDER_NETWORK_TABS },
+  { dir: 'dcim/cables/$cableId', tabs: CABLE_TABS },
+  { dir: 'dcim/console-ports/$portId', tabs: PORT_TABS },
+  { dir: 'dcim/console-server-ports/$portId', tabs: PORT_TABS },
+  { dir: 'dcim/front-ports/$portId', tabs: PORT_TABS },
+  { dir: 'dcim/interfaces/$interfaceId', tabs: INTERFACE_TABS },
+  { dir: 'dcim/power-outlets/$outletId', tabs: PORT_TABS },
+  { dir: 'dcim/power-ports/$portId', tabs: PORT_TABS },
+  { dir: 'dcim/rear-ports/$portId', tabs: PORT_TABS },
+  { dir: 'deployments/$deploymentId', tabs: DEPLOYMENT_TABS },
+  { dir: 'ipam/ip-addresses/$ipAddressId', tabs: IP_ADDRESS_TABS },
 ];
 
 function routeSegments(dir: string): Set<string> {

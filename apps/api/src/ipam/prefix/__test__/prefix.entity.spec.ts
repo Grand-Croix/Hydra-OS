@@ -16,7 +16,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     gatewayIpId: null,
     vrrpVipId: null,
     prefixRoleId: null,
-    enableVlanTag: false,
     description: null,
     associatedPrefixId: null,
     bondParameters: null,

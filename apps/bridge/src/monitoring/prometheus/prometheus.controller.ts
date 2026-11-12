@@ -6,6 +6,7 @@ import { extractJobIdFromRequest, type JobIdRequest } from '../../common/middlew
 import { logDebug, logError, logInfo } from '../../logger/logger.service';
 import { prometheusMetricsRequestSchema, type PrometheusMetricsRequest } from '../monitoring.schema';
 
+import { apiDoc } from '../../docs/api-doc.js';
 import { PROMETHEUS_SERVICE_FACTORY, type PrometheusServiceFactory } from './prometheus.factory';
 import { PrometheusMonitoringError } from './prometheus.service';
 
@@ -20,6 +21,14 @@ interface ReplyLike {
 function jsonBody(payload: unknown): Buffer {
   return Buffer.from(JSON.stringify(payload), 'utf8');
 }
+
+apiDoc({
+  method: 'post',
+  path: '/api/monitoring/prometheus/metrics',
+  summary: 'Scrape a Prometheus target, optionally pushing to remote write',
+  request: { name: 'PrometheusMetricsRequest', schema: prometheusMetricsRequestSchema },
+  responses: { 200: 'Scrape or remote-write result', 400: 'Validation error' },
+});
 
 @Controller()
 export class PrometheusController {

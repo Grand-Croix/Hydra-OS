@@ -37,10 +37,10 @@ const publishedPkg = {
   homepage: 'https://brokkr.hydrahost.com',
   repository: {
     type: 'git',
-    url: process.env.BROKKR_CLI_REPOSITORY_URL ?? 'https://github.com/Hydra-Host/boss.git',
+    url: process.env.BROKKR_CLI_REPOSITORY_URL ?? 'https://github.com/Hydra-Host/Hydra-OS.git',
   },
   bugs: {
-    url: process.env.BROKKR_CLI_BUGS_URL ?? 'https://github.com/Hydra-Host/boss/issues',
+    url: process.env.BROKKR_CLI_BUGS_URL ?? 'https://github.com/Hydra-Host/Hydra-OS/issues',
   },
   keywords: ['brokkr', 'hydrahost', 'cli', 'mcp', 'infrastructure', 'baremetal', 'gpu'],
   type: 'module',

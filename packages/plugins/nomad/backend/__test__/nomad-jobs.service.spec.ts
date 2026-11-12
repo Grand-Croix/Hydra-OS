@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { NomadConfig } from '../../schemas';
 import { BRIDGE_SERVICES_SAMPLE_VARIABLES } from '../jobspecs';
+import { NomadJobsService } from '../nomad-jobs.service';
 import { NomadClient } from '../nomad.client';
 import { NomadHttpError } from '../nomad.errors';
-import { NomadJobsService } from '../nomad-jobs.service';
 
 const config: NomadConfig = {
   address: 'http://nomad.test:4646',
@@ -207,6 +207,60 @@ describe('NomadJobsService', () => {
     expect(result.jobId).toBe(BRIDGE_SERVICES_SAMPLE_VARIABLES.job_name);
     expect(result.evalId).toBe('eval-abc');
     expect(result.submittedAt).toMatch(/^\d{4}-/);
+  });
+
+  it('submit stores the parsed HCL and its encoded variables on the Nomad Submission', async () => {
+    const fetchMock = stubJsonFetch((url) => {
+      if (url.includes('/v1/jobs/parse')) {
+        return { status: 200, body: { ID: 'from-hcl-label', Name: 'from-hcl-label' } };
+      }
+      if (url.includes('/v1/jobs?')) {
+        return { status: 200, body: { EvalID: 'eval-sub', EvalCreateIndex: 1, JobModifyIndex: 2 } };
+      }
+      return { status: 404, body: {} };
+    });
+    const jobHCL = 'variable "zone_id" { type = string }\njob "from-hcl-label" { type = "service" }';
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.submit({ jobHCL, variables: { zone_id: 'z-1', priority: 80 } });
+
+    expect(result.status).toBe('ok');
+    const parseCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/v1/jobs/parse')) as [
+      string,
+      RequestInit,
+    ];
+    const submitCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/v1/jobs?')) as [string, RequestInit];
+    const parseBody = JSON.parse(String(parseCall[1].body)) as { Variables: string };
+    const submitBody = JSON.parse(String(submitCall[1].body)) as { Submission: Record<string, unknown> };
+    expect(submitBody.Submission).toEqual({ Source: jobHCL, Format: 'hcl2', Variables: parseBody.Variables });
+    expect(parseBody.Variables).toBe('{"zone_id":"z-1","priority":80}');
+  });
+
+  it('submit with a pre-parsed job forwards the caller source + variables and omits Submission without source', async () => {
+    const fetchMock = stubJsonFetch((url) => {
+      if (url.includes('/v1/jobs?')) {
+        return { status: 200, body: { EvalID: 'eval-pre', EvalCreateIndex: 1, JobModifyIndex: 2 } };
+      }
+      return { status: 404, body: {} };
+    });
+    const service = new NomadJobsService(new NomadClient(config));
+
+    await service.submit({
+      job: { ID: 'bridge-networks' },
+      source: 'job "bridge-networks" {}',
+      variables: { zone_id: 'z-1' },
+    });
+    await service.submit({ job: { ID: 'bridge-networks' }, variables: { zone_id: 'z-1' } });
+
+    const [withSource, withoutSource] = fetchMock.mock.calls.map(
+      ([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>,
+    );
+    expect(withSource?.Submission).toEqual({
+      Source: 'job "bridge-networks" {}',
+      Format: 'hcl2',
+      Variables: '{"zone_id":"z-1"}',
+    });
+    expect(withoutSource).toEqual({ Job: { ID: 'bridge-networks' } });
   });
 
   it('submit returns status error on Nomad rejection', async () => {
@@ -451,7 +505,10 @@ describe('NomadJobsService', () => {
         ID: 'sparse-job',
         Name: null,
         Status: null,
-        TaskGroups: [{ Name: 'g', Tasks: [{ Name: 't', Config: null, Resources: null, Env: null }] }, { Name: 'empty' }],
+        TaskGroups: [
+          { Name: 'g', Tasks: [{ Name: 't', Config: null, Resources: null, Env: null }] },
+          { Name: 'empty' },
+        ],
       },
     }));
 
@@ -635,6 +692,98 @@ describe('NomadJobsService', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toContain('purge=false');
     expect(init.method).toBe('DELETE');
+  });
+
+  it('varUpsert writes a missing variable and verifies it by read-back', async () => {
+    let written = false;
+    const fetchMock = stubJsonFetch((url, init) => {
+      if (!url.includes('/v1/var/brokkr-bridge/env')) return { status: 500, body: 'unexpected url' };
+      if (init?.method === 'PUT') {
+        written = true;
+        return { status: 200, body: { Path: 'brokkr-bridge/env', Items: { HH_ENV: 'lab' }, ModifyIndex: 1 } };
+      }
+      if (!written) return { status: 404, body: { message: 'variable not found' } };
+      return { status: 200, body: { Path: 'brokkr-bridge/env', Items: { HH_ENV: 'lab' }, ModifyIndex: 1 } };
+    });
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varUpsert({ path: 'brokkr-bridge/env', items: { HH_ENV: 'lab' } });
+
+    expect(result).toEqual({ status: 'written', path: 'brokkr-bridge/env', error: null });
+    // read (404) -> write -> verification read.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('varUpsert reports unchanged without writing when stored Items already match', async () => {
+    const fetchMock = stubJsonFetch(() => ({
+      status: 200,
+      body: { Path: 'brokkr-bridge/env', Items: { HH_ENV: 'lab' }, ModifyIndex: 4 },
+    }));
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varUpsert({ path: 'brokkr-bridge/env', items: { HH_ENV: 'lab' } });
+
+    expect(result.status).toBe('unchanged');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1]?.method).toBe('GET');
+  });
+
+  it('varUpsert with createOnly keeps a stored variable whose Items differ, so a generated secret is not rotated', async () => {
+    const fetchMock = stubJsonFetch(() => ({
+      status: 200,
+      body: { Path: 'nomad/jobs/bridge', Items: { TOKEN: 'stored' }, ModifyIndex: 4 },
+    }));
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varUpsert({ path: 'nomad/jobs/bridge', items: { TOKEN: 'fresh' }, createOnly: true });
+
+    expect(result.status).toBe('unchanged');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1]?.method).toBe('GET');
+  });
+
+  it('varUpsert rewrites when Items differ and treats differing key sets as a change', async () => {
+    const stored: Record<string, string> = { HH_ENV: 'lab', EXTRA: 'stale' };
+    const fetchMock = stubJsonFetch((url, init) => {
+      if (init?.method === 'PUT') {
+        delete stored.EXTRA;
+        return { status: 200, body: { Path: 'brokkr-bridge/env', Items: { ...stored }, ModifyIndex: 5 } };
+      }
+      return { status: 200, body: { Path: 'brokkr-bridge/env', Items: { ...stored }, ModifyIndex: 5 } };
+    });
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varUpsert({ path: 'brokkr-bridge/env', items: { HH_ENV: 'lab' } });
+
+    expect(result.status).toBe('written');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('varUpsert reports a value-free error when the read-back does not match the write', async () => {
+    stubJsonFetch((url, init) => {
+      if (init?.method === 'PUT') {
+        return { status: 200, body: { Path: 'brokkr-bridge/env', Items: { HH_ENV: 'other' }, ModifyIndex: 6 } };
+      }
+      return { status: 200, body: { Path: 'brokkr-bridge/env', Items: { HH_ENV: 'other' }, ModifyIndex: 6 } };
+    });
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varUpsert({ path: 'brokkr-bridge/env', items: { HH_ENV: 'lab' } });
+
+    expect(result.status).toBe('error');
+    expect(result.error).toBe('post-write verification failed: read-back differs from the write');
+    expect(result.error).not.toContain('lab');
+    expect(result.error).not.toContain('other');
+  });
+
+  it('varUpsert returns status error on Nomad rejection instead of throwing', async () => {
+    stubJsonFetch(() => ({ status: 403, body: 'Permission denied' }));
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varUpsert({ path: 'brokkr-bridge/env', items: { HH_ENV: 'lab' } });
+
+    expect(result.status).toBe('error');
+    expect(result.error).toMatch(/permission denied|HTTP 403/i);
   });
 
   it('stop returns status error on Nomad rejection', async () => {

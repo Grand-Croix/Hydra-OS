@@ -1,3 +1,4 @@
+import { InventoryListingSchema } from '@repo/api-client';
 import { DeviceRole, DeviceStatus, Prisma } from '@repo/database';
 import { AuthType, IdentityContext } from 'src/auth/identity-context';
 import { DeviceAggregate } from 'src/common/device.types';
@@ -146,6 +147,66 @@ describe('InventoryPresenter', () => {
       const result = InventoryPresenter.toResponse(ctx);
       expect(result.isInterruptibleDeployment).toBe(true);
       expect(result.interruptibleNoticePeriod).toBe(600_000);
+    });
+
+    // `Server.storageLayouts` defaults to `{}` until discovery finds disks.
+    it.each([
+      ['no storage layouts', {}],
+      ['a storage layout the contract rejects', { configs: [{ disk_type: 'nvme' }], default: {} }],
+    ])('parses against InventoryListingSchema for a server with %s', (_label, storageLayouts) => {
+      const ctx = createMockContext({
+        device: {
+          ...mockDevice,
+          id: '7f1c9a52-0f6f-4a4f-9c21-3a6f0f8c1b2d',
+          server: { ...mockDevice.server, storageLayouts },
+        },
+      });
+
+      const result = InventoryPresenter.toResponse(ctx);
+
+      expect(result.storageLayouts).toEqual({ configs: [], default: {} });
+      const parsed = InventoryListingSchema.safeParse(result);
+      expect(parsed.error?.issues ?? []).toEqual([]);
+    });
+
+    it('parses against InventoryListingSchema for an unclassified device with no network type', () => {
+      const ctx = createMockContext({
+        device: {
+          ...mockDevice,
+          id: '7f1c9a52-0f6f-4a4f-9c21-3a6f0f8c1b2d',
+          networkType: null,
+          server: { ...mockDevice.server, storageLayouts: { configs: [], default: {} } },
+        },
+      });
+
+      const result = InventoryPresenter.toResponse(ctx);
+
+      expect(result.networking.networkType).toBeNull();
+      const parsed = InventoryListingSchema.safeParse(result);
+      expect(parsed.error?.issues ?? []).toEqual([]);
+    });
+  });
+
+  describe('toResponse networking', () => {
+    it('never exposes privateIpv4 on the anonymous marketplace listing, even for a NAT device', () => {
+      // GET /inventory is @Public(); the private address is deliberately
+      // reserved for the authenticated bare-metal and deployment surfaces.
+      const ctx = createMockContext({
+        device: {
+          ...mockDevice,
+          networkType: 'NAT',
+          interfaces: [
+            {
+              mgmtOnly: false,
+              ipAddresses: [{ address: '10.0.0.5/24', natOutside: [{ address: '203.0.113.5/32' }] }],
+            },
+          ],
+        } as any,
+      });
+
+      const result = InventoryPresenter.toResponse(ctx);
+      expect(result.networking.ipv4).toBe('203.0.113.5');
+      expect(result.networking).not.toHaveProperty('privateIpv4');
     });
   });
 

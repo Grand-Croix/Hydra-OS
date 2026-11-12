@@ -48,7 +48,6 @@ export function JobDetailPanel({
     <>
       {confirmRemove && (
         <GateModal
-          fixed
           gate={{
             label: `Remove job ${jobId}`,
             destructive: true,

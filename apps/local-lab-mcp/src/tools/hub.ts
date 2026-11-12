@@ -91,7 +91,7 @@ export function registerHubTools(server: McpServer, ctx: LabContext): void {
     'Device phone-home tokens with recency (identified by non-secret display id; the hash is never selected). The only reliable evidence a device is still calling home.',
     {
       deviceId: z.string().optional().describe('Restrict to one device'),
-      status: DeviceTokenStatusSchema.optional().describe('Restrict to active or revoked tokens'),
+      status: DeviceTokenStatusSchema.optional().describe('Restrict to active, pending or revoked tokens'),
       ...pageShape,
     },
     (args) =>

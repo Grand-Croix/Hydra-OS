@@ -266,4 +266,46 @@ describe('DeviceResolverService', () => {
       expect(prisma.device.findMany).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('placeholder bypass', () => {
+    const FILLER = 'To Be Filled By O.E.M.';
+
+    it('never queries when every identifier is BIOS filler', async () => {
+      const result = await resolver.resolve({
+        mac: FILLER,
+        ipmi_mac: '0123456789012345',
+        system_uuid: FILLER,
+        serial: FILLER,
+        chassis_serial: 'Default string',
+        board_serial: '00000000',
+      });
+      expect(result).toEqual({ kind: 'pending' });
+      expect(prisma.device.findMany).not.toHaveBeenCalled();
+    });
+
+    it('falls through a filler serial to a real board serial', async () => {
+      prisma.device.findMany.mockResolvedValueOnce([makeRow(NEW_DEVICE_ID)]);
+      const result = await resolver.resolve({ serial: FILLER, board_serial: 'REAL-SN' });
+      expect(result.kind).toBe('known');
+      if (result.kind !== 'known') throw new Error('expected known resolution');
+      expect(result.matchedOn).toBe('board_serial');
+      expect(prisma.device.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls through a filler mac and system uuid to a real serial', async () => {
+      prisma.device.findMany.mockResolvedValueOnce([makeRow(NEW_DEVICE_ID)]);
+      const result = await resolver.resolve({ mac: FILLER, system_uuid: 'Unknown', serial: SERIAL });
+      expect(result.kind).toBe('known');
+      if (result.kind !== 'known') throw new Error('expected known resolution');
+      expect(result.matchedOn).toBe('serial');
+    });
+
+    it('still matches a real chassis serial when the system serial is filler', async () => {
+      prisma.device.findMany.mockResolvedValueOnce([makeRow(OLD_DEVICE_ID)]);
+      const result = await resolver.resolve({ serial: FILLER, chassis_serial: 'CH-REAL' });
+      expect(result.kind).toBe('known');
+      if (result.kind !== 'known') throw new Error('expected known resolution');
+      expect(result.matchedOn).toBe('chassis_serial');
+    });
+  });
 });

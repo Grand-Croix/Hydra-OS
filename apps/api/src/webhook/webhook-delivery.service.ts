@@ -217,13 +217,14 @@ export class WebhookDeliveryService {
       this.logger.log(`Reactivated webhook ${delivery.webhook.id} due to manual retry`);
     }
 
-    const updated = await this.repo.resetForImmediateRetry(deliveryId);
+    // The retry gets its own record so the original attempt's result stays in the delivery history.
+    const retry = await this.repo.createImmediateRetry(delivery);
 
     const updatedWebhook = await this.webhookRepository.findById(delivery.webhook.id);
 
-    setImmediate(() => this.attemptDelivery(deliveryId, updatedWebhook));
+    setImmediate(() => this.attemptDelivery(retry.id, updatedWebhook));
 
-    return updated;
+    return retry;
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)

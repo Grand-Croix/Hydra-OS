@@ -41,8 +41,9 @@ function contextFor(peer: string, headers: Record<string, string> = {}) {
 }
 
 describe('runCapability', () => {
-  it('prices a stack run at admin and every other section at operate', () => {
+  it('prices stack and scenario runs at admin and every other section at operate', () => {
     expect(runCapability(run({ section: 'stack', opId: 'redeploy' }))).toBe('admin');
+    expect(runCapability(run({ section: 'scenario', opId: 'run' }))).toBe('admin');
     for (const section of ['fleet', 'build', 'storage', 'test', 'queues'] satisfies RunSection[]) {
       expect(runCapability(run({ section }))).toBe('operate');
     }

@@ -2,17 +2,12 @@ import { load as parseYaml } from 'js-yaml';
 import { accessSync, constants as fsConstants, readFileSync } from 'node:fs';
 import { z } from 'zod';
 
+export const DEFAULT_AGENT_CREDENTIAL_PATH = '/run/brokkr/agent-credential';
+export const DEFAULT_RPC_DEADLINE_MS = 10_000;
+
 export const AgentConfig = z.object({
   device_id: z.string().describe('Stable device identifier the agent registers with each bridge.'),
   zone_id: z.string().describe("The hub's Zone.id (UUID) the agent belongs to."),
-
-  role: z
-    .enum(['device', 'bridge-host'])
-    .default('device')
-    .describe(
-      "What this agent manages. 'bridge-host' (rendered by the hub's install command) opts into the " +
-        'setup.* bootstrap-secret operations; the default device role never registers them.',
-    ),
 
   insecure: z
     .boolean()
@@ -43,9 +38,28 @@ export const AgentConfig = z.object({
       token: z
         .string()
         .min(1)
+        .optional()
         .describe(
           'Per-device bearer token attached as `authorization: Bearer` on every gRPC call. Rendered into this YAML by the bridge at initrd-build or SSH-bootstrap time.',
         ),
+      bootstrap_token_file: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'Path to a single-use bootstrap token. At startup the agent exchanges it via RenewToken for its working credential, then deletes the file.',
+        ),
+      credential_path: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          'Where the credential obtained from a bootstrap exchange is persisted (mode 0600) and reused across restarts. ' +
+            'Defaults to /run/brokkr/agent-credential. Unused with `token`.',
+        ),
+    })
+    .refine((auth) => (auth.token === undefined) !== (auth.bootstrap_token_file === undefined), {
+      message: 'exactly one of auth.token or auth.bootstrap_token_file must be set',
     })
     .describe('Per-device bearer token auth material.'),
 
@@ -120,6 +134,41 @@ export const AgentConfig = z.object({
         .describe(
           'How often the agent calls RenewToken on an active bridge session to slide its bearer-token TTL forward (ms). Must be shorter than the server-side AGENT_AUTH_DEVICE_TTL_S (default 24h) with meaningful safety margin — default 1h gives a 24× ratio.',
         ),
+      keepalive_interval_ms: z
+        .number()
+        .int()
+        .positive()
+        .default(15_000)
+        .describe(
+          'HTTP/2 PING interval on every bridge connection (ms); equivalent to gRPC keepalive_time_ms. A link that ' +
+            'silently black-holes (e.g. after a bad network apply) is detected within interval + timeout instead of ' +
+            'hanging on TCP retransmits for minutes.',
+        ),
+      keepalive_timeout_ms: z
+        .number()
+        .int()
+        .positive()
+        .default(5_000)
+        .describe(
+          'How long an HTTP/2 PING may go unanswered before the connection and all its streams are closed (ms); ' +
+            'equivalent to gRPC keepalive_timeout_ms. The session loop then reconnects with backoff.',
+        ),
+      keepalive_without_calls: z
+        .boolean()
+        .default(true)
+        .describe(
+          'Also PING connections that have no open stream (gRPC keepalive_permit_without_calls). Keeps the ' +
+            'telemetry connection honest; the session connection always has the OpenSession stream open.',
+        ),
+      rpc_deadline_ms: z
+        .number()
+        .int()
+        .positive()
+        .default(DEFAULT_RPC_DEADLINE_MS)
+        .describe(
+          'Per-call deadline for result/progress reporting RPCs (ms). A dead link fails fast so terminal results ' +
+            'fall through to the on-disk outbox and are replayed on the next session instead of hanging.',
+        ),
       log_level: z
         .enum(['trace', 'debug', 'info', 'warn', 'error'])
         .default('info')
@@ -153,6 +202,18 @@ export const AgentConfig = z.object({
     })
     .default({})
     .describe('OpenTelemetry knobs. Traces leave the device only through the bridge relay.'),
+
+  stacks: z
+    .object({
+      enabled: z
+        .boolean()
+        .default(false)
+        .describe(
+          'Allow stack.runStep. Rendered true by bridges with STACKS_ENABLED; otherwise the op answers STACKS_DISABLED.',
+        ),
+    })
+    .optional()
+    .describe('Stack step execution gate; absent means disabled.'),
 });
 export type AgentConfig = z.infer<typeof AgentConfig>;
 

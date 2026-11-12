@@ -230,6 +230,10 @@ class PathsSettings(BaseSettings):
     path (daemons.start_ipmi_sim). From the openipmi Nix package (devenv.nix sets
     LOCAL_IPMI_SIM_BIN); the default here is the out-of-devenv fallback."""
 
+    virsh_bin: Annotated[str, Field(default="virsh", validation_alias="LOCAL_VIRSH_BIN")]
+    """virsh for every unsudoed engine call. devenv.nix sets LOCAL_VIRSH_BIN to the Nix libvirt's virsh,
+    which matches the profile's libvirt.so.0; the bare name is the out-of-devenv fallback."""
+
     sim_priv_bin: Annotated[
         Path,
         Field(default=Path("/opt/brokkr-sim-priv/bin/brokkr-sim-priv"), validation_alias="LOCAL_SIM_PRIV_BIN"),
@@ -311,8 +315,7 @@ class HubSettings(BaseSettings):
 
 
 class SimSettings(BaseSettings):
-    """Sim-bootstrap values consumed by the ``sql-seed`` generators. SIM_ORG_TENANT_ID is a lookup
-    key for an existing Organization; the sim zone is upserted under it so the admin user sees it."""
+    """Sim-bootstrap values consumed by the ``sql-seed`` generators."""
 
     model_config = _config(env_prefix="SIM_")
 
@@ -322,15 +325,10 @@ class SimSettings(BaseSettings):
     the bootptab section marker and the libvirt domain managed-tag. 0 = legacy layout."""
 
     zone_name: Annotated[str, Field(default="sim-zone")]
-    netbox_site_id: Annotated[int, Field(default=1)]
-    netbox_location_id: Annotated[int, Field(default=1)]
 
     zone_count: Annotated[int, Field(default=1, ge=1, le=89)]
     """DEPRECATED (``SIM_ZONE_COUNT``): zone topology comes from ``Fleet.zones``, and this is kept
     only so the env var still parses."""
-
-    org_tenant_id: Annotated[str, Field(default="1")]
-    """Tenant id on the Hydra Host org (``Organization.tenantId``)."""
 
     hydrahost_org_id: Annotated[str, Field(default="00000000-0000-0000-0000-000000000000")]
     """Static ``Organization.id`` the ``45-zone`` generator FK-references (created
@@ -350,9 +348,9 @@ class SimSettings(BaseSettings):
         str,
         Field(default="https://brokkr.assets.hydra.host/os-layers/releases/latest"),
     ]
-    """JSON index pointing at the current OS-layers manifest. ``local.seed.os_catalog.fetch_manifest``
-    follows its ``url`` to the versioned manifest and writes
-    LayerGroup/Layer/LayerArtifact rows via psycopg. Under the devenv
+    """JSON index pointing at the current OS-layers manifest. ``scripts/tasks/sql-seed-run.sh``
+    resolves it with ``local.manifest_fetch --seed-info`` and imports the versioned manifest with
+    the hub's ``seed-from-manifest``. Under the devenv
     stack ``SIM_OS_LAYERS_MANIFEST_INDEX_URL`` is set from the Nix knob
     osLayerCache.originHost; this default is the standalone-Python fallback. Override
     via the env var or the knob."""

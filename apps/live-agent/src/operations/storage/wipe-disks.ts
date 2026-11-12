@@ -1,4 +1,4 @@
-import type { OperationInput, OperationName, OperationOutput } from '@repo/bridge-agent-protocol';
+import type { DeviceOperationName, OperationInput, OperationOutput } from '@repo/bridge-agent-protocol';
 
 import { callHandler } from '../../dispatch/call-handler';
 import { registerOperation, type HandlerContext } from '../../dispatch/registry';
@@ -90,7 +90,7 @@ export function wipePhaseProgress(completedCount: number, totalCount: number): n
 }
 
 function makeCall(ctx: HandlerContext) {
-  return <N extends OperationName>(op: N, input: OperationInput<N>): Promise<OperationOutput<N>> =>
+  return <N extends DeviceOperationName>(op: N, input: OperationInput<N>): Promise<OperationOutput<N>> =>
     callHandler(op, input, ctx);
 }
 

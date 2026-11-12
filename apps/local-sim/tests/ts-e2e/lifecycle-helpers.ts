@@ -61,9 +61,6 @@ export function step(
 /** Stable slug from the seeded OS catalog; overridable via SIM_LC_BASE. */
 export const OS_SLUG = process.env.SIM_LC_BASE?.trim() || 'ubuntu-24.04';
 
-const QUICK_STEP_VALUES = ['provision', 'deprovision'] as const;
-type QuickStep = (typeof QUICK_STEP_VALUES)[number];
-
 // ---------------------------------------------------------------------------
 // Bare-metal discovery drive
 // ---------------------------------------------------------------------------
@@ -121,22 +118,6 @@ export async function powerBmIntoDiscovery(bootMac: string, expectedUuid: string
 }
 
 // ---------------------------------------------------------------------------
-// Serial console log path
-// ---------------------------------------------------------------------------
-
-export function serialLogFor(deviceId: string, fleet: Fleet): string | null {
-  const logDir = process.env.LOCAL_STATE
-    ? `${process.env.LOCAL_STATE}/logs`
-    : `${process.env.HOME}/.local/share/local/state/logs`;
-  for (let i = 0; i < fleet.nodes.length; i++) {
-    if (simDeviceUuid(i) === deviceId) {
-      return `${logDir}/${fleet.nodes[i]!.name}.log`;
-    }
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------------------
 // Device selectors
 // ---------------------------------------------------------------------------
 
@@ -151,21 +132,30 @@ export async function firstDeviceWithLifecycle(hubDb: HubDB, fleet: Fleet, statu
   return null;
 }
 
+function pinnedNodeIndex(node: number | null): number | null {
+  const pinned = process.env.SIM_LC_DEVICE_INDEX;
+  return pinned !== undefined && pinned !== '' ? parseInt(pinned, 10) : node;
+}
+
 /**
  * Pick the device this run drives. `SIM_LC_DEVICE_ID` pins a bare-metal box;
- * `SIM_LC_DEVICE_INDEX` pins a VM node so parallel runs don't race on
+ * `SIM_LC_DEVICE_INDEX`, else `node`, pins a VM node so parallel runs don't race on
  * first-INVENTORY selection (the pick->PROVISIONING flip is not atomic); either
  * pinned device must be INVENTORY or the run skips. Unset = first INVENTORY.
  */
-export async function selectInventoryDevice(hubDb: HubDB, fleet: Fleet): Promise<string | null> {
+export async function selectInventoryDevice(
+  hubDb: HubDB,
+  fleet: Fleet,
+  node: number | null = null,
+): Promise<string | null> {
   const explicitId = explicitDeviceIdFromEnv();
   if (explicitId) {
     const state = await hubDb.getServerState(explicitId);
     return state.lifecycleStatus === 'INVENTORY' ? explicitId : null;
   }
-  const pinned = process.env.SIM_LC_DEVICE_INDEX;
-  if (pinned !== undefined && pinned !== '') {
-    const deviceId = simDeviceUuid(parseInt(pinned, 10));
+  const pinned = pinnedNodeIndex(node);
+  if (pinned !== null) {
+    const deviceId = simDeviceUuid(pinned);
     const state = await hubDb.getServerState(deviceId);
     return state.lifecycleStatus === 'INVENTORY' ? deviceId : null;
   }
@@ -173,49 +163,15 @@ export async function selectInventoryDevice(hubDb: HubDB, fleet: Fleet): Promise
 }
 
 /**
- * Parse SIM_LC_STEPS into the set of quick-lifecycle steps to run.
- *
- * Unset or empty = both steps. Comma-separated subset otherwise. Throws on
- * unknown step names.
- */
-export function parseQuickSteps(): Set<QuickStep> {
-  const raw = (process.env.SIM_LC_STEPS ?? '').trim();
-  if (!raw) {
-    return new Set(QUICK_STEP_VALUES);
-  }
-  const picked = new Set(
-    raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
-  if (picked.size === 0) {
-    throw new Error(
-      `SIM_LC_STEPS=${process.env.SIM_LC_STEPS} parsed to no steps ` +
-        `(known: ${JSON.stringify([...QUICK_STEP_VALUES])})`,
-    );
-  }
-  const known = new Set<string>(QUICK_STEP_VALUES);
-  const unknown = [...picked].filter((s) => !known.has(s));
-  if (unknown.length > 0) {
-    throw new Error(
-      `SIM_LC_STEPS has unknown step(s): ${JSON.stringify(unknown.sort())} ` +
-        `(known: ${JSON.stringify([...QUICK_STEP_VALUES])})`,
-    );
-  }
-  return picked as Set<QuickStep>;
-}
-
-/**
  * Deprovision-only picker: pinned wins, else prefer non-INVENTORY (deprovision on
  * INVENTORY is a no-op), else fall back to the first device.
  */
-export async function selectAnyDevice(hubDb: HubDB, fleet: Fleet): Promise<string | null> {
+export async function selectAnyDevice(hubDb: HubDB, fleet: Fleet, node: number | null = null): Promise<string | null> {
   const explicitId = explicitDeviceIdFromEnv();
   if (explicitId) return explicitId;
-  const pinned = process.env.SIM_LC_DEVICE_INDEX;
-  if (pinned !== undefined && pinned !== '') {
-    return simDeviceUuid(parseInt(pinned, 10));
+  const pinned = pinnedNodeIndex(node);
+  if (pinned !== null) {
+    return simDeviceUuid(pinned);
   }
   for (let i = 0; i < fleet.nodes.length; i++) {
     const deviceId = simDeviceUuid(i);

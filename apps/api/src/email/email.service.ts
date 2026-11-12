@@ -7,6 +7,7 @@ import { LoggerService } from 'src/logger/logger.service';
 import { EMAIL_SENDER, type EmailMessage, type EmailSender } from './email-sender';
 import { DeviceProvisioningErrorEmail } from './templates/DeviceProvisioningErrorEmail';
 import { EmailVerificationEmail } from './templates/EmailVerificationEmail';
+import { ExistingAccountSignUpEmail } from './templates/ExistingAccountSignUpEmail';
 import { ForgotPasswordEmailEmail } from './templates/ForgotPasswordEmail';
 import { InAppNotificationEmail } from './templates/InAppNotificationEmail';
 import { InterruptibleInitiatedEmail } from './templates/InterruptibleInitiatedEmail';
@@ -16,6 +17,7 @@ import { InvitationEmail } from './templates/InvitationEmail';
 import { MagicPasswordLinkEmail } from './templates/MagicPasswordLinkEmail';
 import { ProvisioningStartedEmail } from './templates/ProvisioningStartedEmail';
 import { ReservationInvitationEmail } from './templates/ReservationInvitationEmail';
+import { SignUpCodeEmail } from './templates/SignUpCodeEmail';
 import { SupplierDeploymentProvisionSuccessEmail } from './templates/SupplierDeploymentProvisionSuccessEmail';
 import { SupplierDeviceInInventoryEmail } from './templates/SupplierDeviceInInventoryEmail';
 
@@ -49,8 +51,16 @@ export class EmailService implements OnApplicationBootstrap {
     }
   }
 
+  private get skipLocalDelivery(): boolean {
+    return this.isLocal && !this.localDelivery;
+  }
+
+  canDeliver(): boolean {
+    return this.sender.enabled && !this.skipLocalDelivery;
+  }
+
   private async sendEmail(options: { subject: string; html: string; to: string | string[]; from?: string }) {
-    const skipForLocal = this.isLocal && !this.localDelivery;
+    const skipForLocal = this.skipLocalDelivery;
     if (skipForLocal || !this.sender.enabled) {
       const recipients = Array.isArray(options.to) ? options.to.join(', ') : options.to;
       const message = `Email not sent (${skipForLocal ? 'local' : 'email not configured'}): "${options.subject}" → ${recipients}`;
@@ -142,6 +152,14 @@ export class EmailService implements OnApplicationBootstrap {
       });
     },
 
+    signUpCode: async ({ code, email, expirationDate }: { code: string; email: string; expirationDate: string }) => {
+      await this.sendEmail({
+        to: email,
+        subject: 'Your sign-up code',
+        html: await render(SignUpCodeEmail({ code, expirationDate })),
+      });
+    },
+
     magicLink: async ({
       email,
       expirationInMinutes,
@@ -176,6 +194,14 @@ export class EmailService implements OnApplicationBootstrap {
             url,
           }),
         ),
+      });
+    },
+
+    existingAccountSignUp: async ({ email, firstName }: { email: string; firstName: string }) => {
+      await this.sendEmail({
+        to: email,
+        subject: 'You already have an account',
+        html: await render(ExistingAccountSignUpEmail({ baseUrl: this.baseUrl, firstName })),
       });
     },
 

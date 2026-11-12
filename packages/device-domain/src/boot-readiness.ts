@@ -145,11 +145,11 @@ export function zonePrefixFindings(config: PrefixCheckSubject): PrefixBootReadin
 
 /** What the hub learns from rendering the netplan the bridge would: its default route and whether its addresses reach a NIC. */
 export interface GatewayDryRun {
-  // the pure planner found no static default route, so the rendered netplan asks DHCP for one
+  // the planner placed no address on any NIC, so the rendered netplan is the wildcard DHCP fallback
   wouldFallBackToDhcp: boolean;
-  // flat-family interfaces whose addresses the rendered ethernets block leaves out for want of a MAC
+  // interfaces whose addresses the rendered ethernets block leaves out for want of a MAC
   misattributedInterfaces: readonly string[];
-  // every addressed flat-family interface lacks a MAC, so the fallback above comes from the rows, not the gateway
+  // every addressed interface lacks a MAC, so the fallback above comes from the rows, not the gateway
   addressesReachNoNic: boolean;
   prefixDhcpMode: DhcpMode | null;
   // null when the bridge health could not be read or the bridges predate the DHCP health report
@@ -220,7 +220,7 @@ export function deviceBootReadiness({
       prefixId: null,
     });
   }
-  // a fallback caused by the rows alone is ONB-01's, so PXE-117's gateway blame would mislead there
+  // a fallback caused by the rows alone is ONB-01's, so PXE-117 would name the wrong cause there
   if (
     gateway !== null &&
     selected !== null &&
@@ -230,7 +230,7 @@ export function deviceBootReadiness({
   ) {
     findings.push(
       fallbackFinding(
-        `The live netplan for ${subject} falls back to DHCP because its prefix gives it no default route, and the prefix serves no DHCP.`,
+        `The live netplan for ${subject} falls back to DHCP because none of its addresses reach a NIC through a prefix, and the prefix serves no DHCP.`,
         selected.id,
       ),
     );

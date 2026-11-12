@@ -6,16 +6,34 @@ import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useList, useItem } = vi.hoisted(() => ({ useList: vi.fn(), useItem: vi.fn() }));
+const { useList, useItem, granted } = vi.hoisted(() => ({
+  useList: vi.fn(),
+  useItem: vi.fn(),
+  granted: { permissions: new Set(['dcim:update', 'dcim:delete']), isLoading: false },
+}));
+
+vi.mock('~/hooks/use-permissions', () => ({
+  usePermissions: () => {
+    const can = (resource: string, action: string) => granted.permissions.has(`${resource}:${action}`);
+    return {
+      can,
+      gate: (resource: string, action: string) => ({
+        visible: granted.isLoading || can(resource, action),
+        disabled: granted.isLoading,
+      }),
+      isLoading: granted.isLoading,
+      permissions: granted.permissions,
+    };
+  },
+}));
 
 vi.mock('~/lib/api', () => ({
   tsr: {
+    getZones: { useQuery: () => ({ data: undefined }) },
     listDcimRacks: { useQuery: () => ({ data: undefined }) },
-    getDcimRack: { useQuery: () => ({ data: undefined }) },
     listDcimFrontPorts: { useQuery: () => ({ data: undefined, isPending: false }) },
   },
 }));
-vi.mock('~/components/fk-comboboxes', () => ({ useDeviceOptions: () => [], useZoneOptions: () => [] }));
 vi.mock('~/components/tag-filter', () => ({
   TableTagFilter: () => <div>tag filter</div>,
   useTagIdParam: () => [],
@@ -44,7 +62,6 @@ vi.mock('../port-kinds', async (importOriginal) => {
 });
 
 import { PortDetailLayout, PortDetailOverview } from '../port-detail';
-import { PortFilterBar } from '../port-filters';
 import { PortList } from '../port-list';
 import { consolePortPanel } from '../port-panel';
 
@@ -68,7 +85,7 @@ const port: DcimConsolePort = {
   connectedEndpoint: null,
   pathStatus: 'notCabled',
   occupied: false,
-  tags: [{ id: '33333333-3333-4333-8333-333333333333', name: 'oob', color: '9e9e9e' }],
+  tags: [{ id: '33333333-3333-4333-8333-333333333333', name: 'oob', slug: 'oob', color: '9e9e9e' }],
   createdAt: new Date('2026-10-01T00:00:00Z'),
   updatedAt: new Date('2026-10-02T00:00:00Z'),
 };
@@ -109,9 +126,9 @@ const outlet: DcimPowerOutlet = {
   powerPort: { id: '77777777-7777-4777-8777-777777777777', name: 'Power Inlet', feedSide: null },
 };
 
-function renderInApp(node: ReactNode) {
+function renderInApp(node: ReactNode, url = '/') {
   const rootRoute = createRootRoute({ component: () => node });
-  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: ['/'] }) });
+  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: [url] }) });
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <RouterProvider router={router} />
@@ -187,8 +204,16 @@ describe('PortList power kinds', () => {
     expect(screen.getByText('Power Inlet')).toBeInTheDocument();
     expect(screen.getByText('Feed B')).toBeInTheDocument();
     expect(screen.getByText('Phase B')).toBeInTheDocument();
-    expect(screen.getByText('All feeds')).toBeInTheDocument();
-    expect(screen.getByText('All feed legs')).toBeInTheDocument();
+  });
+
+  it('sends the feed and feed leg pills from the URL as the filters query', async () => {
+    useList.mockReturnValue({ rows: [outlet], meta, isPending: false, isLoading: false, isFetching: false });
+
+    renderInApp(<PortList kind="powerOutlet" name="power-outlets" />, '/?filters=feedSide:eq:A|feedLegPhase:eq:B');
+
+    expect(await screen.findByLabelText('Feed = A')).toBeInTheDocument();
+    expect(screen.getByLabelText('Feed leg = B')).toBeInTheDocument();
+    expect(useList).toHaveBeenLastCalledWith(expect.objectContaining({ filters: 'feedSide:eq:A|feedLegPhase:eq:B' }));
   });
 });
 
@@ -249,29 +274,78 @@ describe('rear port detail', () => {
   });
 });
 
-describe('PortFilterBar', () => {
-  it('renders every filter in the NetBox order with the given type options', async () => {
+describe('PortList pills', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('reads the device scope, role, type and cable state pills back from the URL', async () => {
+    useList.mockReturnValue({ rows: [port], meta, isPending: false, isLoading: false, isFetching: false });
+
     renderInApp(
-      <PortFilterBar
-        filters={{}}
-        updateSearch={vi.fn()}
-        tagObjectType="CONSOLE_PORT"
-        typeOptions={[{ value: 'RJ45', label: 'RJ-45' }]}
-      />,
+      <PortList kind="console" name="console-ports" />,
+      '/?filters=device:contains:leaf|deviceRole:eq:Switch|type:eq:RJ45|occupied:eq:No',
     );
 
-    const labels = ['All zones', 'All racks', 'All devices', 'All device roles', 'All types', 'Cabled: any'];
-    for (const label of labels) {
-      expect(await screen.findByText(label)).toBeInTheDocument();
+    for (const label of ['Device ~ leaf', 'Device role = Switch', 'Type = RJ45', 'Occupied = No']) {
+      expect(await screen.findByLabelText(label)).toBeInTheDocument();
     }
-    expect(screen.getByText('Connected: any')).toBeInTheDocument();
-    expect(screen.getByText('Occupied: any')).toBeInTheDocument();
     expect(screen.getByText('tag filter')).toBeInTheDocument();
+  });
+
+  it('keeps the card instead of the blank slate while a pill is set', async () => {
+    useList.mockReturnValue({
+      rows: [],
+      meta: { ...meta, totalItems: 0 },
+      isPending: false,
+      isLoading: false,
+      isFetching: false,
+    });
+
+    renderInApp(
+      <PortList kind="console" name="console-ports" blankSlate={<p>Add the first console port</p>} />,
+      '/?filters=cabled:eq:Yes',
+    );
+
+    expect(await screen.findByText('No console ports found')).toBeInTheDocument();
+    expect(screen.queryByText('Add the first console port')).not.toBeInTheDocument();
   });
 });
 
 describe('PortDetailLayout', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    granted.permissions = new Set(['dcim:update', 'dcim:delete']);
+    granted.isLoading = false;
+  });
+
+  it('shows edit and delete disabled while permissions load', async () => {
+    granted.permissions = new Set();
+    granted.isLoading = true;
+    useItem.mockReturnValue({ item: port, isPending: false });
+
+    renderInApp(
+      <PortDetailLayout kind="console" portId={port.id}>
+        <p>tab content</p>
+      </PortDetailLayout>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+  });
+
+  it('leaves out edit and delete for a reader without those permissions', async () => {
+    granted.permissions = new Set(['dcim:read', 'dcim:create']);
+    useItem.mockReturnValue({ item: port, isPending: false });
+
+    renderInApp(
+      <PortDetailLayout kind="console" portId={port.id}>
+        <p>tab content</p>
+      </PortDetailLayout>,
+    );
+
+    expect(await screen.findByText('tab content')).toBeInTheDocument();
+    expect(screen.queryByText('Edit')).not.toBeInTheDocument();
+    expect(screen.queryByText('Delete')).not.toBeInTheDocument();
+  });
 
   it('renders the header with the parent device, edit and delete actions', async () => {
     useItem.mockReturnValue({ item: port, isPending: false });
@@ -290,17 +364,32 @@ describe('PortDetailLayout', () => {
     expect(screen.getByText('tab content')).toBeInTheDocument();
   });
 
-  it('says the port is missing when the read finds nothing', async () => {
+  it('says the port is missing and still mounts the child route when the read finds nothing', async () => {
     useItem.mockReturnValue({ item: null, isPending: false });
 
     renderInApp(
       <PortDetailLayout kind="console" portId={port.id}>
-        <p>tab content</p>
+        <p>delete dialog</p>
       </PortDetailLayout>,
     );
 
     expect(await screen.findByText('Console port not found.')).toBeInTheDocument();
-    expect(screen.queryByText('tab content')).not.toBeInTheDocument();
+    expect(screen.getByText('delete dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the child route mounted under the skeleton while the read is pending', async () => {
+    useItem.mockReturnValue({ item: null, isPending: true });
+
+    const { container } = renderInApp(
+      <PortDetailLayout kind="console" portId={port.id}>
+        <p>delete dialog</p>
+      </PortDetailLayout>,
+    );
+
+    expect(await screen.findByText('delete dialog')).toBeInTheDocument();
+    expect(container.querySelectorAll('.animate-pulse')).toHaveLength(3);
+    expect(screen.queryByText('Console port not found.')).not.toBeInTheDocument();
   });
 });
 

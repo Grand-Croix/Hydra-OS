@@ -49,7 +49,7 @@ function DeleteContactRoute() {
 
   const onClose = () => {
     navigate({
-      to: '/dcim/zones/$zoneId',
+      to: '/dcim/zones/$zoneId/contacts',
       params: { zoneId: params.zoneId },
     });
   };
@@ -65,7 +65,7 @@ function DeleteContactRoute() {
     await queryClient.invalidateQueries({ queryKey: ['zones'] });
     await queryClient.invalidateQueries({ queryKey: ['zone', params.zoneId, 'contacts'] });
     navigate({
-      to: '/dcim/zones/$zoneId',
+      to: '/dcim/zones/$zoneId/contacts',
       params: { zoneId: params.zoneId },
     });
   };

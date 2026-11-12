@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "Brokkr documentation site (MDX) — standalone Vite + React app. Run with `pnpm --filter @repo/docs dev`.",
+  "description": "Brokkr documentation site (MDX) — standalone Vite + React app. The local stack runs it as its `docs` process.",
   "sideEffects": [
     "*.css",
     "./src/main.tsx"
@@ -32,6 +32,8 @@
     "tailwindcss-animate": "^1.0.7"
   },
   "devDependencies": {
+    "@hydrahost/plugin-sdk": "workspace:*",
+    "@hydrahost/plugins-config": "workspace:*",
     "@mdx-js/react": "^3.1.1",
     "@mdx-js/rollup": "^3.1.1",
     "@repo/eslint-config": "workspace:*",
@@ -53,6 +55,13 @@
     "remark-mdx-frontmatter": "^5.2.0",
     "shiki": "^4.4.3",
     "typescript": "^5.9.3",
-    "vite": "^7.3.1"
+    "vite": "^7.3.1",
+    "yaml": "^2.5.0",
+    "zod": "^3.25.0"
+  },
+  "dependenciesMeta": {
+    "@hydrahost/plugins-config": {
+      "injected": false
+    }
   }
 }

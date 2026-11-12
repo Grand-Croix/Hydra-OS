@@ -46,6 +46,12 @@ def fixture_fleet_multi(monkeypatch):
     return _FIXTURE_FLEET_MULTI
 
 
+@pytest.fixture(autouse=True)
+def _no_active_overlay(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_STATE", str(tmp_path / "local-state"))
+    cfg.get_settings.cache_clear()
+
+
 def test_zone_generator_emits_zone_and_bridge(fixture_fleet):
     sql = _load("45-zone.py").generate()
     assert 'INSERT INTO "Zone"' in sql
@@ -265,6 +271,30 @@ def test_devices_generator_storage_follows_per_node_disk_gb(tmp_path, monkeypatc
     assert str(40 * 1024 * 1024 * 1024) in sql
 
 
+def test_devices_generator_seeds_a_drive_row_per_attached_disk(tmp_path, monkeypatch):
+    fleet = (
+        "network: {name: t, cidr: 192.168.200.0/24, domain: t.local, bmc_cidr: 192.168.105.0/24}\n"
+        "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
+        "nodes:\n"
+        '  - {name: cpu-1, ipmi_mac: "52:54:00:bc:00:01", data_mac: "52:54:00:da:00:01",\n'
+        "     disks: [{size_gb: 10, type: ssd}, {size_gb: 10, type: hdd}, {size_gb: 10, type: nvme}]}\n"
+        '  - {name: cpu-2, ipmi_mac: "52:54:00:bc:00:02", data_mac: "52:54:00:da:00:02"}\n'
+    )
+    _pin_fleet(tmp_path, monkeypatch, fleet)
+
+    sql = _load("50-devices.py").generate()
+    drive = r"VALUES \(gen_random_uuid\(\), '([^']+)', '(\w+)'::\"StorageDriveType\",\s*'([^']+)', (\S+),"
+    rows = re.findall(drive, sql)
+    assert rows == [
+        ("sda", "SSD", "SIM525400BC0001", "'0x500525400bc00010'"),
+        ("sdb", "SSD", "SIM525400BC0001D1", "'0x510525400bc00010'"),
+        ("sdc", "HDD", "SIM525400BC0001D2", "'0x520525400bc00010'"),
+        ("nvme0n1", "NVME", "SIM525400BC0001D3", "NULL"),
+        ("sda", "SSD", "SIM525400BC0002", "'0x500525400bc00020'"),
+    ]
+    assert "SIM_NVME_10GB" in sql and "SIM_HDD_10GB" in sql
+
+
 def test_commissioning_generator_honors_bmc_ip_override(tmp_path, monkeypatch):
     fleet = (
         "network: {name: t, cidr: 192.168.200.0/24, domain: t.local, bmc_cidr: 192.168.105.0/24}\n"
@@ -467,6 +497,29 @@ def test_commissioning_generator_dhcp_mode_leaves_eth0_mac_only(tmp_path, monkey
     assert "(role=null commissioning, dhcp) ipmi=192.168.105.11\n" in sql
 
 
+_COMMISSIONING_FIRST_FLEET = (
+    "network: {name: t, cidr: 192.168.200.0/24, domain: t.local, bmc_cidr: 192.168.105.0/24}\n"
+    "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
+    "nodes:\n"
+    '  - {name: onb-1, ipmi_mac: "52:54:00:bc:00:01", data_mac: "52:54:00:da:00:01", seed: commissioning}\n'
+    '  - {name: cpu-2, ipmi_mac: "52:54:00:bc:00:02", data_mac: "52:54:00:da:00:02"}\n'
+)
+
+
+def test_commissioning_delete_is_dependent_first(tmp_path, monkeypatch):
+    _pin_fleet(tmp_path, monkeypatch, _COMMISSIONING_FIRST_FLEET)
+    sql = _load("51-commissioning-devices.py").generate()
+    tables = ("DeviceDiagnostics", "Deployment", "StorageDrive", "Server")
+
+    positions = [sql.index(f'DELETE FROM "{table}"') for table in tables]
+    assert positions == sorted(positions)
+    deletes = re.findall(r'DELETE FROM "(?:DeviceDiagnostics|Deployment|StorageDrive|Server)"[^;]+;', sql)
+    assert len(deletes) == len(tables)
+    for statement in deletes:
+        assert f"'{sim_device_uuid(0)}'" in statement
+        assert sim_device_uuid(1) not in statement
+
+
 def test_unassigned_devices_generator_emits_two_role_null_planned(fixture_fleet):
     """Static picker devices for admin Create Switch/Server — role=NULL, PLANNED,
     zone 0 + hydra org, and ON CONFLICT only refreshes while still unassigned."""
@@ -516,14 +569,15 @@ def test_devices_generator_assigns_per_node_zone(fixture_fleet_multi):
 
 def test_dcim_generator_decorates_servers_and_peers(fixture_fleet):
     n = _seeded_server_count(fixture_fleet)
-    sql = _load("55-dcim.py").generate()
+    gen = _load("55-dcim.py")
+    sql = gen.generate()
 
     assert sql.lstrip().startswith("-- GENERATED")
     assert sql.rstrip().endswith("COMMIT;")
     assert "ON CONFLICT" in sql
 
     assert sql.count('INSERT INTO "Rack"') == 1
-    assert sql.count('INSERT INTO "DeviceRackAssignment"') == n + 9
+    assert sql.count('INSERT INTO "DeviceRackAssignment"') == n + 9 + len(gen.ROLE_PDUS + gen.ROLE_CDUS)
     assert sim_device_uuid(0) in sql
     assert 'UPDATE "Device" SET "deviceModelId"' in sql
     for peer in ("sim-tor-1", "sim-pdu-1", "sim-conserver-1", "sim-patch-1"):
@@ -586,6 +640,60 @@ def test_dcim_generator_seeds_manufacturer_contacts(fixture_fleet):
         assert email in sql
         assert email.endswith("@example.test")
         assert dcim.did(f"mfr-contact:{manufacturer}:{email}") in sql
+
+
+def test_dcim_generator_tags_the_zone_bridge(fixture_fleet):
+    dcim = _load("55-dcim.py")
+    sql = dcim.generate()
+
+    bridge = f"'{dcim.bridge_device_uuid(dcim.bridge_ordinal(0))}'"
+    for tag in ("Managed", "Networking"):
+        assert re.search(rf"VALUES \('{_tag_id(dcim, tag)}', 'DEVICE'::\"TagObjectType\", {bridge}\)", sql)
+
+
+def _tag_id(dcim, name: str) -> str:
+    return dcim.did(f"tag:{cfg.get_settings().sim.hydrahost_org_id}:{name}")
+
+
+def _tag_ids(sql: str) -> set[str]:
+    return set(re.findall(r"INSERT INTO \"Tag\" \([^)]*\)\s+VALUES \('([0-9a-f-]{36})'", sql))
+
+
+def test_tag_ids_are_org_scoped(fixture_fleet, monkeypatch):
+    dcim = _load("55-dcim.py")
+    ids = {}
+    for org in ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"):
+        monkeypatch.setenv("SIM_HYDRAHOST_ORG_ID", org)
+        cfg.get_settings.cache_clear()
+        sql = dcim.generate()
+        ids[org] = _tag_ids(sql)
+        assert dcim.did(f"tag:{org}:Compute") in ids[org]
+
+    first, second = ids.values()
+    assert first
+    assert first.isdisjoint(second)
+
+
+def test_tag_upsert_moves_an_existing_row_onto_the_org_scoped_id(fixture_fleet):
+    sql = _load("55-dcim.py").generate()
+    upserts = re.findall(r'INSERT INTO "Tag" [^;]+;', sql)
+
+    assert upserts
+    for statement in upserts:
+        assert 'ON CONFLICT ("organizationId", name) DO UPDATE SET' in statement
+        assert "id = EXCLUDED.id" in statement
+
+
+def test_dcim_generator_links_the_transit_session_to_its_circuit(fixture_fleet):
+    dcim = _load("55-dcim.py")
+    sql = dcim.generate()
+
+    link = (
+        f'UPDATE "BgpSession" SET "circuitId" = \'{dcim.did("circ:001")}\', "updatedAt" = NOW() '
+        f"WHERE id = '{dcim.did('bgp:tor')}';"
+    )
+    assert link in sql
+    assert sql.index('INSERT INTO "Circuit"') < sql.index(link)
 
 
 def test_dcim_generator_seeds_pdu_role_devices_with_child_rows(fixture_fleet):
@@ -817,6 +925,19 @@ def test_dcim_generator_rack_positions_never_collide(tmp_path, monkeypatch):
     assert len(keys) == len(set(keys)), f"duplicate (position, face): {keys}"
 
 
+def test_dcim_generator_racks_role_pdus_and_cdus_as_0u(fixture_fleet):
+    gen = _load("55-dcim.py")
+    sql = gen.generate()
+
+    for name, *_ in gen.ROLE_PDUS + gen.ROLE_CDUS:
+        assignment = gen.did(f"rackassign:{name}")
+        device = gen.did(f"device:{name}")
+        assert re.search(
+            rf"VALUES \('{assignment}', NULL, 'REAR'::\"RackFace\", 0, '{device}'",
+            sql,
+        ), name
+
+
 def test_dcim_generator_peers_stay_within_rack_height(tmp_path, monkeypatch):
     import re
 
@@ -901,7 +1022,8 @@ def test_vrfs_vlan_groups_generator_emits_vrf_and_zone_groups(fixture_fleet):
     assert 'UPDATE "Prefix"' in sql
     assert 'SET "vrfId"' in sql
     assert "ON CONFLICT (id) DO UPDATE" in sql
-    assert '"deletedAt" = NULL' in sql
+    assert '"deletedAt" = CASE WHEN EXISTS' in sql
+    assert "lower(taken.name) = lower(EXCLUDED.name) OR taken.rd = EXCLUDED.rd" in sql
 
 
 def test_vrfs_vlan_groups_generator_idempotent_output(fixture_fleet):
@@ -960,6 +1082,7 @@ def test_vlans_ip_ranges_generator_emits_vlans_and_admin_pools(fixture_fleet):
     assert 'UPDATE "Prefix"' in sql and 'SET "vlanId"' in sql
     assert "ON CONFLICT (id) DO UPDATE" in sql
     assert '"deletedAt" = NULL' in sql
+    assert 'taken."zoneId" = EXCLUDED."zoneId" AND taken.vid = EXCLUDED.vid' in sql
 
 
 def test_vlans_ip_ranges_generator_idempotent_output(fixture_fleet):
@@ -1031,6 +1154,18 @@ def test_device_diagnostics_generator_output_is_stable(fixture_fleet):
     assert generator.generate() == generator.generate()
 
 
+def test_diagnostics_skips_commissioning_indices(tmp_path, monkeypatch):
+    _pin_fleet(tmp_path, monkeypatch, _COMMISSIONING_FIRST_FLEET)
+    sql = _load("61-device-diagnostics.py").generate()
+    deployments = re.findall(r'INSERT INTO "Deployment"[^;]+;', sql)
+
+    assert len(deployments) == 1
+    assert "00000000-0000-4000-8000-000000006203" in deployments[0]
+    assert sim_device_uuid(1) in deployments[0]
+    for skipped in ("00000000-0000-4000-8000-000000006201", "00000000-0000-4000-8000-000000006202"):
+        assert skipped not in sql
+
+
 def test_device_documents_generator_emits_sample_documents(fixture_fleet):
     sql = _load("62-device-documents.py").generate()
 
@@ -1064,195 +1199,8 @@ def test_ssh_keys_generator_resolves_user_by_email_subquery():
     assert emitted_keys or "nothing to seed" in sql
 
 
-def _os_manifest(pipeline_id):
-    return {
-        "version": "test-1",
-        "groups": [{"slug": "os", "name": "OS", "selection_type": "SINGLE_SELECT"}],
-        "layers": [
-            {
-                "name": "ubuntu-2404",
-                "group": "os",
-                "kind": "base",
-                "display_name": "Ubuntu 24.04",
-                "version": "24.04",
-                "family": "ubuntu",
-                "os_distro": "ubuntu",
-                "os_codename": "noble",
-                "os_version": "24.04",
-                "arch": "amd64",
-                "sha256": "a" * 64,
-                "url": "https://example.test/img",
-                "size": 123,
-                "built_at": "2026-01-01T00:00:00Z",
-                "built_by_pipeline_id": pipeline_id,
-            }
-        ],
-    }
-
-
-def _os_manifest_with_legacy(pipeline_id):
-    base = _os_manifest(pipeline_id)
-    base["groups"].append({"slug": "legacy", "name": "Legacy Bundles", "selection_type": "SINGLE_SELECT"})
-    base["layers"].append(
-        {
-            "name": "centos-legacy-bundle",
-            "group": "legacy",
-            "kind": "legacy",
-            "display_name": "CentOS Legacy",
-            "version": "7",
-            "family": "centos",
-            "os_distro": "centos",
-            "os_codename": "7",
-            "os_version": "7",
-            "arch": "amd64",
-            "sha256": "b" * 64,
-            "url": "https://example.test/legacy",
-            "size": 456,
-            "built_at": "2026-01-01T00:00:00Z",
-            "built_by_pipeline_id": pipeline_id,
-        }
-    )
-    return base
-
-
-def _run_os_catalog(monkeypatch, manifest_fn):
-    import local.seed.os_catalog as os_catalog
-
-    def run(pipeline_id):
-        manifest = manifest_fn(pipeline_id)
-        monkeypatch.setattr(os_catalog, "fetch_manifest", lambda: manifest)
-        return _load("40-os-catalog.py").generate()
-
-    return run
-
-
-@pytest.fixture
-def os_catalog(monkeypatch):
-    return _run_os_catalog(monkeypatch, _os_manifest)
-
-
-@pytest.fixture
-def os_catalog_with_legacy(monkeypatch):
-    return _run_os_catalog(monkeypatch, _os_manifest_with_legacy)
-
-
-def test_os_catalog_emits_system_layers(os_catalog):
-    sql = os_catalog(1)
-    assert "'liveOS'" in sql
-    assert "'Live OS Image'" in sql
-    for slug, kind in [
-        ("brokkr-discovery", "LIVE"),
-        ("ipxe-custom", "BASE"),
-        ("brokkr-live", "LIVE"),
-        ("brokkr-live-light", "LIVE"),
-    ]:
-        block = re.search(
-            rf"INSERT INTO \"Layer\"[^;]*'{re.escape(slug)}'[^;]*ON CONFLICT",
-            sql,
-            re.S,
-        )
-        assert block, f"no Layer INSERT found for slug '{slug}'"
-        assert f"'{kind}'::\"LayerKind\"" in block.group(), (
-            f"layer '{slug}' expected kind={kind} within its INSERT block"
-        )
-    assert "'baseOS'" in sql
-    assert "'Base OS Images'" in sql
-    assert "kind = EXCLUDED.kind" in sql
-    assert "family = EXCLUDED.family" in sql
-
-
-def test_os_catalog_pipeline_id_none_emits_null(os_catalog):
-    sql = os_catalog(None)
-    assert "::timestamp, NULL," in sql
-
-
-def test_os_catalog_pipeline_id_rejects_sql_payload(os_catalog):
-    payload = '1); DROP TABLE "Device"; --'
-    with pytest.raises(ValueError):
-        os_catalog(payload)
-
-
-def test_os_catalog_drops_legacy_entries(os_catalog_with_legacy):
-    sql = os_catalog_with_legacy(1)
-    assert "'legacy'" not in sql, "legacy group slug found in generated SQL"
-    assert "centos-legacy-bundle" not in sql
-    assert "'os'" in sql
-    assert "'ubuntu-2404'" in sql
-
-
-def test_os_catalog_seeds_layer_build_and_platform_settings(os_catalog):
-    sql = os_catalog(1)
-    assert 'INSERT INTO "LayerBuild"' in sql
-    assert "'local-sim-seed'" in sql
-    assert 'INSERT INTO "PlatformSettings"' in sql
-
-
-def test_os_catalog_artifacts_carry_layer_build_id(os_catalog):
-    sql = os_catalog(1)
-    artifact_blocks = re.findall(r'INSERT INTO "LayerArtifact"[^;]+;', sql, re.S)
-    assert artifact_blocks, "expected at least one LayerArtifact INSERT"
-    for block in artifact_blocks:
-        assert "'local-sim-seed'" in block, "LayerArtifact INSERT missing layerBuildId='local-sim-seed'"
-
-
-def test_os_catalog_artifact_upsert_keys_on_slot(os_catalog):
-    sql = os_catalog(1)
-    assert 'ON CONFLICT ("layerBuildId", "layerId", "osDistro", "osCodename", arch, variant)' in sql
-
-
-def test_os_catalog_degrades_to_system_layers_when_manifest_unreachable(monkeypatch):
-    import local.seed.os_catalog as os_catalog_mod
-
-    def boom():
-        raise RuntimeError("failed to fetch http://127.0.0.1:9/nope")
-
-    monkeypatch.setattr(os_catalog_mod, "fetch_manifest", boom)
-    sql = _load("40-os-catalog.py").generate()
-    assert sql.count("BEGIN;") == 1
-    assert sql.rstrip().endswith("COMMIT;")
-    assert 'INSERT INTO "LayerBuild"' in sql
-    for slug in ("brokkr-discovery", "ipxe-custom", "brokkr-live", "brokkr-live-light"):
-        assert f"'{slug}'" in sql
-    assert 'INSERT INTO "LayerArtifact"' not in sql
-    assert "'ubuntu-2404'" not in sql
-
-
-def _os_manifest_with_live(pipeline_id):
-    base = _os_manifest(pipeline_id)
-    base["groups"].append({"slug": "liveOS", "name": "Live OS Image", "selection_type": "MULTI_SELECT"})
-    base["layers"].append(
-        {
-            "name": "brokkr-live",
-            "group": "liveOS",
-            "kind": "component",
-            "display_name": "Brokkr Live OS Bundle",
-            "version": "1.2.3",
-            "family": "image",
-            "os_distro": "ubuntu",
-            "os_codename": "noble",
-            "os_version": "24.04",
-            "arch": "amd64",
-            "sha256": "c" * 64,
-            "url": "https://example.test/live",
-            "size": 789,
-            "built_at": "2026-01-01T00:00:00Z",
-            "built_by_pipeline_id": pipeline_id,
-        }
-    )
-    return base
-
-
-def test_os_catalog_seeds_manifest_live_os_entries_as_live(monkeypatch):
-    sql = _run_os_catalog(monkeypatch, _os_manifest_with_live)(1)
-    rows = re.findall(r"INSERT INTO \"Layer\"[^;]*?VALUES \(gen_random_uuid\(\), 'brokkr-live',[^;]*;", sql, re.S)
-    assert len(rows) == 1
-    assert "'LIVE'::\"LayerKind\"" in rows[0]
-    assert "'Live & System Images'" not in sql
-    assert re.search(r"'liveOS', 'Live OS Image', 'MULTI_SELECT'[^;]*ON CONFLICT \(slug\) DO NOTHING", sql)
-
-
 _BAREMETAL_FLEET = (
-    "network: {name: t, cidr: 198.51.100.0/24, domain: t.local, bmc_cidr: 198.51.100.0/24}\n"
+    "network: {name: t, cidr: 198.51.100.0/24, domain: t.local, bmc_cidr: 203.0.113.0/24}\n"
     "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
     "nodes: []\n"
     "baremetal:\n"
@@ -1607,7 +1555,7 @@ def test_baremetal_generator_network_type_mapping(tmp_path, monkeypatch):
 
 def test_baremetal_generator_noop_when_the_block_has_no_machines(tmp_path, monkeypatch):
     empty = (
-        "network: {name: t, cidr: 198.51.100.0/24, domain: t.local, bmc_cidr: 198.51.100.0/24}\n"
+        "network: {name: t, cidr: 198.51.100.0/24, domain: t.local, bmc_cidr: 203.0.113.0/24}\n"
         "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
         "nodes: []\n"
         "baremetal:\n"
@@ -1624,7 +1572,7 @@ def test_baremetal_generator_noop_when_the_block_has_no_machines(tmp_path, monke
 
 def test_baremetal_generator_rejects_duplicate_pxe_mac(tmp_path, monkeypatch):
     dup = (
-        "network: {name: t, cidr: 198.51.100.0/24, domain: t.local, bmc_cidr: 198.51.100.0/24}\n"
+        "network: {name: t, cidr: 198.51.100.0/24, domain: t.local, bmc_cidr: 203.0.113.0/24}\n"
         "defaults: {cpus: 2, memory_mb: 2048, disk_gb: 40, bmc: {username: a, password: a}}\n"
         "nodes: []\n"
         "baremetal:\n"
@@ -1916,7 +1864,7 @@ def test_prefixes_generator_dhcp_pool_rejects_tiny_cidr(fleet_dhcp_factory, cidr
     )
     fleet_dhcp_factory(fleet)
 
-    with pytest.raises(ValueError, match="DHCP pool cannot fit"):
+    with pytest.raises(ValueError, match=r"DHCP pool cannot fit|is too small"):
         _load("46-prefixes.py").generate()
 
 
@@ -2371,4 +2319,4 @@ def test_dcim_generator_seeds_every_passive_device_variant(fixture_fleet):
             rf'UPDATE "Device" SET "deletedAt" = COALESCE.*WHERE id = \'{gen.did(f"device:{name}")}\';', sql
         )
     assert gen.did("cable:pp-trunk") in sql
-    assert sql.count(gen.did("tag:Cabling")) >= len(gen.ROLE_PATCH_PANELS) + len(gen.ROLE_RACK_BRUSHES)
+    assert sql.count(_tag_id(gen, "Cabling")) >= len(gen.ROLE_PATCH_PANELS) + len(gen.ROLE_RACK_BRUSHES)

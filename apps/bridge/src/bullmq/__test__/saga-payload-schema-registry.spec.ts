@@ -10,12 +10,11 @@ import {
 import { validateSagaPayload } from '../saga-payload-validate';
 
 const CORE_SAGAS = [
-  'benchmarks',
   'bmc_reset',
   'commission',
   'deprovision',
   'device_health_check',
-  'inference_benchmarks',
+  'gpu_validation',
   'inventory_collection',
   'network_scan',
   'power_off',

@@ -1,4 +1,5 @@
 import { JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
+import type { JobResultEnvelope } from '@repo/hub-bridge-protocol';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { vi } from 'vitest';
 
@@ -12,6 +13,7 @@ export function makeMockClient() {
           scheduledAt: null,
           phoneHomeDeadline: null,
           linkedJobId: null,
+          deferredBy: null,
           error: null,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -39,4 +41,32 @@ export function jobAt(phase: LifecycleJobPhase, jobType: JobType = JobType.Provi
     source: RequestSource.API,
     payload: {},
   });
+}
+
+export const JOB_BLOCKED_DETAIL = 'waiting for device lock held by provision';
+
+export function jobBlockedResult(over: Partial<JobResultEnvelope> = {}): JobResultEnvelope {
+  return {
+    plan_id: 'job-1',
+    step_name: 'lock_wait',
+    operation: null,
+    status: 'blocked',
+    device_id: '123',
+    zone_prefix: 'z',
+    event_type: 'job_blocked',
+    action_type: 'reboot',
+    result: {
+      lock_wait: {
+        lock_key: 'device:123',
+        attempts: 4,
+        holder_plan_id: 'plan-holder',
+        holder_saga_name: 'provision',
+      },
+      holder_saga_name: 'provision',
+    },
+    error: null,
+    attempt: 0,
+    timestamp: Date.now() / 1000,
+    ...over,
+  };
 }

@@ -3,17 +3,36 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CHASSIS_STATUS_MEASUREMENTS, KIND_PDU } from '@repo/monitoring-common';
+import {
+  CHASSIS_STATUS_MEASUREMENTS,
+  KIND_PDU,
+  KIND_SWITCH,
+  TELEGRAF_DEFAULT_PING_COUNT,
+  TELEGRAF_DEFAULT_SCRAPE_TIMEOUT_SECONDS,
+  TELEGRAF_DEFAULT_SNMP_TIMEOUT_SECONDS,
+  type MonitoringTier,
+  type SnmpV3Params,
+  type SwitchNos,
+  type TelegrafIntervalGroup,
+} from '@repo/monitoring-common';
 import * as nunjucks from 'nunjucks';
 
 import { resolveAssetsDir } from '../../config/telegraf-manager.config';
-import { cduMeasurements } from '../common/cdu-scrape-plan.service';
-import { GpuLayout, type VendorHints } from '../common/device-vendor-hints';
+import { CDU_TIER_GROUPS, cduMeasurements, type CduMeasurementEntry } from '../common/cdu-scrape-plan.service';
+import { defaultVendorHints, type VendorHints } from '../common/device-vendor-hints';
+import { IPMI_CHASSIS_MEASUREMENTS, IPMI_INVENTORY_MEASUREMENTS } from '../common/ipmi-sensors';
 import { ALL_MEASUREMENTS, INFO_MEASUREMENTS, buildGroupedScrapePlan } from '../common/scrape-plan.service';
 import { CORRECTED_LABELS, RESOLVED_LABELS } from './resolved-labels';
 
 import { PDU_PROFILES } from './pdu-snmp-profiles';
+import { SNMP_SECRET_STORE_ID, snmpSecretKey } from './snmp-secret-store';
 import { STATIC_LABELS } from './static-labels';
+import {
+  SWITCH_METRIC_NAMES,
+  SWITCH_SNMP_GROUPS,
+  SWITCH_VENDOR_LABELS,
+  type SwitchIntervalGroup,
+} from './switch-snmp-profile';
 
 const TEMPLATE_NAME = 'owned-devices.conf.njk';
 
@@ -50,9 +69,10 @@ export const ICMP_METRIC_NAMES: ReadonlyArray<string> = ICMP_FAMILIES.flatMap((f
 
 // Derived from ALL_MEASUREMENTS so the template can't drift; per-GPU tag is `gpu`, as the exporter emits it.
 export const GPU_MEASUREMENTS: ReadonlyArray<string> = ALL_MEASUREMENTS.filter((m) => m.startsWith('gpu_'));
-// psu_total_* and the IPMI chassis-status flags carry no per-component dimension. drive_fault
-// especially: it is one whole-chassis field, so its drive_ prefix must not earn a per-drive tag.
-const CHASSIS_WIDE = (m: string): boolean => m.startsWith('psu_total_') || CHASSIS_STATUS_MEASUREMENTS.includes(m);
+// psu_total_*, bmc_chassis_power_watts and the IPMI chassis-status flags carry no per-component
+// dimension. drive_fault especially: it is one whole-chassis field, so its drive_ prefix must not earn a per-drive tag.
+const CHASSIS_WIDE = (m: string): boolean =>
+  m.startsWith('psu_total_') || m === 'bmc_chassis_power_watts' || CHASSIS_STATUS_MEASUREMENTS.includes(m);
 function dimensionOf(name: string): string | null {
   if (CHASSIS_WIDE(name)) return null;
   // cpu_temperature_celsius and fan_speed_rpm carry a socket/fan ordinal, not a sensor name —
@@ -82,18 +102,19 @@ const SENSOR_MEASUREMENTS: ReadonlyArray<string> = [
   ...INFO_MEASUREMENTS.map((m) => `${m}_info`),
 ];
 
-export const SERVER_GROUPS = ['chassis_status', 'sensors', 'health', 'inventory'] as const;
+export const SERVER_GROUPS = [
+  'chassis_status',
+  'sensors',
+  'health',
+  'inventory',
+] as const satisfies readonly TelegrafIntervalGroup[];
 export type ServerGroup = (typeof SERVER_GROUPS)[number];
 
 // One populated path per array so every sub-builder emits its measurement names; names are
 // count-independent, so one synthetic device yields the full name set per tier.
 const GROUP_PROBE_HINTS: VendorHints = {
-  baselineChassisId: '1',
-  baselineUrlTrailingSlash: false,
-  gpuLayout: GpuLayout.NONE,
+  ...defaultVendorHints(),
   gpuCount: 1,
-  gpuSlots: [],
-  gpuChassisIds: [],
   nvswitchChassisIds: ['1'],
   gpuProcessorPaths: ['/redfish/v1/Systems/1/Processors/GPU1'],
   gpuTempSensorPaths: ['/redfish/v1/Chassis/1/Sensors/GPU1_Temp'],
@@ -123,7 +144,10 @@ export function groupOfMeasurement(name: string): ServerGroup {
 }
 
 // Derived from buildCduScrapePlan() so a new CDU probe can't be silently dropped from the template.
-const CDU_MEASUREMENTS = cduMeasurements();
+const CDU_TIERS: ReadonlyArray<{ group: ServerGroup; interval: RenderGroup; measurements: CduMeasurementEntry[] }> = [
+  { group: CDU_TIER_GROUPS.fast, interval: 'cdu', measurements: cduMeasurements('fast') },
+  { group: CDU_TIER_GROUPS.slow, interval: 'sensors', measurements: cduMeasurements('slow') },
+];
 
 function pduProfileFor(device: OwnedDevice) {
   return device.pdu_profile != null ? (PDU_PROFILES[device.pdu_profile] ?? null) : null;
@@ -171,6 +195,7 @@ export function staticLabelMap(devices: Iterable<OwnedDevice>): Record<string, R
     for (const name of ICMP_METRIC_NAMES) want(name);
     for (const name of SENSOR_MEASUREMENTS) want(name);
   }
+  if (list.some(rendersSwitchSnmp)) for (const name of SWITCH_METRIC_NAMES) want(name);
   for (const device of list) {
     const profile = pduProfileFor(device);
     if (profile === null) continue;
@@ -199,6 +224,7 @@ export function staticLabelMeasurements(devices: Iterable<OwnedDevice>): string[
     // namepass matches the MEASUREMENT, which for info points omits the _info suffix.
     for (const name of INFO_MEASUREMENTS) names.add(name);
   }
+  if (list.some(rendersSwitchSnmp)) for (const name of SWITCH_METRIC_NAMES) names.add(name);
   for (const device of list) {
     const profile = pduProfileFor(device);
     if (profile === null) continue;
@@ -208,9 +234,20 @@ export function staticLabelMeasurements(devices: Iterable<OwnedDevice>): string[
   return [...names].sort();
 }
 
-/** The exporter's `hostname`/`instance` value: a bare device id, except PDUs are `PDU-`-prefixed. */
-export function exporterIdentity(kind: string, deviceId: string): string {
-  return kind === KIND_PDU ? `PDU-${deviceId}` : deviceId;
+// no snmp while the probe finds the device unreachable or, on v3, refusing its credentials
+function snmpTierAllows(device: OwnedDevice): boolean {
+  const tier = device.monitoring_tier ?? 'full';
+  return tier !== 'suspended' && !(device.snmp_v3 != null && tier === 'unauthorized');
+}
+
+// a switch is polled only with its own secret and a known os profile
+function rendersSwitchSnmp(device: OwnedDevice): boolean {
+  return (
+    device.kind === KIND_SWITCH &&
+    device.switch_nos != null &&
+    (device.snmp_v3 != null || device.snmp_community != null) &&
+    snmpTierAllows(device)
+  );
 }
 
 export interface OwnedDevice {
@@ -225,11 +262,21 @@ export interface OwnedDevice {
   icmp_addresses?: Record<string, string>;
   // Throttle tier from the bridge's live OOB outcomes; drives which groups render + their cadence.
   monitoring_tier?: MonitoringTier;
+  // pdu or switch usm parameters
+  snmp_v3?: SnmpV3Params | null;
+  // per-device v2c community; a pdu with neither falls back to the shared community, a switch is not polled
+  snmp_community?: string | null;
+  switch_nos?: SwitchNos | null;
+  // the hub's Device.internalName, the series' hostname; a device without one is not rendered
+  internal_name?: string | null;
 }
 
-export type MonitoringTier = 'full' | 'degraded' | 'unauthorized' | 'suspended';
+// a device is collected only under its internal name, its series' hostname
+export function internalNameOf(device: OwnedDevice): string | null {
+  return device.internal_name?.trim() || null;
+}
 
-export type RenderGroup = 'icmp' | ServerGroup | 'pdu_snmp';
+export type RenderGroup = TelegrafIntervalGroup;
 
 export interface RenderConfig {
   // /ping (ICMP) target — stays the bridge, which resolves the address + pings.
@@ -238,12 +285,30 @@ export interface RenderConfig {
   sensors_base_url?: string;
   poll_interval?: string;
   timeout?: string;
+  // device/sensors scrapes fan out to dozens of BMC GETs (~68 on HGX), so they outlast the SNMP timeout.
+  scrape_timeout?: string;
   // Per-tier scrape cadence; any tier absent falls back to poll_interval.
   intervals?: Partial<Record<RenderGroup, string>>;
+  ping_count?: number;
+  // validated, re-serialised operator TOML appended after the generated stanzas
+  addendum?: string | null;
+  // v3 devices whose passphrases the secret store holds; any other v3 device renders no SNMP input
+  snmp_v3_ready?: readonly string[];
+  snmp_secrets_revision?: string;
+  // zone-disabled protocols; icmp and snmp drop out of the render, ipmi and redfish are skipped at collect time
+  disabled_sources?: readonly string[];
 }
 
+// telegraf (gosnmp) names Reeder AES-256 AES256C, the variant the bridge probe and old pysnmp bridge use
+const TELEGRAF_PRIV_PROTOCOLS: Record<NonNullable<SnmpV3Params['priv_protocol']>, string> = {
+  DES: 'DES',
+  AES128: 'AES',
+  AES256: 'AES256C',
+};
+
 const DEFAULT_POLL_INTERVAL = '30s';
-const DEFAULT_TIMEOUT = '10s';
+const DEFAULT_TIMEOUT = `${TELEGRAF_DEFAULT_SNMP_TIMEOUT_SECONDS}s`;
+export const DEFAULT_SCRAPE_TIMEOUT = `${TELEGRAF_DEFAULT_SCRAPE_TIMEOUT_SECONDS}s`;
 
 interface CachedRenderer {
   env: nunjucks.Environment;
@@ -266,7 +331,6 @@ function getRenderer(): CachedRenderer {
   });
   env.addFilter('jsonstr', jsonstr);
   env.addFilter('tomlstr', tomlstr);
-  env.addGlobal('exporter_identity', exporterIdentity);
   cached = { env, template };
   return cached;
 }
@@ -283,6 +347,8 @@ export function renderOwnedDevicesConf(devices: Iterable<OwnedDevice>, config: R
     sensors_base_url: config.sensors_base_url ?? config.bridge_api_url,
     poll_interval: poll,
     timeout: config.timeout ?? DEFAULT_TIMEOUT,
+    scrape_timeout: config.scrape_timeout ?? DEFAULT_SCRAPE_TIMEOUT,
+    ping_count: config.ping_count ?? TELEGRAF_DEFAULT_PING_COUNT,
   };
   const infoPairs = INFO_MEASUREMENTS.map((name) => ({ name, dimension: dimensionOf(name) ?? 'gpu' }));
   const baseServerGroups = SERVER_GROUPS.map((name) => ({
@@ -293,26 +359,71 @@ export function renderOwnedDevicesConf(devices: Iterable<OwnedDevice>, config: R
     untagged: UNTAGGED_MEASUREMENTS.filter((m) => groupOfMeasurement(m) === name),
     component: COMPONENT_MEASUREMENTS.filter((c) => groupOfMeasurement(c.name) === name),
     info: infoPairs.filter((i) => groupOfMeasurement(i.name) === name),
+    ipmi:
+      name === 'chassis_status' ? IPMI_CHASSIS_MEASUREMENTS : name === 'inventory' ? IPMI_INVENTORY_MEASUREMENTS : [],
   }));
 
+  const snmpReady = new Set(config.snmp_v3_ready ?? []);
+  const icmpOn = !config.disabled_sources?.includes('icmp');
+  const snmpOn = !config.disabled_sources?.includes('snmp');
+  const switchIntervalOf = (group: SwitchIntervalGroup): string => intervalOf(group);
   const sorted = [...devices]
+    .flatMap((device) => {
+      const identity = internalNameOf(device);
+      return identity ? [{ ...device, identity }] : [];
+    })
     .sort((a, b) => (a.device_id < b.device_id ? -1 : a.device_id > b.device_id ? 1 : 0))
     .map((device) => {
+      const v3 = device.snmp_v3 ?? null;
+      const community = device.snmp_community ?? (device.kind === KIND_PDU ? '${PDU_SNMP_COMMUNITY}' : null);
+      const nos = snmpOn && rendersSwitchSnmp(device) ? (device.switch_nos ?? null) : null;
       const families = device.address_families;
-      const familyEntries =
-        families === undefined ? ICMP_FAMILIES : ICMP_FAMILIES.filter((fam) => families.includes(fam.family));
+      const familyEntries = !icmpOn
+        ? []
+        : families === undefined
+          ? ICMP_FAMILIES
+          : ICMP_FAMILIES.filter((fam) => families.includes(fam.family));
       return {
         ...device,
-        // Passed through only for the PDU SNMP block (telegraf polls SNMP natively, so its suspend gate
-        // can't move to collect time); server tier enforcement now lives in DeviceSensorsService.
-        monitoring_tier: device.monitoring_tier ?? 'full',
         // Native ping needs a concrete address, so drop any family the bridge didn't resolve an IP for.
         icmp_families: familyEntries
           .map((fam) => ({ ...fam, ip: device.icmp_addresses?.[fam.family] }))
           .filter((fam): fam is { family: string; suffix: string; ip: string } => typeof fam.ip === 'string'),
         server_groups: baseServerGroups,
+        snmp:
+          !snmpOn || !snmpTierAllows(device)
+            ? null
+            : v3 === null
+              ? community === null
+                ? null
+                : { version: 2, community }
+              : snmpReady.has(device.device_id)
+                ? {
+                    version: 3,
+                    sec_name: v3.user,
+                    sec_level: v3.priv_protocol === null ? 'authNoPriv' : 'authPriv',
+                    auth_protocol: v3.auth_protocol,
+                    auth_password: `@{${SNMP_SECRET_STORE_ID}:${snmpSecretKey(device.device_id, 'auth')}}`,
+                    priv_protocol: v3.priv_protocol === null ? null : TELEGRAF_PRIV_PROTOCOLS[v3.priv_protocol],
+                    priv_password: `@{${SNMP_SECRET_STORE_ID}:${snmpSecretKey(device.device_id, 'priv')}}`,
+                  }
+                : null,
+        switch:
+          nos === null
+            ? null
+            : {
+                nos,
+                vendor: SWITCH_VENDOR_LABELS[nos],
+                groups: SWITCH_SNMP_GROUPS.map((group) => ({
+                  fields: [],
+                  table: null,
+                  ...group,
+                  interval: switchIntervalOf(group.interval),
+                })),
+              },
       };
     });
+  const usesSecretStore = sorted.some((device) => device.snmp?.version === 3);
   const pduProfiles = {
     get: (key: string | null | undefined): unknown => (key != null ? (PDU_PROFILES[key] ?? null) : null),
   };
@@ -321,8 +432,16 @@ export function renderOwnedDevicesConf(devices: Iterable<OwnedDevice>, config: R
   const rendered = env.renderString(template, {
     devices: sorted,
     config: renderConfig,
-    intervals: { icmp: intervalOf('icmp'), pdu_snmp: intervalOf('pdu_snmp'), cdu: intervalOf('sensors') },
-    cdu_measurements: CDU_MEASUREMENTS,
+    snmp_secret_store: usesSecretStore
+      ? {
+          id: SNMP_SECRET_STORE_ID,
+          url: `${renderConfig.sensors_base_url}/api/telegraf/secrets`,
+          revision: config.snmp_secrets_revision ?? '',
+        }
+      : null,
+    intervals: { icmp: intervalOf('icmp'), pdu_snmp: intervalOf('pdu_snmp') },
+    has_switch_snmp: sorted.some((device) => device.switch !== null),
+    cdu_tiers: CDU_TIERS.map((tier) => ({ ...tier, interval: intervalOf(tier.interval) })),
     pdu_profiles: pduProfiles,
     row_label_processors: rowLabelProcessors(sorted),
     // A list, not the map: `{}` is truthy in JS, so an object gives the template no
@@ -334,7 +453,8 @@ export function renderOwnedDevicesConf(devices: Iterable<OwnedDevice>, config: R
     static_label_measurements: staticLabelMeasurements(sorted),
   });
 
-  return rendered;
+  if (!config.addendum) return rendered;
+  return `${rendered.trimEnd()}\n\n# ─── zone addendum (operator-supplied, validated by telegraf-manager) ───\n${config.addendum.trimEnd()}\n`;
 }
 
 // TOML basic strings share JSON's escape set; reuse jsonstr's body without its wrapping quotes so

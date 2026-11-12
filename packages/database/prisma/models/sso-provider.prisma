@@ -1,0 +1,38 @@
+model SsoProvider {
+  id                         String    @id @default(uuid())
+  issuer                     String
+  domain                     String
+  oidcConfig                 String?
+  samlConfig                 String?
+  providerId                 String    @unique
+  userId                     String?
+  organizationId             String?
+  enabled                    Boolean   @default(true)
+  required                   Boolean   @default(false)
+  // Random per-provider value the owner publishes at `_hydraos-sso.<domain>`; not a secret.
+  domainVerificationToken    String?
+  domainVerifiedAt           DateTime?
+  // Set when another organization verified the same domain and displaced this claim.
+  domainSupersededAt         DateTime?
+  // Name of the ID-token claim carrying IdP role/group values to sync into an internal role on every
+  // login (e.g. Entra App Roles default "roles"). Null disables role-claim sync for this provider.
+  rolesClaimName             String?
+  // Best-effort, most-recent-success snapshot of role-claim resolution (not a history); null means
+  // resolution has never succeeded for this provider yet.
+  lastRoleSyncVerifiedAt     DateTime?
+  lastRoleSyncClaimValue     String?
+  lastRoleSyncResolvedRoleId String?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+
+  user                     User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  organization             Organization?           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  roleMappings             SsoRoleMapping[]
+  lastRoleSyncResolvedRole OrganizationMemberRole? @relation(fields: [lastRoleSyncResolvedRoleId], references: [id], onDelete: SetNull)
+
+  // Uniqueness is among verified rows only (partial index SsoProvider_verified_domain_key); Prisma cannot express it.
+  @@index([domain])
+  @@index([organizationId])
+  @@index([userId])
+  @@index([lastRoleSyncResolvedRoleId])
+}

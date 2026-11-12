@@ -34,6 +34,8 @@ export class InventoryPresenter {
       isTeeCapable: ServerSpecHelper.isTeeCapable(device),
       networking: {
         ipv4: ServerSpecHelper.ipv4(device),
+        // Deliberately no privateIpv4: GET /inventory is @Public() and un-tenant-
+        // scoped; private topology is served only on authenticated surfaces.
         ipv6: ServerSpecHelper.ipv6(device),
         networkType: device.networkType,
         vpcCapable: device.server?.vpcCapable ?? false,

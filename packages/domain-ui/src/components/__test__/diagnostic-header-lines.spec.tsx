@@ -66,6 +66,7 @@ const summary: DeviceHealthSummary = {
     bmcCredsValid: true,
     poweredOn: true,
     brokkrLiveRunning: null,
+    pxeLinkClean: null,
     reachability: 'ok',
   },
   isHealthy: true,
@@ -92,10 +93,10 @@ const token = (over: Partial<DeviceTokenSummary> = {}): DeviceTokenSummary => ({
 afterEach(cleanup);
 
 describe('HeaderLines', () => {
-  it('renders the id and the BMC address as copyable lines', () => {
+  it('renders the BMC address as a copyable line and never the device id', () => {
     render(<HeaderLines device={device({ bmcIp: '10.40.0.17' })} />);
-    expect(screen.getByText(DEVICE)).toBeTruthy();
     expect(screen.getByText('10.40.0.17')).toBeTruthy();
+    expect(screen.queryByText(DEVICE)).toBeNull();
   });
 
   it('omits the BMC line when no address is known', () => {
@@ -104,9 +105,11 @@ describe('HeaderLines', () => {
   });
 
   it('renders the extra lines inside the same list', () => {
-    render(<HeaderLines device={device()} extra={<HeaderLine label="zone">rack-7</HeaderLine>} />);
+    render(
+      <HeaderLines device={device({ bmcIp: '10.40.0.17' })} extra={<HeaderLine label="zone">rack-7</HeaderLine>} />,
+    );
     const term = screen.getByText('zone');
-    expect(term.closest('dl')).toBe(screen.getByText('id').closest('dl'));
+    expect(term.closest('dl')).toBe(screen.getByText('bmc').closest('dl'));
     expect(screen.getByText('rack-7')).toBeTruthy();
   });
 });

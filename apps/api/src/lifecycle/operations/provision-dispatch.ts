@@ -30,24 +30,38 @@ export class ProvisionDispatcher {
       ? JSON.parse(Buffer.from(params.cloudInit, 'base64').toString('utf-8'))
       : null;
 
-    await this.lifecyclePrep.prepareForProvision(params.deviceId, params.jobId);
+    const priorStatus = await this.lifecyclePrep.readServerLifecycle(params.deviceId);
+    const priorRescueLayerId = await this.lifecyclePrep.readActiveRescueLayerId(params.deviceId);
 
-    await this.bridgeProvision.provisionDevice(
-      params.deviceId,
-      params.jobId,
-      params.status ?? 'provisioning',
-      {
-        hostname: params.deploymentName,
-        diskLayouts: params.diskLayouts,
-        pubkeys: params.pubkeys,
-        userData,
-        ipxeUrl: params.ipxeUrl,
-        passwordHash: params.passwordHash,
-        customizations: params.customizations,
-        tee: params.tee,
-      },
-      params.operatingSystemSlug,
-      params.deploymentId,
-    );
+    try {
+      await this.lifecyclePrep.prepareForProvision(params.deviceId, params.jobId);
+
+      await this.bridgeProvision.provisionDevice(
+        params.deviceId,
+        params.jobId,
+        params.status ?? 'provisioning',
+        {
+          hostname: params.deploymentName,
+          diskLayouts: params.diskLayouts,
+          pubkeys: params.pubkeys,
+          userData,
+          ipxeUrl: params.ipxeUrl,
+          passwordHash: params.passwordHash,
+          customizations: params.customizations,
+          tee: params.tee,
+        },
+        params.operatingSystemSlug,
+        params.deploymentId,
+      );
+    } catch (error) {
+      // provisionDevice enqueues the saga last, so a throw means nothing reached the bridge.
+      await this.lifecyclePrep.revertProvisionPreparation(
+        params.deviceId,
+        params.jobId,
+        priorStatus,
+        priorRescueLayerId,
+      );
+      throw error;
+    }
   }
 }

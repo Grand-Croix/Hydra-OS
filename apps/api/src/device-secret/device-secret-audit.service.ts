@@ -5,6 +5,7 @@ import {
   DeviceSecretKind,
   DeviceSecretPurpose,
   Prisma,
+  ZoneSecretPurpose,
 } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -23,6 +24,7 @@ export interface DeviceSecretAuditInput {
   zoneId?: string | null;
   event: DeviceSecretAuditEventType;
   purpose?: DeviceSecretPurpose | null;
+  zoneSecretPurpose?: ZoneSecretPurpose | null;
   actor: DeviceSecretActor;
   kind?: DeviceSecretKind | null;
   version?: number | null;
@@ -47,6 +49,7 @@ export class DeviceSecretAuditService {
       ...(input.deviceId ? { deviceId: input.deviceId } : { zoneId: input.zoneId ?? null }),
       event: input.event,
       purpose: input.purpose ?? null,
+      zoneSecretPurpose: input.zoneSecretPurpose ?? null,
       kind: input.kind ?? null,
       version: input.version ?? null,
       actorType: input.actor.type,
@@ -67,7 +70,7 @@ export class DeviceSecretAuditService {
     } catch (error) {
       this.logger.error(
         `Failed to persist device-secret audit event ${input.event} for ${input.deviceId ? `device ${input.deviceId}` : `zone ${input.zoneId}`} ` +
-          `(${input.purpose ?? 'unknown-purpose'}${input.version != null ? ` v${input.version}` : ''}): ${getErrorMessage(error)}`,
+          `(${input.purpose ?? input.zoneSecretPurpose ?? 'unknown-purpose'}${input.version != null ? ` v${input.version}` : ''}): ${getErrorMessage(error)}`,
       );
     }
   }

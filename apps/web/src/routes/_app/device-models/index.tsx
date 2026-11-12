@@ -1,122 +1,168 @@
 import type { DeviceModel } from '@repo/api-client';
-
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
-import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { Card, CardContent } from '@repo/ui/components/card';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
+import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
+import { keepPreviousData } from '@tanstack/react-query';
+import { createFileRoute } from '@tanstack/react-router';
+import { Plus } from 'lucide-react';
+import { EmptyCell } from '~/components/empty-cell';
+import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { EntityPanel } from '~/components/entity-panel';
+import { PermissionButtonLink } from '~/components/permission-button-link';
+import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
+import { DEVICE_MODEL_GROUP_TABS } from '~/lib/listing-tabs';
+
+const DeviceModelIcon = entityIcon('deviceModel');
 
 const columns: ServerColumnDef<DeviceModel>[] = [
   {
     id: 'manufacturer',
-    accessorKey: 'manufacturer',
     header: 'Manufacturer',
     sortField: 'manufacturer',
-    size: 160,
-    cell: ({ row }) => <span className="text-sm font-medium">{row.original.manufacturer}</span>,
+    size: 180,
+    cell: ({ row }) => <SummaryChip kind="manufacturer" summary={row.original.manufacturer} />,
   },
   {
     id: 'model',
     accessorKey: 'model',
     header: 'Model',
     sortField: 'model',
-    size: 200,
-    cell: ({ row }) => <span className="text-sm">{row.original.model}</span>,
+    size: 240,
+    cell: ({ row }) => <EntityChip kind="deviceModel" id={row.original.id} label={row.original.model} />,
   },
   {
     id: 'formFactor',
     accessorKey: 'formFactor',
-    header: 'Form Factor',
-    size: 100,
-    cell: ({ row }) => (
-      <span className="text-sm">{row.original.formFactor || <span className="text-muted-foreground">--</span>}</span>
-    ),
+    header: 'Form factor',
+    sortField: 'formFactor',
+    size: 120,
+    cell: ({ row }) => row.original.formFactor || <EmptyCell />,
   },
   {
     id: 'heightU',
+    accessorKey: 'heightU',
     header: 'Height (U)',
-    size: 90,
-    cell: ({ row }) => (
-      <span className="text-sm">
-        {row.original.heightU != null ? `${row.original.heightU}U` : <span className="text-muted-foreground">--</span>}
-      </span>
-    ),
+    sortField: 'heightU',
+    size: 100,
+    breakpoint: 'tablet',
+    cell: ({ row }) => row.original.heightU ?? <EmptyCell />,
+  },
+  {
+    id: 'isFullDepth',
+    accessorKey: 'isFullDepth',
+    header: 'Full depth',
+    size: 100,
+    breakpoint: 'tablet',
+    cell: ({ row }) => (row.original.isFullDepth ? 'Yes' : 'No'),
   },
   {
     id: 'maxPowerW',
-    header: 'Max Power',
-    size: 100,
-    cell: ({ row }) => (
-      <span className="text-sm">
-        {row.original.maxPowerW != null ? (
-          `${row.original.maxPowerW}W`
-        ) : (
-          <span className="text-muted-foreground">--</span>
-        )}
-      </span>
-    ),
+    accessorKey: 'maxPowerW',
+    header: 'Max power (W)',
+    sortField: 'maxPowerW',
+    size: 120,
+    breakpoint: 'desktop',
+    cell: ({ row }) => row.original.maxPowerW ?? <EmptyCell />,
+  },
+  { id: 'deviceCount', accessorKey: 'deviceCount', header: 'Devices', size: 90, breakpoint: 'tablet' },
+  {
+    id: 'slug',
+    accessorKey: 'slug',
+    header: 'Slug',
+    size: 200,
+    defaultHidden: true,
+    cell: ({ row }) => row.original.slug || <EmptyCell />,
   },
   {
-    id: 'createdAt',
-    header: 'Created',
-    sortField: 'createdAt',
-    breakpoint: 'desktop',
-    size: 110,
-    cell: ({ row }) => (
-      <span className="text-muted-foreground text-sm">{new Date(row.original.createdAt).toLocaleDateString()}</span>
-    ),
+    id: 'description',
+    accessorKey: 'description',
+    header: 'Description',
+    defaultHidden: true,
+    cell: ({ row }) => row.original.description || <EmptyCell />,
   },
 ];
 
+const filterFields: FilterFieldConfig[] = [
+  { field: 'manufacturer', label: 'Manufacturer', type: 'string' },
+  { field: 'formFactor', label: 'Form factor', type: 'string' },
+];
+
 export const Route = createFileRoute('/_app/device-models/')({
-  staticData: { breadcrumb: 'Device Models' },
   component: DeviceModelsPage,
 });
 
 function DeviceModelsPage() {
   useDocumentTitle('Device Models');
-  const navigate = useNavigate();
-  const table = useServerTable<DeviceModel>({ name: 'device-models', columns });
+  const table = useServerTable<DeviceModel>({ name: 'device-models', columns, filterFields });
 
-  const query = tsr.listDeviceModels.useQuery({
-    queryKey: ['device-models'],
-    queryData: { query: {} },
+  const { data, isPending, isLoading, isFetching } = tsr.listDeviceModels.useQuery({
+    queryKey: ['device-models', table.query],
+    queryData: { query: table.query },
+    placeholderData: keepPreviousData,
   });
 
-  const rows = query.data?.status === 200 ? query.data.body : [];
+  const rows = data?.status === 200 ? data.body.data : [];
+  const meta = data?.status === 200 ? data.body.meta : undefined;
+  const hasFilters = Boolean(table.search) || table.activeFilters.length > 0;
+  const isBlankSlate = !isLoading && !isFetching && meta?.totalItems === 0 && !hasFilters;
+
+  const createButton = (size?: 'sm') => (
+    <PermissionButtonLink resource="device-model" action="create" size={size} to="/device-models/create">
+      <Plus className="mr-2 h-4 w-4" />
+      Create Device Model
+    </PermissionButtonLink>
+  );
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>Device Models</CardTitle>
-              <CardDescription>Hardware device model definitions.</CardDescription>
-            </div>
-            <Button asChild>
-              <Link to="/device-models/create">Create Device Model</Link>
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <ServerDataTable
-            table={table}
-            data={rows}
-            isPending={query.isPending}
-            searchPlaceholder="Search device models..."
-            searchLabel="Search device models"
-            emptyMessage="No device models found"
-            onRowClick={(row) => {
-              void navigate({ to: '/device-models/$modelId', params: { modelId: row.id } });
-            }}
-          />
-        </CardContent>
-      </Card>
+      <PageHeader
+        title="Device Models"
+        description="Hardware models by manufacturer, with how many devices use each one."
+        actions={createButton('sm')}
+      >
+        <ListingTabs tabs={DEVICE_MODEL_GROUP_TABS} />
+      </PageHeader>
+      {isBlankSlate ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-12">
+            <DeviceModelIcon className="text-text-muted mb-4 h-12 w-12" />
+            <h3 className="mb-2 text-lg font-semibold">No device models yet</h3>
+            <p className="text-text-muted mb-6 max-w-sm text-center text-sm">
+              Device models describe the hardware your devices run on: manufacturer, size and power.
+            </p>
+            {createButton()}
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent>
+            <ServerDataTable
+              table={table}
+              data={rows}
+              meta={meta}
+              isPending={isPending}
+              isFetching={isFetching && !isLoading}
+              searchPlaceholder="Search by manufacturer, model or slug..."
+              searchLabel="Search device models"
+              searchableFields={['Manufacturer', 'Model', 'Slug']}
+              emptyMessage="No device models found"
+              onRowClick={(row) => table.openPanel(row.id)}
+            />
+          </CardContent>
+        </Card>
+      )}
+      <EntityPanel
+        kind="deviceModel"
+        id={table.panelId}
+        onClose={table.closePanel}
+        onStep={(delta) => table.stepPanel(rows, delta)}
+      />
     </div>
   );
 }

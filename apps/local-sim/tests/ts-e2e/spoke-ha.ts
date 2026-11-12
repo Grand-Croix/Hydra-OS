@@ -34,20 +34,18 @@
  *   "which spoke is working this device" signal.
  */
 
-import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { z } from 'zod';
 
+import { CONTROL_CENTER_URL } from './control-center';
 import { pollUntil } from './helpers';
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-
-export const CONTROL_CENTER_URL = process.env.LOCAL_BROKKR_URL ?? 'http://127.0.0.1:3002';
 
 /** Bridge zone ID -- mirrors `get_settings().bridge.zone_id`. */
 const BRIDGE_ZONE_ID = process.env.BRIDGE_ZONE_ID ?? '';
@@ -215,18 +213,6 @@ export function spokeLogPath(spokeId: string): string {
  */
 export type SpokeLogOffsets = Readonly<Record<string, number>>;
 
-export async function captureSpokeLogOffsets(): Promise<SpokeLogOffsets> {
-  const offsets: Record<string, number> = {};
-  for (const spoke of await listSpokes()) {
-    try {
-      offsets[spoke.id] = fs.statSync(spokeLogPath(spoke.id)).size;
-    } catch {
-      offsets[spoke.id] = 0;
-    }
-  }
-  return offsets;
-}
-
 function logMentionsPlan(spokeId: string, planId: string, offset = 0): boolean {
   try {
     const contents = fs.readFileSync(spokeLogPath(spokeId));
@@ -275,19 +261,6 @@ export async function awaitWorkingSpoke(
   return result;
 }
 
-export async function awaitSecondSpokePickup(
-  planId: string,
-  firstSpokeId: string,
-  opts?: { timeout?: number; interval?: number; offsets?: SpokeLogOffsets },
-): Promise<string | null> {
-  return awaitWorkingSpoke(planId, {
-    timeout: opts?.timeout,
-    interval: opts?.interval,
-    offsets: opts?.offsets,
-    exclude: [firstSpokeId],
-  });
-}
-
 // ---------------------------------------------------------------------------
 // Bridge Redis: per-device saga lock + plan state
 // ---------------------------------------------------------------------------
@@ -306,111 +279,6 @@ export async function deviceLockHeld(deviceId: string): Promise<boolean> {
   try {
     const exists = await client.exists(bridgeRedisKey(`lock:device:${deviceId}`));
     return exists === 1;
-  } finally {
-    await client.quit();
-  }
-}
-
-export async function expireDeviceLock(deviceId: string, ttlMs = 1): Promise<boolean> {
-  const url = process.env.BRIDGE_REDIS_URL ?? 'redis://127.0.0.1:6379';
-  const client = new Redis(url);
-  try {
-    return (await client.pexpire(bridgeRedisKey(`lock:device:${deviceId}`), ttlMs)) === 1;
-  } finally {
-    await client.quit();
-  }
-}
-
-const SagaJobDataSchema = z.union([
-  z.object({ plan_id: z.string() }).passthrough(),
-  z.object({ aad: z.object({ job_id: z.string() }).passthrough() }).passthrough(),
-]);
-
-const LockWaitSnapshotSchema = z
-  .object({
-    first_blocked_at: z.number(),
-    attempts: z.number().int().nonnegative(),
-    lock_key: z.string(),
-    plan_id: z.string().optional(),
-  })
-  .passthrough();
-
-export type LockWaitSnapshot = z.infer<typeof LockWaitSnapshotSchema>;
-
-export interface SagaQueueJobSnapshot {
-  id: string;
-  state: string;
-  delayMs: number;
-  attemptsMade: number;
-  processedOn?: number;
-  delayedScore: number | null;
-  delayedUntilMs: number | null;
-}
-
-function bullmqPrefix(): string {
-  return BRIDGE_ZONE_ID || 'bull';
-}
-
-function lifecycleQueueName(): string {
-  return (process.env.BULLMQ_QUEUE_NAME ?? 'lifecycle').trim();
-}
-
-export async function getSagaQueueJob(planId: string): Promise<SagaQueueJobSnapshot | null> {
-  const url = process.env.BRIDGE_REDIS_URL ?? 'redis://127.0.0.1:6379';
-  const connection = new Redis(url, { maxRetriesPerRequest: null });
-  const queueName = lifecycleQueueName();
-  const prefix = bullmqPrefix();
-  const queue = new Queue<Record<string, unknown>>(queueName, { prefix, connection });
-  try {
-    const jobs = await queue.getJobs(['active', 'delayed', 'wait', 'completed', 'failed'], 0, -1, false);
-    for (const job of jobs) {
-      const data = SagaJobDataSchema.safeParse(job.data);
-      const dataPlanId = data.success ? ('plan_id' in data.data ? data.data.plan_id : data.data.aad.job_id) : null;
-      if (dataPlanId !== planId || job.id === undefined) continue;
-      const delayedScoreRaw = await connection.zscore(`${prefix}:${queueName}:delayed`, job.id);
-      const delayedScore = delayedScoreRaw === null ? null : Number(delayedScoreRaw);
-      return {
-        id: job.id,
-        state: await job.getState(),
-        delayMs: job.delay,
-        attemptsMade: job.attemptsMade,
-        ...(job.processedOn === undefined ? {} : { processedOn: job.processedOn }),
-        delayedScore,
-        delayedUntilMs: delayedScore === null ? null : Math.floor(delayedScore / 4_096),
-      };
-    }
-    return null;
-  } finally {
-    await queue.close();
-    if (connection.status === 'ready') {
-      await connection.quit();
-    } else if (connection.status !== 'end') {
-      connection.disconnect();
-    }
-  }
-}
-
-export async function awaitSagaQueueJobState(
-  planId: string,
-  expected: string,
-  opts?: { timeout?: number; interval?: number },
-): Promise<SagaQueueJobSnapshot | null> {
-  return pollUntil(
-    () => getSagaQueueJob(planId),
-    (job) => job?.state === expected,
-    { timeout: opts?.timeout ?? 180_000, interval: opts?.interval ?? 1_000 },
-  );
-}
-
-export async function getLockWaitSnapshot(planId: string): Promise<LockWaitSnapshot | null> {
-  const job = await getSagaQueueJob(planId);
-  if (job === null) return null;
-  const url = process.env.BRIDGE_REDIS_URL ?? 'redis://127.0.0.1:6379';
-  const client = new Redis(url);
-  try {
-    const raw = await client.get(bridgeRedisKey(`lockwait:${job.id}`));
-    if (raw === null) return null;
-    return LockWaitSnapshotSchema.parse(JSON.parse(raw));
   } finally {
     await client.quit();
   }

@@ -6,6 +6,7 @@ interface IpAddressChangeSet {
   vrfId: boolean;
   // Covers interfaceId AND its dual-written assignedObjectType/assignedObjectId — they always change together.
   interfaceId: boolean;
+  natInsideId: boolean;
 }
 
 export class IpAddressEntity {
@@ -23,6 +24,7 @@ export class IpAddressEntity {
       dnsName: false,
       vrfId: false,
       interfaceId: false,
+      natInsideId: false,
     };
   }
 
@@ -40,6 +42,7 @@ export class IpAddressEntity {
         assignedObjectType: input.interfaceId ? 'Interface' : null,
         assignedObjectId: input.interfaceId ?? null,
         interfaceId: input.interfaceId ?? null,
+        natInsideId: input.natInsideId ?? null,
         createdAt: new Date(0),
         updatedAt: new Date(0),
         deletedAt: null,
@@ -96,6 +99,10 @@ export class IpAddressEntity {
       // Lockstep dual-write (see create); an unassign must also clear the stale assignedObjectId.
       this._ipAddress.assignedObjectType = input.interfaceId ? 'Interface' : null;
       this._ipAddress.assignedObjectId = input.interfaceId ?? null;
+    }
+    if (input.natInsideId !== undefined) {
+      this._ipAddress.natInsideId = input.natInsideId ?? null;
+      this._changes.natInsideId = true;
     }
   }
 

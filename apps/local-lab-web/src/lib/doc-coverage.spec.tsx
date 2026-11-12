@@ -10,6 +10,24 @@ import { ApplyClassSchema } from '@/contract';
 import { DEPLOY_STEPS, OPS_STEPS, ORIENTATION_STEPS, type TourStep } from './tour-steps';
 import { getWikiEntry, WIKI_LIST } from './wiki';
 import type { WikiEntry } from './wiki/types';
+import { Port } from './wiki/wiki-port';
+
+const api = vi.hoisted(() => ({
+  servicePorts: [
+    { key: 'lab', value: 21002 },
+    { key: 'labWeb', value: 21005 },
+  ] as { key: string; value: number }[] | null,
+}));
+
+vi.mock('@/lib/api', () => ({
+  tsr: {
+    getStackConfig: {
+      useQuery: () => ({
+        data: api.servicePorts === null ? undefined : { status: 200, body: { servicePorts: api.servicePorts } },
+      }),
+    },
+  },
+}));
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children?: ReactNode }) => children,
@@ -244,9 +262,11 @@ export const APPLY_CLASS_PROSE: Record<string, RegExp> = {
   'reload-spoke': /spoke reload/i,
   redeploy: /redeploy/i,
   'fleet-op': /fleet apply/i,
+  'fleet-net': /fleet network/i,
   'rebind-recreate': /full recreation/i,
   reslot: /slot/i,
-  'zone-apply': /zone seed/i,
+  'zone-seed': /zone seed/i,
+  'zone-roster': /zone roster/i,
   'datastore-reset': /datastore reset/i,
 };
 
@@ -261,5 +281,37 @@ describe('apply classes', () => {
     const text = entryText(entry!);
     const missing = ApplyClassSchema.options.filter((cls) => !APPLY_CLASS_PROSE[cls]!.test(text));
     expect(missing).toEqual([]);
+  });
+});
+
+const HOW_TO_TEXT = WIKI_LIST.filter((e) => e.category === 'How-to')
+  .map(entryText)
+  .join('\n');
+
+describe('generated facts in the how-to entries', () => {
+  it("names this slot's control-center ports rather than slot 0's", () => {
+    expect(HOW_TO_TEXT).toContain(':21005');
+    expect(HOW_TO_TEXT).toContain(':21002');
+    expect(HOW_TO_TEXT).not.toMatch(/:(5175|3002)\b/);
+  });
+
+  it('frames the literal as slot 0 while the stack config is not in', () => {
+    const live = api.servicePorts;
+    api.servicePorts = null;
+    try {
+      const { container, unmount } = render(<Port of="lab-web" />);
+      expect(container.textContent).toBe(':5175 (slot 0)');
+      unmount();
+    } finally {
+      api.servicePorts = live;
+    }
+  });
+
+  it('teaches no repo-path variable the devenv does not derive', () => {
+    expect(HOW_TO_TEXT).not.toContain('SPOKE_REPO_PATH');
+  });
+
+  it('teaches no devenv process verb the process-compose manager refuses', () => {
+    expect(HOW_TO_TEXT).not.toMatch(/devenv processes (?!down\b)[a-z]+/);
   });
 });

@@ -1,4 +1,5 @@
 import { ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { REDIS_ACL_MANAGEMENT_DISABLED_ERROR } from '@repo/api-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZoneRedisAclService } from '../zone-redis-acl.service';
 import { generateZoneAclPassword, sha256Hex, zoneAclSetUserArgs, zoneIdFromAclUsername } from '../zone-redis-acl.util';
@@ -137,7 +138,12 @@ describe('ZoneRedisAclService', () => {
 
     it('503s when the flag is off', async () => {
       const { service, redis, contextService } = makeService({ flag: 'false' });
-      await expect(service.rotateCredential(ZONE_ID)).rejects.toThrow(ServiceUnavailableException);
+      const error = await service.rotateCredential(ZONE_ID).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      // The web page keys on this code, not the bare 503, so a database-outage 503 never reads as "feature off".
+      expect((error as ServiceUnavailableException).getResponse()).toMatchObject({
+        error: REDIS_ACL_MANAGEMENT_DISABLED_ERROR,
+      });
       expect(contextService.requirePermission).toHaveBeenCalledWith('zone', 'update');
       expect(redis.call).not.toHaveBeenCalled();
     });

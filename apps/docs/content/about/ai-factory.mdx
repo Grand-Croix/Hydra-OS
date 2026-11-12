@@ -1,6 +1,6 @@
 ---
 title: '{BRAND_NAME} for AI factories'
-description: GPU marketplace categories, on-demand and interruptible pricing, confidential computing, fabric-aware inventory, and automated burn-in.
+description: GPU marketplace categories, on-demand and interruptible pricing, confidential computing, fabric-aware inventory, and GPU validation.
 section: about
 order: 4
 slug: about/ai-factory
@@ -8,7 +8,7 @@ slug: about/ai-factory
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} manages GPU servers as verified, sellable marketplace inventory. The curated catalog spans Blackwell to Volta. Listings quote live per-GPU-hour prices on on-demand and interruptible channels. Confidential computing is gated on verified hardware, and automated burn-in stress-tests GPUs on a rolling verification cycle.
+{BRAND_NAME} manages GPU servers as verified, sellable marketplace inventory. The curated catalog spans Blackwell to Volta. Listings quote live per-GPU-hour prices on on-demand and interruptible channels. Confidential computing is gated on verified hardware, and GPU validation tests each GPU server before it is sold.
 
 ## GPU catalog
 
@@ -48,7 +48,7 @@ The gate checks the TEE capability recorded for the device at discovery. Discove
 
 The TEE-capable badge on listings adds one more check: the device's GPU family must be eligible for the TEE layer. The badge lets tenants find confidential capacity in the marketplace instead of discovering incompatibility at deploy time.
 
-The first step of the burn-in pipeline probes each GPU's NVIDIA Confidential Computing mode on the live device. Stress tests are skipped on devices running in Confidential Compute mode. This avoids conflicts with the attestation boundary.
+GPU validation first probes each GPU's NVIDIA Confidential Computing mode on the live device. The tests are skipped on devices running in Confidential Compute mode. This avoids conflicts with the attestation boundary.
 
 <Note>Recording the per-GPU CC mode (`OFF`, `ON`, `DEVTOOLS`) in inventory is in development.</Note>
 
@@ -64,13 +64,15 @@ Multi-node training performance depends on the fabric, so {BRAND_NAME} records f
 
 Read [Inventory and discovery](/infrastructure/inventory-and-discovery) for discovery mechanics.
 
-## Automated GPU burn-in
+## GPU validation
 
-Burn-in runs automatically. When hardware discovery completes on a commissioned device, Brokkr enqueues a benchmarks job to the zone's Bridge. Periodic inventory collection re-runs discovery, so devices are retested over time. The Bridge runs two test suites against the device: a GPU burn-in (30 minutes by default) and an NCCL performance run.
+An operator runs GPU validation on a server in inventory. In the managed edition, the operator starts a run in the admin panel. In the open-source edition, a plugin starts a run through the `PLUGIN_DEVICE_OPS_REQUESTS` host service. {BRAND_NAME} runs a pinned release of the gpuval suite on the server's live OS and stores one report for each run. The operator picks a profile:
 
-The burn-in records per-GPU compute throughput, temperature, and error counts, with a per-GPU verdict. The NCCL run records GPU count, peak and average bus bandwidth in GB/s, minimum latency, and error counts including out-of-bounds errors.
+- **Quick** runs the health checks and the hardware primitives: matrix-multiply throughput in each precision, memory bandwidth, host and GPU-to-GPU copy bandwidth, and NCCL all-reduce bandwidth.
+- **Standard** adds burn-in: a thermal throttling test, gpu-burn, and the DCGM level 3 diagnostic.
+- **Full** adds inference throughput on served models.
 
-A passing result is trusted for 15 days. A failed run is retested. Devices that are mid-provision are excluded until they settle. The GPU software the tests exercise (the driver and CUDA toolkit) is installed as versioned [layers](/os-builds/layers) with per-hardware compatibility rules.
+The report gives each test a status. It judges each metric against reference limits for the GPU model and against the other GPUs in the same server. The test images and the model weights come through the zone's caches, onto a scratch disk that the run prepares on the server.
 
 ## Where to go next
 

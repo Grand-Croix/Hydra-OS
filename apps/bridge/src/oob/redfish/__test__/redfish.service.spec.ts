@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { RedfishError, RedfishProxyService } from '../../redfish-proxy.service.js';
 
 const VALID_PAYLOAD_BASE = {
-  bmc_ip: '172.16.28.70',
+  bmc_ip: '192.0.2.70',
   username: 'admin',
   password: 'secret123',
   endpoint: '/redfish/v1/Systems/1',
@@ -74,7 +74,7 @@ describe('RedfishProxyService.performRedfishOperation — concurrency + payload 
 
     const payloads = Array.from({ length: 5 }, (_, i) => ({
       ...VALID_PAYLOAD_BASE,
-      bmc_ip: `172.16.28.${i}`,
+      bmc_ip: `192.0.2.${i}`,
       endpoint: `/redfish/v1/Systems/${i}`,
       method: 'GET',
     }));

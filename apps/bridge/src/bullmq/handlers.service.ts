@@ -321,7 +321,8 @@ export class BullmqProcessorService {
     const ttl = calculateLockWaitTtlSeconds(this.config.lockWaitHardCapSeconds);
 
     if (isLockWaitHardCapExceeded(lockWait, now, this.config.lockWaitHardCapSeconds)) {
-      const hardCapError = `Lock wait exceeded hard cap (${this.config.lockWaitHardCapSeconds}s) on ${error.lockKey}`;
+      const holder = lockWait.holder_saga_name === undefined ? '' : ` held by ${lockWait.holder_saga_name}`;
+      const hardCapError = `Lock wait exceeded hard cap (${this.config.lockWaitHardCapSeconds}s) on ${error.lockKey}${holder}`;
       await this.persistLockWait(lockWaitKey, lockWait, ttl, planId);
       await this.logger.error(
         `Lock wait hard cap exceeded on ${error.lockKey}: ${elapsed.toFixed(0)}s elapsed, ` +
@@ -527,7 +528,7 @@ export class BullmqProcessorService {
       throw new EnvelopeDeferralBudgetExceeded(terminalError);
     }
 
-    const fieldsToUpdate = zone ? this.resealBridgeLocalJob(job, zone.zonePriv) : isBridgeLocal ? {} : undefined;
+    const fieldsToUpdate = zone ? this.resealBridgeLocalJob(job, zone.bridgeLocalRoot) : isBridgeLocal ? {} : undefined;
 
     await job.scripts.moveToDelayed(job.id, timestamp, delayMs, jobToken, {
       fieldsToUpdate,
@@ -540,11 +541,8 @@ export class BullmqProcessorService {
     );
   }
 
-  private resealBridgeLocalJob(
-    job: ProcessableJob<Record<string, unknown>>,
-    zonePriv: Buffer,
-  ): Record<string, unknown> {
-    const envelope = sealBridgeLocalJob(zonePriv, job.data, {
+  private resealBridgeLocalJob(job: ProcessableJob<Record<string, unknown>>, root: Buffer): Record<string, unknown> {
+    const envelope = sealBridgeLocalJob(root, job.data, {
       job_id: job.id ?? '',
       job_name: job.name,
       queue_name: job.queue.name,

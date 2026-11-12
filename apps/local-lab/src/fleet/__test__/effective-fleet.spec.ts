@@ -14,7 +14,7 @@ type ActiveFleet = {
 type WithActiveFleet = { activeFleet(): ActiveFleet };
 
 const activeFleet = (fleet: unknown): ActiveFleet => {
-  const svc = new FleetTopologyService({} as never, { fleetConfig: () => fleet } as never, {} as never);
+  const svc = new FleetTopologyService({} as never, { fleetConfig: () => fleet } as never, {} as never, { liveEnv: () => Promise.resolve(null) });
   return (svc as unknown as WithActiveFleet).activeFleet();
 };
 

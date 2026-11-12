@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildIpmiConfig } from '../ipmi.config.js';
+import { buildIpmiConfig, getIpmiConfig } from '../ipmi.config.js';
 
 describe('buildIpmiConfig', () => {
   it('defaults command timeout to 30 when env is unset', () => {
@@ -23,5 +23,13 @@ describe('buildIpmiConfig', () => {
     const cfg = buildIpmiConfig({});
     expect(cfg.cipherDetectionList).toEqual([null, 3, 17]);
     expect(cfg.cipherCacheDir).toBe('/ipmi_ciphers');
+  });
+});
+
+describe('getIpmiConfig', () => {
+  it('returns the cached instance on subsequent calls', () => {
+    const first = getIpmiConfig();
+    expect(getIpmiConfig()).toBe(first);
+    expect(typeof first.commandTimeout).toBe('number');
   });
 });

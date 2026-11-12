@@ -1,5 +1,11 @@
 import type { BgpSession } from '@repo/api-client';
-import { asnSummary, deviceRoleSummary, ipAddressSummary, nameSummary } from 'src/common/summary-select';
+import {
+  asnSummary,
+  circuitSummary,
+  deviceRoleSummary,
+  ipAddressSummary,
+  nameSummary,
+} from 'src/common/summary-select';
 import type { BgpSessionRecord } from './bgp-session.record';
 
 export class BgpSessionPresenter {
@@ -18,6 +24,7 @@ export class BgpSessionPresenter {
       peerGroupId: data.peerGroupId,
       prefixListInId: data.prefixListInId,
       prefixListOutId: data.prefixListOutId,
+      circuitId: data.circuitId,
       organizationId: data.organizationId,
       device: deviceRoleSummary(data.device),
       localAsn: asnSummary(data.localAsn),
@@ -27,6 +34,7 @@ export class BgpSessionPresenter {
       peerGroup: nameSummary(data.peerGroup),
       prefixListIn: nameSummary(data.prefixListIn),
       prefixListOut: nameSummary(data.prefixListOut),
+      circuit: circuitSummary(data.circuit),
       organization: nameSummary(data.organization),
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,

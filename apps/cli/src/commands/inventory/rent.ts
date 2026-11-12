@@ -1,5 +1,6 @@
 import * as p from '@clack/prompts';
-import { ContractType, SELECTABLE_CONTRACT_TYPES, newContractTypeRejectionMessage } from '@repo/utils';
+import { SELECTABLE_CONTRACT_TYPES, newContractTypeRejectionMessage } from '@repo/utils/contract-type';
+import { ContractType } from '@repo/utils/enums';
 import chalk from 'chalk';
 import { Command, Option } from 'commander';
 import { getAuthenticatedClient } from '../../core/client.js';

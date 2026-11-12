@@ -1,11 +1,17 @@
 import { z } from 'zod';
 
+// Postgres int4 ceiling: larger values overflow an Int column and surface as a 500.
+export const INT4_MAX = 2147483647;
+
 export const OS_SLUG_DESCRIPTION_PREFIX = 'Identifier slug for a base OS layer';
+
+// The OpenAPI generator finds OS slug fields by this pattern, since routes override the description.
+export const OPERATING_SYSTEM_SLUG_PATTERN = /^[a-z0-9.-]+$/;
 
 export const OperatingSystemSlugSchema = z
   .string()
   .min(1)
-  .regex(/^[a-z0-9.-]+$/, 'OS slug must contain only lowercase letters, numbers, dots, and hyphens')
+  .regex(OPERATING_SYSTEM_SLUG_PATTERN, 'OS slug must contain only lowercase letters, numbers, dots, and hyphens')
   .describe(`${OS_SLUG_DESCRIPTION_PREFIX} (kind=BASE). Must exist in the Layer catalog.`);
 
 export type OperatingSystemSlug = z.infer<typeof OperatingSystemSlugSchema>;

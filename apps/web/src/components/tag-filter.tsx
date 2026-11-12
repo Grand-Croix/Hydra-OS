@@ -1,6 +1,6 @@
 import { TagIdFilterSchema, type TagObjectTypeValue } from '@repo/api-client';
 import { TableTagFilter as TableTagFilterView } from '@repo/domain-ui/components/table-tag-filter';
-import type { UpdateSearch } from '@repo/domain-ui/components/url-filter';
+import type { UpdateSearch } from '@repo/domain-ui/filter-fields';
 import { useLocation } from '@tanstack/react-router';
 import { tsr } from '~/lib/api';
 

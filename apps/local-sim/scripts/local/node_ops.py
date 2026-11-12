@@ -28,7 +28,7 @@ from local.network import (
     remove_lo_alias,
     write_bootptab,
 )
-from local.process_utils import ensure_sudo_cached, virsh
+from local.process_utils import VirshUnusable, _require_slot_owned, _slot_owns_domain, ensure_sudo_cached, virsh
 from local.schema import Fleet, Node
 from local.status import _virsh_domstate
 
@@ -112,8 +112,10 @@ def _up_one_node(fleet: Fleet, node: Node, idx: int) -> None:
 
 def _down_one_node(fleet: Fleet, node: Node, idx: int) -> None:
     """Single-node slice of ``fleet._vm_down`` (which keeps its own all-VMs-first ordering):
-    destroy → stop sushy → purge ipmi_sim → drop the BMC loopback alias. Domain stays defined."""
-    _destroy_if_running(node.name)
+    destroy → stop sushy → purge ipmi_sim → drop the BMC loopback alias. Domain stays defined;
+    one this slot does not own is left running."""
+    if _slot_owns_domain(node.name):
+        _destroy_if_running(node.name)
     stop_sushy_emulator(node.name)
     purge_ipmi_sim(node.name)
     remove_lo_alias(effective_bmc_ip(node, fleet.network.bmc_cidr, idx))
@@ -122,6 +124,7 @@ def _down_one_node(fleet: Fleet, node: Node, idx: int) -> None:
 def _restart_one_node(fleet: Fleet, node: Node, idx: int) -> None:
     from local.fleet import _make_console_logs_readable, _prepare_console_logs, _setup_one_node
 
+    _require_slot_owned(node.name)
     _destroy_if_running(node.name)
     _prepare_console_logs(fleet)
     _setup_one_node(fleet, node, idx)
@@ -159,11 +162,16 @@ def run_node_verb(fleet: Fleet, idx: int, verb: str, *, as_json: bool = False, p
                 raise SystemExit(f"unknown node verb {verb!r}")
         except Exception as e:
             error = _error_detail(e)
+        try:
+            domain = _virsh_domstate(node.name)
+        except VirshUnusable as e:
+            domain = "virsh-unusable"
+            error = f"{error}\n{e}" if error else str(e)
         result = NodeOpResult(
             name=node.name,
             verb=verb,
             ok=error is None,
-            domain=_virsh_domstate(node.name),
+            domain=domain,
             ipmi_sim=ipmi_sim_running(node.name),
             sushy=sushy_running(node.name),
             error=error,

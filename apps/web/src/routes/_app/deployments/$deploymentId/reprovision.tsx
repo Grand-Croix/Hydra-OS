@@ -237,19 +237,24 @@ function ReprovisionForm() {
 
     const customizations = flattenCustomizationsForSubmit(data.customizations);
 
-    await reprovision({
-      params: { id: deploymentId },
-      body: {
-        deploymentName: data.deploymentName,
-        operatingSystem: data.operatingSystem,
-        sshKeyIds: data.sshKeyIds,
-        diskLayouts,
-        cloudInit,
-        ipxeUrl: data.ipxeUrl || null,
-        tee: data.tee,
-        customizations,
-      },
-    });
+    try {
+      await reprovision({
+        params: { id: deploymentId },
+        body: {
+          deploymentName: data.deploymentName,
+          operatingSystem: data.operatingSystem,
+          sshKeyIds: data.sshKeyIds,
+          diskLayouts,
+          cloudInit,
+          ipxeUrl: data.ipxeUrl || null,
+          tee: data.tee,
+          customizations,
+        },
+      });
+    } catch {
+      // Surfaced by the global mutation error toast (see main.tsx).
+      return;
+    }
 
     setShowConfirmDialog(false);
     queryClient.removeQueries({ queryKey: ['deployment', deploymentId] });

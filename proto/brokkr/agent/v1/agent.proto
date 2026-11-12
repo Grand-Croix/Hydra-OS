@@ -125,6 +125,24 @@ service AgentService {
   // home over HTTP — that path remains the sole signal that a real customer OS
   // booted.
   rpc PhoneHome(PhoneHomeRequest) returns (PhoneHomeAck);
+
+  // ConsoleStream — agent-initiated bidirectional stream carrying ONE
+  // interactive console (PTY) session. The agent opens it after accepting a
+  // ``console.open`` work request; the first frame it sends is a HELLO that
+  // binds the stream to the hub-minted session id and producer token.
+  //
+  // The envelope is opaque at this layer: framing (HELLO/DATA/RESIZE/ACK/
+  // CLOSE, byte watermarks for back-pressure) is owned by the console
+  // protocol package so browser-facing legs reuse the same codec unchanged.
+  // Like FetchBundle, this rides the existing session's TLS + bearer-token
+  // auth — the hub never dials the agent.
+  rpc ConsoleStream(stream ConsoleFrameEnvelope) returns (stream ConsoleFrameEnvelope);
+}
+
+// ConsoleFrameEnvelope — one framed console message in either direction.
+message ConsoleFrameEnvelope {
+  // Exactly one console-protocol frame, binary-encoded. Never inspected here.
+  bytes frame = 1;
 }
 
 // PhoneHomeRequest — brokkr-live/rescue agent boot callback. Identity comes
@@ -191,6 +209,15 @@ message RenewTokenAck {
   // Seconds until the token expires, as of the server's write. Matches
   // the configured device_ttl_s (24h default) under normal conditions.
   uint32 new_expires_in_s = 1;
+
+  // Set only when a bootstrap token is exchanged: the fresh token the agent must use from now on.
+  DeviceCredential credential = 2;
+}
+
+// DeviceCredential — a newly issued bearer token and its lifetime in seconds.
+message DeviceCredential {
+  string token = 1;
+  uint32 expires_in_s = 2;
 }
 
 // BundleRequest — unary request asking the bridge to stream one of the
@@ -263,6 +290,13 @@ message AgentRegistration {
   // Self-reported readiness at registration time. Bridge surfaces this to
   // operators and uses it as a hint when scheduling heavy jobs.
   Readiness readiness = 8;
+
+  // Whether the host currently holds the Nomad mTLS material that
+  // ``setup.deliverNomadCerts`` installs. Lets the server re-issue for a
+  // reinstalled host instead of trusting its own delivery ledger. Presence
+  // matters: unset means the agent does not track it (device agents, older
+  // builds) and the server falls back to ledger-only reuse.
+  optional bool nomad_certs_present = 9;
 }
 
 // ServerMessage — the oneof yielded by the OpenSession server-stream.

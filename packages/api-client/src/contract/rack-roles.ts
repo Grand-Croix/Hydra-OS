@@ -56,7 +56,7 @@ export const rackRolesRoutes = c.router({
     method: 'DELETE',
     path: '/dcim/rack-roles/:id',
     pathParams: IdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Delete rack role',
     description: 'Deletes a rack role by its UUID.',

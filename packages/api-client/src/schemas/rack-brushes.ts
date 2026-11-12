@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BooleanQueryParamSchema } from './common';
+import { BooleanQueryParamSchema, INT4_MAX } from './common';
 import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 
@@ -33,6 +33,7 @@ export const UpdateRackBrushRequestSchema = z.object({
     .number()
     .int()
     .nonnegative()
+    .max(INT4_MAX)
     .nullable()
     .optional()
     .describe('Height of the brush panel in rack units (U).'),

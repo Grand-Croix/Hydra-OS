@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ServerLifecycleStatus } from '@repo/database';
-import { LifecycleJobRecord } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LifecycleJobRecord } from '@repo/lifecycle';
+import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { REDIS_CLIENT, REDIS_CONFIG } from 'src/common/redis';
 import { SealedEnvelopeService } from 'src/crypto/sealed-envelope.service';
 import { DeviceSecretAuditService } from 'src/device-secret/device-secret-audit.service';
@@ -61,7 +62,7 @@ describe('BridgeResultsConsumer — monotonic lifecycle application', () => {
       server: {
         findUnique: vi.fn().mockResolvedValue(null),
         updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-        count: vi.fn().mockResolvedValue(1),
+        count: vi.fn().mockResolvedValue(0),
         createMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
     };
@@ -69,6 +70,10 @@ describe('BridgeResultsConsumer — monotonic lifecycle application', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: DeviceTelemetrySync,
+          useValue: createDeviceTelemetrySyncMock(),
+        },
         BridgeResultsConsumer,
         { provide: JobLogWriterService, useValue: { write: vi.fn() } },
         {

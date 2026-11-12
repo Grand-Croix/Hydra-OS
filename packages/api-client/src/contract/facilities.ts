@@ -83,7 +83,7 @@ export const facilitiesRoutes = c.router({
     method: 'DELETE',
     path: '/facilities/:facilityId',
     pathParams: FacilityParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: {
       ...authedRoleGatedErrorResponses,
       204: z.void(),
@@ -152,7 +152,7 @@ export const facilitiesRoutes = c.router({
     method: 'DELETE',
     path: '/facilities/:facilityId/colocations/:colocationId',
     pathParams: ColocationParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: {
       ...authedRoleGatedErrorResponses,
       204: z.void(),
@@ -196,7 +196,7 @@ export const facilitiesRoutes = c.router({
     method: 'DELETE',
     path: '/facilities/:facilityId/colocations/:colocationId/zones/:zoneId',
     pathParams: ColocationZoneParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedRoleGatedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Detach zone from colocation',
     description: 'Detaches a zone from a colocation. Instance operators only.',

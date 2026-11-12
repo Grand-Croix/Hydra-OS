@@ -45,7 +45,7 @@ export const cduRoutes = c.router({
     method: 'DELETE',
     path: '/cdus/:deviceId',
     pathParams: DeviceIdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Decommission CDU',
     description: 'Decommissions (soft-deletes) a coolant distribution unit by its Device UUID.',

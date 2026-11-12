@@ -17,6 +17,8 @@ const state: VlanState = {
   description: null,
   status: 'ACTIVE',
   role: 'MANAGEMENT',
+  tagServers: true,
+  tagBridges: true,
   organizationId: ORG_ID,
   vrfId: null,
   zoneId: ZONE_ID,
@@ -28,7 +30,9 @@ const state: VlanState = {
 
 function makeService(repository: Partial<VlanRepository>) {
   const tagAssignments = {
-    tagsByObject: vi.fn().mockResolvedValue(new Map([['vlan-1', [{ id: 't1', name: 'core', color: 'ff0000' }]]])),
+    tagsByObject: vi
+      .fn()
+      .mockResolvedValue(new Map([['vlan-1', [{ id: 't1', name: 'core', slug: 'core', color: 'ff0000' }]]])),
   };
   const context = { organizationId: ORG_ID, requirePermission: vi.fn() };
   const service = new VlanService(
@@ -68,7 +72,7 @@ describe('VlanService', () => {
       zone: { id: ZONE_ID, name: 'phx-1' },
       vlanGroup: { id: GROUP_ID, name: 'phx-access' },
       prefixCount: 3,
-      tags: [{ id: 't1', name: 'core', color: 'ff0000' }],
+      tags: [{ id: 't1', name: 'core', slug: 'core', color: 'ff0000' }],
     });
     expect(result.meta.totalItems).toBe(1);
   });

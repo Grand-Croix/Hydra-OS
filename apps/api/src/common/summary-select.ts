@@ -14,6 +14,9 @@ export const IpAddressSummaryRowSchema = z.object({ id: z.string(), address: z.s
 export const asnSummarySelect = { id: true, asn: true } as const;
 export const AsnSummaryRowSchema = z.object({ id: z.string(), asn: z.coerce.number() });
 
+export const circuitSummarySelect = { id: true, cid: true } as const;
+export const CircuitSummaryRowSchema = z.object({ id: z.string(), cid: z.string() });
+
 export const deviceRoleSummarySelect = { id: true, name: true, role: true } as const;
 /** `include` for a device-owned row (ports) whose presenter shows the parent device chip. */
 export const deviceRoleSummaryInclude = { device: { select: deviceRoleSummarySelect } } as const;
@@ -37,6 +40,10 @@ export function ipAddressSummary(row: Row<typeof IpAddressSummaryRowSchema>) {
 
 export function asnSummary(row: Row<typeof AsnSummaryRowSchema>) {
   return row && { id: row.id, asn: row.asn };
+}
+
+export function circuitSummary(row: Row<typeof CircuitSummaryRowSchema>) {
+  return row && { id: row.id, cid: row.cid };
 }
 
 export const RackSummaryRowSchema = NameSummaryRowSchema.extend({ zone: NameSummaryRowSchema });

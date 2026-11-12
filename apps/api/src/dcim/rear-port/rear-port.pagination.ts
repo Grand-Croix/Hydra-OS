@@ -1,5 +1,6 @@
 import type { Device, RearPort } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
+import { PORT_PILL_FIELDS } from '@repo/device-domain';
 
 type RearPortField = ModelFieldPaths<RearPort, { device: Device }>;
 
@@ -20,4 +21,5 @@ export const rearPortPaginationConfig = createPaginationConfig<RearPortField>({
   },
   defaultSort: [{ field: 'name', direction: 'asc' }],
   defaultPageSize: 50,
+  advancedFilterFields: PORT_PILL_FIELDS,
 });

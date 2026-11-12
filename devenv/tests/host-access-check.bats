@@ -10,6 +10,7 @@ setup() {
   : >"$CALLS"
   export BROKK_KVM_DEVICE="$BATS_TEST_TMPDIR/dev-kvm"
   export BROKK_HOST_CHECK_QEMU_CONF="$BATS_TEST_TMPDIR/qemu.conf"
+  export BROKK_LIBVIRT_SOCKETS="$BATS_TEST_TMPDIR/libvirt-sock"
   : >"$BROKK_KVM_DEVICE"
   printf 'user = "qemu"\n' >"$BROKK_HOST_CHECK_QEMU_CONF"
   export BROKK_FLEET_AUTOSTART=true
@@ -177,6 +178,34 @@ print(f["fix"].splitlines()[int(sys.argv[3])])' \
   [[ "$output" == *"permission denied on qemu:///system"* ]]
   [[ "$output" != *"systemctl"* ]]
   [[ "$output" != *"libvirtd is not running"* ]]
+}
+
+@test "a permission-denied virsh with a pending libvirt group names a new login" {
+  export FAKE_VIRSH_RC=1 FAKE_VIRSH_ERR="error: Failed to connect socket: Permission denied"
+  export FAKE_LIVE_GROUPS="dev kvm docker"
+  run no_tty_run bash "$SCRIPT" --report
+  [[ "$output" == *"permission denied on qemu:///system"* ]]
+  [[ "$output" == *"new login"* ]]
+  [[ "$output" == *"task down && task up"* ]]
+  [[ "$output" != *"group is the fix"* ]]
+}
+
+@test "a permission-denied virsh with a live libvirt group names the socket owner and mode" {
+  export FAKE_VIRSH_RC=1 FAKE_VIRSH_ERR="error: Failed to connect socket: Permission denied"
+  export FAKE_DB_GROUPS="dev libvirt kvm docker" FAKE_LIVE_GROUPS="dev libvirt kvm docker"
+  run no_tty_run bash "$SCRIPT" --report
+  [[ "$output" == *"permission denied on qemu:///system"* ]]
+  [[ "$output" == *"owner and mode"* ]]
+  [[ "$output" != *"group is the fix"* ]]
+  [[ "$output" != *"usermod"* ]]
+}
+
+@test "a permission-denied virsh with no libvirt membership names the group" {
+  export FAKE_VIRSH_RC=1 FAKE_VIRSH_ERR="error: Failed to connect socket: Permission denied"
+  export FAKE_DB_GROUPS="dev kvm docker" FAKE_LIVE_GROUPS="dev kvm docker"
+  run no_tty_run bash "$SCRIPT" --report
+  [[ "$output" == *"group is the fix"* ]]
+  [[ "$output" != *"owner and mode"* ]]
 }
 
 @test "libvirtd genuinely down warns and does not block" {

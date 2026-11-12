@@ -2,14 +2,13 @@ import type { Manufacturer } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { MANUFACTURER_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Badge } from '@repo/ui/components/badge';
-import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { PermissionButtonLink } from '~/components/permission-button-link';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/manufacturers/$manufacturerId')({
@@ -59,14 +58,15 @@ function ManufacturerLayout() {
         description={manufacturer.description ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={manufacturer.id} />
             <Badge variant="secondary">Device models {manufacturer.deviceModelCount}</Badge>
             {manufacturer.slug && <span>Slug: {manufacturer.slug}</span>}
           </>
         }
         actions={
           <>
-            <ButtonLink
+            <PermissionButtonLink
+              resource="manufacturer"
+              action="update"
               variant="outline"
               size="sm"
               to="/manufacturers/$manufacturerId/edit"
@@ -74,8 +74,10 @@ function ManufacturerLayout() {
             >
               <Pencil className="mr-2 h-4 w-4" />
               Edit
-            </ButtonLink>
-            <ButtonLink
+            </PermissionButtonLink>
+            <PermissionButtonLink
+              resource="manufacturer"
+              action="delete"
               variant="destructive"
               size="sm"
               to="/manufacturers/$manufacturerId/delete"
@@ -83,7 +85,7 @@ function ManufacturerLayout() {
             >
               <Trash2 className="mr-2 h-4 w-4" />
               Delete
-            </ButtonLink>
+            </PermissionButtonLink>
           </>
         }
       >

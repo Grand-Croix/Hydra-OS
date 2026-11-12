@@ -10,6 +10,7 @@ const HEALTH_CHECK_LABELS: Record<keyof HealthChecks, string> = {
   bmcCredsValid: 'creds',
   poweredOn: 'power',
   brokkrLiveRunning: 'discovery OS',
+  pxeLinkClean: 'pxe link',
 };
 
 const DEPLOYED_OS_DORMANT_TITLE = 'not expected while the deployed OS runs';

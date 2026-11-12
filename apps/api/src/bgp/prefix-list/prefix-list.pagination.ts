@@ -15,4 +15,7 @@ export const prefixListPaginationConfig = createPaginationConfig<PrefixListField
   },
   defaultSort: [{ field: 'name', direction: 'asc' }],
   defaultPageSize: 50,
+  advancedFilterFields: {
+    family: { prismaField: 'family', type: 'string' },
+  },
 });

@@ -29,6 +29,7 @@ describe('buildBullmqConfig lock policy', () => {
       bullmqMaxStalledCount: 5,
       bullmqStalledIntervalMs: 30_000,
       resultsQueueName: 'inbox',
+      resultOffloadMinBytes: 0,
       resultsQueuePrefix: 'results',
       collectionQueueName: 'collection',
       collectionWorkerConcurrency: 1,
@@ -41,7 +42,7 @@ describe('buildBullmqConfig lock policy', () => {
       strandedPlanResumeIntervalSeconds: 30,
       strandedPlanGraceSeconds: 60,
       strandedPlanResumeBatchSize: 10,
-      strandedPlanRunningStaleSeconds: 1800,
+      strandedPlanRunningStaleSeconds: 2400,
     });
   });
 
@@ -254,7 +255,7 @@ describe('buildBullmqConfig stranded plan resume settings', () => {
       strandedPlanResumeIntervalSeconds: 30,
       strandedPlanGraceSeconds: 60,
       strandedPlanResumeBatchSize: 10,
-      strandedPlanRunningStaleSeconds: 1800,
+      strandedPlanRunningStaleSeconds: 2400,
     });
   });
 
@@ -265,12 +266,32 @@ describe('buildBullmqConfig stranded plan resume settings', () => {
         STRANDED_PLAN_GRACE_SECONDS: '45',
         STRANDED_PLAN_RESUME_BATCH_SIZE: '20',
         STRANDED_PLAN_RUNNING_STALE_SECONDS: '900',
+        BROKKR_LIVE_INITIAL_DELAY_SECONDS: '30',
+        BROKKR_LIVE_WAIT_SECONDS: '60',
       }),
     ).toMatchObject({
       strandedPlanResumeIntervalSeconds: 15,
       strandedPlanGraceSeconds: 45,
       strandedPlanResumeBatchSize: 20,
       strandedPlanRunningStaleSeconds: 900,
+    });
+  });
+
+  it('rejects a stale threshold below the default brokkr-live boot window', () => {
+    expect(() => buildBullmqConfig({ STRANDED_PLAN_RUNNING_STALE_SECONDS: '1800' })).toThrow(
+      /STRANDED_PLAN_RUNNING_STALE_SECONDS .* must exceed the brokkr-live boot window/,
+    );
+  });
+
+  it('rejects a stale threshold equal to the brokkr-live boot window', () => {
+    expect(() => buildBullmqConfig({ STRANDED_PLAN_RUNNING_STALE_SECONDS: '1890' })).toThrow(
+      /STRANDED_PLAN_RUNNING_STALE_SECONDS .* must exceed the brokkr-live boot window/,
+    );
+  });
+
+  it('accepts a stale threshold just above the brokkr-live boot window', () => {
+    expect(buildBullmqConfig({ STRANDED_PLAN_RUNNING_STALE_SECONDS: '1891' })).toMatchObject({
+      strandedPlanRunningStaleSeconds: 1891,
     });
   });
 });

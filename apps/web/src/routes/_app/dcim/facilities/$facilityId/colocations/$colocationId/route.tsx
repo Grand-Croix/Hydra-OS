@@ -2,12 +2,11 @@ import type { ColocationDetail } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
-import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Outlet, createFileRoute } from '@tanstack/react-router';
+import { Outlet, createFileRoute, notFound } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
 import { EntityChip } from '~/components/entity-chip';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
@@ -24,11 +23,18 @@ export const Route = createFileRoute('/_app/dcim/facilities/$facilityId/colocati
       queryKey: ['colocation', params.facilityId, params.colocationId],
       queryFn: () => tsr.getColocation.query({ params }),
     });
+    // A loader throw skips the component, so a 404 must take the notFound path to show the not-found copy.
+    if (response.status === 404) throw notFound();
     if (response.status !== 200) throw new Error('Failed to load colocation');
     return response.body;
   },
   component: ColocationLayout,
+  notFoundComponent: ColocationNotFound,
 });
+
+function ColocationNotFound() {
+  return <p className="text-text-muted py-8 text-center">Colocation not found.</p>;
+}
 
 function ColocationLayout() {
   const { facilityId, colocationId } = Route.useParams();
@@ -52,9 +58,7 @@ function ColocationLayout() {
     );
   }
 
-  if (!data || data.status !== 200) {
-    return <p className="text-text-muted py-8 text-center">Colocation not found.</p>;
-  }
+  if (!data || data.status !== 200) return <ColocationNotFound />;
 
   const colocation = data.body;
   const params = { facilityId, colocationId };
@@ -66,7 +70,6 @@ function ColocationLayout() {
         description={colocation.notes ?? undefined}
         meta={
           <>
-            <ClickToCopyString value={colocation.id} />
             <EntityChip kind="facility" id={colocation.facility.id} label={colocation.facility.name} />
             <Badge variant="secondary">Zones {colocation.zoneCount}</Badge>
             <Badge variant="secondary">Contacts {colocation.contactCount}</Badge>

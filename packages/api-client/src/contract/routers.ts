@@ -50,7 +50,7 @@ export const routerRoutes = c.router({
     method: 'DELETE',
     path: '/routers/:deviceId',
     pathParams: DeviceIdParamSchema,
-    body: z.object({}),
+    body: z.object({}).optional(),
     responses: { ...authedErrorResponses, 204: z.void(), 404: ErrorResponseSchema },
     summary: 'Decommission router',
     description: 'Decommissions (soft-deletes) a router-role device by its Device UUID.',

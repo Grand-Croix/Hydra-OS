@@ -1,6 +1,6 @@
 import { InterfaceType, IpStatus } from '@repo/database';
+import { NOT_CABLED } from '@repo/device-domain';
 import { describe, expect, it } from 'vitest';
-import { NOT_CABLED } from '../../connected-endpoint/connected-endpoint.service';
 import { InterfacePresenter } from '../interface.presenter';
 import { InterfaceRecord } from '../interface.record';
 
@@ -14,7 +14,6 @@ const baseRow = {
   speed: null,
   mgmtOnly: false,
   markConnected: true,
-  untagged: false,
   mode: null,
   description: null,
   linkType: null,

@@ -1,12 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { Building2, Globe, Mail, Save } from 'lucide-react';
+import { Building2, Globe, Mail, Save, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
-import { OrganizationNameSchema } from '@repo/api-client';
+import { EMAIL_MAX_LENGTH, EmailSchema, OrganizationNameSchema } from '@repo/api-client';
 import { useSession } from '@repo/auth/client';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
@@ -17,17 +17,18 @@ import { FormInput } from '@repo/ui/form/form-input';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { formatShortDate } from '@repo/utils';
 import { BootScreen } from '~/components/boot-screen';
+import { SsoSettingsCard } from '~/components/sso-settings-card';
 import { tsr } from '~/lib/api';
 import { PluginSlot } from '~/plugin-host/plugin-slot';
 
 export const Route = createFileRoute('/_app/organizations/settings')({
-  staticData: { breadcrumb: 'Settings', description: 'Update organization name, slug, and preferences' },
+  staticData: { breadcrumb: 'Settings' },
   component: SettingsPage,
 });
 
 const updateOrganizationSchema = z.object({
   name: OrganizationNameSchema,
-  email: z.string().email('Must be a valid email').or(z.literal('')).optional(),
+  email: EmailSchema.or(z.literal('')).optional(),
   country: z.string().max(100).optional(),
 });
 
@@ -54,6 +55,7 @@ function SettingsPage() {
 
   const activeOrg = organizationsData?.body?.data?.find((o) => o.id === activeOrgId);
   const canEdit = activeOrg?.permissions?.includes('organization:update') ?? false;
+  const canConfigureSso = activeOrg?.permissions?.includes('organization:configure-sso') ?? false;
 
   const { data: orgData, isLoading } = tsr.getOrganization.useQuery({
     queryKey: ['organization', activeOrgId],
@@ -113,97 +115,108 @@ function SettingsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>General Settings</CardTitle>
-          <CardDescription>Update your organization&apos;s basic information.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-            <FormInput
-              control={form.control}
-              name="name"
-              label="Organization Name"
-              placeholder="My Organization"
-              disabled={!canEdit}
-            />
-            <FormInput
-              control={form.control}
-              name="email"
-              label="Contact Email"
-              placeholder="contact@example.com"
-              type="email"
-              description="Primary contact email for your organization."
-              disabled={!canEdit}
-            />
-            <FormCountrySelect
-              control={form.control}
-              name="country"
-              label="Country"
-              description="Country where your organization is based."
-              disabled={!canEdit}
-            />
+    <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <SlidersHorizontal className="h-5 w-5" />
+              General Settings
+            </CardTitle>
+            <CardDescription>Update your organization&apos;s basic information.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+              <FormInput
+                control={form.control}
+                name="name"
+                label="Organization Name"
+                placeholder="My Organization"
+                disabled={!canEdit}
+              />
+              <FormInput
+                control={form.control}
+                name="email"
+                label="Contact Email"
+                placeholder="contact@example.com"
+                type="email"
+                maxLength={EMAIL_MAX_LENGTH}
+                description="Primary contact email for your organization."
+                disabled={!canEdit}
+              />
+              <FormCountrySelect
+                control={form.control}
+                name="country"
+                label="Country"
+                description="Country where your organization is based."
+                disabled={!canEdit}
+              />
 
-            {canEdit && (
-              <div className="flex items-center gap-3">
-                <Button type="submit" disabled={updateMutation.isPending || !form.formState.isDirty}>
-                  <Save className="mr-2 h-4 w-4" />
-                  {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
-                </Button>
-                {saveSuccess && (
-                  <span className="text-status-online text-sm font-medium">Settings saved successfully!</span>
-                )}
-                {saveError && <span className="text-destructive text-sm font-medium">{saveError}</span>}
-              </div>
-            )}
+              {canEdit && (
+                <div className="flex items-center justify-end gap-3">
+                  {saveSuccess && (
+                    <span className="text-status-online text-sm font-medium">Settings saved successfully!</span>
+                  )}
+                  {saveError && <span className="text-destructive text-sm font-medium">{saveError}</span>}
+                  <Button type="submit" disabled={updateMutation.isPending || !form.formState.isDirty}>
+                    <Save className="mr-2 h-4 w-4" />
+                    {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
+                  </Button>
+                </div>
+              )}
 
-            {!canEdit && (
-              <p className="text-muted-foreground text-sm">
-                You need the organization:update permission to edit organization settings.
-              </p>
-            )}
-          </form>
-        </CardContent>
-      </Card>
+              {!canEdit && (
+                <p className="text-muted-foreground text-sm">
+                  You need the organization:update permission to edit organization settings.
+                </p>
+              )}
+            </form>
+          </CardContent>
+        </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Organization Details</CardTitle>
-          <CardDescription>Read-only information about your organization.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            <DetailRow icon={<Building2 className="h-4 w-4" />} label="Organization ID" value={organization.id} />
-            <Separator />
-            <DetailRow
-              icon={<Globe className="h-4 w-4" />}
-              label="Account Type"
-              value={
-                <Badge variant={organization.tenantType === 'SupplyCustomer' ? 'default' : 'secondary'}>
-                  {organization.tenantType === 'SupplyCustomer' ? 'Supply Customer' : 'Demand Customer'}
-                </Badge>
-              }
-            />
-            <Separator />
-            <DetailRow
-              icon={<Mail className="h-4 w-4" />}
-              label="Created"
-              value={formatShortDate(organization.createdAt)}
-            />
-            {organization.updatedAt && (
-              <>
-                <Separator />
-                <DetailRow
-                  icon={<Mail className="h-4 w-4" />}
-                  label="Last Updated"
-                  value={formatShortDate(organization.updatedAt)}
-                />
-              </>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Building2 className="h-5 w-5" />
+              Organization Details
+            </CardTitle>
+            <CardDescription>Read-only information about your organization.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-4">
+              <DetailRow icon={<Building2 className="h-4 w-4" />} label="Organization ID" value={organization.id} />
+              <Separator />
+              <DetailRow
+                icon={<Globe className="h-4 w-4" />}
+                label="Account Type"
+                value={
+                  <Badge variant={organization.tenantType === 'SupplyCustomer' ? 'default' : 'secondary'}>
+                    {organization.tenantType === 'SupplyCustomer' ? 'Supply Customer' : 'Demand Customer'}
+                  </Badge>
+                }
+              />
+              <Separator />
+              <DetailRow
+                icon={<Mail className="h-4 w-4" />}
+                label="Created"
+                value={formatShortDate(organization.createdAt)}
+              />
+              {organization.updatedAt && (
+                <>
+                  <Separator />
+                  <DetailRow
+                    icon={<Mail className="h-4 w-4" />}
+                    label="Last Updated"
+                    value={formatShortDate(organization.updatedAt)}
+                  />
+                </>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <SsoSettingsCard organizationId={organization.id} canConfigure={canConfigureSso} />
 
       {activeOrgId && <PluginSlot name="organization-settings-extras" organizationId={activeOrgId} />}
     </div>

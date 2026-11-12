@@ -35,6 +35,9 @@ model Rack {
   updatedAt DateTime @updatedAt
 
   @@unique([zoneId, name])
+  // Zone-scoped on purpose: boss has no data-hall level below Zone, so a number reused across
+  // halls of one zone must be qualified by the caller (e.g. `<hall>-<rack>`). Postgres treats
+  // NULLs as distinct, so any number of racks without a facility ID can share a zone.
   @@unique([zoneId, facilityId])
   @@index([zoneId])
   @@index([roleId])

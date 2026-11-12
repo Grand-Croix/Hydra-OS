@@ -27,7 +27,6 @@ export function UnsavedNavGate({ dirty, what }: { dirty: boolean; what: string }
         confirm: blocker.proceed,
         cancel: blocker.reset,
       }}
-      fixed
     />
   );
 }

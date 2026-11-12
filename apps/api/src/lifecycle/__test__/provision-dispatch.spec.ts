@@ -1,11 +1,17 @@
 import { Test } from '@nestjs/testing';
+import { ServerLifecycleStatus } from '@repo/database';
 import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
 import { BridgeProvisionService } from 'src/brokkr-bridge/lifecycle/provision.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProvisionDispatcher } from '../operations/provision-dispatch';
 
 describe('ProvisionDispatcher', () => {
-  const lifecyclePrep = { prepareForProvision: vi.fn().mockResolvedValue(undefined) };
+  const lifecyclePrep = {
+    prepareForProvision: vi.fn().mockResolvedValue(undefined),
+    readServerLifecycle: vi.fn().mockResolvedValue(ServerLifecycleStatus.INVENTORY),
+    readActiveRescueLayerId: vi.fn().mockResolvedValue('rescue-prior'),
+    revertProvisionPreparation: vi.fn().mockResolvedValue(undefined),
+  };
   const bridgeProvision = { provisionDevice: vi.fn().mockResolvedValue(undefined) };
 
   let dispatcher: ProvisionDispatcher;
@@ -132,5 +138,68 @@ describe('ProvisionDispatcher', () => {
       'ubuntu-22',
       null,
     );
+  });
+
+  describe('lifecycle revert', () => {
+    const params = {
+      deviceId: 'device-1',
+      jobId: 'job-1',
+      deploymentName: 'my-box',
+      operatingSystemSlug: 'ubuntu-22',
+      diskLayouts: [],
+      pubkeys: [],
+      cloudInit: null,
+      ipxeUrl: null,
+      customizations: null,
+      passwordHash: null,
+      deploymentId: 'dep-1',
+    };
+
+    it('snapshots the lifecycle and rescue layer before preparing the device', async () => {
+      await dispatcher.dispatch(params);
+
+      const prepareOrder = lifecyclePrep.prepareForProvision.mock.invocationCallOrder[0];
+      expect(lifecyclePrep.readServerLifecycle).toHaveBeenCalledWith('device-1');
+      expect(lifecyclePrep.readActiveRescueLayerId).toHaveBeenCalledWith('device-1');
+      expect(lifecyclePrep.readServerLifecycle.mock.invocationCallOrder[0]).toBeLessThan(prepareOrder);
+      expect(lifecyclePrep.readActiveRescueLayerId.mock.invocationCallOrder[0]).toBeLessThan(prepareOrder);
+    });
+
+    it('reverts to the snapshot and rethrows the original error when the enqueue fails', async () => {
+      const error = new Error('No active base artifact');
+      bridgeProvision.provisionDevice.mockRejectedValueOnce(error);
+
+      await expect(dispatcher.dispatch(params)).rejects.toBe(error);
+
+      expect(lifecyclePrep.revertProvisionPreparation).toHaveBeenCalledOnce();
+      expect(lifecyclePrep.revertProvisionPreparation).toHaveBeenCalledWith(
+        'device-1',
+        'job-1',
+        ServerLifecycleStatus.INVENTORY,
+        'rescue-prior',
+      );
+    });
+
+    it('reverts to the snapshot and rethrows the original error when preparation fails', async () => {
+      const error = new Error('redis down');
+      lifecyclePrep.prepareForProvision.mockRejectedValueOnce(error);
+
+      await expect(dispatcher.dispatch(params)).rejects.toBe(error);
+
+      expect(bridgeProvision.provisionDevice).not.toHaveBeenCalled();
+      expect(lifecyclePrep.revertProvisionPreparation).toHaveBeenCalledOnce();
+      expect(lifecyclePrep.revertProvisionPreparation).toHaveBeenCalledWith(
+        'device-1',
+        'job-1',
+        ServerLifecycleStatus.INVENTORY,
+        'rescue-prior',
+      );
+    });
+
+    it('does not revert once the saga is enqueued', async () => {
+      await dispatcher.dispatch(params);
+
+      expect(lifecyclePrep.revertProvisionPreparation).not.toHaveBeenCalled();
+    });
   });
 });

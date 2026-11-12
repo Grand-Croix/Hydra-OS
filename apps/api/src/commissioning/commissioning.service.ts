@@ -1,3 +1,5 @@
+import { isIPv4 } from 'node:net';
+
 import {
   BadRequestException,
   ConflictException,
@@ -17,7 +19,7 @@ import type {
   ScannedDevice,
   StepReason,
 } from '@repo/api-client';
-import { StepReasonSchema } from '@repo/api-client';
+import { DEVICE_NAME_PREFIXES, StepReasonSchema } from '@repo/api-client';
 import {
   Device,
   DeviceRole,
@@ -33,7 +35,8 @@ import {
   ServerLifecycleStatus,
 } from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
-import { LifecycleJobRecord, TERMINAL_PHASES } from '@repo/lifecycle';
+import { assignInternalName, postgresError } from '@repo/device-domain';
+import { DeviceTelemetrySync, LifecycleJobRecord, TERMINAL_PHASES } from '@repo/lifecycle';
 import { ENRICH_HUB_GRACE_MS, isRecord } from '@repo/utils';
 import type { JobType as BullJobType, Job } from 'bullmq';
 import { randomUUID } from 'crypto';
@@ -42,12 +45,12 @@ import { NETWORK_SCAN_RESULT_TTL_SECONDS } from 'src/brokkr-bridge/constants/lif
 import { DeviceContextService, bmcSecretDispatchFields, extractBmcIp } from 'src/brokkr-bridge/device-context.service';
 import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
 import { requireLiveLayerId } from 'src/brokkr-bridge/device-record/live-os.reader';
+import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
 import { BridgeEnrichmentService } from 'src/brokkr-bridge/lifecycle/enrichment.service';
 import { BridgeNetworkScanService, type NetworkScanPollResult } from 'src/brokkr-bridge/lifecycle/network-scan.service';
 import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
 import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
-import { type SagaName, sagaNameSchema } from 'src/brokkr-bridge/queue/bridge-queue.types';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -59,8 +62,8 @@ import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-s
 import { DeviceLifecycleEvent } from 'src/devices/device-lifecycle.events';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import { buildCommissionJobPayload } from 'src/utils/commission-job-payload';
-import { resetCommissionJob, settleCommissionJob } from 'src/utils/settle-commission-job';
+import { buildCommissionJobPayload, serverBootOptionsPatch } from 'src/utils/commission-job-payload';
+import { OPEN_COMMISSION_JOB_STATUSES, resetCommissionJob, settleCommissionJob } from 'src/utils/settle-commission-job';
 import { z } from 'zod';
 import { requireCommissioningRole, requireCommissioningZone } from './commissioning-gate';
 import { DiscoveryPendingReader } from './discovery-pending.reader';
@@ -117,6 +120,11 @@ function stepReason(step: RawPlanStep): StepReason | null {
 // the hub appends this step to a plan it abandons on a full retry, so the count of retries survives on the plan
 const CANCELLED_ATTEMPT_STEP = 'cancelled_attempt';
 
+// 'pxe' clears the override so the bridge falls back to its default network boot
+function ipmiBootDeviceOverride(bootDevice: CommissioningDeviceInput['bootDevice']): 'cdrom' | null {
+  return bootDevice === 'cdrom' ? 'cdrom' : null;
+}
+
 const rawPlanSchema = z
   .object({
     plan_id: z.string().optional(),
@@ -142,13 +150,19 @@ function scanSessionKey(sessionId: string): string {
   return `commissioning:scan-session:${sessionId}`;
 }
 
-const COMMISSION_NAME_UNIQUE_INDEX = 'Device_active_commissioning_name_unique';
+// Raw-SQL index: under adapter-pg its name surfaces only in meta.driverAdapterError, never meta.target.
+const ACTIVE_DEVICE_NAME_UNIQUE_INDEX = 'Device_active_onboarding_name_unique';
 const PG_UNIQUE_VIOLATION = '23505';
-function isDuplicateCommissionError(error: unknown): boolean {
+
+class DuplicateBmcMacError extends Error {}
+
+export function isDuplicateCommissionError(error: unknown): boolean {
+  if (error instanceof DuplicateBmcMacError) return true;
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
     const target = error.meta?.target;
     if (Array.isArray(target)) return target.includes('zoneId') && target.includes('name');
-    return String(target ?? '').includes(COMMISSION_NAME_UNIQUE_INDEX);
+    if (String(target ?? '').includes(ACTIVE_DEVICE_NAME_UNIQUE_INDEX)) return true;
+    return postgresError(error.meta)?.message.includes(ACTIVE_DEVICE_NAME_UNIQUE_INDEX) ?? false;
   }
   if (error instanceof Error) {
     const cause = error.cause;
@@ -156,7 +170,8 @@ function isDuplicateCommissionError(error: unknown): boolean {
     const causeMessage = isRecord(cause) && typeof cause.message === 'string' ? cause.message : '';
     if (code === PG_UNIQUE_VIOLATION) {
       return (
-        error.message.includes(COMMISSION_NAME_UNIQUE_INDEX) || causeMessage.includes(COMMISSION_NAME_UNIQUE_INDEX)
+        error.message.includes(ACTIVE_DEVICE_NAME_UNIQUE_INDEX) ||
+        causeMessage.includes(ACTIVE_DEVICE_NAME_UNIQUE_INDEX)
       );
     }
   }
@@ -171,6 +186,12 @@ function commissioningStatusFromLifecycle(
   if (lc === ServerLifecycleStatus.FAILED) return 'Failed';
   if (lc === ServerLifecycleStatus.INVENTORY) return 'Done';
   return 'InProgress';
+}
+
+// discovery can attach both a v4 and a v6 address to one interface; the bridge targets v4
+function preferIpv4(addresses: ReadonlyArray<{ address: string }> | undefined): string | null {
+  const hosts = (addresses ?? []).map((a) => a.address.split('/')[0]).filter((h) => h.length > 0);
+  return hosts.find((h) => isIPv4(h)) ?? hosts[0] ?? null;
 }
 
 @Injectable()
@@ -188,8 +209,10 @@ export class CommissioningService {
     private readonly eventEmitter: EventEmitter2,
     private readonly deviceSecretService: DeviceSecretService,
     private readonly deviceRecordPublisher: DeviceRecordPublisher,
+    private readonly dhcpPublisher: DhcpConfigPublisherService,
     @Logger(CommissioningService.name) private readonly logger: LoggerService,
     private readonly pendingReader: DiscoveryPendingReader,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {}
 
   private requireCommissioningRole(): void {
@@ -715,9 +738,12 @@ export class CommissioningService {
                 bmcMac: device.bmcMac,
                 bmcIp: device.bmcIp,
                 osIp: device.osIp,
+                ipmiBootDeviceOverride: ipmiBootDeviceOverride(device.bootDevice),
               },
               enrichment,
             );
+
+            await assignInternalName(tx, deviceRecord.id, device.internalNamePrefix);
 
             await this.saveBmcCredentials(
               { deviceId: deviceRecord.id, bmcUser: device.bmcUsername, bmcPass: device.bmcPassword },
@@ -728,6 +754,7 @@ export class CommissioningService {
           },
           { timeout: 15_000 },
         );
+        this.deviceTelemetrySync.markDirty([deviceRecord.id]);
         this.logger.log(
           `[Commissioning] Created commissioning device ${deviceRecord.id} (role=null) for ${device.bmcMac}`,
         );
@@ -744,11 +771,19 @@ export class CommissioningService {
                 bmcMac: device.bmcMac,
                 bmcIp: device.bmcIp ?? null,
                 liveLayerId,
+                ipxeBuildTarget: device.ipxeBuildTarget ?? null,
+                purgeTtys: device.purgeTtys ?? null,
               }),
             },
           });
+          // the reservation reads the target from this job, which did not exist when the device's IPs were published
+          if (device.ipxeBuildTarget) {
+            await this.dhcpPublisher.republishForDevice(deviceRecord.id);
+          }
           try {
-            const published = await this.deviceRecordPublisher.writeForDevice(deviceRecord.id);
+            const published = await this.deviceRecordPublisher.writeForDevice(deviceRecord.id, {
+              supersedePlaceholders: true,
+            });
             DeviceRecordPublisher.warnIfPublishSkipped(this.logger, published, 'commission', deviceRecord.id);
           } catch (publishErr) {
             this.logger.warn(
@@ -765,11 +800,12 @@ export class CommissioningService {
           );
           this.logger.log(`[Commissioning] Commission saga enqueued for device ${deviceRecord.id}`);
         } catch (postErr) {
-          await this.softDeleteCommissioningDevice(deviceRecord.id, getErrorMessage(postErr)).catch((cleanupErr) =>
-            this.logger.error(
-              `[Commissioning] CRITICAL: enqueue failed AND teardown failed for device ${deviceRecord.id} — ` +
-                `orphaned role=null device with sealed creds, needs manual cleanup: ${getErrorMessage(cleanupErr)}`,
-            ),
+          await this.softDeleteCommissioningDevice(zoneId, deviceRecord.id, getErrorMessage(postErr)).catch(
+            (cleanupErr) =>
+              this.logger.error(
+                `[Commissioning] CRITICAL: enqueue failed AND teardown failed for device ${deviceRecord.id} — ` +
+                  `orphaned role=null device with sealed creds, needs manual cleanup: ${getErrorMessage(cleanupErr)}`,
+              ),
           );
           throw postErr;
         }
@@ -806,6 +842,7 @@ export class CommissioningService {
       bmcMac: string;
       bmcIp: string | null;
       osIp: string | null;
+      ipmiBootDeviceOverride: string | null;
     },
     enrichment?: { nicMac?: string; nicIp?: string; serial?: string },
   ): Promise<Device> {
@@ -815,6 +852,21 @@ export class CommissioningService {
     const name = macDigits !== '' ? macDigits : bmcIp === null ? null : `bmc-${bmcIp.replace(/\./g, '-')}`;
     if (name === null) throw new BadRequestException('A commissioning row needs a BMC MAC or a BMC address');
 
+    // A commissioned device can carry a name other than its MAC digits, so the name index alone
+    // misses it and the BMC IP it already holds would surface as the refusal instead.
+    if (bmcMac !== null) {
+      const existing = await tx.interface.findFirst({
+        where: {
+          type: InterfaceType.IPMI_BMC,
+          deletedAt: null,
+          macAddress: { equals: formatMacAddress(bmcMac), mode: 'insensitive' },
+          device: { zoneId: input.zoneId, deletedAt: null },
+        },
+        select: { id: true },
+      });
+      if (existing) throw new DuplicateBmcMacError(`BMC ${bmcMac} already exists in this data center`);
+    }
+
     const device = await tx.device.create({
       data: {
         name,
@@ -823,6 +875,7 @@ export class CommissioningService {
         zoneId: input.zoneId,
         supplierId: input.organizationId,
         systemSerial: enrichment?.serial || null,
+        ipmiBootDeviceOverride: input.ipmiBootDeviceOverride,
       },
     });
 
@@ -842,6 +895,7 @@ export class CommissioningService {
         interfaceId: ipmiInterface.id,
         deviceId: device.id,
         organizationId: input.organizationId,
+        zoneId: input.zoneId,
       });
       if (outcome === 'invalid' || outcome === 'assigned-elsewhere') {
         throw new BadRequestException(`BMC IP ${bmcIp} could not be assigned (${outcome})`);
@@ -871,6 +925,7 @@ export class CommissioningService {
           interfaceId: nicInterface.id,
           deviceId: device.id,
           organizationId: input.organizationId,
+          zoneId: input.zoneId,
         });
         if (outcome === 'invalid' || outcome === 'assigned-elsewhere') {
           throw new BadRequestException(`Primary IP ${eth0Ip} could not be assigned (${outcome})`);
@@ -931,7 +986,7 @@ export class CommissioningService {
               type: true,
               macAddress: true,
               mgmtOnly: true,
-              ipAddresses: { where: { deletedAt: null }, select: { address: true }, take: 1 },
+              ipAddresses: { where: { deletedAt: null }, select: { address: true } },
             },
           },
         },
@@ -953,18 +1008,16 @@ export class CommissioningService {
         const nics = d.interfaces.filter((i) => i !== ipmi && !i.mgmtOnly);
         const nic =
           nics.find((i) => i.macAddress && i.ipAddresses.length > 0) ?? nics.find((i) => i.macAddress) ?? nics[0];
-        const bmcIpRaw = ipmi?.ipAddresses[0]?.address ?? null;
-        const nicIpRaw = nic?.ipAddresses[0]?.address ?? null;
         const progress = sagaStepsByDeviceId.get(d.id) ?? { steps: [], cancelledAttempts: 0 };
         const commissionJobStatus = d.jobs[0]?.status ?? null;
         const commissionJobActive =
-          commissionJobStatus === JobStatus.Pending || commissionJobStatus === JobStatus.InProgress;
+          commissionJobStatus !== null && OPEN_COMMISSION_JOB_STATUSES.includes(commissionJobStatus);
         return {
           deviceId: d.id,
           bmcMac: ipmi?.macAddress ?? null,
-          bmcIp: bmcIpRaw != null ? bmcIpRaw.split('/')[0] : null,
+          bmcIp: preferIpv4(ipmi?.ipAddresses),
           nicMac: nic?.macAddress ?? null,
-          nicIp: nicIpRaw != null ? nicIpRaw.split('/')[0] : null,
+          nicIp: preferIpv4(nic?.ipAddresses),
           serial: d.systemSerial ?? null,
           deviceStatus: d.status,
           zoneId: d.zoneId,
@@ -1104,8 +1157,11 @@ export class CommissioningService {
       if (claimed.count === 0) {
         throw new ConflictException(`Device ${deviceId} was concurrently assigned a role`);
       }
+      // names a device commissioned without a prefix; one that already has a name keeps it
+      await assignInternalName(tx, deviceId, DEVICE_NAME_PREFIXES.Server[0]);
     });
 
+    this.deviceTelemetrySync.markDirty([deviceId]);
     this.logger.log(`[Commissioning] Device ${deviceId} acknowledged — promoted to Server`);
 
     try {
@@ -1155,30 +1211,28 @@ export class CommissioningService {
       );
     }
 
-    const planInfo = await this.findDeviceSagaPlan(zoneId, deviceId);
-    if (!planInfo) {
+    const planId = await this.findFailedCommissionPlanId(zoneId, deviceId);
+    if (!planId) {
       throw new NotFoundException(
         `No saga plan found for device ${deviceId} in zone ${zoneId} — the plan may have expired from Redis`,
       );
     }
 
-    const key = REDIS_KEYS.sagaPlanById(zoneId, planInfo.planId);
+    const key = REDIS_KEYS.sagaPlanById(zoneId, planId);
     const evalCmd = this.redis.eval.bind(this.redis);
     const result = await evalCmd(CommissioningService.RESET_FAILED_STEP_LUA, 1, key);
     if (result === null) {
-      throw new NotFoundException(`Saga plan ${planInfo.planId} no longer exists in Redis`);
+      throw new NotFoundException(`Saga plan ${planId} no longer exists in Redis`);
     }
     if (result === 0) {
-      throw new ConflictException(`No failed step found in plan ${planInfo.planId} — nothing to reset`);
+      throw new ConflictException(`No failed step found in plan ${planId} — nothing to reset`);
     }
 
-    if (planInfo.sagaName === 'commission') {
-      await resetCommissionJob(this.prisma, planInfo.planId);
-    }
+    await resetCommissionJob(this.prisma, planId);
 
-    const payload = await this.buildRetryPayload(deviceId, planInfo.sagaName);
+    const payload = await this.buildCommissionRetryPayload(deviceId);
 
-    await this.bridgeQueueService.enqueueSagaJob(zoneId, planInfo.sagaName, planInfo.planId, payload, deviceId);
+    await this.bridgeQueueService.enqueueSagaJob(zoneId, 'commission', planId, payload, deviceId);
 
     await this.prisma.server.update({
       where: { deviceId },
@@ -1186,47 +1240,30 @@ export class CommissioningService {
     });
 
     this.logger.log(
-      `[Commissioning] Retry-step: reset failed step in plan ${planInfo.planId} and re-enqueued ${planInfo.sagaName} for device ${deviceId}`,
+      `[Commissioning] Retry-step: reset failed step in plan ${planId} and re-enqueued commission for device ${deviceId}`,
     );
     return { success: true, message: `Retrying from the failed step for device ${deviceId}` };
   }
 
-  private async findDeviceSagaPlan(
-    zoneId: string,
-    deviceId: string,
-  ): Promise<{ planId: string; sagaName: SagaName } | null> {
-    let bestMatch: { planId: string; sagaName: string; createdAt: number } | null = null;
+  // Only the commission plan: a system saga such as inventory_collection can carry the same failed step, but the
+  // bridge rejects the commission payload for it and it never writes the lifecycle this retry sets to PROVISIONING.
+  private async findFailedCommissionPlanId(zoneId: string, deviceId: string): Promise<string | null> {
+    let bestMatch: { planId: string; createdAt: number } | null = null;
 
     await this.forEachMatchingSagaPlan(zoneId, deviceId, async (_key, plan) => {
-      const hasFailed = (plan.steps ?? []).some((s) => s.status === 'failed');
-      if (!hasFailed) return;
+      const sagaName = plan.job_class ?? plan.metadata?.saga_name;
+      if (sagaName !== 'commission') return;
+      if (!(plan.steps ?? []).some((s) => s.status === 'failed')) return;
 
       const createdAt = Number(plan.created_at ?? 0);
       if (bestMatch && createdAt <= bestMatch.createdAt) return;
-
-      const sagaName = String(
-        plan.job_class ?? (plan.metadata as Record<string, unknown> | undefined)?.saga_name ?? '',
-      );
-      if (!sagaName) return;
-
-      const planId = plan.plan_id ?? deviceId;
-      bestMatch = { planId, sagaName, createdAt };
+      bestMatch = { planId: plan.plan_id ?? deviceId, createdAt };
     });
 
-    if (!bestMatch) return null;
-
-    const validatedData = sagaNameSchema.safeParse(bestMatch.sagaName);
-    if (!validatedData.success) {
-      this.logger.warn(
-        `[Commissioning] Retry-step: plan for device ${deviceId} has unrecognized saga_name '${bestMatch.sagaName}'`,
-      );
-      return null;
-    }
-
-    return { planId: bestMatch.planId, sagaName: validatedData.data };
+    return bestMatch?.planId ?? null;
   }
 
-  private async buildRetryPayload(deviceId: string, sagaName: SagaName): Promise<Record<string, unknown>> {
+  private async buildCommissionRetryPayload(deviceId: string): Promise<Record<string, unknown>> {
     const ctx = await this.deviceContextService.resolve(deviceId);
     const bmcIp = extractBmcIp(ctx.bmcIp) ?? ctx.bmcIp;
     return {
@@ -1234,7 +1271,7 @@ export class CommissioningService {
       bmc_ip: bmcIp,
       ...bmcSecretDispatchFields(ctx.bmcSecret),
       boot_device: ctx.device.ipmiBootDeviceOverride ?? 'pxe',
-      ...(sagaName === 'commission' ? { storage_layouts: {} } : {}),
+      storage_layouts: {},
     };
   }
 
@@ -1269,11 +1306,27 @@ export class CommissioningService {
         where: { server: { deviceId }, endDate: null },
         data: { endDate: new Date() },
       });
-      await tx.device.update({ where: { id: deviceId }, data: { status: DeviceStatus.PLANNED } });
-      if (liveLayerId !== null) {
-        await tx.server.update({ where: { deviceId }, data: { liveLayerId } });
+      await tx.device.update({
+        where: { id: deviceId },
+        data: {
+          status: DeviceStatus.PLANNED,
+          ...(device.bootDevice !== undefined
+            ? { ipmiBootDeviceOverride: ipmiBootDeviceOverride(device.bootDevice) }
+            : {}),
+        },
+      });
+      const serverPatch = serverBootOptionsPatch({
+        liveLayerId,
+        ipxeBuildTarget: device.ipxeBuildTarget,
+        purgeTtys: device.purgeTtys,
+      });
+      if (Object.keys(serverPatch).length > 0) {
+        await tx.server.update({ where: { deviceId }, data: serverPatch });
       }
     });
+    if (device.ipxeBuildTarget !== undefined) {
+      await this.dhcpPublisher.republishForDevice(deviceId);
+    }
 
     try {
       const published = await this.deviceRecordPublisher.writeForDevice(deviceId);
@@ -1305,13 +1358,17 @@ export class CommissioningService {
 
     await this.removeBridgeJob(zoneId, deviceId);
     await this.cancelRedisSagaPlans(zoneId, deviceId);
-    await this.softDeleteCommissioningDevice(deviceId);
+    await this.softDeleteCommissioningDevice(zoneId, deviceId);
 
     this.logger.log(`[Commissioning] Cancelled commissioning for device=${deviceId}`);
     return { success: true, message: 'Commissioning cancelled' };
   }
 
-  private async softDeleteCommissioningDevice(deviceId: string, jobError = 'Commissioning discarded'): Promise<void> {
+  private async softDeleteCommissioningDevice(
+    zoneId: string,
+    deviceId: string,
+    jobError = 'Commissioning discarded',
+  ): Promise<void> {
     const now = new Date();
     const deleted = await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.device.updateMany({
@@ -1336,7 +1393,18 @@ export class CommissioningService {
       return;
     }
 
-    this.eventEmitter.emit(DeviceLifecycleEvent.SoftDeleted, { deviceId });
+    this.deviceTelemetrySync.markDirty([deviceId]);
+    // awaited: the device_record teardown reads the pointer tracking key, which the sweep below deletes.
+    await this.eventEmitter.emitAsync(DeviceLifecycleEvent.SoftDeleted, { deviceId });
+
+    // a soft-deleted device is never revived, so drop everything hub and spoke keyed under its id;
+    // several of those keys (e.g. the sealed BMC secret) carry no TTL and would otherwise persist forever.
+    try {
+      const keys = await scanKeys(this.redis, `${zoneId}:device:${deviceId}:*`);
+      if (keys.length > 0) await this.redis.del(...keys);
+    } catch (error) {
+      this.logger.warn(`[Commissioning] Failed to clear Redis keys for device ${deviceId}: ${getErrorMessage(error)}`);
+    }
     this.logger.log(`[Commissioning] Soft-deleted commissioning device ${deviceId} (+ interfaces + IPs)`);
   }
 

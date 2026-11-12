@@ -49,8 +49,8 @@ export class PowerPortController {
 
   @TsRestHandler(contract.deleteDcimPowerPort)
   async delete() {
-    return tsRestHandler(contract.deleteDcimPowerPort, async ({ params }) => {
-      await this.service.delete(params.id);
+    return tsRestHandler(contract.deleteDcimPowerPort, async ({ params, query }) => {
+      await this.service.delete(params.id, query.force);
       return { status: 204 as const, body: undefined };
     });
   }

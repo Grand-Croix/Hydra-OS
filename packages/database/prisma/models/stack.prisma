@@ -1,0 +1,57 @@
+enum StackPhase {
+  Pending
+  Reconciling
+  Fulfilled
+  Degraded
+  Paused
+  Terminating
+}
+
+enum StackProvisioningStatus {
+  requested
+  ok
+  failed
+}
+
+model Stack {
+  id                       String     @id @default(uuid())
+  name                     String
+  doc                      Json
+  phase                    StackPhase @default(Pending)
+  paused                   Boolean    @default(false)
+  reconcileIntervalSeconds Int?
+  image                    String?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  zoneId         String?
+  zone           Zone?        @relation(fields: [zoneId], references: [id])
+
+  provisionings StackProvisioning[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime? @updatedAt
+  deletedAt DateTime?
+
+  @@index([organizationId])
+  @@index([organizationId, phase])
+  @@index([zoneId])
+}
+
+model StackProvisioning {
+  id          String                  @id @default(uuid())
+  stackId     String
+  stack       Stack                   @relation(fields: [stackId], references: [id], onDelete: Cascade)
+  hostId      String
+  // No FK: an append-only audit row that must outlive the Server.
+  serverId    String?
+  requestId   String
+  reprovision Boolean                 @default(false)
+  status      StackProvisioningStatus @default(requested)
+  error       String?
+  requestedAt DateTime                @default(now())
+  updatedAt   DateTime?               @updatedAt
+
+  @@unique([stackId, hostId])
+  @@index([stackId])
+}

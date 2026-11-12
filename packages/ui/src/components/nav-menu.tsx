@@ -48,10 +48,6 @@ export function NavAccordion({
   );
 }
 
-export function NavSectionLabel({ children }: { children: ReactNode }) {
-  return <div className="text-text-dim flex h-8 items-center px-4 font-mono text-xs font-medium">{children}</div>;
-}
-
 /** Controlled tab group; Base UI supplies the tab/tabpanel wiring and arrow-key focus. */
 export function NavTabs({
   value,

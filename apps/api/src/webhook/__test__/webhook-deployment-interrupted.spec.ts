@@ -30,7 +30,7 @@ describe('Webhook - DEPLOYMENT_INTERRUPTED Event', () => {
     updateToSuccess: Mock;
     updateToFailed: Mock;
     update: Mock;
-    resetForImmediateRetry: Mock;
+    createImmediateRetry: Mock;
     getDeliveryDetails: Mock;
     cleanupOldDeliveries: Mock;
     releaseExpiredLocks: Mock;
@@ -79,7 +79,7 @@ describe('Webhook - DEPLOYMENT_INTERRUPTED Event', () => {
       updateToSuccess: vi.fn(),
       updateToFailed: vi.fn(),
       update: vi.fn(),
-      resetForImmediateRetry: vi.fn(),
+      createImmediateRetry: vi.fn(),
       getDeliveryDetails: vi.fn(),
       cleanupOldDeliveries: vi.fn(),
       releaseExpiredLocks: vi.fn(),

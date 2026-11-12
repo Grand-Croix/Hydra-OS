@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  manifestsToMigrate,
-  readPluginList,
-  resolvePluginsFileOverride,
-} from '../apply-plugin-migrations.helpers';
+import { manifestsToMigrate, readPluginList } from '../apply-plugin-migrations.helpers';
 
 describe('manifestsToMigrate', () => {
   it('keeps every defined plugin that owns a schema, including one that is disabled', () => {
@@ -34,37 +30,5 @@ describe('readPluginList', () => {
     );
     expect(() => readPluginList({ plugins: list })).toThrow('plugins-config did not export a plugin list');
     expect(() => readPluginList(null)).toThrow('plugins-config did not export a plugin list');
-  });
-});
-
-describe('resolvePluginsFileOverride', () => {
-  it('leaves an explicit path and a file in the working directory alone', () => {
-    expect(
-      resolvePluginsFileOverride({
-        configuredPath: '/tmp/hydraos.config.json',
-        cwdHasFile: false,
-        rootHasFile: true,
-        rootFile: '/repo/hydraos.config.json',
-      }),
-    ).toBeUndefined();
-    expect(
-      resolvePluginsFileOverride({
-        configuredPath: '',
-        cwdHasFile: true,
-        rootHasFile: true,
-        rootFile: '/repo/hydraos.config.json',
-      }),
-    ).toBeUndefined();
-  });
-
-  it('points at the repo root file when the working directory has none', () => {
-    expect(
-      resolvePluginsFileOverride({
-        configuredPath: '  ',
-        cwdHasFile: false,
-        rootHasFile: true,
-        rootFile: '/repo/hydraos.config.json',
-      }),
-    ).toBe('/repo/hydraos.config.json');
   });
 });

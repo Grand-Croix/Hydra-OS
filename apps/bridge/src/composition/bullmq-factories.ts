@@ -98,6 +98,7 @@ export function createRealBullmqQueueFactory(): BullmqQueueFactory {
           const jobs = await queue.getJobs(['waiting', 'active', 'delayed', 'prioritized', 'waiting-children']);
           return jobs.map((job) => ({ id: job.id ?? null, data: job.data }));
         },
+        getJobCounts: (...states) => queue.getJobCounts(...states),
         close: () => queue.close(),
       };
     },
@@ -114,7 +115,7 @@ interface BullmqRedisConnectionOptions {
   maxRetriesPerRequest: null;
 }
 
-function toBullmqConnection(config: RedisConfig): BullmqRedisConnectionOptions {
+export function toBullmqConnection(config: RedisConfig): BullmqRedisConnectionOptions {
   const opts: BullmqRedisConnectionOptions = {
     host: config.host,
     port: config.port,

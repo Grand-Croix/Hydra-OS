@@ -367,6 +367,7 @@ function StepChips({ step }: { step: TimelineStep }) {
 
 function StepTime({ step, now }: { step: TimelineStep; now: number }) {
   const latest = step.latest;
+  if (step.status === 'skipped') return <span className="text-text-dim">skipped</span>;
   if (latest === null) {
     if (step.status === 'not_run') return <span className="text-text-dim">not run</span>;
     return step.budgetMs === null ? null : <span className="text-text-dim">{formatStepMs(step.budgetMs)} budget</span>;
@@ -407,9 +408,10 @@ export function SagaStepRow({
   const parts = detailParts(step, redact);
   const detailed = parts !== null;
   const latest = step.latest;
+  const interactive = detailed || (onSelect !== undefined && latest !== null);
   const summary = (
     <>
-      <StepIcon status={step.status} className="mt-0.5" />
+      <StepIcon status={step.status} className="mt-0.5" focusable={!interactive} />
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span className="truncate">{stepLabel(step)}</span>
         {step.operation !== null && <span className="text-text-muted font-mono text-xs">{step.stepName}</span>}
@@ -447,7 +449,7 @@ export function SagaStepRow({
         >
           {summary}
         </button>
-      ) : onSelect !== undefined && latest !== null ? (
+      ) : interactive ? (
         <button type="button" onClick={onSelect} className={cn(rowClass, 'hover:bg-hover-bg/70')}>
           {summary}
         </button>

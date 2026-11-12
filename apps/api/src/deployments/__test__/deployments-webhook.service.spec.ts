@@ -136,6 +136,26 @@ describe('DeploymentsService - Webhook Methods', () => {
         expect.any(Error),
       );
     });
+
+    it('skips webhook delivery for a deployment with no project instead of throwing', async () => {
+      const presenterSpy = vi.spyOn(DeploymentPresenter, 'toResponse');
+      const warnSpy = vi.spyOn(service['logger'], 'warn');
+      const orphan = createMockDeploymentAggregate({
+        id: 'dep-orphan',
+        customerId: mockSupplyOrganization.id,
+        deploymentProjectId: null,
+        deploymentProject: null,
+      });
+
+      await expect(
+        service.triggerDeploymentEvent(WebhookEventType.DEPLOYMENT_INTERRUPTED, orphan),
+      ).resolves.toBeUndefined();
+
+      expect(mockWebhookRepo.findMany).not.toHaveBeenCalled();
+      expect(mockWebhookDeliveryService.scheduleDelivery).not.toHaveBeenCalled();
+      expect(presenterSpy).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith('Skipping deployment dep-orphan: deploymentProject is missing');
+    });
   });
 
   describe('tryTriggerDeploymentEvent', () => {

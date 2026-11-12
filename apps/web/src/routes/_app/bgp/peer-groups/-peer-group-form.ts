@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const peerGroupFormSchema = z.object({
-  name: z.string().trim().min(1, 'Name is required'),
+  name: z.string().trim().min(1, 'Name is required').max(100, 'Name must be at most 100 characters'),
   description: z.string(),
 });
 

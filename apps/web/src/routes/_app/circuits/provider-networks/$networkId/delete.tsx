@@ -11,13 +11,18 @@ import { Button } from '@repo/ui/components/button';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 import { ProviderNetworkOverview } from './-overview';
 
 export const Route = createFileRoute('/_app/circuits/provider-networks/$networkId/delete')({
   staticData: { breadcrumb: 'Delete' },
-  component: DeleteProviderNetworkRoute,
+  component: () => (
+    <OperatorOnly fallback={<Navigate to="/circuits/provider-networks" replace />}>
+      <DeleteProviderNetworkRoute />
+    </OperatorOnly>
+  ),
 });
 
 function DeleteProviderNetworkRoute() {

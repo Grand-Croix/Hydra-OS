@@ -21,10 +21,13 @@ export interface RunOptions {
   max_stdout_chars?: number | undefined;
   max_stderr_chars?: number | undefined;
   quiet_nonzero?: boolean | undefined;
+  suppress_failure_stderr?: boolean | undefined;
   log_class?: string | undefined;
   quiet?: boolean | undefined;
   stdout_level?: Level | undefined;
   stderr_level?: Level | undefined;
+  /** Redacts child output in logs only. argv still appears in logs and errors, so never put a secret in argv. */
+  redact?: ((text: string) => string) | undefined;
 }
 
 export interface RunResult {
@@ -202,6 +205,10 @@ interface FinalizeCtx {
   maxStderrChars: number;
 }
 
+function redacted(opts: RunOptions, text: string): string {
+  return opts.redact ? opts.redact(text) : text;
+}
+
 function finalize(code: number | null, state: ProcState, ctx: FinalizeCtx): RunResult {
   const { cmd, args, opts } = ctx;
   const fullCmd = [cmd, ...args].join(' ');
@@ -226,7 +233,10 @@ function finalize(code: number | null, state: ProcState, ctx: FinalizeCtx): RunR
   const stderr = state.stderrChunks.join('');
   if (exit_code !== 0) {
     const level = opts.quiet_nonzero ? 'debug' : 'warn';
-    logger[level]('exec nonzero exit', { cmd, args, exit_code, duration_ms, stderr: stderr.slice(0, STDERR_LOG_CAP) });
+    const stderrField = opts.suppress_failure_stderr
+      ? { stderr_bytes: Buffer.byteLength(stderr) }
+      : { stderr: redacted(opts, stderr).slice(0, STDERR_LOG_CAP) };
+    logger[level]('exec nonzero exit', { cmd, args, exit_code, duration_ms, ...stderrField });
   } else {
     logger.debug('exec complete', { cmd, args, exit_code, duration_ms, stdout_bytes: stdout.length });
   }
@@ -270,14 +280,14 @@ export async function run(cmd: string, args: readonly string[] = [], opts: RunOp
   const stdoutEmit =
     lineLogger !== null || opts.onStdoutLine !== undefined
       ? (line: string) => {
-          if (lineLogger) lineLogger[stdoutLevel](line);
+          if (lineLogger) lineLogger[stdoutLevel](redacted(opts, line));
           opts.onStdoutLine?.(line);
         }
       : null;
   const stderrEmit =
     lineLogger !== null || opts.onStderrLine !== undefined
       ? (line: string) => {
-          if (lineLogger) lineLogger[stderrLevel](line);
+          if (lineLogger) lineLogger[stderrLevel](redacted(opts, line));
           opts.onStderrLine?.(line);
         }
       : null;

@@ -7,9 +7,10 @@ import { Clock, Info } from 'lucide-react';
 
 import { definePanel } from '@repo/ui/components/entity-panel';
 import { entityIcon } from '~/components/entity-chip';
+import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
-function useProvider(id: string) {
+export function useProvider(id: string) {
   const { data, isPending } = tsr.getProvider.useQuery({
     queryKey: ['provider', id],
     queryData: { params: { id } },
@@ -38,9 +39,11 @@ export const providerPanel = definePanel<Provider>(entityIcon('provider'), {
     </>
   ),
   actions: (provider) => (
-    <ButtonLink variant="outline" to="/circuits/providers/$providerId/edit" params={{ providerId: provider.id }}>
-      Edit
-    </ButtonLink>
+    <OperatorOnly>
+      <ButtonLink variant="outline" to="/circuits/providers/$providerId/edit" params={{ providerId: provider.id }}>
+        Edit
+      </ButtonLink>
+    </OperatorOnly>
   ),
   fullPage: (provider) => linkOptions({ to: '/circuits/providers/$providerId', params: { providerId: provider.id } }),
 });

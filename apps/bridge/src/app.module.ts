@@ -36,7 +36,6 @@ import {
   cooldownKey as autoCollectionCooldownKey,
   AutoCollectionService,
 } from './auto-collection/auto-collection.service.js';
-import { BenchmarksModule } from './benchmarks/benchmarks.module.js';
 import { BridgeNetworkModule } from './bridge-network/bridge-network.module.js';
 import { ATOM_FETCHER, type AtomFetcher } from './bridge-network/netplan-atom.service.js';
 import { PeerAnchorResolver } from './bridge-network/peer-anchor-resolver.js';
@@ -49,7 +48,6 @@ import { ResultsService } from './bullmq/results.service.js';
 import { CollectionModule } from './collection/collection.module.js';
 import { CommissionModule } from './commission/commission.module.js';
 import { RpcExceptionFilter } from './common/errors/rpc-exception.filter.js';
-import { HttpSessionModule } from './common/http-session.module.js';
 import { JobIdModule } from './common/job-id.module.js';
 import { AccessLogMiddleware } from './common/middleware/access-log.middleware.js';
 import { ClientIpMiddleware } from './common/middleware/client-ip.middleware.js';
@@ -62,7 +60,6 @@ import { RedisModule } from './common/redis/redis.module.js';
 import { RedisService } from './common/redis/redis.service.js';
 import { buildRedisModuleOptions } from './composition/app-root-providers.js';
 import { BmcCacheBinder } from './composition/bmc-cache-binder.js';
-import { setBmcSecretSource } from './composition/bmc-secret-source-holder.js';
 import {
   createCollectionJobEnqueuer,
   createRealBullmqQueueFactory,
@@ -73,6 +70,7 @@ import {
   BULLMQ_RENDER_REQUEST_ENQUEUER,
   BULLMQ_RESULTS_SERVICE,
 } from './composition/composition-tokens.js';
+import { setDeviceSecretSource } from './composition/device-secret-source-holder.js';
 import { isDhcpLeaseCacheBound, setDhcpLeaseCache } from './composition/dhcp-lease-cache-holder.js';
 import { isDhcpRegistryRedisBound, setDhcpRegistryRedis } from './composition/dhcp-registry-redis-holder.js';
 import { RedisServiceLeaseCache } from './composition/dhcp-server-factory.js';
@@ -115,12 +113,11 @@ import { createDeviceService } from './devices/device.service.js';
 import { DevicesModule } from './devices/devices.module.js';
 import { DiagnosticsModule } from './diagnostics/diagnostics.module.js';
 import { DocsModule } from './docs/docs.module.js';
-import { AgentArtifactModule } from './download/agent-artifact.module.js';
 import { DiscoveryModule } from './download/discovery.module.js';
 import { GrubModule } from './download/grub.module.js';
 import { OsImageModule } from './download/os-image.module.js';
 import { EnrichViaPxeModule } from './enrich-via-pxe/enrich-via-pxe.module.js';
-import { InferenceBenchmarksModule } from './inference-benchmarks/inference-benchmarks.module.js';
+import { GpuValidationModule } from './gpu-validation/gpu-validation.module.js';
 import { InitrdModule } from './initrd/initrd.module.js';
 import { IpxeModule } from './ipxe/ipxe.module.js';
 import { JobLogSinkModule } from './job-logs/job-log-sink.module.js';
@@ -129,7 +126,6 @@ import { LeaderElectionModule } from './leader-election/leader-election.module.j
 import { LifecycleDeployModule } from './lifecycle-deploy/lifecycle-deploy.module.js';
 import { ContextLogger } from './logger/logger.service.js';
 import { DeviceHealthModule } from './monitoring/device-health/device-health.module.js';
-import { DeviceSensorsModule } from './monitoring/device-sensors/device-sensors.module.js';
 import { MonitoringIcmpModule } from './monitoring/icmp/icmp.module.js';
 import { MonitoringIpmiModule } from './monitoring/ipmi/ipmi.module.js';
 import { MonitoringModule } from './monitoring/monitoring.module.js';
@@ -151,6 +147,7 @@ import { getSagaDef } from './saga-framework/saga-registry.js';
 import { SagaRunnerService } from './saga-framework/saga-runner.service.js';
 import { SecretRevealModule } from './secret-reveal/secret-reveal.module.js';
 import { SnmpModule } from './snmp/snmp.module.js';
+import { SolWorkflowModule } from './sol-workflow/sol-workflow.module.js';
 import { getCronSupervisor } from './startup/cron-supervisor-singleton.js';
 import { SyncModule } from './sync/sync.module.js';
 import { TftpServerModule } from './tftp/tftp.module.js';
@@ -191,23 +188,23 @@ class DhcpLeaseCacheBinder implements OnApplicationBootstrap {
 class CacheBindingModule {}
 
 @Injectable()
-class BmcSecretSourceBinder implements OnApplicationBootstrap {
+class DeviceSecretSourceBinder implements OnApplicationBootstrap {
   constructor(
     private readonly redis: RedisService,
     @Inject(BULLMQ_RENDER_REQUEST_ENQUEUER) private readonly enqueueRenderRequest: EnqueueRenderRequest,
   ) {}
 
   onApplicationBootstrap(): void {
-    setBmcSecretSource(
+    setDeviceSecretSource(
       new DeviceSecretAtomFetcher(this.redis, this.enqueueRenderRequest, getLeaderConfig().instanceId),
     );
   }
 }
 
 @Module({
-  providers: [BmcSecretSourceBinder],
+  providers: [DeviceSecretSourceBinder],
 })
-class BmcSecretSourceBindingModule {}
+class DeviceSecretSourceBindingModule {}
 
 @Global()
 @Module({
@@ -533,7 +530,7 @@ class AgentUpgradeServiceModule {}
     RedisModule.forRoot(buildRedisModuleOptions()),
     JobLogSinkModule,
     BridgePluginHostModule,
-    BmcSecretSourceBindingModule,
+    DeviceSecretSourceBindingModule,
     CacheBindingModule,
     LeaderElectionCompositionModule,
     BridgeStatusModule,
@@ -560,11 +557,9 @@ class AgentUpgradeServiceModule {}
     initrdModule,
     TelegrafModule.forRoot(getTelegrafFactoryHandle().moduleOptions),
     DocsModule,
-    AgentArtifactModule,
     DiscoveryModule,
     GrubModule,
     OsImageModule,
-    DeviceSensorsModule,
     MonitoringIcmpModule,
     MonitoringIpmiModule,
     MonitoringModule,
@@ -611,19 +606,18 @@ class AgentUpgradeServiceModule {}
     CollectionModule,
     BrokkrLiveModule,
     LifecycleDeployModule,
-    BenchmarksModule,
-    InferenceBenchmarksModule,
+    GpuValidationModule,
     DeprovisionModule,
     DeviceHealthCheckModule,
     EnrichViaPxeModule,
     RedfishWorkflowModule,
+    SolWorkflowModule,
     NetworkScanModule,
     CommissionModule,
     PowerOpsModule,
     ProvisionModule,
     SecretRevealModule,
     SyncModule,
-    HttpSessionModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: RpcExceptionFilter }],
 })

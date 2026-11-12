@@ -1,6 +1,6 @@
 import { PduPowerStatus } from '@repo/database/enums';
 import { z } from 'zod';
-import { BooleanQueryParamSchema } from './common';
+import { BooleanQueryParamSchema, INT4_MAX } from './common';
 import { DcimFeedSideSchema } from './dcim';
 import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
@@ -9,6 +9,14 @@ import { PowerPortSummarySchema } from './summaries';
 
 export const PduPowerStatusSchema = zodEnumFromPrisma(PduPowerStatus);
 export type { PduPowerStatus };
+
+const pduVoltageType = z.string().trim().max(32);
+
+export const PduVoltageTypeInputSchema = pduVoltageType.min(1);
+
+export const PduVoltageTypeFormInputSchema = pduVoltageType.describe(
+  'Optional voltage-class form input: empty, or up to 32 characters after trimming',
+);
 
 export const PduSchema = z.object({
   deviceId: z.string().uuid().describe('Device UUID — the identifier for the PDU-role device.'),
@@ -31,9 +39,23 @@ export type Pdu = z.infer<typeof PduSchema>;
 export const UpdatePduRequestSchema = z.object({
   nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
   description: DeviceDescriptionUpdateSchema,
-  outletCount: z.number().int().min(0).nullable().optional().describe('Total switched outlets on the unit.'),
-  ratedAmperage: z.number().int().min(0).nullable().optional().describe('Total rated amperage at the inlet.'),
-  voltageType: z.string().trim().nullable().optional().describe('Nominal voltage class (e.g. 120V, 208V).'),
+  outletCount: z
+    .number()
+    .int()
+    .min(0)
+    .max(INT4_MAX)
+    .nullable()
+    .optional()
+    .describe('Total switched outlets on the unit.'),
+  ratedAmperage: z
+    .number()
+    .int()
+    .min(0)
+    .max(INT4_MAX)
+    .nullable()
+    .optional()
+    .describe('Total rated amperage at the inlet.'),
+  voltageType: PduVoltageTypeInputSchema.nullable().optional().describe('Nominal voltage class (e.g. 120V, 208V).'),
   powerStatus: PduPowerStatusSchema.nullable().optional().describe('Observed power state.'),
 });
 export type UpdatePduRequest = z.infer<typeof UpdatePduRequestSchema>;

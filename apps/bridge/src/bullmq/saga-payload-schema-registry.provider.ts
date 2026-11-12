@@ -1,12 +1,11 @@
 import { isPluginSagaName } from '@hydrahost/plugin-sdk';
 import type { ZodSchema } from 'zod';
 
-import { benchmarksSagaPayloadSchema } from '../benchmarks/benchmarks.schema';
 import { inventoryCollectionSagaPayloadSchema } from '../collection/collection.schema';
 import { commissionSagaPayloadSchema } from '../commission/commission.schema';
 import { deprovisionSagaPayloadSchema } from '../deprovision/deprovision.schema';
 import { deviceHealthCheckSagaPayloadSchema } from '../device-health-check/device-health-check.schema';
-import { inferenceBenchmarksSagaPayloadSchema } from '../inference-benchmarks/inference-benchmarks.schema';
+import { gpuValidationSagaPayloadSchema } from '../gpu-validation/gpu-validation.schema';
 import { networkScanSagaPayloadSchema } from '../network-scan/network-scan.schema';
 import { bmcResetSagaPayloadSchema } from '../power-ops/bmc-reset.schema';
 import { powerOffSagaPayloadSchema } from '../power-ops/power-off.schema';
@@ -23,11 +22,10 @@ import type { SagaPayloadSchemaRegistry } from './saga-payload-validate';
 export const SAGA_PAYLOAD_SCHEMA_REGISTRY = 'SAGA_PAYLOAD_SCHEMA_REGISTRY';
 
 export const productionSagaPayloadSchemaRegistry: SagaPayloadSchemaRegistry = {
-  benchmarks: benchmarksSagaPayloadSchema,
   bmc_reset: bmcResetSagaPayloadSchema,
   deprovision: deprovisionSagaPayloadSchema,
   device_health_check: deviceHealthCheckSagaPayloadSchema,
-  inference_benchmarks: inferenceBenchmarksSagaPayloadSchema,
+  gpu_validation: gpuValidationSagaPayloadSchema,
   inventory_collection: inventoryCollectionSagaPayloadSchema,
   network_scan: networkScanSagaPayloadSchema,
   commission: commissionSagaPayloadSchema,

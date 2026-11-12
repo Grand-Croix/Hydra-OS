@@ -1,6 +1,7 @@
 import { Badge, type BadgeProps } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@repo/ui/components/collapsible';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@repo/ui/components/tooltip';
 import { cn } from '@repo/ui/utils';
 import {
   stepGroupLabel,
@@ -15,7 +16,7 @@ import { ChevronRight, ListChecks } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { elapsedText, runAxis, SagaStepRow, stepLabel, type RunAxis } from './saga-step-row';
 import { useNow } from './step-clock';
-import { StepIcon } from './step-icon';
+import { StepIcon, stepStatusLabel } from './step-icon';
 
 export { DeadlineCountdown, useNow } from './step-clock';
 
@@ -26,12 +27,13 @@ export const RUN_BADGE: Record<RunStatus, { label: string; variant: NonNullable<
   complete: { label: 'Done', variant: 'success' },
 };
 
-const PIP_CLASS: Record<TimelineStatus, string> = {
+export const PIP_CLASS: Record<TimelineStatus, string> = {
   complete: 'bg-status-online',
   running: 'bg-status-info',
   waiting: 'bg-status-info/50',
   failed: 'bg-status-offline',
   stopped: 'bg-text-muted',
+  skipped: 'border-text-muted border',
   upcoming: 'border-text-dim border',
   not_run: 'bg-text-dim/30',
 };
@@ -110,6 +112,7 @@ function liveMessage(run: TimelineRun): string {
 function groupMeta(group: TimelineGroup, now: number): string {
   if (group.status === 'upcoming') return `${group.steps.length} to run`;
   if (group.status === 'not_run') return `${group.steps.length} not run`;
+  if (group.status === 'skipped') return `${group.steps.length} skipped`;
   const elapsed = elapsedText(group, now);
   return `${group.doneCount} of ${group.steps.length} done${elapsed === null ? '' : ` · ${elapsed}`}`;
 }
@@ -119,11 +122,12 @@ function StepStrip({ steps }: { steps: readonly TimelineStep[] }) {
   return (
     <span aria-hidden className="flex min-w-0 flex-wrap items-center gap-0.5">
       {steps.map((step) => (
-        <span
-          key={step.key}
-          data-step-pip={step.status}
-          className={cn('h-1.5 w-2.5 rounded-full', PIP_CLASS[step.status])}
-        />
+        <Tooltip key={step.key}>
+          <TooltipTrigger asChild>
+            <span data-step-pip={step.status} className={cn('h-1.5 w-2.5 rounded-full', PIP_CLASS[step.status])} />
+          </TooltipTrigger>
+          <TooltipContent>{`${stepLabel(step)} · ${stepStatusLabel(step.status)}`}</TooltipContent>
+        </Tooltip>
       ))}
     </span>
   );
@@ -194,9 +198,14 @@ function RunSection({ run, label, now, redact, focusShown, selectedStepKey, onSe
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant={badge.variant} size="sm">
-            {badge.label}
-          </Badge>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Badge variant={badge.variant} size="sm" tabIndex={0}>
+                {badge.label}
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent>{stepStatusLabel(run.status)}</TooltipContent>
+          </Tooltip>
           {run.groups.length > 1 && (
             <Button
               type="button"
@@ -245,7 +254,7 @@ function GroupSection({
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <CollapsibleTrigger className="hover:bg-hover-bg/70 flex w-full items-center gap-3 rounded-sm px-1 py-2 text-left text-sm">
-        <StepIcon status={group.status} size={14} />
+        <StepIcon status={group.status} size={14} focusable={false} />
         <span className="font-medium">{group.id === null ? 'Steps' : stepGroupLabel(group.id)}</span>
         <StepStrip steps={group.steps} />
         <span className="text-text-muted text-xs whitespace-nowrap tabular-nums">{groupMeta(group, rows.now)}</span>

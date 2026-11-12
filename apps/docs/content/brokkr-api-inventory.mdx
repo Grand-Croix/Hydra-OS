@@ -52,7 +52,7 @@ curl https://<hub>/api/v1/inventory/category-availability
 
 ## List and filter listings
 
-`GET /inventory` returns the listings themselves. Filter with a pipe-delimited `filters` expression of `field:eq:value` terms. Only the `eq` operator is supported on this endpoint. Terms for different fields combine with AND. Pass each field once. Repeating a field does not OR its values; the last occurrence wins.
+`GET /inventory` returns the listings themselves. Filter with a pipe-delimited `filters` expression of `field:eq:value` terms. Only the `eq` operator is supported on this endpoint. Terms for different fields combine with AND. Repeating a field OR-combines its values: `category:eq:h100|category:eq:b300` returns listings in either category.
 
 | Filter field         | Values                                                                                                                  |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -131,7 +131,7 @@ The request sets the contract type. The listing does not. The [marketplace guide
   true` succeeds. Any other request is rejected with `400`.
 </Note>
 
-A successful call returns `{ "success": true }`. This means the request was accepted. It does not mean the request was fulfilled. By default, every provision waits for operator approval. A standard request creates the deployment and holds it at the approval gate. A takeover is held as a pending admin request and, once approved, also waits out the outgoing deployment's notice period. Track progress through the [deployments API](/brokkr-api-deployments) and the [deployment lifecycle](/deployments/lifecycle).
+A successful call returns `{ "success": true }`. This means the request was accepted. It does not mean the request was fulfilled. On an open-source hub, a standard request creates the deployment and dispatches it to the Bridge at once, because no plugin in the open-source tree registers on the `provision.authorize` gate. A build with an approval plugin, such as Operator Hub in internal builds, holds the deployment at that gate until an operator approves it (see [What the open-source tree withholds](/about/editions#what-the-open-source-tree-withholds)). By default, a takeover is held as a pending admin request and, once approved, also waits out the outgoing deployment's notice period. Track progress through the [deployments API](/brokkr-api-deployments) and the [deployment lifecycle](/deployments/lifecycle).
 
 ## Watching inventory change
 

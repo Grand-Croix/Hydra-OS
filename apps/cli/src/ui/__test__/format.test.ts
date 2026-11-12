@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseCustomizationsFlag } from '../format.js';
+import { formatStorageLine, parseCustomizationsFlag } from '../format.js';
 
 const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
   throw new Error('process.exit');
@@ -7,6 +7,22 @@ const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
 
 afterEach(() => {
   exitSpy.mockClear();
+});
+
+describe('formatStorageLine', () => {
+  it('divides the summed drive capacity by count before formatting, not reporting a per-drive size equal to the sum', () => {
+    // nvmeSize is the total across both drives (per the api-client contract), so 2 drives of 1000 GB each is nvmeSize=2000.
+    expect(formatStorageLine(2, 2000, 'NVMe')).toBe('2x 1000 GB NVMe');
+  });
+
+  it('is a no-op division for a single drive', () => {
+    expect(formatStorageLine(1, 1788, 'SSD')).toBe('1x 1.7 TB SSD');
+  });
+
+  it('returns null when count or size is missing', () => {
+    expect(formatStorageLine(null, 1000, 'NVMe')).toBeNull();
+    expect(formatStorageLine(2, null, 'NVMe')).toBeNull();
+  });
 });
 
 describe('parseCustomizationsFlag', () => {

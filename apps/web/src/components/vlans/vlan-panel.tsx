@@ -6,6 +6,7 @@ import { definePanel } from '@repo/ui/components/entity-panel';
 import { linkOptions } from '@tanstack/react-router';
 import { Info, Link2, Tag } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
+import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
 import { useVlan } from './use-vlan';
 import { IpamRoleBadge, IpamStatusBadge } from './vlan-cells';
@@ -41,9 +42,13 @@ export const vlanPanel = definePanel<Vlan>(entityIcon('vlan'), {
     </>
   ),
   actions: (vlan) => (
-    <ButtonLink variant="outline" to="/ipam/vlans/$vlanId/edit" params={{ vlanId: vlan.id }}>
-      Edit
-    </ButtonLink>
+    <PermittedAction resource="ipam" action="update">
+      {(pending) => (
+        <ButtonLink disabled={pending} variant="outline" to="/ipam/vlans/$vlanId/edit" params={{ vlanId: vlan.id }}>
+          Edit
+        </ButtonLink>
+      )}
+    </PermittedAction>
   ),
   fullPage: (vlan) => linkOptions({ to: '/ipam/vlans/$vlanId', params: { vlanId: vlan.id } }),
 });

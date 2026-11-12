@@ -319,3 +319,154 @@ describe('run() default streaming through the agent logger', () => {
     expect(fromEcho.some((e) => e.message.startsWith('grub-install-progress'))).toBe(true);
   });
 });
+
+describe('run() redact option', () => {
+  const secret = 'hf_secret';
+  const redact = (text: string) => text.replaceAll(secret, '[REDACTED]');
+  const env = { ...process.env, SECRET: secret };
+  let captured: BufferedEntry[];
+  beforeEach(() => {
+    captured = [];
+    setLogSink((e) => captured.push(e));
+  });
+  afterEach(() => {
+    setLogSink(null);
+    setLevel('info');
+  });
+
+  it('redacts stdout and stderr lines in the trace logs', async () => {
+    setLevel('trace');
+    await run('/bin/sh', ['-c', 'echo "out $SECRET"; echo "err $SECRET" 1>&2'], {
+      env,
+      redact,
+      log_class: 'fake-tool',
+      timeout_ms: 5_000,
+    });
+    const messages = captured.filter((e) => e.app_class_name === 'fake-tool').map((e) => e.message);
+    expect(messages).toEqual(expect.arrayContaining(['out [REDACTED]', 'err [REDACTED]']));
+    expect(JSON.stringify(captured)).not.toContain(secret);
+  });
+
+  it('redacts the stderr in the nonzero-exit log at debug', async () => {
+    setLevel('debug');
+    await run('/bin/sh', ['-c', 'echo "boom $SECRET" 1>&2; exit 3'], {
+      env,
+      redact,
+      quiet_nonzero: true,
+      timeout_ms: 5_000,
+    });
+    const exit = captured.find((e) => e.message.startsWith('exec nonzero exit'));
+    expect(exit?.log_level).toBe('debug');
+    expect(exit?.message).toContain('stderr=boom [REDACTED]');
+    expect(JSON.stringify(captured)).not.toContain(secret);
+  });
+
+  it('redacts before truncating the stderr so a secret straddling the cap leaks no prefix', async () => {
+    setLevel('debug');
+    await run('/bin/sh', ['-c', 'printf "%0505d" 0 1>&2; echo "$SECRET" 1>&2; exit 3'], {
+      env,
+      redact,
+      quiet_nonzero: true,
+      timeout_ms: 5_000,
+    });
+    const exit = captured.find((e) => e.message.startsWith('exec nonzero exit'));
+    expect(exit?.message.endsWith('[REDACT')).toBe(true);
+    expect(JSON.stringify(captured)).not.toContain('hf_');
+  });
+
+  it('keeps the returned output and the caller callbacks unredacted', async () => {
+    const stdoutLines: string[] = [];
+    const stderrLines: string[] = [];
+    const result = await run('/bin/sh', ['-c', 'echo "out $SECRET"; echo "err $SECRET" 1>&2; exit 3'], {
+      env,
+      redact,
+      quiet: true,
+      onStdoutLine: (line) => stdoutLines.push(line),
+      onStderrLine: (line) => stderrLines.push(line),
+      timeout_ms: 5_000,
+    });
+    expect(result.stdout).toBe('out hf_secret\n');
+    expect(result.stderr).toBe('err hf_secret\n');
+    expect(stdoutLines).toEqual(['out hf_secret']);
+    expect(stderrLines).toEqual(['err hf_secret']);
+  });
+});
+
+describe('run() signal precedence', () => {
+  function dispatched(signal: AbortSignal) {
+    return { signal, operation: 'storage.prepareScratch', job_id: 'j-1', work_id: 'w-1' };
+  }
+
+  it('refuses to start a command without its own signal once the dispatch signal has aborted', async () => {
+    const dispatch = new AbortController();
+    dispatch.abort();
+
+    await expect(
+      dispatchContext.run(dispatched(dispatch.signal), () => run('/bin/sh', ['-c', 'exit 0'], { timeout_ms: 5_000 })),
+    ).rejects.toBeInstanceOf(CommandAborted);
+  });
+
+  it('starts a command with its own signal although the dispatch signal has aborted', async () => {
+    const dispatch = new AbortController();
+    dispatch.abort();
+
+    const result = await dispatchContext.run(dispatched(dispatch.signal), () =>
+      run('/bin/sh', ['-c', 'echo ran'], { signal: new AbortController().signal, timeout_ms: 5_000 }),
+    );
+
+    expect(result).toMatchObject({ exit_code: 0, stdout: 'ran\n' });
+  });
+
+  it('lets a running command with its own signal finish when the dispatch signal aborts', async () => {
+    const dispatch = new AbortController();
+    const running = dispatchContext.run(dispatched(dispatch.signal), () =>
+      run('/bin/sh', ['-c', 'sleep 0.3; echo finished'], { signal: new AbortController().signal, timeout_ms: 5_000 }),
+    );
+    setTimeout(() => dispatch.abort(), 50);
+
+    await expect(running).resolves.toMatchObject({ exit_code: 0, stdout: 'finished\n' });
+  });
+
+  it('still bounds a command with its own signal by timeout_ms', async () => {
+    const dispatch = new AbortController();
+
+    await expect(
+      dispatchContext.run(dispatched(dispatch.signal), () =>
+        run('/bin/sh', ['-c', 'sleep 5'], { signal: new AbortController().signal, timeout_ms: 100 }),
+      ),
+    ).rejects.toBeInstanceOf(CommandTimeout);
+  });
+});
+
+describe('run() suppress_failure_stderr', () => {
+  let captured: BufferedEntry[];
+  beforeEach(() => {
+    captured = [];
+    setLevel('trace');
+    setLogSink((e) => captured.push(e));
+  });
+  afterEach(() => {
+    setLogSink(null);
+    setLevel('info');
+  });
+
+  const nonzeroLog = () => captured.find((e) => e.message.startsWith('exec nonzero exit'));
+
+  it('logs stderr_bytes instead of stderr on a nonzero exit when set', async () => {
+    await run('/bin/sh', ['-c', 'echo "$PAYLOAD" 1>&2; exit 3'], {
+      env: { PAYLOAD: 'hush-me' },
+      timeout_ms: 5_000,
+      quiet: true,
+      quiet_nonzero: true,
+      suppress_failure_stderr: true,
+    });
+    const entry = nonzeroLog();
+    expect(entry?.message).toContain('stderr_bytes=8');
+    expect(entry?.message).not.toContain('hush-me');
+  });
+
+  it('keeps logging the stderr excerpt when omitted', async () => {
+    await run('/bin/sh', ['-c', 'echo show-me 1>&2; exit 3'], { timeout_ms: 5_000, quiet: true });
+    expect(nonzeroLog()?.message).toContain('show-me');
+  });
+});

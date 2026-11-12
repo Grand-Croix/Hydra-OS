@@ -1,3 +1,4 @@
+import { deviceModelLabel } from '@repo/domain-ui/components/device-views';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -30,7 +31,7 @@ function DeleteDeviceModelRoute() {
   });
 
   const dm = data?.status === 200 ? data.body : null;
-  useDocumentTitle(dm ? `Delete ${dm.manufacturer} ${dm.model}` : 'Delete Device Model');
+  useDocumentTitle(dm ? `Delete ${deviceModelLabel(dm)}` : 'Delete Device Model');
 
   const { mutateAsync: deleteDm, isPending } = tsr.deleteDeviceModel.useMutation({
     meta: { successMessage: 'Device model deleted' },
@@ -74,15 +75,9 @@ function DeleteDeviceModelRoute() {
     <AlertDialog open={true} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="sm:max-w-[425px]">
         <AlertDialogHeader>
-          <AlertDialogTitle>
-            Delete: {dm.manufacturer} {dm.model}
-          </AlertDialogTitle>
+          <AlertDialogTitle>Delete: {deviceModelLabel(dm)}</AlertDialogTitle>
           <AlertDialogDescription>
-            Are you sure you want to delete{' '}
-            <strong>
-              {dm.manufacturer} {dm.model}
-            </strong>
-            ? This action cannot be undone.
+            Are you sure you want to delete <strong>{deviceModelLabel(dm)}</strong>? This action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

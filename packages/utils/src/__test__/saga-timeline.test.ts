@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { foldSagaTimeline, type SagaJobState, type TimelineEvent } from '../saga-timeline';
+import {
+  aggregateStatus,
+  foldSagaTimeline,
+  type SagaJobState,
+  type TimelineEvent,
+  type TimelineStatus,
+  type TimelineStep,
+} from '../saga-timeline';
 import type { SagaPlanManifest } from '../step-groups';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 9, 3, 12, 0, seconds)).toISOString();
@@ -75,7 +82,10 @@ describe('foldSagaTimeline', () => {
 
   it('reads the steps an ended job never reached as not run', () => {
     const { runs } = fold(
-      [plan(['power_off', 'power_cycle'], ['power_on', 'power_cycle']), ...ran('power_off', 1, 2, { status: 'failed' })],
+      [
+        plan(['power_off', 'power_cycle'], ['power_on', 'power_cycle']),
+        ...ran('power_off', 1, 2, { status: 'failed' }),
+      ],
       'ended',
     );
     expect(runs[0]?.steps.map((step) => step.status)).toEqual(['failed', 'not_run']);
@@ -83,7 +93,10 @@ describe('foldSagaTimeline', () => {
   });
 
   it('turns the running step of an ended job into stopped', () => {
-    const events = [plan(['wait_for_ipxe_chain', 'network_boot']), event({ stepName: 'wait_for_ipxe_chain', status: 'running', occurredAt: at(5) })];
+    const events = [
+      plan(['wait_for_ipxe_chain', 'network_boot']),
+      event({ stepName: 'wait_for_ipxe_chain', status: 'running', occurredAt: at(5) }),
+    ];
     const ended = fold(events, 'ended');
     expect(ended.runs[0]?.steps[0]?.status).toBe('stopped');
     expect(ended.runs[0]?.stopped?.stepName).toBe('wait_for_ipxe_chain');
@@ -204,14 +217,20 @@ describe('foldSagaTimeline', () => {
   });
 
   it('falls back to a flat run when the plan row does not read as a manifest', () => {
-    const { runs } = fold([event({ stepName: '__plan__', status: 'running', result: { steps: 'x' } }), ...ran('power_off', 1, 2)]);
+    const { runs } = fold([
+      event({ stepName: '__plan__', status: 'running', result: { steps: 'x' } }),
+      ...ran('power_off', 1, 2),
+    ]);
     expect(runs[0]?.planned).toBe(false);
     expect(runs[0]?.steps.map((step) => step.stepName)).toEqual(['power_off']);
   });
 
   it('fails a run on a failed outcome row with no failed step', () => {
     const { runs } = fold(
-      [...ran('power_off', 1, 2), event({ stepName: '__plan__', status: 'failed', error: 'lock wait exceeded', occurredAt: at(3) })],
+      [
+        ...ran('power_off', 1, 2),
+        event({ stepName: '__plan__', status: 'failed', error: 'lock wait exceeded', occurredAt: at(3) }),
+      ],
       'ended',
     );
     expect(runs[0]?.status).toBe('failed');
@@ -223,5 +242,52 @@ describe('foldSagaTimeline', () => {
     const timeline = fold([event({ stepName: 'lock_wait', status: 'blocked' })]);
     expect(timeline.runs[0]?.steps[0]?.status).toBe('waiting');
     expect(timeline.hasRunning).toBe(true);
+  });
+
+  it('never emits skipped itself', () => {
+    const { runs } = fold([plan(['power_off', 'power_cycle'], ['power_on', 'power_cycle']), ...ran('power_off', 1, 2)]);
+    expect(runs[0]?.steps.map((step) => step.status)).toEqual(['complete', 'upcoming']);
+  });
+});
+
+describe('aggregateStatus', () => {
+  const step = (status: TimelineStatus, stepName = status): TimelineStep => ({
+    key: `saga:${stepName}`,
+    sagaName: 'saga',
+    stepName,
+    operation: null,
+    origin: 'bridge',
+    groupId: null,
+    status,
+    executions: [],
+    latest: null,
+    attemptCount: 0,
+    budgetMs: null,
+  });
+  const of = (...statuses: TimelineStatus[]) =>
+    aggregateStatus(statuses.map((status, index) => step(status, `s${index}`)));
+
+  it('reads a group of skipped steps as skipped, and skipped beside done as done', () => {
+    expect(of('skipped')).toBe('skipped');
+    expect(of('skipped', 'skipped')).toBe('skipped');
+    expect(of('skipped', 'complete')).toBe('complete');
+    expect(of('complete', 'skipped', 'complete')).toBe('complete');
+  });
+
+  it('lets the live and the broken statuses outrank a skip', () => {
+    expect(of('skipped', 'running')).toBe('running');
+    expect(of('skipped', 'waiting')).toBe('running');
+    expect(of('skipped', 'upcoming')).toBe('running');
+    expect(of('skipped', 'failed')).toBe('failed');
+    expect(of('skipped', 'stopped')).toBe('stopped');
+    expect(of('skipped', 'not_run')).toBe('stopped');
+  });
+
+  it('keeps its rules for the statuses the fold emits', () => {
+    expect(of('upcoming', 'upcoming')).toBe('upcoming');
+    expect(of('not_run', 'not_run')).toBe('not_run');
+    expect(of('complete', 'not_run')).toBe('stopped');
+    expect(of('complete', 'upcoming')).toBe('running');
+    expect(of('complete', 'complete')).toBe('complete');
   });
 });

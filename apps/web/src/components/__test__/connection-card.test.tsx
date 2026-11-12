@@ -4,10 +4,26 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useUpdateInterface, useUpdateCable, useDeleteCable } = vi.hoisted(() => ({
+const { useUpdateInterface, useUpdateCable, useDeleteCable, granted } = vi.hoisted(() => ({
   useUpdateInterface: vi.fn(),
   useUpdateCable: vi.fn(),
   useDeleteCable: vi.fn(),
+  granted: { permissions: new Set(['dcim:create', 'dcim:update', 'dcim:delete']), isLoading: false },
+}));
+
+vi.mock('~/hooks/use-permissions', () => ({
+  usePermissions: () => {
+    const can = (resource: string, action: string) => granted.permissions.has(`${resource}:${action}`);
+    return {
+      can,
+      gate: (resource: string, action: string) => ({
+        visible: granted.isLoading || can(resource, action),
+        disabled: granted.isLoading,
+      }),
+      isLoading: granted.isLoading,
+      permissions: granted.permissions,
+    };
+  },
 }));
 
 vi.mock('~/lib/api', () => ({
@@ -51,6 +67,8 @@ describe('ConnectionCard (web)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    granted.permissions = new Set(['dcim:create', 'dcim:update', 'dcim:delete']);
+    granted.isLoading = false;
     useUpdateInterface.mockReturnValue({ mutate: updateInterface, isPending: false });
     useUpdateCable.mockReturnValue({ mutate: updateCable, isPending: false });
     useDeleteCable.mockReturnValue({ mutate: deleteCable, isPending: false });
@@ -121,6 +139,24 @@ describe('ConnectionCard (web)', () => {
 
     expect(deleteCable).toHaveBeenCalledWith({ params: { id: 'c1' }, body: {} });
   });
+
+  it('offers a reader who can only create cables no actions on a cabled port', async () => {
+    granted.permissions = new Set(['dcim:create']);
+    renderInRouter(<ConnectionCard port={port} connection={complete} markConnected onChanged={onChanged} />);
+
+    expect(await screen.findByRole('link', { name: /Trace/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connection actions' })).toBeNull();
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('still offers Connect on a free port to a reader who can only create cables', async () => {
+    granted.permissions = new Set(['dcim:create']);
+    renderInRouter(<ConnectionCard port={port} connection={notCabled} onChanged={onChanged} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connection actions' }));
+
+    expect(await screen.findByRole('menuitem', { name: 'Connect' })).toBeInTheDocument();
+  });
 });
 
 describe('ConnectionCell (web)', () => {
@@ -141,6 +177,8 @@ describe('ConnectionCell (web)', () => {
 
 describe('ConnectionActions (web)', () => {
   beforeEach(() => {
+    granted.permissions = new Set(['dcim:create', 'dcim:update', 'dcim:delete']);
+    granted.isLoading = false;
     useUpdateCable.mockReturnValue({ mutate: vi.fn(), isPending: false });
     useDeleteCable.mockReturnValue({ mutate: vi.fn(), isPending: false });
   });
@@ -155,6 +193,28 @@ describe('ConnectionActions (web)', () => {
       '/dcim/connections/trace/interface/if-1',
     );
     expect(screen.getByRole('menuitem', { name: 'Disconnect' })).toBeInTheDocument();
+  });
+
+  it('lists the cable actions disabled while permissions load', async () => {
+    granted.permissions = new Set();
+    granted.isLoading = true;
+    renderInRouter(<ConnectionActions port={port} connection={complete} onChanged={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connection actions' }));
+
+    expect(await screen.findByRole('menuitem', { name: 'Mark planned' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: 'Disconnect' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps only Trace for a reader who cannot change or remove the cable', async () => {
+    granted.permissions = new Set(['dcim:create']);
+    renderInRouter(<ConnectionActions port={port} connection={complete} onChanged={vi.fn()} withTrace />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connection actions' }));
+
+    expect(await screen.findByRole('menuitem', { name: 'Trace' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Mark planned' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Disconnect' })).toBeNull();
   });
 });
 

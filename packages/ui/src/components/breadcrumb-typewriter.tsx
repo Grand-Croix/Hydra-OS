@@ -50,7 +50,7 @@ export function BreadcrumbTypewriter({ crumbs }: { crumbs: Crumb[] }) {
         const slashVisible = count > start;
         const labelVisible = Math.max(0, Math.min(count - labelStart, item.label.length));
         const cursorAfterSlash = count >= start + 1 && count < labelStart;
-        const cursorInLabel = count >= labelStart && count <= (isLast ? labelEnd : labelEnd + 1);
+        const cursorInLabel = count >= labelStart && (isLast ? count < labelEnd : count <= labelEnd + 1);
 
         const text = (
           <>

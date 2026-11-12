@@ -7,6 +7,7 @@ enum DeviceTestType {
   GpuBurnIn
   NcclPerformance
   Inference
+  GpuValidation
 }
 
 model DeviceTestRun {

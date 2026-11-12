@@ -2,13 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import type { Switch, SwitchListResponse, SwitchesQuery, UpdateSwitchRequest } from '@repo/api-client';
 import { loadDeviceCoreExtras } from '@repo/device-domain';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { TagAssignmentRepository } from '@repo/tags';
 import { SwitchPresenter } from './switch.presenter';
 import { SwitchRecord } from './switch.record';
 
 @Injectable()
 export class SwitchService {
-  constructor(private readonly tagAssignments: TagAssignmentRepository) {}
+  constructor(
+    private readonly tagAssignments: TagAssignmentRepository,
+    private readonly deviceTelemetrySync: DeviceTelemetrySync,
+  ) {}
 
   async list(query: SwitchesQuery): Promise<SwitchListResponse> {
     const result = await SwitchRecord.listPaginated(query);
@@ -26,6 +30,7 @@ export class SwitchService {
 
   async decommission(deviceId: string): Promise<void> {
     await SwitchRecord.decommissionByDeviceId(deviceId);
+    this.deviceTelemetrySync.markDirty([deviceId]);
   }
 
   private extras(deviceIds: string[]) {

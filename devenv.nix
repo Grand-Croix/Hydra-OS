@@ -229,6 +229,8 @@ in
     LOCAL_EDK2_VARS_TEMPLATE_PATH = lib.mkOptionDefault edk2Vars;
     LOCAL_QEMU_EMULATOR = lib.mkOptionDefault qemuEmulator;
     LOCAL_IPMI_SIM_BIN = "${openipmi}/bin/ipmi_sim";
+    # a distro virsh earlier on PATH loads the profile's libvirt.so.0 and fails on its symbol versions
+    LOCAL_VIRSH_BIN = "${pkgs.libvirt}/bin/virsh";
     LOCAL_SDRCOMP_BIN = "${openipmi}/bin/sdrcomp";
     LOCAL_SIM_PRIV_BIN = "${simPriv}/bin/brokkr-sim-priv";
 
@@ -563,6 +565,67 @@ in
     restart.on = "on_failure";
   };
 
+  # Dex — local OIDC IdP so the org-SSO flows (login, JIT provisioning, required-mode) run against
+  # a real issuer with zero external infra. Serves three static test users (password "brokkr";
+  # the hash literal is bcrypt of "brokkr") and the brokkr-local client the hub bootstrap SSO seed
+  # registers ssoProvider rows against (hub.nix exports the matching LOCAL_SSO_* literals). The
+  # config renders at runtime because the sqlite path interpolates $DEVENV_STATE. Redirect URIs
+  # cover both hubApi and hubWeb: better-auth derives the callback base from the request origin.
+  processes.dex = lib.mkIf localStack {
+    process-compose = {
+      namespace = "datastore";
+      description = "Dex OIDC";
+    };
+    exec = ''
+      mkdir -p "$DEVENV_STATE/dex"
+      cat > "$DEVENV_STATE/dex/config.yaml" <<EOF
+      issuer: http://${P.hosts.loopback}:${toString P.ports.dex}/dex
+      storage:
+        type: sqlite3
+        config:
+          file: $DEVENV_STATE/dex/dex.db
+      web:
+        http: ${P.hosts.loopback}:${toString P.ports.dex}
+      oauth2:
+        skipApprovalScreen: true
+      enablePasswordDB: true
+      staticPasswords:
+        - email: sso-member@sso.brokkr.local
+          hash: \$2y\$10\$Dc2tg37g8GFTBKvoOnYCeuTExKwHh06EamYTLNhWm7LugOkFwEsui
+          username: sso-member
+          userID: 00000000-0000-4000-8000-000000000101
+        - email: sso-invitee@sso.brokkr.local
+          hash: \$2y\$10\$Dc2tg37g8GFTBKvoOnYCeuTExKwHh06EamYTLNhWm7LugOkFwEsui
+          username: sso-invitee
+          userID: 00000000-0000-4000-8000-000000000102
+        - email: sso-required-member@sso-required.brokkr.local
+          hash: \$2y\$10\$Dc2tg37g8GFTBKvoOnYCeuTExKwHh06EamYTLNhWm7LugOkFwEsui
+          username: sso-required-member
+          userID: 00000000-0000-4000-8000-000000000103
+      staticClients:
+        - id: brokkr-local
+          secret: brokkr-local-secret
+          name: Brokkr Local
+          redirectURIs:
+            - http://${P.hosts.hubPublic}:${toString P.ports.hubApi.base}/api/v1/auth/sso/callback
+            - http://${P.hosts.hubPublic}:${toString P.ports.hubWeb}/api/v1/auth/sso/callback
+      EOF
+      exec ${pkgs.dex-oidc}/bin/dex serve "$DEVENV_STATE/dex/config.yaml"
+    '';
+    ready = {
+      http.get = {
+        host = P.hosts.loopback;
+        port = P.ports.dex;
+        path = "/dex/.well-known/openid-configuration";
+      };
+      initial_delay = 1;
+      period = 2;
+      probe_timeout = 5;
+      failure_threshold = 30;
+    };
+    restart.on = "on_failure";
+  };
+
   # use the process-compose backend so the overview TUI can attach to the *detached*
   # stack (`devenv up -d`): `process-compose attach -U -u $DEVENV_RUNTIME/pc.sock` gives
   # live status/health + per-process logs + inline restart/stop. the native manager only
@@ -578,13 +641,13 @@ in
   # stack-wipe-data is the single source of truth for which datastore dirs get wiped; stack-reset
   # composes it (+ stop + fleet nuke), stack-purge composes stack-reset (+ the spared deep dirs).
   scripts.stack-wipe-data = {
-    description = "DESTRUCTIVE: rm the datastore data dirs (postgres/redis/thanos/tempo/grafana) under $DEVENV_STATE. No process control — caller stops those processes first.";
+    description = "DESTRUCTIVE: rm the datastore data dirs (postgres/redis/thanos/tempo/grafana/dex) under $DEVENV_STATE. No process control — caller stops those processes first.";
     exec = ''
       set -u
       : "''${DEVENV_STATE:?DEVENV_STATE unset — run inside the devenv shell}"
-      for d in postgres redis thanos tempo grafana; do rm -rf "$DEVENV_STATE/$d"; done
+      for d in postgres redis thanos tempo grafana dex; do rm -rf "$DEVENV_STATE/$d"; done
       rm -f "$DEVENV_STATE/fleet.yaml"
-      echo "✓ stack-wipe-data — datastore data wiped (postgres/redis/thanos/tempo/grafana)."
+      echo "✓ stack-wipe-data — datastore data wiped (postgres/redis/thanos/tempo/grafana/dex)."
     '';
   };
 
@@ -711,6 +774,11 @@ in
     '';
   };
 
+  scripts.stack-env = {
+    description = "Print this checkout's stack slot, control-center/hub/spoke ports and state root as KEY=value lines, resolved from the host slot registry — for `eval \"$(stack-env)\"` in a shell whose env predates the slot claim.";
+    exec = ''exec bash "${repoRoot}/devenv/scripts/stack-env.sh" "$@"'';
+  };
+
   scripts.stack-down-others = {
     description = "Stop every OTHER registered stack (per the host slot registry) without bringing this one up, and tombstone their entries. Opt out with BROKK_KEEP_OTHERS=1.";
     exec = ''
@@ -753,6 +821,10 @@ in
       # socket-direct rationale (reaching a dev/stg-profile stack) is gone — remote-infra
       # profiles were removed; local is the only bring-up profile.
       devenv processes down || true
+      # the entry otherwise reads state=up with a dead daemon pid until the next claim's gc
+      ( . "${repoRoot}/devenv/lib/stack-registry.sh"
+        slot=$(stack_applied_slot stack-down 2>/dev/null) \
+          && stack_registry_assert_slot "$slot" "${repoRoot}" && stack_registry_mark_down "$slot" ) || true
       stack-reap || true
     '';
   };
@@ -788,6 +860,8 @@ in
       # autoStart spliced in: a control-plane-only bring-up needs neither libvirt nor the iPXE build.
       BROKK_FLEET_AUTOSTART=${lib.boolToString config.fleet.autoStart} \
         bash "$DEVENV_ROOT/devenv/scripts/host-access-check.sh"
+      # a cockpit recreate in flight for this checkout owns its down → up; racing it interleaves two chains
+      bash "$DEVENV_ROOT/devenv/lib/stack-registry.sh" await-restart "$DEVENV_ROOT"
       # claim BEFORE the already-running check / devenv up -d: the first eval must already see
       # the claimed slot (fleet.yaml is cp -n-seeded from it and never re-seeds). lives here and
       # not in Taskfile _up because the control center invokes stack-up directly.
@@ -811,10 +885,22 @@ in
       ( cd "$DEVENV_ROOT" \
         && bash devenv/lib/stack-registry.sh refresh-pid "$(cat "$DEVENV_ROOT/.devenv/processes.pid" 2>/dev/null || echo 0)" "$DEVENV_ROOT" \
         && devenv eval stack.slot 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["stack.slot"])' > "$DEVENV_STATE/stack-slot-applied" || true )
-      # tolerated (as under `task up`): a reconcile reporting some process not yet ready is not a
-      # failed bring-up.
-      RECONCILE_INCLUDE_CC=1 stack-reconcile || true
+      # a not-ready stack exits STACK_NOT_READY_RC, never a real failure's code, and names what is
+      # not ready. stack-restart runs the reconcile as its own phase, so it opts out here.
+      if [ -z "''${STACK_UP_NO_RECONCILE:-}" ]; then
+        reconcile_rc=0
+        RECONCILE_INCLUDE_CC=1 stack-reconcile || reconcile_rc=$?
+        . "$DEVENV_ROOT/devenv/lib/stack-readiness.sh"
+        stack_readiness_report "$reconcile_rc" || exit $?
+      fi
     '';
+  };
+
+  # The control center's recreate (rebind/reslot/reinit/reset/purge). The lab launches it through
+  # launchctl / systemd-run (or a double fork) so it is no descendant of the stack it tears down.
+  scripts.stack-restart = {
+    description = "Run a control-center stack recreate from its job file: down, the optional wipe, stack-up, reconcile — recording phase, runner pid and exit code in $DEVENV_STATE/lab-restart.json, and holding the checkout's restart claim so a concurrent stack-up waits. The lab writes the job and launches this; not for direct use.";
+    exec = ''exec bash "${repoRoot}/devenv/scripts/stack-restart-runner.sh" "$@"'';
   };
 
   # cross-cutting one-time bring-up steps wired into the DAG via process `after`. only
@@ -1036,6 +1122,41 @@ in
       initial_delay = 3;
       period = 2;
       probe_timeout = 5;
+      failure_threshold = 60;
+    };
+    restart.on = "on_failure";
+  };
+
+  # docs site — the control center's Get started page links here. Bound to loopback whatever
+  # lan.mode says, so LAB_WEB_LOOPBACK points the link at localhost rather than the LAN host.
+  processes.docs = {
+    after = [ "apps:init" ];
+    process-compose = {
+      disabled = !config.stack.docs.enable;
+      environment = [
+        "LAB_WEB_UI=Docs"
+        "LAB_WEB_LOOPBACK=true"
+      ];
+      # control, like lab-web: stack-reconcile brings that tier back up after a restart
+      namespace = "control";
+      description = "Docs site";
+    };
+    exec = ''
+      cd "${repoRoot}"
+      export HOST=${lib.escapeShellArg P.hosts.loopback};
+      export PORT=${toString P.ports.docs};
+      exec pnpm --filter @repo/docs dev
+    '';
+    ready = {
+      http.get = {
+        host = P.hosts.loopback;
+        port = P.ports.docs;
+        path = "/";
+      };
+      # the hub-web timeouts: the first request compiles MDX and D2 diagrams, well past 5s
+      initial_delay = 3;
+      period = 2;
+      probe_timeout = 30;
       failure_threshold = 60;
     };
     restart.on = "on_failure";

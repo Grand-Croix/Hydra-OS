@@ -81,6 +81,7 @@ All detail commands return the object directly (no wrapper).
 Null values are preserved (not omitted) — you can rely on consistent key presence.
 
 **Price fields** (any field ending in `Cents`) are in **cents**. Divide by 100 for dollars. Example: `pricePerHourCents: 10500` = $105.00/hr.
+Price fields are whole cents, rounded to the nearest cent — they may differ from the raw API value by at most half a cent.
 
 ## Global List Flags (all list commands)
 
@@ -126,6 +127,7 @@ These grammars are shared by every endpoint that supports the flag. Per-command 
 - **Delimiter**: `,` between pairs, `:` between `field` and `dir`.
 - **`dir`**: `asc` (default if omitted) or `desc`.
 - **Unknown fields**: dropped; if nothing valid remains, the resource's default sort is applied.
+- **Malformed terms**: a term that is not `field` or `field:asc|desc` (e.g. `name:sideways`, `name:DESC`) makes the CLI exit 1 before any request.
 - Some fields are sorted with nulls last (e.g. `hourlyPrice`, `ipv4` on devices) — see per-command notes.
 
 ### `--search`
@@ -138,6 +140,7 @@ These grammars are shared by every endpoint that supports the flag. Per-command 
 
 - Default `pageSize` is 20 unless noted (inventory defaults to 12; admin device list and reservation invites default to 25).
 - Hard max `pageSize` is 100 across all resources.
+- A `--page` that is not a whole number of at least 1, or a `--page-size` outside 1–100, makes the CLI exit 1 before any request.
 - Response meta is `{ page, pageSize, totalItems, totalPages }`.
 
 ---
@@ -265,7 +268,69 @@ Show the active organization (name, tenant type, and role).
 }
 ```
 
+Under API key auth (`BROKKR_API_KEY`, `login --api-key`, or a config `apiKey`), the organization is resolved live from the key and `role` is `null`. An invalid or revoked key exits 1.
+
 Note: In bridge mode, the output shape is `{ "id": "string", "mode": "bridge" }` (no `name`, `tenantType`, or `role` fields).
+
+---
+
+## Plugin Commands
+
+### `brokkr plugins doctor [--json]`
+
+Show the plugin status of the hub: the hub SDK version, the config layers in merge order, one row per discovered plugin package with the reason it is on or off, and the source of each setting. The output never holds a setting value. Only the instance operator can read it. It needs `@hydrahost/brokkr-cli` 0.2.0 or later. From a checkout, run `pnpm brokkr plugins doctor`.
+
+| Flag     | Description                                           |
+| -------- | ----------------------------------------------------- |
+| `--json` | Print the `GET /api/v1/plugins/status` body unchanged |
+
+Exit codes: `0` when the hub answers. `1` for a missing session (401), a caller that is not the instance operator (403), a hub without the route (404), and a hub that does not answer.
+
+**JSON output:**
+
+```json
+{
+  "sdkVersion": "1.0.0",
+  "configLayers": [{ "kind": "operator-file", "spec": "/etc/hydraos/hydraos.config.json" }],
+  "plugins": [
+    {
+      "id": "nomad",
+      "package": "@hydrahost/plugin-nomad",
+      "version": "0.1.0",
+      "installedIn": "hub",
+      "enabled": false,
+      "reason": "layer-off",
+      "layer": "HYDRAOS_PLUGIN_NOMAD_ENABLED",
+      "settingSources": {},
+      "ignoredSettings": []
+    }
+  ],
+  "bindings": [
+    {
+      "contract": "hydraos/geocoder/v1",
+      "cardinality": "one",
+      "runsOn": "hub",
+      "provider": "mapbox-geocoding",
+      "candidates": ["mapbox-geocoding", "opencage-geocoding"],
+      "reason": "bind",
+      "layer": "/etc/hydraos/hydraos.config.json",
+      "definedBy": "hydraos",
+      "slots": []
+    }
+  ],
+  "notices": [
+    {
+      "level": "warn",
+      "code": "W1",
+      "message": "\"hydraos/sdn-provider/v1\" has 2 candidates (arista-cvp, netris). Each record picks one. A record with no choice fails the operation"
+    }
+  ]
+}
+```
+
+`reason` is one of `default-on`, `configured`, `layer-on`, `default-off`, `not-configured`, `layer-off`, `load-failed` and `no-hub-backend`. The doctor prints a code that it does not know as it is. `configLayers[].kind` is one of `base-preset`, `preset`, `operator-file` and `overlay`.
+
+`bindings` holds every contract binding row that the hub resolved at boot. Its `reason` is one of `bind`, `prefer`, `only-candidate`, `owner-fallback`, `no-candidate`, `every-candidate` and `contest`. `notices` holds the binding warnings and notes from boot. The doctor prints a binding reason or a notice code that it does not know as it is.
 
 ---
 
@@ -301,7 +366,7 @@ brokkr deployments --project "prod" --json      # client-side filter
       "gpu": "string",
       "os": "string | null",
       "ipv4": "string | null",
-      "sshCommand": "string | null (e.g. ssh ubuntu@66.85.148.90)",
+      "sshCommand": "string | null (e.g. ssh ubuntu@203.0.113.90)",
       "isLocked": "boolean",
       "contractType": "string | null (ON_DEMAND, RESERVED, INTERRUPTIBLE)",
       "provisionedDate": "ISO date string"
@@ -332,21 +397,21 @@ Show detail for a single deployment (includes specs, applied OS layers, networki
   "rescueOs": "string | null",
   "specs": {
     "os": "string | null",
-    "gpu": { "model": "string", "count": "number" },
+    "gpu": { "model": "string | null", "count": "number | null" },
     "cpu": {
-      "model": "string",
-      "count": "number",
-      "totalCores": "number",
-      "totalThreads": "number"
+      "model": "string | null",
+      "count": "number | null",
+      "totalCores": "number | null",
+      "totalThreads": "number | null"
     },
-    "memory": { "total": "number (GB)" },
+    "memory": { "total": "number (GB) | null" },
     "storage": {
-      "nvmeCount": "number",
-      "nvmeSize": "number (bytes)",
-      "ssdCount": "number",
-      "ssdSize": "number (bytes)",
-      "hddCount": "number",
-      "hddSize": "number (bytes)",
+      "nvmeCount": "number | null",
+      "nvmeSize": "number (bytes) | null",
+      "ssdCount": "number | null",
+      "ssdSize": "number (bytes) | null",
+      "hddCount": "number | null",
+      "hddSize": "number (bytes) | null",
       "total": "number (bytes)"
     }
   },
@@ -354,7 +419,7 @@ Show detail for a single deployment (includes specs, applied OS layers, networki
     "ipv4": "string | null",
     "ipv6": "string | null",
     "mac": "string | null",
-    "sshCommand": "string | null (e.g. ssh ubuntu@66.85.148.90)"
+    "sshCommand": "string | null (e.g. ssh ubuntu@203.0.113.90)"
   },
   "sshKeys": [{ "name": "string", "user": "string" }],
   "lifecycleActions": [
@@ -1458,7 +1523,7 @@ brokkr org retry-delivery <id>                                     # One-shot
 brokkr org retry-delivery <id> --json                              # JSON output
 ```
 
-**JSON output shape** (`--json`): Same as webhook delivery list item.
+**JSON output shape** (`--json`): Same as webhook delivery list item. It is the new delivery record created for the retry, with its own `id`; the original delivery is left unchanged.
 
 ### `brokkr org webhooks stats [--json]`
 
@@ -1855,7 +1920,7 @@ brokkr inventory <id> --json                                         # Full devi
       "isInterruptibleOnly": false
     }
   ],
-  "meta": { "page": 1, "pageSize": 20, "totalItems": 10, "totalPages": 1 }
+  "meta": { "page": 1, "pageSize": 12, "totalItems": 10, "totalPages": 1 }
 }
 ```
 
@@ -2011,7 +2076,6 @@ Rent a device. **Workflow:** call `get_inventory_item` first to get `operatingSy
 ```json
 {
   "id": "device-uuid",
-  "contractType": "ON_DEMAND",
   "deploymentName": "my-server",
   "operatingSystem": "ubuntu-plucky-vanilla",
   "sshKeyIds": ["key-uuid"],
@@ -2192,7 +2256,7 @@ Update profile fields. All parameters are optional — only provided fields are 
 **Parameters:**
 
 ```json
-{ "firstName": "Augusto", "lastName": "Bardini", "email": "you@example.com" }
+{ "firstName": "Augusto", "lastName": "Bardini" }
 ```
 
 **Response:** same shape as `get_profile`.
@@ -2283,7 +2347,6 @@ Soft-delete an SSH key. It will no longer appear in provisioning key selectors.
 3. get_inventory_item { id: "device-uuid" }                        → get OS slug + diskLayouts
 4. provision_inventory_device {
      id: "device-uuid",
-     contractType: "ON_DEMAND",
      deploymentName: "my-server",
      operatingSystem: "ubuntu-plucky-vanilla",   ← from step 3
      sshKeyIds: ["key-uuid-from-step-1"],

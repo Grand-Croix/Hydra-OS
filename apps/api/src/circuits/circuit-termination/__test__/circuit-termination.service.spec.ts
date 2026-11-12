@@ -1,6 +1,7 @@
 import type { Connection } from '@repo/api-client';
 import { CircuitTerminationSide } from '@repo/database';
-import { type ConnectedEndpointService, NOT_CABLED } from 'src/dcim/connected-endpoint/connected-endpoint.service';
+import { NOT_CABLED } from '@repo/device-domain';
+import type { ConnectedEndpointService } from 'src/dcim/connected-endpoint/connected-endpoint.service';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CircuitTerminationRecord } from '../circuit-termination.record';

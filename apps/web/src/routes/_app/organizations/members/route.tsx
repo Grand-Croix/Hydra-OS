@@ -1,7 +1,7 @@
 import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link, Outlet, useLocation } from '@tanstack/react-router';
+import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal, Plus, UserPlus } from 'lucide-react';
+import { Lock, MoreHorizontal, Plus, UserPlus, Users } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -10,6 +10,7 @@ import type { Invitation, OrganizationMemberRole, OrganizationMemberWithUser } f
 import { useSession } from '@repo/auth/client';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import { ServerPagination } from '@repo/domain-ui/components/server-pagination';
+import { nameFilter } from '@repo/domain-ui/filter-fields';
 import { usePagination } from '@repo/domain-ui/hooks/use-pagination';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
@@ -31,7 +32,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@repo/ui/components/dropdown-menu';
-import { Select, SelectContent, SelectItem, SelectTrigger } from '@repo/ui/components/select';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@repo/ui/components/tooltip';
 import { FormCombobox } from '@repo/ui/form/form-combobox';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
@@ -42,12 +43,12 @@ import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { getOwnerManagementAvailability, type OwnerManagementAvailability } from '~/lib/owner-management';
 
+const PENDING_INVITATIONS_FILTER = 'status:eq:pending';
+
 export const Route = createFileRoute('/_app/organizations/members')({
-  staticData: { breadcrumb: 'Members', description: 'Invite and manage team members and their roles' },
+  staticData: { breadcrumb: 'Members' },
   component: MembersPage,
 });
-
-const ALL_ROLES_FILTER_VALUE = '__all__';
 
 type OwnerAction =
   | { type: 'grant'; member: OrganizationMemberWithUser }
@@ -58,7 +59,6 @@ function MembersPage() {
   useDocumentTitle('Organization Members');
   const { data: session } = useSession();
   const activeOrgId = (session?.session as { activeOrganizationId?: string } | undefined)?.activeOrganizationId;
-  const location = useLocation();
 
   const { can, permissions } = usePermissions();
   const canManageMembers = can('member', 'change-role');
@@ -117,41 +117,20 @@ function MembersPage() {
       ),
     [canManageMembers, ownerManagementAvailability, currentUserId, permissions, availableRoles],
   );
+  const filterFields = useMemo(() => [nameFilter('role', 'Role', availableRoles)], [availableRoles]);
   const table = useServerTable<OrganizationMemberWithUser>({
     name: 'org-members',
     columns,
+    filterFields,
   });
-
-  const rolesLoaded = rolesResponse !== undefined;
-  const urlParams = new URLSearchParams(location.searchStr);
-  const assignedRoleIdParam = urlParams.get('assignedRoleId');
-  const assignedRoleIdFilter =
-    assignedRoleIdParam && (!rolesLoaded || availableRoles.some((r) => r.id === assignedRoleIdParam))
-      ? assignedRoleIdParam
-      : ALL_ROLES_FILTER_VALUE;
-
-  const handleRoleFilterChange = (value: string) => {
-    table.updateSearch((prev) => ({
-      ...prev,
-      assignedRoleId: value !== ALL_ROLES_FILTER_VALUE ? value : undefined,
-      page: undefined,
-    }));
-  };
-
-  const queryParams = {
-    ...table.query,
-    assignedRoleId: assignedRoleIdFilter !== ALL_ROLES_FILTER_VALUE ? assignedRoleIdFilter : undefined,
-  };
-
-  const selectedRoleName = availableRoles.find((r) => r.id === assignedRoleIdFilter)?.name;
 
   const {
     data: memberships,
     isLoading: isMembershipsLoading,
     isFetching: isMembershipsFetching,
   } = tsr.getOrganizationMemberships.useQuery({
-    queryKey: ['memberships', activeOrgId, queryParams],
-    queryData: { query: queryParams },
+    queryKey: ['memberships', activeOrgId, table.query],
+    queryData: { query: table.query },
     enabled: !!activeOrgId,
     placeholderData: keepPreviousData,
   });
@@ -159,8 +138,20 @@ function MembersPage() {
   const invitationsPagination = usePagination({ defaultPageSize: 20 });
 
   const { data: invitations, isLoading: isInvitationsLoading } = tsr.listInvitations.useQuery({
-    queryKey: ['invitations', activeOrgId, invitationsPagination.page, invitationsPagination.pageSize],
-    queryData: { query: { page: invitationsPagination.page, pageSize: invitationsPagination.pageSize } },
+    queryKey: [
+      'invitations',
+      activeOrgId,
+      PENDING_INVITATIONS_FILTER,
+      invitationsPagination.page,
+      invitationsPagination.pageSize,
+    ],
+    queryData: {
+      query: {
+        page: invitationsPagination.page,
+        pageSize: invitationsPagination.pageSize,
+        filters: PENDING_INVITATIONS_FILTER,
+      },
+    },
     enabled: !!activeOrgId,
     placeholderData: keepPreviousData,
   });
@@ -169,7 +160,10 @@ function MembersPage() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>No Organization Selected</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Users className="h-5 w-5" />
+            No Organization Selected
+          </CardTitle>
           <CardDescription>Please select an organization to manage members.</CardDescription>
         </CardHeader>
       </Card>
@@ -184,15 +178,17 @@ function MembersPage() {
   const membersMeta = memberships?.status === 200 ? memberships.body.meta : undefined;
   const invitationsList = invitations?.status === 200 ? invitations.body.data : [];
   const invitationsMeta = invitations?.status === 200 ? invitations.body.meta : undefined;
-  const pendingInvitations = invitationsList.filter((inv) => inv.status === 'pending' || inv.status === 'expired');
 
   return (
     <>
-      <div className="flex flex-col gap-4">
+      <div className="space-y-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-6">
             <div className="space-y-1">
-              <CardTitle>Members</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <Users className="h-5 w-5" />
+                Members
+              </CardTitle>
               <CardDescription>Manage your organization&apos;s members and their roles.</CardDescription>
             </div>
             {canManageMembers && (
@@ -214,30 +210,13 @@ function MembersPage() {
               searchPlaceholder="Search members..."
               searchLabel="Search members"
               emptyMessage="No members found"
-              toolbar={
-                <Select value={assignedRoleIdFilter} onValueChange={handleRoleFilterChange}>
-                  <SelectTrigger className="h-10 w-[180px]" aria-label="Filter by role">
-                    <span>
-                      {assignedRoleIdFilter === ALL_ROLES_FILTER_VALUE ? 'All Roles' : (selectedRoleName ?? 'Unknown')}
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_ROLES_FILTER_VALUE}>All Roles</SelectItem>
-                    {availableRoles.map((role) => (
-                      <SelectItem key={role.id} value={role.id}>
-                        {role.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              }
             />
           </CardContent>
         </Card>
 
-        {canManageMembers && pendingInvitations.length > 0 && (
+        {canManageMembers && invitationsList.length > 0 && (
           <InvitationsTable
-            invitations={pendingInvitations}
+            invitations={invitationsList}
             meta={invitationsMeta}
             onPageChange={invitationsPagination.setPage}
             pageSize={invitationsPagination.pageSize}
@@ -297,8 +276,13 @@ function getMemberColumns(
         const strictlyDominates =
           Array.from(targetPermissions).every((permission) => actorPermissions.has(permission)) &&
           Array.from(actorPermissions).some((permission) => !targetPermissions.has(permission));
+        // A role outside availableRoles is private to another catalog (the API masks it as "Managed role" with a
+        // null assignedRoleId); its permissions are unknown, so the empty set must not count as dominated.
         const canEdit =
-          canManageMembers && !assignedRole?.isOwnerCapable && (member.userId === currentUserId || strictlyDominates);
+          canManageMembers &&
+          assignedRole !== undefined &&
+          !assignedRole.isOwnerCapable &&
+          (member.userId === currentUserId || strictlyDominates);
         if (!canManageMembers) {
           return <Badge variant={getRoleBadgeVariant(member.role)}>{member.role}</Badge>;
         }
@@ -407,6 +391,26 @@ function RoleCell({
   useEffect(() => {
     form.reset({ roleId: member.assignedRoleId ?? NO_ROLE_VALUE });
   }, [member.assignedRoleId, form]);
+
+  // Disabled up front, not just on a failed attempt: the server rejects this edit outright once
+  // the org's SSO role mapping owns this member's role (domain match + SSO enabled + mapping configured).
+  if (member.roleLockedByIdp) {
+    return (
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger aria-label={`Role managed by the identity provider for ${member.user.email}`}>
+            <Badge variant={getRoleBadgeVariant(member.role)} className="gap-1">
+              <Lock className="h-3 w-3" />
+              {member.role}
+            </Badge>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-xs">
+            Managed by the organization&apos;s identity provider role mapping. Change it in SSO settings instead.
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    );
+  }
 
   const handleRoleChange = async (value: string) => {
     if (value === NO_ROLE_VALUE) return;

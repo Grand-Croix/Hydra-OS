@@ -18,6 +18,7 @@ const row = {
   peerGroupId: null,
   prefixListInId: null,
   prefixListOutId: null,
+  circuitId: 'c-1',
   organizationId: 'org-1',
   device: { id: 'dev-1', name: 'softgate-1', role: DeviceRole.Router },
   localAsn: { id: 'a-1', asn: 4200001006 },
@@ -27,6 +28,7 @@ const row = {
   peerGroup: null,
   prefixListIn: null,
   prefixListOut: null,
+  circuit: { id: 'c-1', cid: 'Ark-Transit-A' },
   organization: { id: 'org-1', name: 'Hydra Host' },
   createdAt: new Date('2026-09-01T00:00:00Z'),
   updatedAt: new Date('2026-09-02T00:00:00Z'),
@@ -58,6 +60,7 @@ describe('BgpSessionService', () => {
       expect(result.data[0]?.id).toBe(row.id);
       expect(result.data[0]?.device).toEqual({ id: 'dev-1', name: 'softgate-1', role: DeviceRole.Router });
       expect(result.data[0]?.localAsn).toEqual({ id: 'a-1', asn: 4200001006 });
+      expect(result.data[0]?.circuit).toEqual({ id: 'c-1', cid: 'Ark-Transit-A' });
     });
 
     it('returns an empty page untouched', async () => {

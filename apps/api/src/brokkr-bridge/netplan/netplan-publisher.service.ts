@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ZoneNetworkType } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
+import type { AtomWriteResult } from 'src/common/redis';
 import { NetplanService } from 'src/devices/netplan/netplan.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -10,6 +11,11 @@ export interface PublishForProvisioningParams {
   deviceId: string;
   zonePrefix: string;
   jobId: string;
+}
+
+export interface NetplanRefreshResult {
+  live: AtomWriteResult;
+  deploy: AtomWriteResult | null;
 }
 
 export interface RenderDeployNetplanParams {
@@ -73,6 +79,32 @@ export class NetplanPublisherService {
     const { deviceId, jobId } = params;
     this.logger.log(`Rendering live netplan for device ${deviceId} on demand`, jobId);
     return this.netplanService.renderForDevice(deviceId, 'live');
+  }
+
+  // Same phases as publishForProvisioning, so a refresh never leaves a deploy atom on a non-VPC device; the override still wins.
+  async refreshForDevice(deviceId: string): Promise<NetplanRefreshResult> {
+    const device = await this.prisma.device.findUnique({
+      where: { id: deviceId },
+      select: { zoneId: true, zone: { select: { networkType: true } } },
+    });
+    if (!device) throw new NotFoundException(`Device ${deviceId} not found`);
+    if (!device.zoneId) {
+      throw new BadRequestException(`Device ${deviceId} has no zone, so it has no Redis cache to refresh`);
+    }
+
+    const live = await this.writer.set(device.zoneId, deviceId, 'live', await this.renderForDevice(deviceId, 'live'));
+    this.logger.log(`Operator refresh wrote live netplan for device ${deviceId} (written=${live.written})`);
+
+    if (device.zone?.networkType !== ZoneNetworkType.VPC) return { live, deploy: null };
+
+    const deploy = await this.writer.set(
+      device.zoneId,
+      deviceId,
+      'deploy',
+      await this.renderForDevice(deviceId, 'deploy'),
+    );
+    this.logger.log(`Operator refresh wrote deploy netplan for device ${deviceId} (written=${deploy.written})`);
+    return { live, deploy };
   }
 
   private async renderForDevice(deviceId: string, phase: 'live' | 'deploy'): Promise<string> {

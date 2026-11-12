@@ -174,6 +174,15 @@ describe('LabAuthGuard capability denials', () => {
     expect(onlyRow().error).toMatch(/host-exec/);
   });
 
+  it('records a denied row for a loopback peer with no token on a host-exec route', () => {
+    const ctx = contextFor(FixtureController.prototype.sharp, { ip: '127.0.0.1' });
+
+    expect(() => guard.canActivate(ctx)).toThrow(ForbiddenException);
+
+    expect(onlyRow()).toMatchObject({ handler: 'FixtureController.sharp', outcome: 'denied', status_code: 403 });
+    expect(onlyRow().error).toMatch(/host-exec/);
+  });
+
   it('records a denied row for a proxy-laundered loopback peer', () => {
     const ctx = contextFor(FixtureController.prototype.sharp, {
       ip: '127.0.0.1',
@@ -202,7 +211,7 @@ describe('LabAuthGuard capability denials', () => {
 
 describe('LabAuthGuard allowed requests', () => {
   it('writes nothing when a loopback peer is allowed through', () => {
-    expect(guard.canActivate(contextFor(FixtureController.prototype.sharp, { ip: '127.0.0.1' }))).toBe(true);
+    expect(guard.canActivate(contextFor(FixtureController.prototype.plain, { ip: '127.0.0.1' }))).toBe(true);
 
     expect(rows()).toEqual([]);
   });

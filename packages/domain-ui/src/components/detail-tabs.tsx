@@ -9,14 +9,15 @@ interface DetailTabsProps {
   tabs: readonly ServerTab[];
 }
 
-/** Tab strip for a detail page whose tabs are child routes. */
+/** Tab strip for a detail page whose tabs are child routes; hidden on sub-pages that are no tab (edit, dialogs). */
 export function DetailTabs({ basePath, tabs }: DetailTabsProps) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const active = activeTab(pathname, basePath, tabs);
+  if (!active) return null;
   return (
     <ResponsiveNavTabs
       tabs={tabs.map((tab) => ({ name: tab.name, href: tabHref(basePath, tab) }))}
-      activeValue={active ? tabHref(basePath, active) : ''}
+      activeValue={tabHref(basePath, active)}
     />
   );
 }

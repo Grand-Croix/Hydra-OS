@@ -378,6 +378,14 @@ describe('SudoService.preflight', () => {
     expect(pf.reason).toMatch(/task sudo:setup/);
   });
 
+  it('names no sudo surface the control center does not render', async () => {
+    exitWith(1);
+
+    const pf = await svc.preflight();
+
+    expect(pf.reason).not.toMatch(/Sudo card/i);
+  });
+
   it('probes the helper itself, not the allowlisted /usr/bin/true', async () => {
     exitWith(0);
 

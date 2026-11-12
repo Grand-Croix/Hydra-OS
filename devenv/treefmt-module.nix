@@ -45,14 +45,15 @@
     ".pre-commit-config.yaml"
     # byte-compared test data — never reformat
     "**/__fixtures__/**"
-    "**/fixtures/**"
+    "apps/**/fixtures/**"
+    "packages/**/fixtures/**"
     "**/test-vectors/**"
     "**/__test__/**"
     "**/__tests__/**"
     # CI-sensitive YAML: GitLab !reference custom tags
     ".gitlab-ci.yml"
     # Helm templates: Go templating, not parseable YAML
-    "deploy/helm/*/templates/**"
+    "fixtures/helm/*/templates/**"
   ];
 
   # *.nix — a lint+format pipeline (priority = run order, lower first):

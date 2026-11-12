@@ -3,7 +3,6 @@ import { IpamRoleSchema, PrefixStatusSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
-import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useQueryClient } from '@tanstack/react-query';
@@ -44,7 +43,6 @@ const editPrefixSchema = z.object({
   prefixRoleId: z.string(),
   gatewayIpId: z.string(),
   vlanId: z.string(),
-  enableVlanTag: z.boolean(),
   description: z.string(),
 });
 
@@ -106,7 +104,6 @@ function EditPrefixPage() {
       prefixRoleId: '',
       gatewayIpId: '',
       vlanId: '',
-      enableVlanTag: false,
       description: '',
     },
   });
@@ -121,7 +118,6 @@ function EditPrefixPage() {
         prefixRoleId: prefix.prefixRoleId ?? '',
         gatewayIpId: prefix.gatewayIpId ?? '',
         vlanId: prefix.vlanId ?? '',
-        enableVlanTag: prefix.enableVlanTag,
         description: prefix.description ?? '',
       });
     }
@@ -164,7 +160,6 @@ function EditPrefixPage() {
         prefixRoleId: formData.prefixRoleId === '' ? null : formData.prefixRoleId,
         gatewayIpId: gateway.gatewayIpId,
         vlanId: formData.vlanId === '' ? null : formData.vlanId,
-        enableVlanTag: formData.enableVlanTag,
         description: formData.description || null,
       },
     });
@@ -230,12 +225,6 @@ function EditPrefixPage() {
               options={gatewayOptions}
               placeholder="Select a gateway IP address"
               description="Default gateway for this subnet. DHCP routers derive solely from this assignment — without a gateway, DHCP clients (including netbooting devices) get no default route."
-            />
-            <FormCheckbox
-              control={control}
-              name="enableVlanTag"
-              label="Always VLAN-tag"
-              description="VLAN-tag IPs in this prefix in rendered netplan regardless of device role"
             />
             <FormTextarea control={control} name="description" label="Description" />
             <div className="flex gap-2 pt-2">

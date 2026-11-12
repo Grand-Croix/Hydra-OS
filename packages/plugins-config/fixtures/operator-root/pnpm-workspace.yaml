@@ -1,0 +1,30 @@
+# The operator root for community plugins. Add one with: pnpm --dir <this directory> add --save-exact <package>@<version>
+# The hub shares one copy of each package below with every plugin, so this install must not hold another.
+# Keep your own overrides below the END line, and patches under patchedDependencies.
+overrides:
+  # BEGIN shared with the hub: pnpm plugins:root init rewrites the lines up to END
+  '@hydrahost/plugin-sdk': '-'
+  '@nestjs/axios': '-'
+  '@nestjs/bullmq': '-'
+  '@nestjs/common': '-'
+  '@nestjs/config': '-'
+  '@nestjs/core': '-'
+  '@nestjs/event-emitter': '-'
+  '@nestjs/microservices': '-'
+  '@nestjs/platform-express': '-'
+  '@nestjs/schedule': '-'
+  '@nestjs/serve-static': '-'
+  '@nestjs/swagger': '-'
+  '@nestjs/throttler': '-'
+  '@tanstack/react-query': '-'
+  '@tanstack/react-router': '-'
+  '@ts-rest/core': '-'
+  '@ts-rest/nest': '-'
+  '@ts-rest/open-api': '-'
+  '@ts-rest/react-query': '-'
+  'react': '-'
+  'react-dom': '-'
+  'reflect-metadata': '-'
+  'rxjs': '-'
+  'zod': '-'
+  # END shared with the hub

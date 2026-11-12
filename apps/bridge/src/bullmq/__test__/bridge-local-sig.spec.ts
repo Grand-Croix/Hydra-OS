@@ -2,13 +2,7 @@ import { createCipheriv, hkdfSync } from 'node:crypto';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  openBridgeLocalJob,
-  sealBridgeLocalJob,
-  signBridgeLocalJob,
-  verifyBridgeLocalSig,
-  type BridgeLocalRouting,
-} from '../bridge-local-sig.js';
+import { openBridgeLocalJob, sealBridgeLocalJob, type BridgeLocalRouting } from '../bridge-local-sig.js';
 
 const KEY = Buffer.alloc(32, 1);
 const DATA = {
@@ -66,46 +60,47 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('bridge-local signatures', () => {
+describe('bridge-local envelopes', () => {
   it('seals and opens the complete payload', () => {
     const envelope = sealBridgeLocalJob(KEY, DATA, ROUTING);
     expect(JSON.stringify(envelope)).not.toContain('secret-token');
     expect(openBridgeLocalJob(KEY, envelope, ROUTING)).toEqual(DATA);
   });
 
-  it('rejects a changed signature', () => {
-    const signed = signBridgeLocalJob(KEY, DATA, ROUTING);
-    const last = signed.sig.endsWith('0') ? '1' : '0';
-    expect(() => verifyBridgeLocalSig(KEY, signed.ts, `${signed.sig.slice(0, -1)}${last}`, DATA, ROUTING)).toThrow();
+  it('rejects a tampered timestamp inside the window', () => {
+    const envelope = sealBridgeLocalJob(KEY, DATA, ROUTING);
+    envelope.__bridge_local_ts = String(Number(envelope.__bridge_local_ts) - 1);
+    expect(() => openBridgeLocalJob(KEY, envelope, ROUTING)).toThrow();
   });
 
-  it('rejects a changed payload device identifier', () => {
-    const signed = signBridgeLocalJob(KEY, DATA, ROUTING);
-    const changed = { ...DATA, payload: { ...DATA.payload, device_id: 'device-2' } };
-    expect(() => verifyBridgeLocalSig(KEY, signed.ts, signed.sig, changed, ROUTING)).toThrow();
-  });
-
-  it('rejects a changed BMC address', () => {
-    const signed = signBridgeLocalJob(KEY, DATA, ROUTING);
-    const changed = { ...DATA, payload: { ...DATA.payload, bmc_ip: '192.0.2.11' } };
-    expect(() => verifyBridgeLocalSig(KEY, signed.ts, signed.sig, changed, ROUTING)).toThrow();
+  it('rejects a tampered authentication tag', () => {
+    const envelope = sealBridgeLocalJob(KEY, DATA, ROUTING);
+    const tag = Buffer.from(String(envelope.__bridge_local_tag), 'base64');
+    tag[0] ^= 1;
+    envelope.__bridge_local_tag = tag.toString('base64');
+    expect(() => openBridgeLocalJob(KEY, envelope, ROUTING)).toThrow();
   });
 
   it('rejects a timestamp older than 300 seconds', () => {
-    const signed = signBridgeLocalJob(KEY, DATA, ROUTING);
+    const envelope = sealBridgeLocalJob(KEY, DATA, ROUTING);
     vi.advanceTimersByTime(301_000);
-    expect(() => verifyBridgeLocalSig(KEY, signed.ts, signed.sig, DATA, ROUTING)).toThrow();
+    expect(() => openBridgeLocalJob(KEY, envelope, ROUTING)).toThrow(
+      'Bridge-local timestamp is outside the allowed window',
+    );
   });
 
   it('rejects a timestamp more than 60 seconds in the future', () => {
-    const signed = signBridgeLocalJob(KEY, DATA, ROUTING);
+    const envelope = sealBridgeLocalJob(KEY, DATA, ROUTING);
     vi.setSystemTime(new Date('2026-07-29T01:58:59Z'));
-    expect(() => verifyBridgeLocalSig(KEY, signed.ts, signed.sig, DATA, ROUTING)).toThrow();
+    expect(() => openBridgeLocalJob(KEY, envelope, ROUTING)).toThrow(
+      'Bridge-local timestamp is outside the allowed window',
+    );
   });
 
-  it('rejects a signature from a different key', () => {
-    const signed = signBridgeLocalJob(Buffer.alloc(32, 2), DATA, ROUTING);
-    expect(() => verifyBridgeLocalSig(KEY, signed.ts, signed.sig, DATA, ROUTING)).toThrow();
+  it('rejects a missing timestamp', () => {
+    const envelope = sealBridgeLocalJob(KEY, DATA, ROUTING);
+    delete envelope.__bridge_local_ts;
+    expect(() => openBridgeLocalJob(KEY, envelope, ROUTING)).toThrow('Bridge-local timestamp is missing');
   });
 
   it('rejects corrupted ciphertext', () => {

@@ -1,0 +1,974 @@
+{
+  "scenario": {
+    "summary": "Server in a VPC zone (ROCE east-west); lifecycle PROVISIONED; template vpc-roce; bonds 2-members+addressed+mac",
+    "features": {
+      "live": {
+        "role": "Server",
+        "zone": "VPC",
+        "eastWest": "ROCE",
+        "status": "ACTIVE",
+        "lifecycle": "PROVISIONED",
+        "template": "vpc-roce",
+        "phase": "live",
+        "bonds": [],
+        "vlans": [],
+        "ethernets": ["addressed", "dhcp4-false-optional-true", "dhcp4-true-optional-false"],
+        "routes": ["nic:default-no-metric", "nic:inband-fallback"],
+        "dns": "fallback"
+      },
+      "deploy": {
+        "role": "Server",
+        "zone": "VPC",
+        "eastWest": "ROCE",
+        "status": "ACTIVE",
+        "lifecycle": "PROVISIONED",
+        "template": "vpc-roce",
+        "phase": "deploy",
+        "bonds": ["2-members+addressed+mac"],
+        "vlans": [],
+        "ethernets": ["addressed", "bond-member"],
+        "routes": ["bond:default-ns-bond", "nic:default-inband+100", "nic:inband-fallback"],
+        "dns": "fallback"
+      },
+      "rules": ["5ab84d72b bond default route takes the counter first"]
+    }
+  },
+  "context": {
+    "device": {
+      "id": "00000000-0000-4000-8000-000000000024",
+      "status": "ACTIVE",
+      "role": "Server",
+      "networkType": "NAT",
+      "zoneId": "00000000-0000-4000-8000-000000000019",
+      "createdAt": {
+        "$date": "2026-04-14T21:38:18.659Z"
+      },
+      "updatedAt": {
+        "$date": "2026-08-21T23:26:18.725Z"
+      },
+      "name": "device-1",
+      "zone": {
+        "id": "00000000-0000-4000-8000-000000000019",
+        "networkType": "VPC",
+        "eastWestNetworkType": "ROCE",
+        "dnsUpstreamResolvers": ["1.1.1.1", "8.8.8.8"],
+        "name": "zone-1"
+      },
+      "server": {
+        "id": "00000000-0000-4000-8000-00000000000c",
+        "lifecycleStatus": "PROVISIONED",
+        "deviceId": "00000000-0000-4000-8000-000000000024"
+      },
+      "interfaces": [
+        {
+          "id": "00000000-0000-4000-8000-00000000001f",
+          "name": "IPMI",
+          "type": "ETHERNET_1G",
+          "enabled": true,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:01",
+          "mgmtOnly": true,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [
+            {
+              "id": "00000000-0000-4000-8000-00000000000f",
+              "address": "10.128.0.7/16",
+              "status": "ACTIVE",
+              "deletedAt": null,
+              "vrfId": "00000000-0000-4000-8000-000000000007",
+              "assignedObjectType": "Interface",
+              "assignedObjectId": "00000000-0000-4000-8000-00000000001f",
+              "interfaceId": "00000000-0000-4000-8000-00000000001f",
+              "routingPrefixId": null,
+              "routingPrefix": null,
+              "vrf": {
+                "id": "00000000-0000-4000-8000-000000000007",
+                "name": "vrf-1"
+              }
+            }
+          ],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "name": "eno10",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:03",
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-00000000000e",
+          "name": "eno9",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:02",
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [
+            {
+              "id": "00000000-0000-4000-8000-00000000001b",
+              "address": "172.24.0.2/21",
+              "status": "ACTIVE",
+              "deletedAt": null,
+              "vrfId": "00000000-0000-4000-8000-000000000014",
+              "assignedObjectType": "Interface",
+              "assignedObjectId": "00000000-0000-4000-8000-00000000000e",
+              "interfaceId": "00000000-0000-4000-8000-00000000000e",
+              "routingPrefixId": null,
+              "routingPrefix": null,
+              "vrf": {
+                "id": "00000000-0000-4000-8000-000000000014",
+                "name": "vrf-2"
+              }
+            }
+          ],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "name": "eth1",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000008",
+          "name": "eth11",
+          "type": "ETHERNET_1G",
+          "enabled": true,
+          "mtu": null,
+          "macAddress": "02:00:00:00:00:04",
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [
+            {
+              "id": "00000000-0000-4000-8000-00000000002b",
+              "address": "10.129.0.18/30",
+              "status": "ACTIVE",
+              "deletedAt": null,
+              "vrfId": "00000000-0000-4000-8000-000000000007",
+              "assignedObjectType": "Interface",
+              "assignedObjectId": "00000000-0000-4000-8000-000000000008",
+              "interfaceId": "00000000-0000-4000-8000-000000000008",
+              "routingPrefixId": null,
+              "routingPrefix": null,
+              "vrf": {
+                "id": "00000000-0000-4000-8000-000000000007",
+                "name": "vrf-1"
+              }
+            }
+          ],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-00000000000b",
+          "name": "eth15",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "name": "eth16",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000009",
+          "name": "eth17",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-00000000002a",
+          "name": "eth18",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "eth19",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-00000000000a",
+          "name": "eth2",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000029",
+          "name": "eth20",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000025",
+          "name": "eth21",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000005",
+          "name": "eth22",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-00000000001d",
+          "name": "eth3",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000023",
+          "name": "eth4",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "name": "eth5",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000015",
+          "name": "eth6",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-00000000001e",
+          "name": "eth7",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000027",
+          "name": "eth8",
+          "type": "ETHERNET_400G",
+          "enabled": true,
+          "mtu": 9000,
+          "macAddress": null,
+          "mgmtOnly": false,
+          "markConnected": false,
+          "mode": null,
+          "linkType": null,
+          "deviceId": "00000000-0000-4000-8000-000000000024",
+          "lagId": null,
+          "parentId": null,
+          "deletedAt": null,
+          "ipAddresses": [],
+          "lag": null,
+          "parent": null
+        }
+      ]
+    },
+    "ipam": {
+      "prefixes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "status": "ACTIVE",
+          "role": null,
+          "vrfId": "00000000-0000-4000-8000-000000000007",
+          "zoneId": "00000000-0000-4000-8000-000000000019",
+          "vlanId": null,
+          "bondParameters": null,
+          "prefixRoleId": "00000000-0000-4000-8000-000000000013",
+          "prefix": "10.128.0.0/16",
+          "vrf": {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "name": "vrf-1"
+          },
+          "vlan": null,
+          "prefixRole": {
+            "id": "00000000-0000-4000-8000-000000000013",
+            "slug": "management",
+            "name": "management"
+          },
+          "gateways": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000026",
+          "status": "ACTIVE",
+          "role": null,
+          "vrfId": "00000000-0000-4000-8000-000000000007",
+          "zoneId": "00000000-0000-4000-8000-000000000019",
+          "vlanId": null,
+          "bondParameters": null,
+          "prefixRoleId": "00000000-0000-4000-8000-00000000001a",
+          "prefix": "10.129.0.0/16",
+          "vrf": {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "name": "vrf-1"
+          },
+          "vlan": null,
+          "prefixRole": {
+            "id": "00000000-0000-4000-8000-00000000001a",
+            "slug": "allocation",
+            "name": "allocation"
+          },
+          "gateways": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "status": "ACTIVE",
+          "role": null,
+          "vrfId": "00000000-0000-4000-8000-000000000014",
+          "zoneId": null,
+          "vlanId": null,
+          "bondParameters": null,
+          "prefixRoleId": "00000000-0000-4000-8000-00000000001a",
+          "prefix": "172.16.0.0/12",
+          "vrf": {
+            "id": "00000000-0000-4000-8000-000000000014",
+            "name": "vrf-2"
+          },
+          "vlan": null,
+          "prefixRole": {
+            "id": "00000000-0000-4000-8000-00000000001a",
+            "slug": "allocation",
+            "name": "allocation"
+          },
+          "gateways": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000018",
+          "status": "ACTIVE",
+          "role": null,
+          "vrfId": "00000000-0000-4000-8000-000000000007",
+          "zoneId": "00000000-0000-4000-8000-000000000019",
+          "vlanId": null,
+          "bondParameters": null,
+          "prefixRoleId": "00000000-0000-4000-8000-000000000013",
+          "prefix": "10.129.0.16/30",
+          "vrf": {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "name": "vrf-1"
+          },
+          "vlan": null,
+          "prefixRole": {
+            "id": "00000000-0000-4000-8000-000000000013",
+            "slug": "management",
+            "name": "management"
+          },
+          "gateways": [
+            {
+              "id": "00000000-0000-4000-8000-000000000016",
+              "routingPriority": null,
+              "vrfId": "00000000-0000-4000-8000-000000000007",
+              "gatewayIpId": "00000000-0000-4000-8000-000000000010",
+              "prefixId": "00000000-0000-4000-8000-000000000018",
+              "gatewayIp": {
+                "id": "00000000-0000-4000-8000-000000000010",
+                "address": "10.129.0.17/30",
+                "status": "ACTIVE",
+                "deletedAt": null,
+                "vrfId": "00000000-0000-4000-8000-000000000007",
+                "assignedObjectType": null,
+                "assignedObjectId": null,
+                "interfaceId": null,
+                "routingPrefixId": null
+              },
+              "vrf": {
+                "id": "00000000-0000-4000-8000-000000000007",
+                "name": "vrf-1"
+              }
+            }
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "status": "ACTIVE",
+          "role": null,
+          "vrfId": "00000000-0000-4000-8000-000000000014",
+          "zoneId": null,
+          "vlanId": null,
+          "bondParameters": {
+            "mode": "802.3ad",
+            "lacp-rate": "fast",
+            "transmit-hash-policy": "layer3+4"
+          },
+          "prefixRoleId": "00000000-0000-4000-8000-00000000001c",
+          "prefix": "172.24.0.0/21",
+          "vrf": {
+            "id": "00000000-0000-4000-8000-000000000014",
+            "name": "vrf-2"
+          },
+          "vlan": null,
+          "prefixRole": {
+            "id": "00000000-0000-4000-8000-00000000001c",
+            "slug": "primary",
+            "name": "primary"
+          },
+          "gateways": [
+            {
+              "id": "00000000-0000-4000-8000-000000000022",
+              "routingPriority": null,
+              "vrfId": "00000000-0000-4000-8000-000000000014",
+              "gatewayIpId": "00000000-0000-4000-8000-000000000006",
+              "prefixId": "00000000-0000-4000-8000-000000000002",
+              "gatewayIp": {
+                "id": "00000000-0000-4000-8000-000000000006",
+                "address": "172.24.0.1/21",
+                "status": "RESERVED",
+                "deletedAt": null,
+                "vrfId": "00000000-0000-4000-8000-000000000014",
+                "assignedObjectType": null,
+                "assignedObjectId": null,
+                "interfaceId": null,
+                "routingPrefixId": null
+              },
+              "vrf": {
+                "id": "00000000-0000-4000-8000-000000000014",
+                "name": "vrf-2"
+              }
+            }
+          ]
+        }
+      ],
+      "gateways": [],
+      "vlans": [],
+      "vrfs": [],
+      "l3RouteIps": [],
+      "vrfPrefixes": [],
+      "vrfGateways": []
+    },
+    "tagAssignments": [
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-00000000001e",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-00000000000d",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000008",
+        "tag": {
+          "id": "00000000-0000-4000-8000-00000000000d",
+          "slug": "in-band-management",
+          "name": "in-band-management"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000027",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000004",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-00000000000b",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000011",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-00000000000e",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "slug": "north-south",
+          "name": "north-south"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000017",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000011",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000003",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "slug": "north-south",
+          "name": "north-south"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000009",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-00000000000a",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-00000000002a",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000020",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000029",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000023",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000001",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-00000000001d",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000025",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000015",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000028",
+        "objectType": "INTERFACE",
+        "objectId": "00000000-0000-4000-8000-000000000005",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000028",
+          "slug": "east-west",
+          "name": "east-west"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-00000000000d",
+        "objectType": "PREFIX",
+        "objectId": "00000000-0000-4000-8000-000000000026",
+        "tag": {
+          "id": "00000000-0000-4000-8000-00000000000d",
+          "slug": "in-band-management",
+          "name": "in-band-management"
+        }
+      },
+      {
+        "tagId": "00000000-0000-4000-8000-000000000011",
+        "objectType": "PREFIX",
+        "objectId": "00000000-0000-4000-8000-000000000002",
+        "tag": {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "slug": "north-south",
+          "name": "north-south"
+        }
+      }
+    ],
+    "cabledInterfaceIds": [
+      "00000000-0000-4000-8000-000000000003",
+      "00000000-0000-4000-8000-000000000008",
+      "00000000-0000-4000-8000-00000000000e",
+      "00000000-0000-4000-8000-00000000001f"
+    ],
+    "prefixByIpId": {}
+  },
+  "expected": {
+    "live": [
+      "network:",
+      "  ethernets:",
+      "    eno10:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:03",
+      "      dhcp4: true",
+      "      optional: false",
+      "    eno9:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:02",
+      "      dhcp4: false",
+      "      optional: true",
+      "    eth11:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:04",
+      "      dhcp4: false",
+      "      addresses:",
+      "        - 10.129.0.18/30",
+      "      routes:",
+      "        - to: 0.0.0.0/0",
+      "          via: 10.129.0.17",
+      "        - to: 10.0.0.0/8",
+      "          via: 10.129.0.17",
+      "          metric: 100",
+      "      nameservers:",
+      "        addresses:",
+      "          - 1.1.1.1",
+      "          - 8.8.8.8",
+      "      optional: false",
+      "  renderer: networkd",
+      "  version: 2"
+    ],
+    "deploy": [
+      "network:",
+      "  bonds:",
+      "    bond0:",
+      "      interfaces:",
+      "        - eno9",
+      "        - eno10",
+      "      parameters:",
+      "        mode: 802.3ad",
+      "        lacp-rate: fast",
+      "        transmit-hash-policy: layer3+4",
+      "      macaddress: 02:00:00:00:00:02",
+      "      dhcp4: false",
+      "      addresses:",
+      "        - 172.24.0.2/21",
+      "      nameservers:",
+      "        addresses:",
+      "          - 1.1.1.1",
+      "          - 8.8.8.8",
+      "      routes:",
+      "        - to: 0.0.0.0/0",
+      "          via: 172.24.0.1",
+      "          metric: 50",
+      "  ethernets:",
+      "    eno10:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:03",
+      "      optional: true",
+      "    eno9:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:02",
+      "      optional: true",
+      "    eth11:",
+      "      match:",
+      "        macaddress: 02:00:00:00:00:04",
+      "      dhcp4: false",
+      "      addresses:",
+      "        - 10.129.0.18/30",
+      "      routes:",
+      "        - to: 0.0.0.0/0",
+      "          via: 10.129.0.17",
+      "          metric: 200",
+      "        - to: 10.0.0.0/8",
+      "          via: 10.129.0.17",
+      "          metric: 100",
+      "      nameservers:",
+      "        addresses:",
+      "          - 1.1.1.1",
+      "          - 8.8.8.8",
+      "      optional: false",
+      "  renderer: networkd",
+      "  version: 2"
+    ]
+  }
+}

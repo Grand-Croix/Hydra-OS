@@ -1,0 +1,140 @@
+import { createPrismaClient } from '@repo/database';
+import { assertSsoAccountCreationAllowed } from '@repo/sso';
+import { handleOAuthUserInfo } from 'better-auth/oauth2';
+import { describe, expect, it, vi } from 'vitest';
+import { createAuthClient } from '../index';
+
+const buildAuth = () => {
+  const prismaClient = createPrismaClient({ connectionString: 'postgresql://test:test@127.0.0.1:5432/test' });
+  return createAuthClient({ prismaClient });
+};
+
+type AuthContext = Awaited<ReturnType<typeof buildAuth>['$context']>;
+
+const endpointContext = (context: AuthContext): Parameters<typeof handleOAuthUserInfo>[0] => ({
+  method: 'GET',
+  path: '/sso/callback/acme-oidc',
+  body: undefined,
+  query: undefined,
+  params: {},
+  request: undefined,
+  headers: undefined,
+  setHeader: () => {},
+  setStatus: () => {},
+  getHeader: () => null,
+  getCookie: () => null,
+  getSignedCookie: async () => null,
+  setCookie: () => '',
+  setSignedCookie: async () => '',
+  responseHeaders: new Headers(),
+  json: async (json) => json,
+  redirect: (url) => context.error('FOUND', { url }),
+  error: (...args) => context.error(...args),
+  context,
+});
+
+const userFixture = {
+  id: 'user-1',
+  email: 'member@acme.test',
+  emailVerified: false,
+  name: 'Member One',
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
+const sessionFixture = {
+  id: 'session-1',
+  userId: userFixture.id,
+  token: 'token-1',
+  expiresAt: new Date(Date.now() + 60_000),
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
+const linkInput = (emailVerified: boolean): Parameters<typeof handleOAuthUserInfo>[1] => ({
+  userInfo: { id: 'idp-user-1', email: userFixture.email, name: userFixture.name, emailVerified },
+  account: { providerId: 'acme-oidc', accountId: 'idp-user-1', accessToken: '', refreshToken: '' },
+  callbackURL: 'http://localhost:3000/',
+  disableSignUp: false,
+  isTrustedProvider: false,
+  trustProviderByName: false,
+});
+
+const stubAdapter = async (localEmailVerified = false) => {
+  const context = await buildAuth().$context;
+  const localUser = { ...userFixture, emailVerified: localEmailVerified };
+  const linkAccount = vi.fn().mockResolvedValue({ id: 'account-1' });
+  const updateUser = vi.fn().mockResolvedValue({ ...localUser, emailVerified: true });
+  Object.assign(context.internalAdapter, {
+    findOAuthUser: vi.fn().mockResolvedValue({ user: localUser, accounts: [] }),
+    linkAccount,
+    updateUser,
+    createSession: vi.fn().mockResolvedValue(sessionFixture),
+  });
+  return { context, linkAccount, updateUser };
+};
+
+const blockedLinkGatePrisma = () => {
+  const prismaClient = createPrismaClient({ connectionString: 'postgresql://test:test@127.0.0.1:5432/test' });
+  Object.defineProperty(prismaClient, 'ssoProvider', {
+    value: {
+      findUnique: vi.fn().mockResolvedValue({ providerId: 'acme-oidc', organizationId: 'org-1', domain: 'acme.test' }),
+    },
+  });
+  Object.defineProperty(prismaClient, 'user', {
+    value: { findUnique: vi.fn().mockResolvedValue(userFixture) },
+  });
+  Object.defineProperty(prismaClient, 'account', {
+    value: { count: vi.fn().mockResolvedValue(1) },
+  });
+  Object.defineProperty(prismaClient, 'member', {
+    value: { findUnique: vi.fn().mockResolvedValue(null) },
+  });
+  Object.defineProperty(prismaClient, 'invitation', {
+    value: { findMany: vi.fn().mockResolvedValue([]) },
+  });
+  return prismaClient;
+};
+
+describe('sso account linking', () => {
+  it('keeps the local-email-verified requirement for account linking (pre-registration takeover defense)', () => {
+    const auth = buildAuth();
+    expect(auth.options.account?.accountLinking?.requireLocalEmailVerified).not.toBe(false);
+  });
+
+  it('refuses to link an idp-verified sso identity onto an unverified local password account', async () => {
+    const { context, linkAccount } = await stubAdapter(false);
+    const result = await handleOAuthUserInfo(endpointContext(context), linkInput(true));
+    expect(result).toMatchObject({ error: 'account not linked', data: null });
+    expect(linkAccount).not.toHaveBeenCalled();
+  });
+
+  it('links an idp-verified account to an existing password user whose local email is verified', async () => {
+    const { context, linkAccount } = await stubAdapter(true);
+    const result = await handleOAuthUserInfo(endpointContext(context), linkInput(true));
+    expect(result.error).toBeNull();
+    expect(linkAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ providerId: 'acme-oidc', accountId: 'idp-user-1', userId: userFixture.id }),
+    );
+  });
+
+  it('still refuses to link when the idp does not assert email_verified', async () => {
+    const { context, linkAccount } = await stubAdapter(true);
+    const result = await handleOAuthUserInfo(endpointContext(context), linkInput(false));
+    expect(result).toMatchObject({ error: 'account not linked', data: null });
+    expect(linkAccount).not.toHaveBeenCalled();
+  });
+
+  it('delivers a non-member auto-link rejection from the account gate as the fixed unable-to-link-account wire value', async () => {
+    const { context } = await stubAdapter(true);
+    const gatePrisma = blockedLinkGatePrisma();
+    const gatedLinkAccount = vi.fn().mockImplementation(async (account: { userId: string; providerId: string }) => {
+      await assertSsoAccountCreationAllowed(gatePrisma, account);
+      return { id: 'account-1' };
+    });
+    Object.assign(context.internalAdapter, { linkAccount: gatedLinkAccount });
+    const result = await handleOAuthUserInfo(endpointContext(context), linkInput(true));
+    expect(gatedLinkAccount).toHaveBeenCalled();
+    expect(result).toMatchObject({ error: 'unable to link account', data: null });
+  });
+});

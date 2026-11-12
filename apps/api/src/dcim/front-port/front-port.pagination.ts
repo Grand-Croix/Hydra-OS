@@ -1,5 +1,6 @@
 import type { Device, FrontPort } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
+import { PORT_PILL_FIELDS } from '@repo/device-domain';
 
 type FrontPortField = ModelFieldPaths<FrontPort, { device: Device }>;
 
@@ -21,4 +22,5 @@ export const frontPortPaginationConfig = createPaginationConfig<FrontPortField>(
   },
   defaultSort: [{ field: 'name', direction: 'asc' }],
   defaultPageSize: 50,
+  advancedFilterFields: PORT_PILL_FIELDS,
 });

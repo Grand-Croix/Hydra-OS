@@ -1,6 +1,6 @@
 import { createFileRoute, Link, Outlet } from '@tanstack/react-router';
 import { ColumnDef } from '@tanstack/react-table';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Terminal, Trash2 } from 'lucide-react';
 
 import type { SshKey } from '@repo/api-client';
 import { ServerPagination } from '@repo/domain-ui/components/server-pagination';
@@ -70,11 +70,14 @@ function SshKeysPage() {
   const meta = response?.status === 200 ? response.body.meta : undefined;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
           <div>
-            <CardTitle>SSH Keys</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <Terminal className="h-5 w-5" />
+              SSH Keys
+            </CardTitle>
             <CardDescription>Setup and control access to your deployments with secure shell keys.</CardDescription>
           </div>
           <Button asChild>

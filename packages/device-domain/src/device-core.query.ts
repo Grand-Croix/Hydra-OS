@@ -15,6 +15,7 @@ import {
   type AdvancedFilterFieldConfig,
   createPaginationConfig,
   type ModelFieldPaths,
+  parseFiltersString,
 } from '@repo/database/pagination';
 import { z } from 'zod';
 import {
@@ -27,9 +28,9 @@ import {
 
 export const deviceCoreInclude = {
   ...devicePrimaryIpsInclude,
-  zone: { select: { id: true, name: true, region: nameSelect } },
+  zone: { select: { id: true, name: true, uuidSuffix: true, region: nameSelect } },
   supplier: nameSelect,
-  deviceModel: { select: { id: true, manufacturer: true, model: true, heightU: true } },
+  deviceModel: { select: { id: true, manufacturer: nameSelect, model: true, heightU: true } },
   rackAssignment: { select: { position: true, face: true, heightU: true, rack: nameSelect } },
   _count: {
     select: {
@@ -50,10 +51,10 @@ export const DeviceCoreRowSchema = DevicePrimaryIpsRowSchema.extend({
   serial: z.string().nullable(),
   assetTag: z.string().nullable(),
   description: z.string().nullable(),
-  zone: NameRowSchema.extend({ region: NameRowSchema.nullable() }).nullable(),
+  zone: NameRowSchema.extend({ uuidSuffix: z.string().nullable(), region: NameRowSchema.nullable() }).nullable(),
   supplier: NameRowSchema.nullable(),
   deviceModel: z
-    .object({ id: z.string(), manufacturer: z.string(), model: z.string(), heightU: z.number().nullable() })
+    .object({ id: z.string(), manufacturer: NameRowSchema, model: z.string(), heightU: z.number().nullable() })
     .nullable(),
   rackAssignment: z
     .object({
@@ -77,6 +78,17 @@ export const DeviceCoreRowSchema = DevicePrimaryIpsRowSchema.extend({
 });
 export type DeviceCoreRow = z.infer<typeof DeviceCoreRowSchema>;
 
+export function presentRackAssignment(rackAssignment: DeviceCoreRow['rackAssignment']): DeviceCore['rackAssignment'] {
+  return (
+    rackAssignment && {
+      rack: { id: rackAssignment.rack.id, name: rackAssignment.rack.name },
+      position: rackAssignment.position === null ? null : Number(rackAssignment.position),
+      face: rackAssignment.face,
+      heightU: rackAssignment.heightU,
+    }
+  );
+}
+
 export function presentDeviceCore(row: DeviceCoreRow, tags: TagSummary[], cables: number): DeviceCore {
   const { zone, rackAssignment, deviceModel, _count: count } = row;
   const counts: DeviceCounts = {
@@ -97,17 +109,13 @@ export function presentDeviceCore(row: DeviceCoreRow, tags: TagSummary[], cables
     zone: zone && {
       id: zone.id,
       name: zone.name,
+      uuidSuffix: zone.uuidSuffix,
       region: zone.region && { id: zone.region.id, name: zone.region.name },
     },
-    rackAssignment: rackAssignment && {
-      rack: { id: rackAssignment.rack.id, name: rackAssignment.rack.name },
-      position: rackAssignment.position === null ? null : Number(rackAssignment.position),
-      face: rackAssignment.face,
-      heightU: rackAssignment.heightU,
-    },
+    rackAssignment: presentRackAssignment(rackAssignment),
     deviceModel: deviceModel && {
       id: deviceModel.id,
-      manufacturer: deviceModel.manufacturer,
+      manufacturer: { id: deviceModel.manufacturer.id, name: deviceModel.manufacturer.name },
       model: deviceModel.model,
       heightU: deviceModel.heightU,
     },
@@ -132,12 +140,12 @@ const deviceListPaginationFields = {
   defaultPageSize: 50,
 } satisfies Parameters<typeof createPaginationConfig<DeviceListField>>[0];
 
-const deviceListPills = {
+export const deviceListPills = {
   zone: { prismaField: 'zone.name', type: 'string', optionalRelation: true },
   rack: { prismaField: 'rackAssignment.rack.name', type: 'string', optionalRelation: true },
   model: { prismaField: 'deviceModel.model', type: 'string', optionalRelation: true },
-  manufacturer: { prismaField: 'deviceModel.manufacturer', type: 'string', optionalRelation: true },
-  status: { prismaField: 'status', type: 'enum' },
+  manufacturer: { prismaField: 'deviceModel.manufacturer.name', type: 'string', optionalRelation: true },
+  status: { prismaField: 'status', type: 'enum', allowedValues: Object.values(DeviceStatus) },
   unracked: { prismaField: 'rackAssignment', type: 'absent' },
 } satisfies Record<string, AdvancedFilterFieldConfig>;
 
@@ -158,15 +166,39 @@ export const switchListPaginationConfig = createPaginationConfig<DeviceListField
   },
 });
 
+// The bridge list documents its zone filter under the response's `zoneName` and `datacenterName`
+// names; unknown filter fields are dropped silently, so without these the filter is a no-op.
+export const bridgeListPaginationConfig = createPaginationConfig<DeviceListField>({
+  ...deviceListPaginationFields,
+  advancedFilterFields: {
+    ...deviceListPills,
+    zoneName: deviceListPills.zone,
+    datacenterName: deviceListPills.zone,
+  },
+});
+
 export function deviceListWhere(filters: DeviceListFilters): Prisma.DeviceWhereInput {
   const where: Prisma.DeviceWhereInput = {};
   if (filters.zoneId) where.zoneId = filters.zoneId;
   if (filters.status) where.status = filters.status;
   if (filters.deviceModelId) where.deviceModelId = filters.deviceModelId;
-  if (filters.manufacturer) where.deviceModel = { manufacturer: { equals: filters.manufacturer, mode: 'insensitive' } };
+  if (filters.manufacturer)
+    where.deviceModel = { manufacturer: { name: { equals: filters.manufacturer, mode: 'insensitive' } } };
   if (filters.rackId) where.rackAssignment = { is: { rackId: filters.rackId } };
   else if (filters.unracked !== undefined) where.rackAssignment = filters.unracked ? { is: null } : { isNot: null };
   return where;
+}
+
+type LocationFilters = Pick<DeviceListFilters, 'zoneId' | 'rackId' | 'deviceModelId' | 'manufacturer' | 'unracked'>;
+
+/** Whether a list query narrows by a shared device param or by one of `pills` in its filter string. */
+export function narrowsByDeviceFilters(
+  query: LocationFilters & { filters?: string },
+  pills: readonly string[] = Object.keys(deviceListPills),
+): boolean {
+  if (query.zoneId || query.rackId || query.deviceModelId || query.manufacturer || query.unracked !== undefined)
+    return true;
+  return parseFiltersString(query.filters ?? '').some(({ field }) => pills.includes(field));
 }
 
 const CABLED_PORT_TABLES = {
@@ -201,6 +233,7 @@ export async function deviceCableCounts(
     SELECT p."deviceId", count(DISTINCT t."cableId") AS cables
     FROM (${ports}) p
     JOIN "CableTermination" t ON t."terminationType" = p.type AND t."terminationId" = p.id
+    JOIN "Cable" c ON c.id = t."cableId" AND c."deletedAt" IS NULL
     GROUP BY p."deviceId"`;
   return new Map(rows.map((row) => [row.deviceId, Number(row.cables)]));
 }

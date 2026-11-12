@@ -18,6 +18,8 @@ import {
   NomadStopResultSchema,
   NomadSubmitResultSchema,
   NomadValidateResultSchema,
+  NomadVarUpsertRequestSchema,
+  NomadVarUpsertResultSchema,
 } from '../../schemas';
 
 describe('nomad contract schemas', () => {
@@ -212,6 +214,26 @@ describe('nomad contract schemas', () => {
     expect(() =>
       NomadNodesResultSchema.parse({ status: 'ok', nodes: [{ name: 'missing-id' }] }),
     ).toThrow();
+  });
+
+  it('var-upsert request enforces the path grammar and non-empty items', () => {
+    expect(() =>
+      NomadVarUpsertRequestSchema.parse({
+        path: 'brokkr-bridge/gitlab-tokens/read-deploy',
+        items: { username: 'deploy-bot', token: 't' },
+        namespace: 'brokkr-bridge',
+      }),
+    ).not.toThrow();
+    expect(() => NomadVarUpsertRequestSchema.parse({ path: '/leading/slash', items: { a: 'b' } })).toThrow();
+    expect(() => NomadVarUpsertRequestSchema.parse({ path: 'trailing/slash/', items: { a: 'b' } })).toThrow();
+    expect(() => NomadVarUpsertRequestSchema.parse({ path: 'bad path', items: { a: 'b' } })).toThrow();
+    expect(() => NomadVarUpsertRequestSchema.parse({ path: 'ok/path', items: {} })).toThrow();
+  });
+
+  it('var-upsert result carries status + path and no value fields', () => {
+    const parsed = NomadVarUpsertResultSchema.parse({ status: 'written', path: 'brokkr-bridge/env', error: null });
+    expect(Object.keys(parsed).sort()).toEqual(['error', 'path', 'status']);
+    expect(() => NomadVarUpsertResultSchema.parse({ status: 'nope', path: 'x', error: null })).toThrow();
   });
 
   it('accepts job request with shipped id + variables', () => {

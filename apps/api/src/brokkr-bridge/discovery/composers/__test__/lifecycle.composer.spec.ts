@@ -17,9 +17,9 @@ describe('LifecycleComposer', () => {
     expect(mutation).toEqual({});
   });
 
-  it.each(['DEPROVISIONING', 'INVENTORY', 'OFFLINE'] as const)('%s → INVENTORY (re-qualification)', async (status) => {
+  it.each(['DEPROVISIONING', 'INVENTORY', 'OFFLINE'] as const)('%s → reset requested', async (status) => {
     const mutation = await composer.compose(makeCtx(status));
-    expect(mutation.deviceUpdate).toEqual({ server: { update: { lifecycleStatus: 'INVENTORY' } } });
+    expect(mutation).toEqual({ resetLifecycle: true });
   });
 
   it.each(['PROVISIONED', 'PROVISIONING', 'FAILED'] as const)('%s → untouched', async (status) => {

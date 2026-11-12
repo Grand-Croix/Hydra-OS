@@ -13,6 +13,7 @@ const JOB_ROUTE_KEYS = [
   'nomadAllocs',
   'nomadLogs',
   'nomadDispatch',
+  'nomadVarUpsert',
 ] as const;
 
 describe('nomad contract OpenAPI visibility', () => {

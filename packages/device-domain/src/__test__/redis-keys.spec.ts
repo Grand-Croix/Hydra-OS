@@ -32,6 +32,11 @@ describe('deviceRedisKeys', () => {
     expect(deviceRedisKeys.liveSession(ZONE, MAC)).toBe(`${ZONE}:live:session:${MAC}`);
   });
 
+  it('builds the dhcp lease and lease revoke keys for one address', () => {
+    expect(deviceRedisKeys.dhcpLease(ZONE, '10.0.0.5')).toBe(`${ZONE}:dhcp:lease:10.0.0.5`);
+    expect(deviceRedisKeys.dhcpLeaseRevoke(ZONE, '10.0.0.5')).toBe(`${ZONE}:dhcp:lease-revoke:10.0.0.5`);
+  });
+
   it('builds the health snapshot key', () => {
     expect(deviceRedisKeys.deviceHealthSnapshot(ZONE, DEVICE)).toBe(`${ZONE}:device-health:${DEVICE}`);
   });

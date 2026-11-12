@@ -108,4 +108,33 @@ describe('createResultReporter', () => {
     await reporter.reportPartialResult(samplePartial);
     expect(handler).toHaveBeenCalledTimes(2);
   });
+
+  describe('per-RPC deadline', () => {
+    it('passes the default 10 s deadline as the call timeout on every reporting RPC', async () => {
+      const handler = vi.fn().mockResolvedValue(undefined);
+      const reporter = createResultReporter(makePool(['a'], { a: handler }));
+      await reporter.reportResult({ workId: 'w' } as never);
+      await reporter.reportProgress({ workId: 'w' } as never);
+      await reporter.reportPartialResult(samplePartial);
+      expect(handler).toHaveBeenCalledTimes(3);
+      for (const call of handler.mock.calls) expect(call[1]).toEqual({ timeoutMs: 10_000 });
+    });
+
+    it('honours a configured deadline', async () => {
+      const handler = vi.fn().mockResolvedValue(undefined);
+      const reporter = createResultReporter(makePool(['a'], { a: handler }), { deadlineMs: 2_500 });
+      await reporter.reportResult({ workId: 'w' } as never);
+      expect(handler).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 2_500 });
+    });
+
+    it('does not retry a DeadlineExceeded on the same bridge: falls through to the next, then throws', async () => {
+      // A dead link already cost one full deadline per bridge; retrying would multiply the hang.
+      const a = vi.fn().mockRejectedValue(new ConnectError('deadline', Code.DeadlineExceeded));
+      const b = vi.fn().mockRejectedValue(new ConnectError('deadline', Code.DeadlineExceeded));
+      const reporter = createResultReporter(makePool(['a', 'b'], { a, b }));
+      await expect(reporter.reportResult({ workId: 'w' } as never)).rejects.toThrow(/all 2 bridges failed/);
+      expect(a).toHaveBeenCalledTimes(1);
+      expect(b).toHaveBeenCalledTimes(1);
+    });
+  });
 });

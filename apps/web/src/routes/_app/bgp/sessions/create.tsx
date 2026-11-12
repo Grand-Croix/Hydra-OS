@@ -30,7 +30,11 @@ function CreateBgpSessionPage() {
 
   const onSubmit = async (data: SessionFormData) => {
     const response = await createSession({ body: toSessionBody(data) });
-    await queryClient.invalidateQueries({ queryKey: ['bgp-sessions'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['bgp-sessions'] }),
+      queryClient.invalidateQueries({ queryKey: ['circuit'] }),
+      queryClient.invalidateQueries({ queryKey: ['circuits'] }),
+    ]);
     if (response.status === 201) {
       navigate({ to: '/bgp/sessions/$sessionId', params: { sessionId: response.body.id } });
     }

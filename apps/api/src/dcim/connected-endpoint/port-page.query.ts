@@ -7,10 +7,20 @@ import {
   rawTable,
   type RawIdPage,
 } from '@repo/active-record';
-import { CableTerminationType, Prisma, TagObjectType, type PrismaClient } from '@repo/database';
+import { Prisma, type PrismaClient } from '@repo/database';
 import type { PaginatedResult, PaginationConfig, PaginationQuery } from '@repo/database/pagination';
 import { buildPaginatedResponse } from '@repo/database/pagination';
+import {
+  filterPills,
+  holds,
+  PORT_DEVICE_JOINS,
+  PORT_RELATION_ALIASES,
+  portCablePredicates,
+  portPillConditions,
+  type PortTable,
+} from '@repo/device-domain';
 import { taggedObjectIds } from '@repo/tags';
+import type { FilterPill } from '@repo/utils';
 
 export interface PortListFilters {
   rackId?: string;
@@ -22,87 +32,19 @@ export interface PortListFilters {
 
 export type PortListQuery = PaginationQuery & PortListFilters;
 
-/** One port kind's table and the enum values that key its cables and tags. */
-export interface PortTable {
-  table: string;
-  terminationType: CableTerminationType;
-  tagObjectType: TagObjectType;
-  /** Interfaces soft-delete and can be marked connected without a cable; other port kinds do neither. */
-  softDeleted?: boolean;
-  markConnected?: boolean;
-  /** Sorts ahead of natural name when the caller picks no sort. */
-  defaultLeadingSort?: Prisma.Sql[];
-}
+type KindConditions = (pills: FilterPill[]) => Prisma.Sql[];
 
-export const CONSOLE_PORT_TABLE: PortTable = {
-  table: 'ConsolePort',
-  terminationType: CableTerminationType.CONSOLE_PORT,
-  tagObjectType: TagObjectType.CONSOLE_PORT,
-};
-
-export const CONSOLE_SERVER_PORT_TABLE: PortTable = {
-  table: 'ConsoleServerPort',
-  terminationType: CableTerminationType.CONSOLE_SERVER_PORT,
-  tagObjectType: TagObjectType.CONSOLE_SERVER_PORT,
-};
-
-export const POWER_PORT_TABLE: PortTable = {
-  table: 'PowerPort',
-  terminationType: CableTerminationType.POWER_PORT,
-  tagObjectType: TagObjectType.POWER_PORT,
-};
-
-export const POWER_OUTLET_TABLE: PortTable = {
-  table: 'PowerOutlet',
-  terminationType: CableTerminationType.POWER_OUTLET,
-  tagObjectType: TagObjectType.POWER_OUTLET,
-};
-
-export const FRONT_PORT_TABLE: PortTable = {
-  table: 'FrontPort',
-  terminationType: CableTerminationType.FRONT_PORT,
-  tagObjectType: TagObjectType.FRONT_PORT,
-};
-
-export const REAR_PORT_TABLE: PortTable = {
-  table: 'RearPort',
-  terminationType: CableTerminationType.REAR_PORT,
-  tagObjectType: TagObjectType.REAR_PORT,
-};
-
-function holds(wanted: boolean, predicate: Prisma.Sql): Prisma.Sql {
-  return wanted ? predicate : Prisma.sql`NOT ${predicate}`;
-}
-
-const FAR_END = Prisma.sql` AND EXISTS (
-  SELECT 1 FROM "CableTermination" far WHERE far."cableId" = ct."cableId" AND far."id" <> ct."id"
-)`;
-
-// Correlated so each port probes the (terminationType, terminationId) unique index, not every tenant's cables.
-function cabled(type: CableTerminationType, farEnd = Prisma.empty): Prisma.Sql {
-  return Prisma.sql`EXISTS (
-    SELECT 1 FROM "CableTermination" ct
-    WHERE ct."terminationType" = ${type}::"CableTerminationType" AND ct."terminationId" = p."id"${farEnd}
-  )`;
-}
-
-function filterConditions(port: PortTable, filters: PortListFilters): Prisma.Sql[] {
-  const conditions: Prisma.Sql[] = [];
+function filterConditions(port: PortTable, filters: PortListQuery, pills: FilterPill[]): Prisma.Sql[] {
+  const { cabled, connected, occupied } = portCablePredicates(port);
+  const conditions = portPillConditions(port, pills);
   if (filters.rackId) {
     conditions.push(
       Prisma.sql`EXISTS (SELECT 1 FROM "DeviceRackAssignment" ra WHERE ra."deviceId" = d."id" AND ra."rackId" = ${filters.rackId})`,
     );
   }
-  if (filters.cabled !== undefined) conditions.push(holds(filters.cabled, cabled(port.terminationType)));
-  if (filters.connected !== undefined) {
-    conditions.push(holds(filters.connected, cabled(port.terminationType, FAR_END)));
-  }
-  if (filters.occupied !== undefined) {
-    const occupied = port.markConnected
-      ? Prisma.sql`(${cabled(port.terminationType)} OR p."markConnected")`
-      : cabled(port.terminationType);
-    conditions.push(holds(filters.occupied, occupied));
-  }
+  if (filters.cabled !== undefined) conditions.push(holds(filters.cabled, cabled));
+  if (filters.connected !== undefined) conditions.push(holds(filters.connected, connected));
+  if (filters.occupied !== undefined) conditions.push(holds(filters.occupied, occupied));
   if (filters.tagId?.length) {
     conditions.push(Prisma.sql`p."id" IN (${taggedObjectIds(port.tagObjectType, filters.tagId)})`);
   }
@@ -117,16 +59,17 @@ export async function listPortPage(
   supplierId: string,
   query: PortListQuery,
   config: PaginationConfig,
-  kindConditions: Prisma.Sql[] = [],
+  kindConditions: KindConditions = () => [],
 ): Promise<RawIdPage> {
+  const pills = filterPills(query);
   const conditions = [
     Prisma.sql`d."supplierId" = ${supplierId}`,
     ...(port.softDeleted ? [Prisma.sql`p."deletedAt" IS NULL`] : []),
-    ...rawConditions('p', query, config, { device: 'd' }),
-    ...filterConditions(port, query),
-    ...kindConditions,
+    ...rawConditions('p', query, config, PORT_RELATION_ALIASES),
+    ...filterConditions(port, query, pills),
+    ...kindConditions(pills),
   ];
-  const from = Prisma.sql`FROM ${rawTable(port.table)} p JOIN "Device" d ON d."id" = p."deviceId" WHERE ${Prisma.join(conditions, ' AND ')}`;
+  const from = Prisma.sql`FROM ${rawTable(port.table)} p JOIN "Device" d ON d."id" = p."deviceId" ${PORT_DEVICE_JOINS} WHERE ${Prisma.join(conditions, ' AND ')}`;
 
   const [rows, counts] = await Promise.all([
     client.$queryRaw<Array<{ id: string }>>(
@@ -144,7 +87,7 @@ export async function listPortRecords<R extends { data: { id?: string } }>(
   query: PortListQuery,
   config: PaginationConfig,
   hydrate: (ids: string[]) => Promise<R[]>,
-  kindConditions?: Prisma.Sql[],
+  kindConditions?: KindConditions,
 ): Promise<PaginatedResult<R>> {
   const ctx = ActiveRecordRegistry.context;
   if (!ctx) {

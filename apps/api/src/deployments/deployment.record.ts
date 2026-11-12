@@ -62,7 +62,7 @@ export class DeploymentRecord extends createActiveRecord(DeploymentPersistenceSc
     this.requireAction('read');
     const delegate = this._delegate();
     return delegate.findMany({
-      where: { endDate: null },
+      where: { endDate: null, type: { not: DeploymentType.STACK } },
       include: deploymentAggregateInclude(),
     }) as Promise<DeploymentAggregate[]>;
   }

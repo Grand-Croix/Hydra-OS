@@ -40,9 +40,12 @@ model User {
   deviceDocuments                   DeviceDocument[]
   mintedZoneRegistrationTokens      ZoneRegistrationToken[] // S1 zone enrollment tokens minted by this admin
   deviceSecretsCreated              DeviceSecret[] // device secret versions written by this user
+  sshCaKeysCreated                  SshCaKey[] // SSH CA keypairs whose generation this admin triggered
+  zoneSecretsCreated                ZoneSecret[] // zone secret versions written by this user
   importedBuilds                    LayerBuild[]                       @relation("importedBuilds")
   platformSettingsUpdates           PlatformSettings[]                 @relation("platformSettingsUpdates")
   notifications                     Notification[]
+  ssoProviders                      SsoProvider[]
 }
 
 model Session {
