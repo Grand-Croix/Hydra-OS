@@ -2,7 +2,6 @@ import { Badge } from '@repo/ui/components/badge';
 import { Label } from '@repo/ui/components/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { formatPrice } from '@repo/utils';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 import { tsr } from '~/lib/api';
@@ -224,12 +223,6 @@ function CompactCategoryCard({ category }: { category: InventoryCategory }) {
             <Badge className="border-muted-foreground/30 bg-muted/50 text-muted-foreground text-xs">Unavailable</Badge>
           )}
         </div>
-        {category.startPrice > 0 && (
-          <span className="text-muted-foreground text-sm">
-            from <span className="text-status-online text-lg font-bold">{formatPrice(category.startPrice)}</span>
-            <span className="text-muted-foreground text-xs"> {category.priceFrequency}</span>
-          </span>
-        )}
       </div>
     </Link>
   );

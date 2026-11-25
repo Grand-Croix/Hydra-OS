@@ -108,6 +108,9 @@
             openssl
             cacert
             git
+            # git-filter-repo, because the tools suite runs the publisher's real path filter on a
+            # fixture repo, and without it that test skips itself in Publish Guards.
+            git-filter-repo
             bashInteractive
             coreutils
             gnused

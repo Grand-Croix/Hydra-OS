@@ -85,14 +85,14 @@ export function AnimatedSidebarLogo({ className, collapsed }: AnimatedSidebarLog
       <div className={cn('relative isolate flex items-center justify-center overflow-hidden', className)}>
         <BrandLogo className="relative z-0 h-12 w-auto" />
         <div className="absolute inset-0 z-10 flex items-center justify-center">
-          <div className="font-ascii text-[0.45rem] leading-[0.5rem]">
+          <div className="font-ascii w-full text-[0.45rem] leading-[0.5rem]">
             {lines.map((line, lineIndex) => (
               <div key={lineIndex} className="relative" style={{ height: '0.5rem' }}>
                 <span className="invisible whitespace-pre">{line}</span>
                 <div
                   className="bg-sidebar absolute left-0"
                   style={{
-                    width: `${deconstructProgress[lineIndex] ?? 0}ch`,
+                    width: `${((deconstructProgress[lineIndex] ?? 0) / line.length) * 100}%`,
                     top: lineIndex === 0 ? '-3rem' : '0',
                     bottom: lineIndex === lines.length - 1 ? '-3rem' : '0',
                   }}
